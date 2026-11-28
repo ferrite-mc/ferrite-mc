@@ -1007,6 +1007,41 @@ fn crafting_leaves_remainders_in_the_grid() {
     );
 }
 
+/// A recipe that leaves its first written book in the grid, like vanilla book cloning.
+struct RemainderCrafter;
+
+impl Crafter for RemainderCrafter {
+    fn craft(&self, grid: &[ItemStack], _: usize) -> ItemStack {
+        if grid
+            .iter()
+            .any(|stack| stack.name() == Some("minecraft:written_book"))
+        {
+            item("written_book", 2)
+        } else {
+            empty()
+        }
+    }
+
+    fn remainder(&self, grid: &[ItemStack], _: usize) -> Option<usize> {
+        grid.iter()
+            .position(|stack| stack.name() == Some("minecraft:written_book"))
+    }
+}
+
+#[test]
+fn a_recipe_remainder_keeps_one_item_in_its_grid_cell() {
+    let mut f = Fixture::new(Menu::crafting(1));
+    f.menu
+        .set_slot(&mut f.inv, &RemainderCrafter, 1, item("written_book", 3));
+    f.menu
+        .set_slot(&mut f.inv, &RemainderCrafter, 2, item("writable_book", 2));
+    assert_eq!(f.menu.slot(&f.inv, 0).clone(), item("written_book", 2));
+    let mut p = Clicker::new(&mut f.inv, false, &RemainderCrafter);
+    f.menu.clicked(&mut p, 0, 0, ClickInput::Pickup);
+    assert_eq!(f.menu.slot(&f.inv, 1).clone(), item("written_book", 1));
+    assert_eq!(f.menu.slot(&f.inv, 2).clone(), item("writable_book", 1));
+}
+
 #[test]
 fn closing_returns_the_grid_and_cursor_to_the_inventory() {
     let mut f = Fixture::inventory();

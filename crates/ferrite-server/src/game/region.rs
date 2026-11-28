@@ -9342,14 +9342,20 @@ impl Region {
             sky_darken: sky_darken(ctx.dimension, clock_time, ctx.raining),
         };
         let spawn_hooks = ctx.hooks.as_deref().and_then(SharedPluginHooks::load);
-        for mut record in spawn::natural_spawn_in_chunks(
-            &self.entities,
-            &spawn_env,
-            &positions,
-            &mut self.rng,
-            1,
-            self.held_chunks.len(),
-        ) {
+        // `spawn_mobs` off stops every natural spawn, passive animals included.
+        let passive = if spawn_rules.spawn_mobs {
+            spawn::natural_spawn_in_chunks(
+                &self.entities,
+                &spawn_env,
+                &positions,
+                &mut self.rng,
+                1,
+                self.held_chunks.len(),
+            )
+        } else {
+            Vec::new()
+        };
+        for mut record in passive {
             if let Some((hooks, _)) = &spawn_hooks
                 && !hooks
                     .mob_spawn_allowed(
@@ -9386,7 +9392,7 @@ impl Region {
             }
             self.entities.insert(record);
         }
-        if !peaceful {
+        if !peaceful && spawn_rules.spawn_mobs && spawn_rules.spawn_monsters {
             for record in spawn::natural_spawn_monsters_in_chunks(
                 &self.entities,
                 &spawn_env,
@@ -19264,6 +19270,7 @@ impl Region {
                 &mut self.rng,
                 &blocks,
                 ctx.dimension,
+                rules.raids,
             );
             self.trial_spawners.tick(
                 &mut self.entities,

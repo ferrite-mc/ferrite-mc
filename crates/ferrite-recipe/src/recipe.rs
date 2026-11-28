@@ -278,7 +278,8 @@ pub struct SmithingTrim {
     pub pattern: Option<String>,
 }
 
-/// A recipe whose logic is not implemented but which is still listed.
+/// A `crafting_special_*` recipe. Its data-pack fields are preserved for the server-side
+/// assembler, which owns the gameplay rules for each special type.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SpecialRecipe {
     /// Full 26.3 type name, for example `minecraft:crafting_special_repairitem`.
@@ -340,7 +341,7 @@ impl Recipe {
         }
     }
 
-    /// Whether this is an unimplemented special recipe.
+    /// Whether this is a `crafting_special_*` recipe.
     pub fn is_special(&self) -> bool {
         matches!(self.kind, RecipeKind::Special(_))
     }

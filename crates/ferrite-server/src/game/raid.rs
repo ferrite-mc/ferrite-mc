@@ -210,6 +210,7 @@ impl RaidManager {
         rng: &mut Rng,
         blocks: &impl BlockGetter,
         dimension: Dimension,
+        raids_enabled: bool,
     ) {
         // The common case (no raid and nobody carrying Bad Omen) skips the village scan
         // entirely; this runs every region tick.
@@ -220,7 +221,10 @@ impl RaidManager {
         {
             return;
         }
-        self.start_ready(store, players, rng, blocks, dimension);
+        // The `raids` rule stops new Bad Omen raids; a raid already in progress keeps ticking.
+        if raids_enabled {
+            self.start_ready(store, players, rng, blocks, dimension);
+        }
         for raid in &mut self.raids {
             if raid.dimension != dimension {
                 continue;
@@ -584,8 +588,30 @@ mod tests {
             &mut rng,
             &Ground,
             Dimension::Overworld,
+            true,
         );
         assert!(manager.raids.is_empty());
+    }
+
+    #[test]
+    fn live_raids_keep_ticking_when_the_raids_rule_is_off() {
+        let mut manager = RaidManager::default();
+        manager
+            .raids
+            .push(Raid::new([0, 64, 0], Dimension::Overworld, 0));
+        let mut store = EntityStore::default();
+        let mut players = HashMap::new();
+        let mut rng = Rng::new(1);
+        manager.tick(
+            &mut store,
+            &mut players,
+            &mut rng,
+            &Ground,
+            Dimension::Overworld,
+            false,
+        );
+        assert_eq!(manager.raids.len(), 1);
+        assert_eq!(manager.raids[0].ticks, 1);
     }
 
     #[test]

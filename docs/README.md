@@ -1,6 +1,6 @@
 # Documentation map
 
-Current as of **2026-11-19**.
+Current as of **2026-11-28**.
 
 ## Current references
 

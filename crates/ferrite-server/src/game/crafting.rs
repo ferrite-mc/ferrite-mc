@@ -7,29 +7,41 @@ use std::collections::{HashMap, HashSet};
 
 use ferrite_inventory::{CookingOutput, Crafter, EnchantRules, FurnaceKind, NoCrafting};
 use ferrite_item::{Component, ItemStack, PotionContents, Trim, component_ids};
+use ferrite_nbt::{Compound, List, Tag};
 use ferrite_recipe::{CookingKind, RecipeBook, RecipeKind};
+use serde_json::Value;
 
 /// Vanilla `CraftingMenu.slotChangedCraftingGrid`: the grid's result from the recipe book.
 ///
-/// Special recipes (`crafting_special_*`, such as firework rockets or banner copying) have no
-/// fixed result in `ferrite-recipe` and craft nothing. A transmute recipe (dyeing a shulker box
-/// or bundle, cloning a map) keeps the components of its input stack, as
-/// `TransmuteRecipe.assemble` does with `transmuteCopy`; every other result is its item and count.
+/// Special recipes (`crafting_special_*`) keep their data-pack fields in `ferrite-recipe` and
+/// are assembled by [`special_craft`]. A transmute recipe (dyeing a shulker box or bundle,
+/// cloning a map) keeps the components of its input stack, as `TransmuteRecipe.assemble` does
+/// with `transmuteCopy`; every other ordinary result is its item and count.
 struct RecipeCrafter(RecipeBook);
 
-/// A matched crafting recipe: its id and its fixed result.
+/// A matched crafting recipe: its id and its result.
 struct Crafted {
     id: String,
     item: String,
     count: u32,
     /// The matched recipe when it is a transmute recipe.
     transmute: Option<ferrite_recipe::CraftingTransmute>,
+    /// A special recipe's fully assembled stack.
+    assembled: Option<ItemStack>,
 }
 
 impl RecipeCrafter {
-    /// The recipe a grid crafts. Special recipes without a fixed result match nothing.
-    fn find(&self, names: &[Option<&str>], width: usize, height: usize) -> Option<Crafted> {
-        let recipe = self.0.match_crafting(names, width, height)?;
+    /// The recipe a grid crafts, including the `crafting_special_*` recipes whose result is
+    /// assembled here (repair, book cloning, banner duplication, map extending, shield
+    /// decoration and the three firework recipes).
+    fn find(&self, grid: &[ItemStack], width: usize, height: usize) -> Option<Crafted> {
+        let names: Vec<Option<&str>> = grid
+            .iter()
+            .map(|stack| if stack.is_empty() { None } else { stack.name() })
+            .collect();
+        let Some(recipe) = self.0.match_crafting(&names, width, height) else {
+            return self.special(grid);
+        };
         if let RecipeKind::CraftingTransmute(transmute) = &recipe.kind {
             // A transmute recipe without a result item (map cloning) keeps the input's item.
             return Some(Crafted {
@@ -41,6 +53,7 @@ impl RecipeCrafter {
                     .unwrap_or_default(),
                 count: transmute.result.as_ref().map_or(1, |result| result.count),
                 transmute: Some(transmute.clone()),
+                assembled: None,
             });
         }
         let result = recipe.result()?;
@@ -49,7 +62,31 @@ impl RecipeCrafter {
             item: result.item.clone(),
             count: result.count,
             transmute: None,
+            assembled: None,
         })
+    }
+
+    /// Tries every loaded `crafting_special_*` recipe. Only one can match a grid, so the first
+    /// match wins.
+    fn special(&self, grid: &[ItemStack]) -> Option<Crafted> {
+        let tags = self.0.tags();
+        for recipe in self.0.recipes() {
+            let RecipeKind::Special(special) = &recipe.kind else {
+                continue;
+            };
+            let Some(assembled) = special_craft(&special.type_name, &special.data, grid, tags)
+            else {
+                continue;
+            };
+            return Some(Crafted {
+                id: recipe.id.clone(),
+                item: String::new(),
+                count: 0,
+                transmute: None,
+                assembled: Some(assembled),
+            });
+        }
+        None
     }
 }
 
@@ -124,6 +161,459 @@ impl RecipeCrafter {
     }
 }
 
+/// Assembles one `crafting_special_*` recipe, or `None` when the grid does not match.
+///
+/// The 26.3 data pack describes each special recipe's slots in its JSON (`source`, `material`,
+/// `banner`, `shapes`, ...), so the rules here are read from that data instead of hard-coding
+/// item lists.
+fn special_craft(
+    type_name: &str,
+    data: &Value,
+    grid: &[ItemStack],
+    tags: &ferrite_recipe::ItemTags,
+) -> Option<ItemStack> {
+    match type_name.rsplit(':').next().unwrap_or(type_name) {
+        "crafting_special_repairitem" => repair_item(grid),
+        "crafting_special_bookcloning" => book_cloning(data, grid, tags),
+        "crafting_special_bannerduplicate" => banner_duplicate(data, grid),
+        "crafting_special_mapextending" => map_extending(data, grid, tags),
+        "crafting_special_shielddecoration" => shield_decoration(data, grid, tags),
+        "crafting_special_firework_rocket" => firework_rocket(data, grid),
+        "crafting_special_firework_star" => firework_star(data, grid, tags),
+        "crafting_special_firework_star_fade" => firework_star_fade(data, grid, tags),
+        _ => None,
+    }
+}
+
+fn non_empty(grid: &[ItemStack]) -> Vec<&ItemStack> {
+    grid.iter().filter(|stack| !stack.is_empty()).collect()
+}
+
+fn json_str<'a>(data: &'a Value, key: &str) -> Option<&'a str> {
+    data.get(key).and_then(Value::as_str)
+}
+
+/// Whether `item` satisfies a recipe JSON reference: `#tag` or one item id.
+fn reference_matches(tags: &ferrite_recipe::ItemTags, reference: &str, item: &str) -> bool {
+    let bare = |name: &str| name.strip_prefix("minecraft:").unwrap_or(name).to_owned();
+    match reference.strip_prefix('#') {
+        Some(tag) => tags.contains(tag, item),
+        None => bare(reference) == bare(item),
+    }
+}
+
+/// `RepairItemRecipe.canCombine`: two single, damageable copies of one item, each carrying its
+/// own `minecraft:damage` component (all vanilla damageable items do, even at zero).
+fn repair_item(grid: &[ItemStack]) -> Option<ItemStack> {
+    let items = non_empty(grid);
+    if items.len() != 2
+        || items[0].item != items[1].item
+        || items[0].count != 1
+        || items[1].count != 1
+    {
+        return None;
+    }
+    let max_a = items[0].max_damage()?;
+    let max_b = items[1].max_damage()?;
+    let first = match items[0].effective_component(component_ids::DAMAGE) {
+        Some(Component::Damage(value)) => value.max(0),
+        _ => return None,
+    };
+    let second = match items[1].effective_component(component_ids::DAMAGE) {
+        Some(Component::Damage(value)) => value.max(0),
+        _ => return None,
+    };
+    // `RepairItemRecipe.assemble`: a fresh stack of the item, the larger maximum damage, the
+    // combined durability plus a five percent bonus, and the higher level of every enchantment
+    // either input carried. No other component (name, lore, ...) survives.
+    let max_damage = max_a.max(max_b);
+    let remaining = (max_a - first) + (max_b - second) + max_damage * 5 / 100;
+    let mut out = ItemStack::new(items[0].item);
+    out.components
+        .insert(component_ids::MAX_DAMAGE, Component::MaxDamage(max_damage));
+    out.components.insert(
+        component_ids::DAMAGE,
+        Component::Damage((max_damage - remaining).max(0)),
+    );
+    let mut merged = ferrite_item::Enchantments::new();
+    for stack in items {
+        if let Some(Component::Enchantments(enchantments)) =
+            stack.effective_component(component_ids::ENCHANTMENTS)
+        {
+            for (id, level) in enchantments.levels {
+                if level > merged.level(&id).unwrap_or(0) {
+                    merged.set(id, level);
+                }
+            }
+        }
+    }
+    if !merged.is_empty() {
+        out.components
+            .insert(component_ids::ENCHANTMENTS, Component::Enchantments(merged));
+    }
+    Some(out)
+}
+
+/// `BookCloningRecipe`: one written book plus up to eight `#book_cloning_target` items makes
+/// that many copies plus the original. A copy of a copy (generation 2) cannot be cloned again.
+fn book_cloning(
+    data: &Value,
+    grid: &[ItemStack],
+    tags: &ferrite_recipe::ItemTags,
+) -> Option<ItemStack> {
+    let source_item = json_str(data, "source")?;
+    let material = json_str(data, "material")?;
+    let result_item = data.get("result")?.get("id")?.as_str()?;
+    let mut source = None;
+    let mut copies = 0;
+    for stack in non_empty(grid) {
+        let name = stack.name()?;
+        if name == source_item {
+            if source.is_some() {
+                return None;
+            }
+            source = Some(stack);
+        } else if reference_matches(tags, material, name) {
+            copies += 1;
+        } else {
+            return None;
+        }
+    }
+    let source = source?;
+    if !(1..=8).contains(&copies) {
+        return None;
+    }
+    let Some(Component::WrittenBookContent(mut content)) =
+        source.effective_component(component_ids::WRITTEN_BOOK_CONTENT)
+    else {
+        return None;
+    };
+    if content.generation >= 2 {
+        return None;
+    }
+    content.generation += 1;
+    // `BookCloningRecipe.assemble` makes one copy per blank book; `getRemainingItems` puts the
+    // written source back, so the menu's remainder hook keeps exactly one in its slot.
+    let mut out = source.copy_with_count(copies);
+    out.item = ferrite_item::item_id(result_item)?;
+    out.components.insert(
+        component_ids::WRITTEN_BOOK_CONTENT,
+        Component::WrittenBookContent(content),
+    );
+    Some(out)
+}
+
+fn banner_layers(stack: &ItemStack) -> Vec<Compound> {
+    match stack.effective_component(component_ids::BANNER_PATTERNS) {
+        Some(Component::Opaque(Tag::List(List::Compound(layers)))) => layers,
+        _ => Vec::new(),
+    }
+}
+
+/// `BannerDuplicateRecipe`: a patterned banner plus a blank banner of the same colour copies the
+/// decorated one's patterns.
+fn banner_duplicate(data: &Value, grid: &[ItemStack]) -> Option<ItemStack> {
+    let banner = json_str(data, "banner")?;
+    let items = non_empty(grid);
+    if items.len() != 2 || items.iter().any(|stack| stack.name() != Some(banner)) {
+        return None;
+    }
+    let layers = banner_layers(items[0]);
+    let (source, blank) = if layers.is_empty() {
+        (items[1], items[0])
+    } else {
+        (items[0], items[1])
+    };
+    let source_layers = banner_layers(source);
+    if source_layers.is_empty() || source_layers.len() > 6 || !banner_layers(blank).is_empty() {
+        return None;
+    }
+    // `BannerDuplicateRecipe.getRemainingItems` gives the decorated banner back, so one craft
+    // leaves the original plus one copy. The two banners are identical (banners have no copy
+    // generation), so a stack of two is the same outcome without a remainder slot.
+    Some(source.copy_with_count(2))
+}
+
+/// `MapExtendingRecipe`: a filled map and eight paper mark the map for a zoom-out. The saved
+/// map's new scale is created when the result is taken (`MapAccess::finish`), like the
+/// cartography table's zoom-out.
+fn map_extending(
+    data: &Value,
+    grid: &[ItemStack],
+    tags: &ferrite_recipe::ItemTags,
+) -> Option<ItemStack> {
+    let map_reference = json_str(data, "map")?;
+    let material = json_str(data, "material")?;
+    let items = non_empty(grid);
+    if items.len() != 9 {
+        return None;
+    }
+    let mut map = None;
+    let mut paper = 0;
+    for stack in items {
+        let name = stack.name()?;
+        if map.is_none() && reference_matches(tags, map_reference, name) {
+            map = Some(stack);
+        } else if reference_matches(tags, material, name) {
+            paper += 1;
+        } else {
+            return None;
+        }
+    }
+    let map = map?;
+    if paper != 8 || ferrite_item::map_id(map).is_none() {
+        return None;
+    }
+    let mut out = map.copy_with_count(1);
+    ferrite_item::set_map_post_processing(&mut out, Some(ferrite_item::MapPostProcessing::Scale));
+    Some(out)
+}
+
+/// `ShieldDecorationRecipe`: an undecorated shield plus a patterned banner copies the banner's
+/// patterns and base colour onto the shield.
+fn shield_decoration(
+    data: &Value,
+    grid: &[ItemStack],
+    tags: &ferrite_recipe::ItemTags,
+) -> Option<ItemStack> {
+    let target = json_str(data, "target")?;
+    let banner_reference = json_str(data, "banner")?;
+    let items = non_empty(grid);
+    if items.len() != 2 {
+        return None;
+    }
+    let (shield, banner) = if items[0].name() == Some(target) {
+        (items[0], items[1])
+    } else {
+        (items[1], items[0])
+    };
+    let banner_name = banner.name()?;
+    if shield.name() != Some(target) || !reference_matches(tags, banner_reference, banner_name) {
+        return None;
+    }
+    // `ShieldDecorationRecipe.matches` only requires an undecorated shield; a blank banner is
+    // allowed and just sets the base colour.
+    if !banner_layers(shield).is_empty() {
+        return None;
+    }
+    let mut out = shield.copy_with_count(1);
+    match banner.effective_component(component_ids::BANNER_PATTERNS) {
+        Some(patterns) => {
+            out.components
+                .insert(component_ids::BANNER_PATTERNS, patterns);
+        }
+        None => {
+            out.components.remove(component_ids::BANNER_PATTERNS);
+        }
+    }
+    if let Some(color) = banner_name
+        .strip_prefix("minecraft:")
+        .unwrap_or(banner_name)
+        .strip_suffix("_banner")
+    {
+        out.components.insert(
+            component_ids::BASE_COLOR,
+            Component::Opaque(Tag::String(color.to_owned())),
+        );
+    }
+    Some(out)
+}
+
+/// `FireworkRocketRecipe`: one paper, one to three gunpowder and up to seven firework stars make
+/// three rockets whose flight time is the gunpowder count and whose explosions are the stars'.
+fn firework_rocket(data: &Value, grid: &[ItemStack]) -> Option<ItemStack> {
+    let shell = json_str(data, "shell")?;
+    let fuel = json_str(data, "fuel")?;
+    let star = json_str(data, "star")?;
+    let result = data.get("result")?;
+    let result_item = result.get("id")?.as_str()?;
+    let result_count = result.get("count").and_then(Value::as_u64).unwrap_or(1);
+    let mut paper = 0;
+    let mut gunpowder = 0;
+    let mut explosions = Vec::new();
+    for stack in non_empty(grid) {
+        let name = stack.name()?;
+        if name == shell {
+            paper += 1;
+        } else if name == fuel {
+            gunpowder += 1;
+        } else if name == star {
+            if let Some(Component::Opaque(Tag::Compound(explosion))) =
+                stack.effective_component(component_ids::FIREWORK_EXPLOSION)
+            {
+                explosions.push(explosion);
+            }
+        } else {
+            return None;
+        }
+    }
+    if paper != 1 || !(1..=3).contains(&gunpowder) || explosions.len() > 7 {
+        return None;
+    }
+    let mut fireworks = Compound::new();
+    fireworks.insert("flight_duration".into(), Tag::Int(gunpowder));
+    if !explosions.is_empty() {
+        fireworks.insert("explosions".into(), Tag::List(List::Compound(explosions)));
+    }
+    let mut out =
+        ItemStack::from_name(result_item)?.copy_with_count(i32::try_from(result_count).ok()?);
+    out.components.insert(
+        component_ids::FIREWORKS,
+        Component::Opaque(Tag::Compound(fireworks)),
+    );
+    Some(out)
+}
+
+/// The packed RGB `DyeColor.getFireworkColor()` gives a dye, read from the item's
+/// `minecraft:dye` component.
+fn firework_color(stack: &ItemStack) -> Option<i32> {
+    let Some(Component::Opaque(Tag::String(color))) = stack.effective_component(component_ids::DYE)
+    else {
+        return None;
+    };
+    Some(match color.as_str() {
+        "white" => 0xF0F0F0,
+        "orange" => 0xF9801D,
+        "magenta" => 0xC74EBD,
+        "light_blue" => 0x3AB3DA,
+        "yellow" => 0xFED83D,
+        "lime" => 0x80C71F,
+        "pink" => 0xF38BAA,
+        "gray" => 0x474F52,
+        "light_gray" => 0x9D9D97,
+        "cyan" => 0x169C9C,
+        "purple" => 0x8932B8,
+        "blue" => 0x3C44AA,
+        "brown" => 0x835432,
+        "green" => 0x5E7C16,
+        "red" => 0xB02E26,
+        "black" => 0x1D1D21,
+        _ => return None,
+    })
+}
+
+/// `FireworkStarRecipe`: one gunpowder, one to eight dyes and optional shape, trail and twinkle
+/// items make a firework star.
+fn firework_star(
+    data: &Value,
+    grid: &[ItemStack],
+    tags: &ferrite_recipe::ItemTags,
+) -> Option<ItemStack> {
+    let dye = json_str(data, "dye")?;
+    let fuel = json_str(data, "fuel")?;
+    let result_item = data.get("result")?.get("id")?.as_str()?;
+    let shapes = data.get("shapes")?.as_object()?;
+    let trail_item = json_str(data, "trail")?;
+    let twinkle_item = json_str(data, "twinkle")?;
+    let mut gunpowder = 0;
+    let mut shape: Option<&str> = None;
+    let mut trail = false;
+    let mut twinkle = false;
+    let mut colors = Vec::new();
+    for stack in non_empty(grid) {
+        let name = stack.name()?;
+        if name == fuel {
+            gunpowder += 1;
+        } else if let Some((key, _)) = shapes.iter().find(|(_, value)| {
+            value
+                .as_str()
+                .is_some_and(|reference| reference_matches(tags, reference, name))
+        }) {
+            if shape.replace(key).is_some() {
+                return None;
+            }
+        } else if name == trail_item {
+            if trail {
+                return None;
+            }
+            trail = true;
+        } else if name == twinkle_item {
+            if twinkle {
+                return None;
+            }
+            twinkle = true;
+        } else if reference_matches(tags, dye, name) {
+            colors.push(firework_color(stack)?);
+        } else {
+            return None;
+        }
+    }
+    if gunpowder != 1 || colors.is_empty() || colors.len() > 8 {
+        return None;
+    }
+    let mut explosion = Compound::new();
+    // `FireworkExplosion.Shape` serializes as its bare name (`star`, `small_ball`, ...), not a
+    // namespaced registry id.
+    explosion.insert(
+        "shape".into(),
+        Tag::String(shape.unwrap_or("small_ball").to_owned()),
+    );
+    explosion.insert("colors".into(), Tag::IntArray(colors));
+    if trail {
+        explosion.insert("trail".into(), Tag::Byte(1));
+    }
+    if twinkle {
+        explosion.insert("twinkle".into(), Tag::Byte(1));
+    }
+    let mut out = ItemStack::from_name(result_item)?;
+    out.components.insert(
+        component_ids::FIREWORK_EXPLOSION,
+        Component::Opaque(Tag::Compound(explosion)),
+    );
+    Some(out)
+}
+
+/// `FireworkStarFadeRecipe`: a firework star plus up to eight dyes appends the dye colours to
+/// the star's fade colours.
+fn firework_star_fade(
+    data: &Value,
+    grid: &[ItemStack],
+    tags: &ferrite_recipe::ItemTags,
+) -> Option<ItemStack> {
+    let target = json_str(data, "target")?;
+    let dye = json_str(data, "dye")?;
+    let mut star = None;
+    let mut fades = Vec::new();
+    for stack in non_empty(grid) {
+        let name = stack.name()?;
+        if name == target {
+            if star.is_some() {
+                return None;
+            }
+            star = Some(stack);
+        } else if reference_matches(tags, dye, name) {
+            fades.push(firework_color(stack)?);
+        } else {
+            return None;
+        }
+    }
+    let star = star?;
+    if fades.is_empty() || fades.len() > 8 {
+        return None;
+    }
+    // `FireworkExplosion.DEFAULT` when the star has no explosion of its own.
+    let mut explosion = match star.effective_component(component_ids::FIREWORK_EXPLOSION) {
+        Some(Component::Opaque(Tag::Compound(explosion))) => explosion,
+        _ => {
+            let mut explosion = Compound::new();
+            explosion.insert("shape".into(), Tag::String("small_ball".to_owned()));
+            explosion
+        }
+    };
+    let mut all = match explosion.get("fade_colors") {
+        Some(Tag::IntArray(colors)) => colors.clone(),
+        _ => Vec::new(),
+    };
+    all.extend(fades);
+    explosion.insert("fade_colors".into(), Tag::IntArray(all));
+    let mut out = star.copy_with_count(1);
+    out.components.insert(
+        component_ids::FIREWORK_EXPLOSION,
+        Component::Opaque(Tag::Compound(explosion)),
+    );
+    Some(out)
+}
+
 /// A [`Crafter`] view that only crafts recipes the player has unlocked, for the
 /// `limited_crafting` game rule. Every other operation (cooking, brewing, ...) belongs to the
 /// wrapped crafter unchanged; this view is only used for menus with a crafting grid.
@@ -156,6 +646,10 @@ impl Crafter for LimitedCrafter<'_> {
 
     fn recipe_id(&self, grid: &[ItemStack], width: usize) -> Option<String> {
         self.unlocked_recipe(grid, width)
+    }
+
+    fn remainder(&self, grid: &[ItemStack], width: usize) -> Option<usize> {
+        self.base.remainder(grid, width)
     }
 }
 
@@ -302,12 +796,11 @@ impl Crafter for RecipeCrafter {
         if width == 0 || !grid.len().is_multiple_of(width) {
             return ItemStack::empty();
         }
-        let names: Vec<Option<&str>> = grid
-            .iter()
-            .map(|stack| if stack.is_empty() { None } else { stack.name() })
-            .collect();
-        self.find(&names, width, grid.len() / width)
+        self.find(grid, width, grid.len() / width)
             .and_then(|crafted| {
+                if let Some(assembled) = crafted.assembled {
+                    return Some(assembled);
+                }
                 let count = i32::try_from(crafted.count).ok()?;
                 if let Some(transmute) = &crafted.transmute {
                     return self.transmute(grid, transmute, &crafted.item, count);
@@ -321,12 +814,49 @@ impl Crafter for RecipeCrafter {
         if width == 0 || !grid.len().is_multiple_of(width) {
             return None;
         }
-        let names: Vec<Option<&str>> = grid
-            .iter()
-            .map(|stack| if stack.is_empty() { None } else { stack.name() })
-            .collect();
-        self.find(&names, width, grid.len() / width)
+        self.find(grid, width, grid.len() / width)
             .map(|crafted| crafted.id)
+    }
+
+    /// `BookCloningRecipe.getRemainingItems`: the written source book stays in its grid cell.
+    fn remainder(&self, grid: &[ItemStack], width: usize) -> Option<usize> {
+        if width == 0 || !grid.len().is_multiple_of(width) {
+            return None;
+        }
+        let tags = self.0.tags();
+        for recipe in self.0.recipes() {
+            let RecipeKind::Special(special) = &recipe.kind else {
+                continue;
+            };
+            if !special.type_name.ends_with("crafting_special_bookcloning") {
+                continue;
+            }
+            let source = json_str(&special.data, "source")?;
+            let material = json_str(&special.data, "material")?;
+            let mut source_index = None;
+            let mut has_material = false;
+            for (index, stack) in grid.iter().enumerate() {
+                let Some(name) = stack.name() else {
+                    continue;
+                };
+                if name == source {
+                    if source_index.is_some() {
+                        return None;
+                    }
+                    source_index = Some(index);
+                } else if reference_matches(tags, material, name) {
+                    has_material = true;
+                }
+            }
+            let index = source_index?;
+            let Some(Component::WrittenBookContent(content)) =
+                grid[index].effective_component(component_ids::WRITTEN_BOOK_CONTENT)
+            else {
+                return None;
+            };
+            return (has_material && content.generation < 2).then_some(index);
+        }
+        None
     }
 
     fn cook(&self, kind: FurnaceKind, input: &ItemStack) -> Option<CookingOutput> {
@@ -619,13 +1149,9 @@ pub fn crafter_recipe(grid: &[ItemStack], width: usize) -> Option<String> {
     if width == 0 || !grid.len().is_multiple_of(width) {
         return None;
     }
-    let names: Vec<Option<&str>> = grid
-        .iter()
-        .map(|stack| if stack.is_empty() { None } else { stack.name() })
-        .collect();
     BOOK.get_or_init(load)
         .as_ref()?
-        .find(&names, width, grid.len() / width)
+        .find(grid, width, grid.len() / width)
         .map(|crafted| crafted.id)
 }
 
@@ -972,6 +1498,268 @@ mod tests {
         ));
         assert!(crafter.is_brewing_ingredient(&stack("nether_wart", 1)));
         assert!(!crafter.is_brewing_ingredient(&stack("diamond", 1)));
+    }
+
+    fn damaged(name: &str, damage: i32) -> ItemStack {
+        let mut stack = stack(name, 1);
+        stack
+            .components
+            .insert(component_ids::DAMAGE, Component::Damage(damage));
+        stack
+    }
+
+    fn written_book(generation: i32) -> ItemStack {
+        let mut book = stack("written_book", 1);
+        book.components.insert(
+            component_ids::WRITTEN_BOOK_CONTENT,
+            Component::WrittenBookContent(ferrite_item::WrittenBookContent {
+                title: ferrite_item::Filterable::plain("Notes".to_owned()),
+                author: "Ferrite".to_owned(),
+                generation,
+                pages: Vec::new(),
+                resolved: false,
+            }),
+        );
+        book
+    }
+
+    fn decorated_banner() -> ItemStack {
+        let mut banner = stack("white_banner", 1);
+        let mut layer = Compound::new();
+        layer.insert("pattern".into(), Tag::String("minecraft:stripe_top".into()));
+        layer.insert("color".into(), Tag::String("red".into()));
+        banner.components.insert(
+            component_ids::BANNER_PATTERNS,
+            Component::Opaque(Tag::List(List::Compound(vec![layer]))),
+        );
+        banner
+    }
+
+    #[test]
+    fn two_damaged_tools_repair_with_the_vanilla_five_percent_bonus() {
+        let crafter = crafter();
+        let out = crafter.craft(
+            &[
+                damaged("diamond_sword", 1000),
+                damaged("diamond_sword", 1000),
+            ],
+            2,
+        );
+        assert_eq!(out.name(), Some("minecraft:diamond_sword"));
+        // (1561 - 1000) * 2 + 1561 * 5 / 100 = 1200 left, 361 damage.
+        assert_eq!(
+            out.effective_component(component_ids::DAMAGE),
+            Some(Component::Damage(361))
+        );
+        // Vanilla only requires both stacks to carry a damage component; two fresh swords also
+        // combine (into a fresh sword).
+        assert_eq!(
+            crafter
+                .craft(&[stack("diamond_sword", 1), stack("diamond_sword", 1)], 2)
+                .name(),
+            Some("minecraft:diamond_sword")
+        );
+        // Different items or a non-damageable item do not repair.
+        assert!(
+            crafter
+                .craft(
+                    &[damaged("diamond_sword", 10), damaged("iron_sword", 10)],
+                    2
+                )
+                .is_empty()
+        );
+        assert!(
+            crafter
+                .craft(&[stack("stick", 1), stack("stick", 1)], 2)
+                .is_empty()
+        );
+        // Enchantments merge at the higher level, like vanilla's `updateEnchantments`.
+        let mut first = damaged("diamond_sword", 500);
+        let mut sharpness = ferrite_item::Enchantments::new();
+        sharpness.set("minecraft:sharpness", 2);
+        first.components.insert(
+            component_ids::ENCHANTMENTS,
+            Component::Enchantments(sharpness),
+        );
+        let mut second = damaged("diamond_sword", 500);
+        let mut merged = ferrite_item::Enchantments::new();
+        merged.set("minecraft:sharpness", 4);
+        merged.set("minecraft:smite", 1);
+        second
+            .components
+            .insert(component_ids::ENCHANTMENTS, Component::Enchantments(merged));
+        let repaired = crafter.craft(&[first, second], 2);
+        let Some(Component::Enchantments(levels)) =
+            repaired.effective_component(component_ids::ENCHANTMENTS)
+        else {
+            panic!("the repaired tool keeps the merged enchantments");
+        };
+        assert_eq!(levels.level("minecraft:sharpness"), Some(4));
+        assert_eq!(levels.level("minecraft:smite"), Some(1));
+    }
+
+    #[test]
+    fn written_book_copies_count_the_blank_books_and_bump_generation() {
+        let crafter = crafter();
+        let grid = [
+            written_book(0),
+            stack("writable_book", 1),
+            stack("writable_book", 1),
+        ];
+        let out = crafter.craft(&grid, 3);
+        assert_eq!(out.name(), Some("minecraft:written_book"));
+        assert_eq!(out.count, 2, "one copy per blank book");
+        assert_eq!(
+            crafter.remainder(&grid, 3),
+            Some(0),
+            "the written source book stays in the grid"
+        );
+        let Some(Component::WrittenBookContent(content)) =
+            out.effective_component(component_ids::WRITTEN_BOOK_CONTENT)
+        else {
+            panic!("the copy keeps the written book content");
+        };
+        assert_eq!(content.generation, 1);
+        // A copy of a copy cannot be cloned again.
+        assert!(
+            crafter
+                .craft(&[written_book(2), stack("writable_book", 1)], 2)
+                .is_empty()
+        );
+        // The original must be a written book, and at least one blank book is needed.
+        assert!(
+            crafter
+                .craft(&[stack("writable_book", 1), stack("writable_book", 1)], 2)
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn banner_duplication_needs_one_patterned_and_one_blank_banner() {
+        let crafter = crafter();
+        let out = crafter.craft(&[stack("white_banner", 1), decorated_banner()], 2);
+        assert_eq!(out.name(), Some("minecraft:white_banner"));
+        assert_eq!(banner_layers(&out).len(), 1);
+        assert_eq!(out.count, 2, "the decorated banner and its copy");
+        assert!(
+            crafter
+                .craft(&[decorated_banner(), decorated_banner()], 2)
+                .is_empty()
+        );
+        assert!(
+            crafter
+                .craft(&[stack("white_banner", 1), stack("white_banner", 1)], 2)
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn a_shield_takes_the_banner_patterns_and_base_colour() {
+        let crafter = crafter();
+        let out = crafter.craft(&[stack("shield", 1), decorated_banner()], 2);
+        assert_eq!(out.name(), Some("minecraft:shield"));
+        assert_eq!(out.count, 1);
+        assert_eq!(banner_layers(&out).len(), 1);
+        assert_eq!(
+            out.effective_component(component_ids::BASE_COLOR),
+            Some(Component::Opaque(Tag::String("white".to_owned())))
+        );
+        // A blank banner still sets the base colour (vanilla's matches does not require layers).
+        let plain = crafter.craft(&[stack("shield", 1), stack("white_banner", 1)], 2);
+        assert_eq!(plain.name(), Some("minecraft:shield"));
+        assert!(banner_layers(&plain).is_empty());
+        assert_eq!(
+            plain.effective_component(component_ids::BASE_COLOR),
+            Some(Component::Opaque(Tag::String("white".to_owned())))
+        );
+        // An already decorated shield does not take another banner.
+        assert!(crafter.craft(&[out, decorated_banner()], 2).is_empty());
+    }
+
+    #[test]
+    fn map_extending_needs_eight_paper_and_a_saved_map() {
+        let crafter = crafter();
+        let mut map = stack("filled_map", 1);
+        ferrite_item::set_map_id(&mut map, 7);
+        let mut grid: Vec<ItemStack> = (0..8).map(|_| stack("paper", 1)).collect();
+        grid.push(map);
+        let out = crafter.craft(&grid, 3);
+        assert_eq!(out.name(), Some("minecraft:filled_map"));
+        assert_eq!(ferrite_item::map_id(&out), Some(7));
+        assert_eq!(
+            ferrite_item::map_post_processing(&out),
+            Some(ferrite_item::MapPostProcessing::Scale)
+        );
+        // Seven paper, or a map without a saved id, do not extend.
+        let mut short: Vec<ItemStack> = (0..7).map(|_| stack("paper", 1)).collect();
+        short.push(stack("filled_map", 1));
+        short.push(stack("paper", 1));
+        assert!(crafter.craft(&short, 3).is_empty());
+        let mut unsaved: Vec<ItemStack> = (0..8).map(|_| stack("paper", 1)).collect();
+        unsaved.push(stack("filled_map", 1));
+        assert!(crafter.craft(&unsaved, 3).is_empty());
+    }
+
+    #[test]
+    fn firework_stars_rockets_and_fades_use_vanilla_colours() {
+        let crafter = crafter();
+        let mut grid = vec![ItemStack::empty(); 9];
+        grid[0] = stack("gunpowder", 1);
+        grid[1] = stack("red_dye", 1);
+        grid[2] = stack("gold_nugget", 1);
+        grid[3] = stack("diamond", 1);
+        grid[4] = stack("glowstone_dust", 1);
+        let star = crafter.craft(&grid, 3);
+        assert_eq!(star.name(), Some("minecraft:firework_star"));
+        let Some(Component::Opaque(Tag::Compound(explosion))) =
+            star.effective_component(component_ids::FIREWORK_EXPLOSION)
+        else {
+            panic!("the star gets a firework explosion");
+        };
+        assert_eq!(
+            explosion.get("shape"),
+            Some(&Tag::String("star".to_owned()))
+        );
+        assert_eq!(
+            explosion.get("colors"),
+            Some(&Tag::IntArray(vec![0xB02E26]))
+        );
+        assert_eq!(explosion.get("trail"), Some(&Tag::Byte(1)));
+        assert_eq!(explosion.get("twinkle"), Some(&Tag::Byte(1)));
+
+        let mut rocket_grid = vec![ItemStack::empty(); 9];
+        rocket_grid[0] = stack("paper", 1);
+        rocket_grid[1] = stack("gunpowder", 1);
+        rocket_grid[2] = star.clone();
+        let rocket = crafter.craft(&rocket_grid, 3);
+        assert_eq!(rocket.name(), Some("minecraft:firework_rocket"));
+        assert_eq!(rocket.count, 3);
+        let Some(Component::Opaque(Tag::Compound(fireworks))) =
+            rocket.effective_component(component_ids::FIREWORKS)
+        else {
+            panic!("the rocket gets fireworks data");
+        };
+        assert_eq!(fireworks.get("flight_duration"), Some(&Tag::Int(1)));
+        assert!(matches!(
+            fireworks.get("explosions"),
+            Some(Tag::List(List::Compound(explosions))) if explosions.len() == 1
+        ));
+
+        let faded = crafter.craft(&[star, stack("blue_dye", 1)], 2);
+        let Some(Component::Opaque(Tag::Compound(explosion))) =
+            faded.effective_component(component_ids::FIREWORK_EXPLOSION)
+        else {
+            panic!("the faded star keeps its explosion");
+        };
+        assert_eq!(
+            explosion.get("fade_colors"),
+            Some(&Tag::IntArray(vec![0x3C44AA]))
+        );
+        assert_eq!(
+            explosion.get("colors"),
+            Some(&Tag::IntArray(vec![0xB02E26])),
+            "fading adds colours without replacing the burst colours"
+        );
     }
 
     #[test]

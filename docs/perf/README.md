@@ -3,6 +3,9 @@
 > Latest result: [Ferrite vs Folia · Leaf · Paper · Purpur — full 100/200/400-bot run](2026-11-23/server-comparison.md)
 > (Ferrite `5e76edd2`; every server was rerun on 2026-11-23). The historical baseline below
 > is unchanged.
+>
+> A post-2026-11-27 800-bot rerun is in [`2026-11-28/800-bots.md`](2026-11-28/800-bots.md), but
+> the shared host was at load 21.5 on 12 CPUs, so it is raw evidence only, not a new baseline.
 
 Raw outputs are committed next to this file. Nothing here claims a speedup: the only
 server-side change on this branch that touches the measured paths is a statistics counter and a

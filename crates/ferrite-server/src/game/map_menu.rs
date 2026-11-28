@@ -44,6 +44,11 @@ impl MapAccess for StoreMaps {
                 return Err(MapFinishError);
             }
         };
+        // `MapExtendingRecipe.matches` refuses a map already at scale 4; a crafting result can
+        // still be shown before the take, so refuse it here instead of scaling past the cap.
+        if work == MapPostProcessing::Scale && map.scale >= 4 {
+            return Err(MapFinishError);
+        }
         let derived = match work {
             MapPostProcessing::Scale => map.scaled(),
             MapPostProcessing::Lock => map.locked_copy(),

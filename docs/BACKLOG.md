@@ -1,6 +1,6 @@
 # Backlog — remaining work
 
-Single list of open work, checked against source on **2026-11-19** at the vanilla-core pivot.
+Single list of open work, checked against source on **2026-11-28**.
 `README.md` holds the status table; this file holds the open work. Older coordinator and handoff
 notes are historical; use this file and the current source instead of their "remaining" lists.
 The open runtime-world sequence is captured below so it stays with the release branch.
@@ -117,12 +117,11 @@ Ferrite's Folia-style regionized concurrency is a correctness requirement, not a
   `3600..12000`-tick scheduled hatch into 2–5 tadpoles (`game/block_ticks.rs`); furnace minecart
   3600-tick fuel (32000 cap) + continuous vanilla push, command-block minecart 4-tick powered
   activator execution, and spawner minecart `BaseSpawner` NBT ticking, with vanilla NBT
-  persistence for all three. **Still open:** bundle insert/extract/select — the item model has no
-  typed `minecraft:bundle_contents` component (its network form is raw bytes and its save form is
-  `Component::Opaque`); the client's `BundleItemSelected` index is recorded in `SurvivalState`,
-  but contents cannot be read or rewritten until a typed bundle-contents model exists. Spyglass
-  needs no server state: vanilla only starts a 1200-tick use action, plays the sound and awards
-  the stat; scoping and FOV are client-only.
+  persistence for all three. The bundle gap named here was closed by v7: `minecraft:bundle_contents`
+  is now a typed component (`Component::BundleContents`) with the vanilla 64-weight
+  insert/extract/select rules and `BundleItemSelected` handling. Spyglass needs no server state:
+  vanilla only starts a 1200-tick use action, plays the sound and awards the stat; scoping and
+  FOV are client-only.
 - 2026-11-27 (v5 — gamerules): `entity_drops` now also gates mob loot, TNT and mob explosions use
   their own `tnt_explosion_drop_decay` / `mob_explosion_drop_decay` rules, and
   `reduced_debug_info` / `limited_crafting` are propagated in the login packet, `locator_bar`
@@ -175,6 +174,17 @@ Ferrite's Folia-style regionized concurrency is a correctness requirement, not a
   lifecycle event registration is implemented with the `COMMANDS` registrar (`BasicCommand` and
   Brigadier literals), priority/monitor ordering, the enable-window check, handler isolation,
   INITIAL firing after the last plugin enables, RELOAD refiring and per-plugin cleanup.
+- 2026-11-28 (v9 — special crafting and the two missing rules): all eight 26.3
+  `crafting_special_*` recipes now assemble real results in `game/crafting.rs` — item repair
+  with the 5% durability bonus, written-book cloning (generation cap 2, one copy per blank book),
+  banner duplication (one patterned + one blank banner), map extending (eight paper, marks the
+  map for the cartography-style zoom), shield decoration (copies `banner_patterns` and
+  `base_color`), firework rocket (1–3 gunpowder, up to 7 stars, three rockets), firework star
+  (dyes, shape, trail, twinkle) and firework-star fade (appends `fade_colors`). The result is
+  finished by `Menu`/`MapAccess` when a zoomed map is taken.
+  `spawn_mobs` now gates all natural spawning (passive animals in `natural_spawn_in_chunks`,
+  monsters in `natural_spawn_monsters_in_chunks`) and `spawn_monsters` gates the monster half;
+  `raids` stops new Bad Omen raids while live raids keep ticking.
 
 ## 1. Real 26.3 client validation (visual client check still manual)
 
@@ -276,11 +286,15 @@ and vault and trading screens.
 
 ## 3. Plugin & API scope (Folia / Paper / Spigot / NMS)
 
-Historically, the earlier Java plugin host and JVM worldgen host (`vanilla_gen.rs` / `ferrite-jvm`)
-were removed on 2026-11-18 in favor of pure-Rust parallel worldgen (`crates/ferrite-worldgen`,
-`game/rust_gen.rs`). Any future plugin loader, Paper/Folia/Spigot API facade, or NMS bridge should
-run as an opt-in module/feature (`--features jvm-plugins` or separate runtime layer) so the pure-Rust
-core keeps its low idle memory and Folia-style region ownership guarantees.
+The Java worldgen host (`vanilla_gen.rs`) was removed on 2026-11-18 in favor of pure-Rust
+parallel worldgen (`crates/ferrite-worldgen`, `game/rust_gen.rs`). The embedded JVM itself still
+exists: `ferrite-jvm` starts the process-wide VM, and the opt-in `ferrite-plugin-host` (wired
+through `game/plugin_host` and `plugins.enabled`) runs Paper/Spigot plugins on one dedicated
+host thread with per-call timeouts. `JvmThreadMode::RegionAware` is still a documented
+placeholder: moving plugin callbacks onto the owning region threads needs a region-routed
+callback queue, so the host intentionally stays `LegacyMainThread` for now.
+
+Real-client plugin UI checks remain manual.
 
 ## 4. World interaction and gameplay
 
@@ -339,8 +353,11 @@ core keeps its low idle memory and Folia-style region ownership guarantees.
 - Player chunk stream and `/forceload` holder changes are batched into one scheduler topology
   lock/wake per packet or command batch. The 2026-11-19 40-cycle `/forceload` run measured 5,078
   vs 5,112 changes/s (0.99x, i.e. no throughput gain) but 50.9 vs 426.8 ms total holder-signal
-  time (8.39x lower). The player chunk-stream harness is experimental and opt-in; the 800-bot
-  rerun is still open. See `docs/perf/2026-11-19/holder-batching.md`.
+  time (8.39x lower). The player chunk-stream harness is experimental and opt-in. The 800-bot
+  rerun landed on 2026-11-23 (`docs/perf/2026-11-23/chunk-and-fixture.md`:   `superflat` p50 14.030 ms / p99 42.730 ms, 800/800, 35.3 s). The post-2026-11-27 rerun was
+  taken on 2026-11-28 but the shared host was at load 21.5, so its raw numbers are recorded in
+  `docs/perf/2026-11-28/800-bots.md` and are **not** comparable; a quiet-host repeat (load under
+  2) is still open. See also `docs/perf/2026-11-19/holder-batching.md`.
 - `/tick rate 10000` coordinator event-branch starvation is fixed (`events.recv()` now precedes
   `clock.tick()` in `game/mod.rs`, keeping `signals.recv()` first; pinned by
   `unpaced_tick_rate_does_not_starve_console_commands_or_shutdown`). The unpaced holder suites in
@@ -401,11 +418,10 @@ core keeps its low idle memory and Folia-style region ownership guarantees.
 - The portable Windows ZIP currently contains the executable and start notes; the NSIS
   bundle described by `tauri.conf.json` is not part of the ZIP.
 
-- Dependabot alert 10 (`glib 0.18.5`, GHSA-wrw7-89jp-8q8g) is open. `glib` is a Linux GTK
-  transitive dependency of Tauri; Ferrite compiles Tauri only under `cfg(windows)`, where
-  GTK/glib is not built, and `cargo tree -i glib@0.18.5` prints nothing on Linux. The patched
-  `glib 0.20` requires a newer GTK stack than the locked `gtk 0.18.2`; revisit when Tauri
-  updates it and do not force the version.
+- Dependabot alert 10 (`glib 0.18.5`, GHSA-wrw7-89jp-8q8g) is closed as `not_used`: `glib` is a
+  Linux GTK transitive dependency of Tauri, and Ferrite compiles Tauri only under `cfg(windows)`,
+  where GTK/glib is not built (`cargo tree -i glib@0.18.5` prints nothing on Linux). The patched
+  `glib 0.20` needs a newer GTK stack than the locked `gtk 0.18.2`; do not force the version.
 
 ## 8. Runtime worlds
 

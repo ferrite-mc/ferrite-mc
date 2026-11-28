@@ -369,6 +369,13 @@ pub trait Crafter {
         None
     }
 
+    /// A grid cell whose input the recipe leaves behind (vanilla `Recipe.getRemainingItems`):
+    /// the cell keeps a one-item copy instead of being consumed. Only recipes with a remainder
+    /// implementation need this; the default consumes every input.
+    fn remainder(&self, _grid: &[ItemStack], _width: usize) -> Option<usize> {
+        None
+    }
+
     /// The items each cell of a `width` x `width` crafting grid must hold for recipe `id`, laid
     /// out row-major (`None` is an empty cell), or `None` when the recipe does not fit the grid.
     /// Names carry the `minecraft:` prefix.
@@ -2314,7 +2321,15 @@ impl Menu {
     /// `Slot.remove`; a `ResultContainer` always gives up its whole stack.
     fn remove(&mut self, p: &mut Clicker, slot: usize, amount: i32) -> ItemStack {
         if self.slots[slot].rule == Rule::Result {
-            return std::mem::take(&mut self.result);
+            let mut out = self.result.clone();
+            // A crafting map-extension result carries `map_post_processing`; create the zoomed
+            // saved map now, as the cartography table does for its own result.
+            if ferrite_item::map_post_processing(&out).is_some() && p.maps.finish(&mut out).is_err()
+            {
+                return ItemStack::empty();
+            }
+            self.result = ItemStack::empty();
+            return out;
         }
         if self.kind == MenuKind::Cartography && self.slots[slot].rule == Rule::Output {
             // A `ResultContainer` gives up its whole stack. The saved map for a zoomed-out or
@@ -2500,9 +2515,15 @@ impl Menu {
         if let Some(id) = p.crafter.recipe_id(&self.grid, self.grid_width) {
             p.crafted.push(id);
         }
+        let remainder = p.crafter.remainder(&self.grid, self.grid_width);
         for cell in 0..self.grid.len() {
             let ingredient = self.grid[cell].clone();
             if ingredient.is_empty() {
+                continue;
+            }
+            if remainder == Some(cell) {
+                // `Recipe.getRemainingItems` puts a one-item copy back into the grid.
+                self.grid[cell] = normalize(ingredient.copy_with_count(1));
                 continue;
             }
             let mut left = ingredient.copy_with_count(ingredient.count - 1);
@@ -2858,8 +2879,17 @@ impl Menu {
             return ItemStack::empty();
         }
         let mut stack = original.clone();
-        // A saved map a cartography result needed; given back if the result did not move.
+        // A saved map a cartography or crafting result needed; given back if the result did not
+        // move.
         let mut created: Option<i32> = None;
+        // A crafting map-extension result is finished before it is quick-moved, so a map that
+        // does not fit leaves no half-finished stack behind.
+        if self.is_result(i) && ferrite_item::map_post_processing(&stack).is_some() {
+            match p.maps.finish(&mut stack) {
+                Ok(id) => created = id,
+                Err(_) => return ItemStack::empty(),
+            }
+        }
         let moved = match self.kind {
             MenuKind::Inventory => {
                 let worn = equipment_slot(&original);

@@ -690,7 +690,12 @@ pub struct SurvivalRules {
     pub allow_entering_nether_using_portals: bool,
     pub nether_portal_default_delay: u32,
     pub nether_portal_creative_delay: u32,
+    /// `spawn_mobs`: all natural mob spawning, including the passive animals.
+    pub spawn_mobs: bool,
+    /// `spawn_monsters`: natural monster spawning only (`spawn_mobs` still gates it).
     pub spawn_monsters: bool,
+    /// `raids`: whether a Bad Omen can start a new village raid. Live raids keep ticking.
+    pub raids: bool,
     pub spawn_wardens: bool,
     pub spawn_patrols: bool,
     pub spawn_phantoms: bool,
@@ -749,7 +754,9 @@ impl SurvivalRules {
                 .get_integer("players_nether_portal_creative_delay")
                 .unwrap_or(0)
                 .max(0) as u32,
+            spawn_mobs: rules.get_bool("spawn_mobs").unwrap_or(true),
             spawn_monsters: rules.get_bool("spawn_monsters").unwrap_or(true),
+            raids: rules.get_bool("raids").unwrap_or(true),
             spawn_wardens: rules.get_bool("spawn_wardens").unwrap_or(true),
             spawn_patrols: rules.get_bool("spawn_patrols").unwrap_or(true),
             spawn_phantoms: rules.get_bool("spawn_phantoms").unwrap_or(true),
@@ -1103,6 +1110,9 @@ mod tests {
     fn survival_rules_reads_all_extended_gamerules() {
         let mut gr = GameRules::default();
         gr.set("spawn_wardens", "false").unwrap();
+        gr.set("spawn_mobs", "false").unwrap();
+        gr.set("spawn_monsters", "false").unwrap();
+        gr.set("raids", "false").unwrap();
         gr.set("block_drops", "false").unwrap();
         gr.set("entity_drops", "false").unwrap();
         gr.set("tnt_explosion_drop_decay", "true").unwrap();
@@ -1112,6 +1122,9 @@ mod tests {
         gr.set("max_minecart_speed", "4").unwrap();
         let rules = SurvivalRules::from(&gr);
         assert!(!rules.spawn_wardens);
+        assert!(!rules.spawn_mobs);
+        assert!(!rules.spawn_monsters);
+        assert!(!rules.raids);
         assert!(!rules.command_block_output);
         assert_eq!(rules.respawn_radius, 0);
         assert_eq!(rules.max_minecart_speed, 4);

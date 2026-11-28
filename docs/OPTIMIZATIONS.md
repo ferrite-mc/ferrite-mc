@@ -328,7 +328,7 @@ GPLv3로 배포되는 프로젝트에 다른 라이선스 코드를 넣을 때�
 | 레이어(청크 섹션) 단위 조명 전파, 경계 큐 지연 처리 | `common/light/StarLightEngine.java`, `StarLightInterface.java` | `ferrite-light` | ✅ |
 | 하늘/블록 조명 분리 엔진 | `common/light/SkyStarLightEngine.java`, `BlockStarLightEngine.java` | `ferrite-light` | ✅ |
 | 단일 기록 다중 판독 니블 배열(SWMR) | `common/light/SWMRNibbleArray.java` | `ferrite-light`(`NibbleArray`) | ✅ |
-| 청크 저장 시 조명 데이터 직렬화 | `common/util/SaveUtil.java`, `mixin/common/world/ChunkSerializerMixin.java` | `ferrite-world::chunk_nbt` | ✅ |
+| 청크 저장 시 조명 데이터 직렬화 | `common/util/SaveUtil.java`, `mixin/common/world/ChunkSerializerMixin.java` | `ferrite-server::game::anvil` (`apply_light`/`column_from_tag`) | ✅ |
 
 ### 3.2 ScalableLux — Starlight의 멀티스레드 포크
 
@@ -339,19 +339,19 @@ GPLv3로 배포되는 프로젝트에 다른 라이선스 코드를 넣을 때�
 
 | 기법 | 원본 구현 | Ferrite 위치 | 상태 |
 |---|---|---|---|
-| 조명 업데이트의 스케줄링/스레드 풀 분리 | `ca/spottedleaf/starlight/common/thread/SchedulingUtil.java`, `GlobalExecutors.java`, `SimpleTask.java` | `ferrite-light` (pool) | 🔧 (서버 스케줄러 미연결) |
+| 조명 업데이트의 스케줄링/스레드 풀 분리 | `ca/spottedleaf/starlight/common/thread/SchedulingUtil.java`, `GlobalExecutors.java`, `SimpleTask.java` | `game/lighting.rs`, `AnvilChunkSource::relight_batch` | ✅ (`--lighting-pool`, 기본 off) |
 | 조명 청크 잠금(lock token)으로 동시 relight | `common/thread/LockTokenImpl.java`, `common/light/StarLightInterface.java` | `ferrite-light::pool` | ✅ |
-| 바닐라 `ThreadedLevelLightEngine` 대체 인터페이스 | `common/light/vanillainterface/ThreadedLevelLightEngineVanillaInterface.java`, `BaseLevelLightEngineVanillaInterface.java` | `ferrite-light` | 🔧 (`LightPool` API만; 서버 미연결) |
-| 청크 직렬화 시 조명 데이터 확장 | `common/world/ExtendedSerializableChunkData.java` | `ferrite-world` | 📋 |
-| 설정(스레드 수/업데이트 배치) | `common/config/Config.java` | `ferrite.toml` | 📋 |
+| 바닐라 `ThreadedLevelLightEngine` 대체 인터페이스 | `common/light/vanillainterface/ThreadedLevelLightEngineVanillaInterface.java`, `BaseLevelLightEngineVanillaInterface.java` | `ferrite-light`, `game/lighting.rs` | ✅ (배치 relight, centre-only 발행) |
+| 청크 직렬화 시 조명 데이터 확장 | `common/world/ExtendedSerializableChunkData.java` | `game/anvil.rs::apply_light` | ✅ |
+| 설정(스레드 수/업데이트 배치) | `common/config/Config.java` | `--lighting-pool` + worker count | 🔧 (toml 키 없음) |
 
 > ScalableLux는 "Starlight + 멀티스레드 조명"입니다. Ferrite는 `ferrite-light::pool`에
 > **조명 전용 워커 + 청크별 잠금 토큰**을 구현했습니다(정렬된 `(chunk_x, chunk_z)` 순서,
 > 워커별 엔진, centre-only 발행). 바닐라 fixture 256중심 × 1/2/4/8워커 × 전 블록·양 조명
 > 201,326,592회 비교에서 불일치 0, 적대적 동시성 테스트 5종 통과, 3워커 2.65–2.94x
-> (공유 6코어/12스레드). 아직 `ferrite-server`/`ferrite-region`에 연결되지 않았고
-> `ferrite.toml` 설정·배치 전체 원자성·실서버 MSPT/RSS 측정이 남아 있습니다. 근거:
-> `docs/perf/2026-11-21/lighting-{pool,fixture,review,bench}.md`.
+> (공유 6코어/12스레드). `ferrite-server`에는 `game/lighting.rs`를 통해 연결되어 있고,
+> `--lighting-pool`(기본 off)로 켭니다. 남은 일은 실제 다중 청크 생성 relight 비교와
+> `ferrite.toml` 노출입니다. 근거: `docs/perf/2026-11-21/lighting-{pool,fixture,review,bench}.md`.
 
 ### 3.3 Moonrise 내장 Starlight
 
