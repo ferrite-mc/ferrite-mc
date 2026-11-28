@@ -15,6 +15,10 @@
 //! the server list. Output is a table; nothing here is a server-level throughput claim.
 
 use ferrite_net::cfb8::Cfb8;
+
+/// All-zero, non-secret key: the bench only measures framing and encryption cost, and no real
+/// peer ever sees these bytes, so there is nothing to protect here.
+const BENCH_CIPHER_KEY: [u8; 16] = [0; 16];
 use ferrite_protocol::frame::FrameEncoder;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -143,7 +147,7 @@ fn main() {
          cfb8 backend {}, {workers} tokio workers, {cpus} cpus, {seconds} s per row",
         PACKET_BYTES / 1024,
         BATCH_INTERVAL.as_millis(),
-        Cfb8::new(&[0; 16]).backend_name(),
+        Cfb8::new(&BENCH_CIPHER_KEY).backend_name(),
     );
     println!(
         "{:>6} {:>8} {:>10} {:>10} {:>10} {:>10} {:>9}",

@@ -3012,6 +3012,10 @@ mod keepalive_tests {
 #[cfg(test)]
 mod validation_tests {
     use super::*;
+
+    /// Deterministic, non-secret key material: this test only proves the writer keeps packet
+    /// order while encrypting, and the bytes never leave the process.
+    const TEST_CIPHER_KEY: [u8; 16] = [0x42; 16];
     #[tokio::test]
     async fn rejects_unrepresentable_compression_threshold() {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -3056,7 +3060,7 @@ mod validation_tests {
             }
         }
 
-        let key = [0x42u8; 16];
+        let key = TEST_CIPHER_KEY;
         let wire = Arc::new(std::sync::Mutex::new(Vec::new()));
         let writer = RecordingWriter {
             cipher: Some(Box::new(crate::cfb8::Cfb8::new(&key))),

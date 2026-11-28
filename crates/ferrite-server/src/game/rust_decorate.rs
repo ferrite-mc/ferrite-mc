@@ -262,6 +262,12 @@ fn chunk_seed(world_seed: u64, cx: i32, cz: i32, salt: u64) -> u64 {
     mix64(world_seed ^ coords ^ salt)
 }
 
+// Domain-separation tags for the per-chunk decoration generators. These are not key material:
+// they only keep one decoration pass's random stream from matching another's, so a chunk's ores
+// and its outer-End chorus do not share a sequence.
+const DECORATION_SALT: u64 = 0x4F52_4553;
+const END_DECORATION_SALT: u64 = 0x454E_4443;
+
 #[inline]
 fn next_u32(state: &mut u64) -> u32 {
     *state = mix64(*state);
@@ -360,7 +366,7 @@ pub(super) fn decorate_chunk_u16(
     let max_y = min_y + height_blocks as i32 - 1;
     let base_x = chunk_x * 16;
     let base_z = chunk_z * 16;
-    let mut rng = chunk_seed(seed, chunk_x, chunk_z, 0x4F52_4553);
+    let mut rng = chunk_seed(seed, chunk_x, chunk_z, DECORATION_SALT);
 
     let mut surface_ys = [min_y; 256];
     for (col, &surf_h) in surface_h.iter().enumerate() {
@@ -2173,7 +2179,7 @@ fn decorate_outer_end(
     }
 
     let max_y = min_y + height_blocks as i32 - 1;
-    let mut rng = chunk_seed(seed, chunk_x, chunk_z, 0x454E_4443);
+    let mut rng = chunk_seed(seed, chunk_x, chunk_z, END_DECORATION_SALT);
 
     for lz in 2..14u8 {
         for lx in 2..14u8 {
