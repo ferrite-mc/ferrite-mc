@@ -1,30 +1,46 @@
-// Ferrite desktop shell. The Rust side owns the server; this file only renders its state.
+// Ferrite v2 Liquid Glass Command-Center Shell. Rust owns the server; JS renders & dispatches.
 (() => {
-  const $ = (selector) => document.querySelector(selector);
+  const $ = (s) => document.querySelector(s);
+  const $$ = (s) => Array.from(document.querySelectorAll(s));
   const tauri = window.__TAURI__;
   const invoke = tauri?.core?.invoke ?? (async () => null);
   const listen = tauri?.event?.listen ?? (async () => () => {});
   const appWindow = tauri?.window?.getCurrentWindow?.();
 
+  const STORAGE_THEME = 'ferrite.ui.theme';
+  const STORAGE_HISTORY = 'ferrite.ui.history';
+
   const el = {
     start: $('#startButton'),
     stop: $('#stopButton'),
+    navTabs: $$('#navDock .dock-tab'),
+    navIndicator: $('#navIndicator'),
+    viewConsole: $('#viewConsole'),
+    viewSettings: $('#viewSettings'),
     commandForm: $('#commandForm'),
     command: $('#commandInput'),
     send: $('#sendButton'),
     console: $('#console'),
     welcome: $('#welcome'),
     autoScroll: $('#autoScrollButton'),
+    copyLog: $('#copyLogButton'),
+    copyAddr: $('#copyAddrButton'),
     clear: $('#clearButton'),
+    logSearch: $('#logSearchInput'),
+    levelPills: $$('#levelPills .seg-btn'),
+    pillIndicator: $('#pillIndicator'),
+    quickChips: $$('.quick-chips .chip-btn'),
+    lineCount: $('#lineCount'),
+    themeBtn: $('#themeButton'),
     statusLabel: $('#statusLabel'),
     statusHeading: $('#statusHeading'),
     statusDetail: $('#statusDetail'),
+    settingsLockBadge: $('#settingsLockBadge'),
     uptime: $('#uptime'),
-    consoleSub: $('#consoleSub'),
-    consoleStatus: $('#consoleStatus'),
     address: $('#addressValue'),
     version: $('#versionValue'),
-    protocol: $('#protocolValue'),
+    protocolChip: $('#protocolChip'),
+    threadsHint: $('#threadsHint'),
     storage: $('#storageSelect'),
     compression: $('#compressionSelect'),
     threads: $('#threadsInput'),
@@ -35,64 +51,92 @@
     batchLinger: $('#batchLingerInput'),
     maxConnections: $('#maxConnectionsInput'),
     lightingPool: $('#lightingPoolInput'),
-    titleVersion: $('#titleVersion'),
     footerHint: $('#footerHint'),
     toast: $('#toast'),
   };
 
   const phases = {
-    stopped: {
-      label: '중지됨',
-      heading: '서버가 중지되어 있습니다',
-      detail: '시작 버튼을 눌러 월드와 플러그인을 불러오세요.',
-      console: '대기 중',
-      sub: '서버 출력이 여기에 표시됩니다',
-    },
-    starting: {
-      label: '시작 중',
-      heading: 'Ferrite를 깨우는 중입니다',
-      detail: '월드, 플러그인, 월드젠 호스트를 준비하고 있습니다.',
-      console: '시작 중',
-      sub: '서버를 준비하고 있습니다',
-    },
-    running: {
-      label: '실행 중',
-      heading: '서버가 실행 중입니다',
-      detail: '플레이어를 기다리고 있습니다. 콘솔에서 명령을 실행할 수 있습니다.',
-      console: '연결됨',
-      sub: '실시간 서버 출력',
-    },
-    stopping: {
-      label: '종료 중',
-      heading: '안전하게 저장하는 중입니다',
-      detail: '월드와 플레이어 데이터를 저장한 뒤 창을 닫습니다.',
-      console: '종료 중',
-      sub: '저장 후 종료합니다',
-    },
+    stopped: { label: '중지됨', heading: '서버가 중지되어 있습니다', detail: '상단의 시작 버튼을 눌러 월드와 플러그인을 불러오세요.' },
+    starting: { label: '시작 중', heading: 'Ferrite를 깨우는 중입니다', detail: '월드, 플러그인, 병렬 리전을 초기화하고 있습니다.' },
+    running: { label: '실행 중', heading: '서버가 실행 중입니다', detail: '콘솔에서 명령을 실행할 수 있습니다.' },
+    stopping: { label: '종료 중', heading: '안전하게 저장하는 중입니다', detail: '월드와 플레이어 데이터를 저장한 뒤 종료합니다.' },
   };
+
+  function loadHistory() {
+    try {
+      const raw = JSON.parse(localStorage.getItem(STORAGE_HISTORY) || '[]');
+      return Array.isArray(raw) ? raw.filter((v) => typeof v === 'string').slice(-200) : [];
+    } catch { return []; }
+  }
 
   const state = {
     phase: 'stopped',
+    view: 'console',
     autoscroll: true,
+    filterLevel: 'all',
+    filterQuery: '',
     startedAt: null,
-    history: [],
+    history: loadHistory(),
     historyIndex: -1,
     draft: '',
     toastTimer: null,
     uptimeTimer: null,
+    pendingLines: [],
+    flushScheduled: false,
+    totalLines: 0,
   };
-  const welcome = el.welcome?.outerHTML ?? '';
+  const welcomeHtml = el.welcome?.outerHTML ?? '';
   const maxLines = 2500;
+
+  function moveIndicator(indicator, target, pad) {
+    if (!indicator || !target) return;
+    indicator.style.width = `${target.offsetWidth}px`;
+    indicator.style.transform = `translateX(${target.offsetLeft - pad}px)`;
+  }
+
+  function setView(viewName) {
+    state.view = viewName === 'settings' ? 'settings' : 'console';
+    document.body.dataset.view = state.view;
+    el.viewConsole.classList.toggle('active', state.view === 'console');
+    el.viewSettings.classList.toggle('active', state.view === 'settings');
+    for (const tab of el.navTabs) {
+      const active = tab.dataset.view === state.view;
+      tab.classList.toggle('active', active);
+      if (active) moveIndicator(el.navIndicator, tab, 3);
+    }
+    if (state.view === 'console' && state.phase === 'running') {
+      el.command.focus();
+    }
+  }
+
+  function applyTheme(theme) {
+    const next = theme === 'light' ? 'light' : 'dark';
+    document.body.dataset.theme = next;
+    try { localStorage.setItem(STORAGE_THEME, next); } catch {}
+  }
+
+  function initTheme() {
+    try {
+      const saved = localStorage.getItem(STORAGE_THEME);
+      if (saved === 'dark' || saved === 'light') { applyTheme(saved); return; }
+    } catch {}
+    applyTheme('dark');
+  }
+
+  function setAutoScroll(enabled) {
+    state.autoscroll = Boolean(enabled);
+    el.autoScroll.classList.toggle('active', state.autoscroll);
+    el.autoScroll.setAttribute('aria-pressed', String(state.autoscroll));
+    if (state.autoscroll) el.console.scrollTop = el.console.scrollHeight;
+  }
 
   function setPhase(phase) {
     const copy = phases[phase] ?? phases.stopped;
     state.phase = phase;
     document.body.dataset.phase = phase;
     el.statusLabel.textContent = copy.label;
-    el.statusHeading.textContent = copy.heading;
-    el.statusDetail.textContent = copy.detail;
-    el.consoleSub.textContent = copy.sub;
-    el.consoleStatus.innerHTML = `<span class="foot-dot"></span>${copy.console}`;
+    if (el.statusHeading) el.statusHeading.textContent = copy.heading;
+    if (el.statusDetail) el.statusDetail.textContent = copy.detail;
 
     const stopped = phase === 'stopped';
     const running = phase === 'running';
@@ -100,20 +144,22 @@
     el.stop.disabled = stopped || phase === 'stopping';
     el.command.disabled = !running;
     el.send.disabled = !running;
-    if (el.storage) el.storage.disabled = !stopped;
-    if (el.compression) el.compression.disabled = !stopped;
-    if (el.threads) el.threads.disabled = !stopped;
-    if (el.compressionThreshold) el.compressionThreshold.disabled = !stopped;
-    if (el.compressionLevel) el.compressionLevel.disabled = !stopped;
-    if (el.skipIncompressible) el.skipIncompressible.disabled = !stopped;
-    if (el.writerOffload) el.writerOffload.disabled = !stopped;
-    if (el.batchLinger) el.batchLinger.disabled = !stopped;
-    if (el.maxConnections) el.maxConnections.disabled = !stopped;
-    if (el.lightingPool) el.lightingPool.disabled = !stopped;
+    for (const chip of el.quickChips) chip.disabled = !running;
+
+    if (el.settingsLockBadge) {
+      el.settingsLockBadge.textContent = stopped ? '편집 가능' : '실행 중 잠김';
+    }
+
+    const controls = [
+      el.storage, el.compression, el.threads, el.compressionThreshold,
+      el.compressionLevel, el.skipIncompressible, el.writerOffload,
+      el.batchLinger, el.maxConnections, el.lightingPool,
+    ];
+    for (const ctrl of controls) { if (ctrl) ctrl.disabled = !stopped; }
 
     if (running) {
       if (!state.startedAt) state.startedAt = Date.now();
-      el.command.focus();
+      if (state.view === 'console') el.command.focus();
     } else {
       state.startedAt = null;
       el.uptime.textContent = '00:00:00';
@@ -124,239 +170,274 @@
   function refreshUptime() {
     if (!state.startedAt) return;
     const elapsed = Math.max(0, Math.floor((Date.now() - state.startedAt) / 1000));
-    const hours = String(Math.floor(elapsed / 3600)).padStart(2, '0');
-    const minutes = String(Math.floor((elapsed % 3600) / 60)).padStart(2, '0');
-    const seconds = String(elapsed % 60).padStart(2, '0');
-    el.uptime.textContent = `${hours}:${minutes}:${seconds}`;
+    const h = String(Math.floor(elapsed / 3600)).padStart(2, '0');
+    const m = String(Math.floor((elapsed % 3600) / 60)).padStart(2, '0');
+    const s = String(elapsed % 60).padStart(2, '0');
+    el.uptime.textContent = `${h}:${m}:${s}`;
   }
 
-  function errorText(error) {
-    return typeof error === 'string' ? error : error?.message ?? String(error);
-  }
+  function errorText(e) { return typeof e === 'string' ? e : e?.message ?? String(e); }
 
   function toast(message) {
     el.toast.textContent = message;
     el.toast.classList.add('show');
     clearTimeout(state.toastTimer);
-    state.toastTimer = setTimeout(() => el.toast.classList.remove('show'), 4200);
+    state.toastTimer = setTimeout(() => el.toast.classList.remove('show'), 3200);
   }
 
   function classify(line) {
-    const lower = line.toLowerCase();
+    const l = line.toLowerCase();
     if (line.startsWith('›')) return 'command';
-    if (lower.includes(' error ') || lower.startsWith('error') || lower.includes('failed')) return 'error';
-    if (lower.includes(' warn ') || lower.startsWith('warn')) return 'warn';
-    if (lower.includes(' info ') || lower.startsWith('info')) return 'info';
-    return '';
+    if (l.includes(' error ') || l.startsWith('error') || l.includes('failed')) return 'error';
+    if (l.includes(' warn ') || l.startsWith('warn')) return 'warn';
+    return 'info';
+  }
+
+  function matchesFilter(level, text) {
+    if (state.filterLevel === 'error' && level !== 'error') return false;
+    if (state.filterLevel === 'warn' && level !== 'warn' && level !== 'error') return false;
+    if (state.filterQuery && !text.toLowerCase().includes(state.filterQuery)) return false;
+    return true;
+  }
+
+  function updateLineCount(visible) {
+    if (!el.lineCount) return;
+    el.lineCount.textContent = (state.filterLevel === 'all' && !state.filterQuery)
+      ? `${state.totalLines} lines`
+      : `${visible} / ${state.totalLines} lines`;
+  }
+
+  function applyFiltersToDom() {
+    let visible = 0;
+    for (const row of el.console.children) {
+      if (!row.classList.contains('line')) continue;
+      const show = matchesFilter(row.dataset.level || 'info', row.textContent || '');
+      row.classList.toggle('hidden', !show);
+      if (show) visible += 1;
+    }
+    updateLineCount(visible);
+  }
+
+  function flushPendingLogs() {
+    state.flushScheduled = false;
+    if (!state.pendingLines.length) return;
+    const batch = state.pendingLines.splice(0, state.pendingLines.length);
+    el.welcome?.remove();
+
+    const frag = document.createDocumentFragment();
+    for (const line of batch) {
+      const level = classify(line);
+      const row = document.createElement('div');
+      row.dataset.level = level;
+      row.className = matchesFilter(level, line) ? `line ${level}` : `line ${level} hidden`;
+      row.textContent = line;
+      frag.appendChild(row);
+    }
+    el.console.appendChild(frag);
+    while (el.console.children.length > maxLines) el.console.firstElementChild?.remove();
+
+    state.totalLines = el.console.querySelectorAll('.line').length;
+    const visible = (state.filterLevel === 'all' && !state.filterQuery)
+      ? state.totalLines
+      : el.console.querySelectorAll('.line:not(.hidden)').length;
+    updateLineCount(visible);
+    if (state.autoscroll) el.console.scrollTop = el.console.scrollHeight;
   }
 
   function appendLog(payload) {
     const text = String(payload ?? '').replace(/\u001b\[[0-9;]*m/g, '');
     if (!text) return;
-    el.welcome?.remove();
-    const stick = state.autoscroll;
-    for (const line of text.split(/\r?\n/)) {
-      if (!line) continue;
-      const row = document.createElement('div');
-      row.className = `line ${classify(line)}`.trim();
-      row.textContent = line;
-      el.console.appendChild(row);
-    }
-    while (el.console.children.length > maxLines) {
-      el.console.firstElementChild?.remove();
-    }
-    if (stick) {
-      requestAnimationFrame(() => {
-        el.console.scrollTop = el.console.scrollHeight;
-      });
+    for (const line of text.split(/\r?\n/)) { if (line) state.pendingLines.push(line); }
+    if (!state.flushScheduled && state.pendingLines.length) {
+      state.flushScheduled = true;
+      requestAnimationFrame(flushPendingLogs);
     }
   }
 
   function clearLog() {
-    el.console.innerHTML = welcome;
+    state.pendingLines.length = 0;
+    state.totalLines = 0;
+    el.console.innerHTML = welcomeHtml;
     el.welcome = $('#welcome');
+    el.statusHeading = $('#statusHeading');
+    el.statusDetail = $('#statusDetail');
     el.console.scrollTop = 0;
-    el.command.focus();
+    updateLineCount(0);
+    setPhase(state.phase);
+  }
+
+  async function copyVisibleLog() {
+    const lines = [];
+    for (const row of el.console.children) {
+      if (row.classList.contains('line') && !row.classList.contains('hidden')) lines.push(row.textContent || '');
+    }
+    if (!lines.length) { toast('복사할 로그가 없습니다.'); return; }
+    try {
+      await navigator.clipboard.writeText(lines.join('\n'));
+      toast(`${lines.length}줄의 로그를 복사했습니다.`);
+    } catch { toast('클립보드 복사에 실패했습니다.'); }
   }
 
   async function start() {
     if (state.phase !== 'stopped') return;
     setPhase('starting');
-    const parsedThreads = Number.parseInt(el.threads?.value ?? '0', 10);
-    const parsedThreshold = Number.parseInt(el.compressionThreshold?.value ?? '256', 10);
-    const parsedLevel = Number.parseInt(el.compressionLevel?.value ?? '6', 10);
-    const parsedOffload = Number.parseInt(el.writerOffload?.value ?? '4096', 10);
-    const parsedLinger = Number.parseInt(el.batchLinger?.value ?? '2', 10);
-    const parsedMaxConns = Number.parseInt(el.maxConnections?.value ?? '4096', 10);
+    setView('console');
+    const p = (input, fallback) => { const n = Number.parseInt(input?.value ?? '', 10); return Number.isFinite(n) ? n : fallback; };
     const options = {
       storage: el.storage?.value || 'fworld',
       compression: el.compression?.value || 'auto',
-      threads: Number.isFinite(parsedThreads) && parsedThreads > 0 ? parsedThreads : 0,
-      compressionThreshold: Number.isFinite(parsedThreshold) ? parsedThreshold : 256,
-      compressionLevel: Number.isFinite(parsedLevel) ? parsedLevel : 6,
+      threads: Math.max(0, p(el.threads, 0)),
+      compressionThreshold: p(el.compressionThreshold, 256),
+      compressionLevel: p(el.compressionLevel, 6),
       skipIncompressible: el.skipIncompressible ? Boolean(el.skipIncompressible.checked) : true,
-      writerOffloadBytes: Number.isFinite(parsedOffload) && parsedOffload >= 0 ? parsedOffload : 4096,
-      batchLingerMs: Number.isFinite(parsedLinger) && parsedLinger >= 0 ? parsedLinger : 2,
-      maxConnections: Number.isFinite(parsedMaxConns) && parsedMaxConns >= 0 ? parsedMaxConns : 4096,
+      writerOffloadBytes: Math.max(0, p(el.writerOffload, 4096)),
+      batchLingerMs: Math.max(0, p(el.batchLinger, 2)),
+      maxConnections: Math.max(0, p(el.maxConnections, 4096)),
       lightingPool: Boolean(el.lightingPool?.checked),
     };
-    try {
-      await invoke('start_server', { options });
-    } catch (error) {
-      setPhase('stopped');
-      toast(errorText(error));
-    }
+    try { await invoke('start_server', { options }); }
+    catch (err) { setPhase('stopped'); toast(errorText(err)); }
   }
 
   async function stop() {
     if (state.phase !== 'running' && state.phase !== 'starting') return;
     setPhase('stopping');
-    try {
-      await invoke('stop_server');
-    } catch (error) {
-      setPhase('running');
-      toast(errorText(error));
-    }
+    try { await invoke('stop_server'); }
+    catch (err) { setPhase('running'); toast(errorText(err)); }
   }
 
-  async function sendCommand() {
-    const command = el.command.value.trim();
+  async function sendCommand(override) {
+    const command = (typeof override === 'string' ? override : el.command.value).trim();
     if (!command || state.phase !== 'running') return;
     if (state.history.at(-1) !== command) {
       state.history.push(command);
       if (state.history.length > 200) state.history.shift();
+      try { localStorage.setItem(STORAGE_HISTORY, JSON.stringify(state.history)); } catch {}
     }
     state.historyIndex = -1;
     state.draft = '';
     appendLog(`› ${command}`);
-    el.command.value = '';
+    if (typeof override !== 'string') el.command.value = '';
     el.command.focus();
-    try {
-      await invoke('send_command', { command });
-    } catch (error) {
-      toast(errorText(error));
-    }
+    try { await invoke('send_command', { command }); }
+    catch (err) { toast(errorText(err)); }
   }
 
-  function showHistory(direction) {
+  function showHistory(dir) {
     if (!state.history.length) return;
-    if (direction < 0) {
-      if (state.historyIndex === -1) {
-        state.draft = el.command.value;
-        state.historyIndex = state.history.length - 1;
-      } else {
-        state.historyIndex = Math.max(0, state.historyIndex - 1);
-      }
+    if (dir < 0) {
+      if (state.historyIndex === -1) { state.draft = el.command.value; state.historyIndex = state.history.length - 1; }
+      else { state.historyIndex = Math.max(0, state.historyIndex - 1); }
       el.command.value = state.history[state.historyIndex] ?? '';
-    } else {
-      if (state.historyIndex === -1) return;
+    } else if (state.historyIndex !== -1) {
       state.historyIndex += 1;
-      if (state.historyIndex >= state.history.length) {
-        state.historyIndex = -1;
-        el.command.value = state.draft;
-      } else {
-        el.command.value = state.history[state.historyIndex] ?? '';
-      }
+      if (state.historyIndex >= state.history.length) { state.historyIndex = -1; el.command.value = state.draft; }
+      else { el.command.value = state.history[state.historyIndex] ?? ''; }
     }
     el.command.setSelectionRange(el.command.value.length, el.command.value.length);
   }
 
   async function closeWindow() {
-    try {
-      await invoke('request_close');
-    } catch (error) {
-      toast(errorText(error));
-      appWindow?.close?.();
-    }
+    try { await invoke('request_close'); }
+    catch (err) { toast(errorText(err)); appWindow?.close?.(); }
   }
 
   el.start.addEventListener('click', start);
   el.stop.addEventListener('click', stop);
-  el.commandForm.addEventListener('submit', (event) => {
-    event.preventDefault();
-    sendCommand();
-  });
+  for (const tab of el.navTabs) tab.addEventListener('click', () => setView(tab.dataset.view));
+  el.commandForm.addEventListener('submit', (e) => { e.preventDefault(); sendCommand(); });
   el.clear.addEventListener('click', clearLog);
-  el.autoScroll.addEventListener('click', () => {
-    state.autoscroll = !state.autoscroll;
-    el.autoScroll.classList.toggle('active', state.autoscroll);
-    el.autoScroll.setAttribute('aria-pressed', String(state.autoscroll));
-    if (state.autoscroll) el.console.scrollTop = el.console.scrollHeight;
+  el.copyLog.addEventListener('click', copyVisibleLog);
+  el.copyAddr?.addEventListener('click', async () => {
+    try { await navigator.clipboard.writeText(el.address.textContent || ''); toast('서버 주소를 복사했습니다.'); }
+    catch { toast('복사에 실패했습니다.'); }
   });
+  el.autoScroll.addEventListener('click', () => setAutoScroll(!state.autoscroll));
+  el.themeBtn.addEventListener('click', () => applyTheme(document.body.dataset.theme === 'dark' ? 'light' : 'dark'));
+
+  el.console.addEventListener('scroll', () => {
+    const dist = el.console.scrollHeight - el.console.scrollTop - el.console.clientHeight;
+    if (dist > 36 && state.autoscroll) setAutoScroll(false);
+    else if (dist <= 8 && !state.autoscroll) setAutoScroll(true);
+  });
+
+  el.logSearch.addEventListener('input', () => {
+    state.filterQuery = el.logSearch.value.trim().toLowerCase();
+    applyFiltersToDom();
+  });
+
+  for (const pill of el.levelPills) {
+    pill.addEventListener('click', () => {
+      state.filterLevel = pill.dataset.level || 'all';
+      for (const p of el.levelPills) p.classList.toggle('active', p === pill);
+      moveIndicator(el.pillIndicator, pill, 2);
+      applyFiltersToDom();
+    });
+  }
+
+  for (const chip of el.quickChips) {
+    chip.addEventListener('click', () => { if (chip.dataset.cmd) sendCommand(chip.dataset.cmd); });
+  }
 
   $('#minimizeButton').addEventListener('click', () => appWindow?.minimize?.());
   $('#maximizeButton').addEventListener('click', () => appWindow?.toggleMaximize?.());
   $('#closeButton').addEventListener('click', closeWindow);
-
-  const titlebar = document.querySelector('.titlebar');
-  titlebar.addEventListener('dblclick', (event) => {
-    if (!event.target.closest('.window-actions')) appWindow?.toggleMaximize?.();
+  $('.topbar').addEventListener('dblclick', (e) => {
+    if (!e.target.closest('button, nav')) appWindow?.toggleMaximize?.();
   });
 
-  document.addEventListener('keydown', (event) => {
-    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'l') {
-      event.preventDefault();
-      clearLog();
+  document.addEventListener('keydown', (e) => {
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'l') { e.preventDefault(); clearLog(); }
+    else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f') {
+      e.preventDefault(); setView('console'); el.logSearch.focus(); el.logSearch.select();
+    } else if (e.key === 'Escape' && document.activeElement === el.logSearch) {
+      el.logSearch.value = ''; state.filterQuery = ''; applyFiltersToDom(); el.command.focus();
     }
   });
 
-  el.command.addEventListener('keydown', (event) => {
-    if (event.key === 'ArrowUp') {
-      event.preventDefault();
-      showHistory(-1);
-    } else if (event.key === 'ArrowDown') {
-      event.preventDefault();
-      showHistory(1);
-    }
+  el.command.addEventListener('keydown', (e) => {
+    if (e.key === 'ArrowUp') { e.preventDefault(); showHistory(-1); }
+    else if (e.key === 'ArrowDown') { e.preventDefault(); showHistory(1); }
   });
 
-  listen('server-log', (event) => appendLog(event.payload)).catch(() => {});
+  window.addEventListener('resize', () => {
+    moveIndicator(el.navIndicator, el.navTabs.find((t) => t.classList.contains('active')), 3);
+    moveIndicator(el.pillIndicator, el.levelPills.find((p) => p.classList.contains('active')), 2);
+  });
+
+  listen('server-log', (e) => appendLog(e.payload)).catch(() => {});
   listen('server-started', () => setPhase('running')).catch(() => {});
-  listen('server-stopped', () => {
-    setPhase('stopped');
-    appendLog('서버가 종료되었습니다. 콘솔은 새 세션을 기다립니다.');
-  }).catch(() => {});
+  listen('server-stopped', () => { setPhase('stopped'); appendLog('서버가 종료되었습니다.'); }).catch(() => {});
 
+  initTheme();
+  requestAnimationFrame(() => {
+    moveIndicator(el.navIndicator, el.navTabs[0], 3);
+    moveIndicator(el.pillIndicator, el.levelPills[0], 2);
+  });
   state.uptimeTimer = setInterval(refreshUptime, 1000);
-  invoke('server_info')
-    .then((info) => {
-      if (!info) return;
-      el.address.textContent = info.address;
-      el.version.textContent = info.version;
-      el.protocol.textContent = String(info.protocol);
-      if (el.storage && info.storage) el.storage.value = info.storage;
-      if (el.compression && info.compression) el.compression.value = info.compression;
-      if (el.threads) {
-        el.threads.value = String(info.threads ?? 0);
-        if (info.availableThreads) {
-          el.threads.title = `0 = 자동 (${info.availableThreads} 코어)`;
-        }
+
+  invoke('server_info').then((info) => {
+    if (!info) return;
+    el.address.textContent = info.address;
+    el.version.textContent = info.version;
+    if (el.protocolChip) el.protocolChip.textContent = `#${info.protocol}`;
+    if (el.storage && info.storage) el.storage.value = info.storage;
+    if (el.compression && info.compression) el.compression.value = info.compression;
+    if (el.threads) {
+      el.threads.value = String(info.threads ?? 0);
+      if (info.availableThreads && el.threadsHint) {
+        el.threadsHint.textContent = `0 = 자동 감지 (현재 ${info.availableThreads}코어)`;
       }
-      if (el.compressionThreshold && info.compressionThreshold !== undefined) {
-        el.compressionThreshold.value = String(info.compressionThreshold);
-      }
-      if (el.compressionLevel && info.compressionLevel !== undefined) {
-        el.compressionLevel.value = String(info.compressionLevel);
-      }
-      if (el.skipIncompressible && info.skipIncompressible !== undefined) {
-        el.skipIncompressible.checked = Boolean(info.skipIncompressible);
-      }
-      if (el.writerOffload && info.writerOffloadBytes !== undefined) {
-        el.writerOffload.value = String(info.writerOffloadBytes);
-      }
-      if (el.batchLinger && info.batchLingerMs !== undefined) {
-        el.batchLinger.value = String(info.batchLingerMs);
-      }
-      if (el.maxConnections && info.maxConnections !== undefined) {
-        el.maxConnections.value = String(info.maxConnections);
-      }
-      if (el.lightingPool) {
-        el.lightingPool.checked = Boolean(info.lightingPool);
-      }
-      el.titleVersion.textContent = `v${info.version}`;
-      el.footerHint.textContent = `Minecraft Java 26.3 · protocol ${info.protocol}`;
-    })
-    .catch(() => {});
+    }
+    if (el.compressionThreshold && info.compressionThreshold !== undefined) el.compressionThreshold.value = String(info.compressionThreshold);
+    if (el.compressionLevel && info.compressionLevel !== undefined) el.compressionLevel.value = String(info.compressionLevel);
+    if (el.skipIncompressible && info.skipIncompressible !== undefined) el.skipIncompressible.checked = Boolean(info.skipIncompressible);
+    if (el.writerOffload && info.writerOffloadBytes !== undefined) el.writerOffload.value = String(info.writerOffloadBytes);
+    if (el.batchLinger && info.batchLingerMs !== undefined) el.batchLinger.value = String(info.batchLingerMs);
+    if (el.maxConnections && info.maxConnections !== undefined) el.maxConnections.value = String(info.maxConnections);
+    if (el.lightingPool) el.lightingPool.checked = Boolean(info.lightingPool);
+    if (el.footerHint) el.footerHint.textContent = `Minecraft Java 26.3 · protocol ${info.protocol}`;
+  }).catch(() => {});
 
   setPhase('stopped');
 })();

@@ -3,186 +3,260 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="color-scheme" content="light">
+  <meta name="color-scheme" content="dark light">
   <title>Ferrite</title>
   <link rel="stylesheet" href="styles.css">
 </head>
-<body data-phase="stopped">
+<body data-phase="stopped" data-theme="dark" data-view="console">
   <div class="app-shell">
-    <header class="titlebar" data-tauri-drag-region>
-      <div class="brand" data-tauri-drag-region>
+    <!-- Top Frameless Glass Bar -->
+    <header class="topbar" data-tauri-drag-region>
+      <div class="top-left" data-tauri-drag-region>
         <div class="brand-mark" aria-hidden="true">
           <svg viewBox="0 0 32 32">
-            <rect x="1" y="1" width="30" height="30" rx="7" fill="#0a0a0a"/>
-            <path d="M8.5 7.5h16v4.4H14v3.2h8.4v4.4H14v5H8.5z" fill="#f7f7f4"/>
+            <rect x="1" y="1" width="30" height="30" rx="9" fill="currentColor"/>
+            <path d="M8.5 7.5h16v4.4H14v3.2h8.4v4.4H14v5H8.5z" fill="var(--brand-fg)"/>
           </svg>
         </div>
-        <div class="brand-copy" data-tauri-drag-region>
-          <span class="wordmark">Ferrite</span>
-          <span class="brand-sub">server console</span>
+        <span class="wordmark">Ferrite</span>
+        <div class="live-pill" id="statusPill">
+          <span class="status-dot"></span>
+          <span id="statusLabel">중지됨</span>
+          <span class="pill-sep"></span>
+          <span id="uptime" class="uptime-mini">00:00:00</span>
         </div>
       </div>
 
-      <div class="title-meta" data-tauri-drag-region>
-        <span class="target-pill">Minecraft <b>26.3</b></span>
-        <span class="title-sep"></span>
-        <span id="titleVersion">v0.1.5</span>
-      </div>
+      <!-- Center Floating Segmented Navigation -->
+      <nav class="nav-dock" id="navDock" aria-label="화면 전환">
+        <span class="dock-indicator" id="navIndicator" aria-hidden="true"></span>
+        <button class="dock-tab active" type="button" data-view="console">콘솔</button>
+        <button class="dock-tab" type="button" data-view="settings">설정</button>
+      </nav>
 
-      <div class="window-actions">
-        <button id="minimizeButton" class="window-button" type="button" aria-label="최소화">
-          <svg viewBox="0 0 12 12"><path d="M2 6h8"/></svg>
+      <!-- Right Power + Theme + Window Controls -->
+      <div class="top-right">
+        <div class="power-group">
+          <button id="startButton" class="power-btn start" type="button">
+            <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M5 3.6v8.8L12.8 8 5 3.6Z"/></svg>
+            <span>시작</span>
+          </button>
+          <button id="stopButton" class="power-btn stop" type="button" disabled>
+            <svg viewBox="0 0 16 16" aria-hidden="true"><rect x="4" y="4" width="8" height="8" rx="1.6"/></svg>
+            <span>중지</span>
+          </button>
+        </div>
+
+        <button id="themeButton" class="icon-pill" type="button" aria-label="테마 전환" title="다크/라이트 전환">
+          <svg class="icon-moon" viewBox="0 0 16 16" aria-hidden="true"><path d="M12.6 10.2A5.5 5.5 0 0 1 5.8 3.4a5.5 5.5 0 1 0 6.8 6.8Z"/></svg>
+          <svg class="icon-sun" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="3"/><path d="M8 1.5v1.6M8 12.9v1.6M1.5 8h1.6M12.9 8h1.6M3.4 3.4l1.1 1.1M11.5 11.5l1.1 1.1M12.6 3.4l-1.1 1.1M4.5 11.5l-1.1 1.1"/></svg>
         </button>
-        <button id="maximizeButton" class="window-button" type="button" aria-label="최대화">
-          <svg viewBox="0 0 12 12"><rect x="2.2" y="2.2" width="7.6" height="7.6" rx=".8"/></svg>
-        </button>
-        <button id="closeButton" class="window-button close-button" type="button" aria-label="닫기">
-          <svg viewBox="0 0 12 12"><path d="m2.2 2.2 7.6 7.6M9.8 2.2 2.2 9.8"/></svg>
-        </button>
+
+        <div class="window-actions">
+          <button id="minimizeButton" class="window-button" type="button" aria-label="최소화">
+            <svg viewBox="0 0 12 12"><path d="M2 6h8"/></svg>
+          </button>
+          <button id="maximizeButton" class="window-button" type="button" aria-label="최대화">
+            <svg viewBox="0 0 12 12"><rect x="2.2" y="2.2" width="7.6" height="7.6" rx="1.5"/></svg>
+          </button>
+          <button id="closeButton" class="window-button close-button" type="button" aria-label="닫기">
+            <svg viewBox="0 0 12 12"><path d="m2.2 2.2 7.6 7.6M9.8 2.2 2.2 9.8"/></svg>
+          </button>
+        </div>
       </div>
     </header>
 
-    <main class="workspace">
-      <aside class="sidebar">
-        <section class="status-card" id="statusCard">
-          <div class="status-line">
-            <span class="status-dot"></span>
-            <span id="statusLabel">중지됨</span>
-          </div>
-          <h1 id="statusHeading">서버가 중지되어 있습니다</h1>
-          <p id="statusDetail">시작 버튼을 눌러 월드와 플러그인을 불러오세요.</p>
-
-          <div class="uptime-wrap">
-            <span class="meta-label">UPTIME</span>
-            <div class="uptime" id="uptime">00:00:00</div>
-          </div>
-
-          <div class="status-actions">
-            <button id="startButton" class="btn primary" type="button">
-              <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M5 3.8v8.4L12.6 8 5 3.8Z"/></svg>
-              <span>서버 시작</span>
+    <!-- Main Stage -->
+    <main class="stage">
+      <!-- VIEW 1: FULL-BLEED CONSOLE WITH FLOATING LIQUID GLASS BARS -->
+      <section class="view view-console active" id="viewConsole" aria-label="서버 콘솔">
+        <!-- Floating Top Telemetry & Filter Bar (blurs logs underneath) -->
+        <div class="floating-toolbar glass">
+          <div class="telemetry-strip">
+            <button id="copyAddrButton" class="meta-chip clickable" type="button" title="서버 주소 복사">
+              <span class="chip-k">ADDR</span>
+              <strong id="addressValue">0.0.0.0:25565</strong>
             </button>
-            <button id="stopButton" class="btn ghost" type="button" disabled>중지</button>
+            <span class="meta-chip">
+              <span class="chip-k">MC</span>
+              <strong>26.3</strong>
+              <span class="chip-dim" id="protocolChip">#777</span>
+            </span>
+            <span class="meta-chip">
+              <span class="chip-k">VER</span>
+              <strong id="versionValue">2.1.0</strong>
+            </span>
           </div>
-        </section>
 
-        <section class="info-card">
-          <div class="info-row">
-            <span>주소</span>
-            <strong id="addressValue">0.0.0.0:25565</strong>
-          </div>
-          <div class="info-row">
-            <span>버전</span>
-            <strong id="versionValue">0.1.5</strong>
-          </div>
-          <div class="info-row">
-            <span>프로토콜</span>
-            <strong id="protocolValue">777</strong>
-          </div>
-        </section>
-
-        <section class="info-card config-card">
-          <div class="config-row">
-            <label for="storageSelect">월드 저장</label>
-            <select id="storageSelect" class="config-input">
-              <option value="fworld" selected>fworld (.fworld RAM 블롭 · 기본)</option>
-              <option value="anvil">anvil (MCA)</option>
-            </select>
-          </div>
-          <div class="config-row">
-            <label for="compressionSelect">압축 방식</label>
-            <select id="compressionSelect" class="config-input">
-              <option value="auto">auto</option>
-              <option value="lz4">lz4</option>
-              <option value="zlib">zlib</option>
-              <option value="gzip">gzip</option>
-              <option value="none">none</option>
-            </select>
-          </div>
-          <div class="config-row">
-            <label for="threadsInput">워커 스레드</label>
-            <input id="threadsInput" class="config-input" type="number" min="0" max="256" value="0" placeholder="0 = 자동">
-          </div>
-          <div class="config-row">
-            <label for="compressionThresholdInput">압축 임계값</label>
-            <input id="compressionThresholdInput" class="config-input" type="number" min="-1" max="65536" value="256" title="-1 = 끔, 0 = 전체 압축">
-          </div>
-          <div class="config-row">
-            <label for="compressionLevelInput">압축 레벨</label>
-            <input id="compressionLevelInput" class="config-input" type="number" min="1" max="12" value="6" title="1(빠름) ~ 12(최대 압축)">
-          </div>
-          <div class="config-row">
-            <label for="skipIncompressibleInput">비압축 폴백</label>
-            <input id="skipIncompressibleInput" class="config-check" type="checkbox" checked title="압축 시 오히려 커지는 패킷은 무압축 전송">
-          </div>
-          <div class="config-row">
-            <label for="writerOffloadInput">오프로드(B)</label>
-            <input id="writerOffloadInput" class="config-input" type="number" min="0" max="1048576" value="4096" title="이 바이트 이상 배치 시 압축/암호화 오프로드">
-          </div>
-          <div class="config-row">
-            <label for="batchLingerInput">배칭 지연(ms)</label>
-            <input id="batchLingerInput" class="config-input" type="number" min="0" max="100" value="2" title="소형 패킷 모음 대기 시간 (0..100ms)">
-          </div>
-          <div class="config-row">
-            <label for="maxConnectionsInput">최대 TCP 연결</label>
-            <input id="maxConnectionsInput" class="config-input" type="number" min="0" max="65536" value="4096" title="0 = 무제한">
-          </div>
-          <div class="config-row">
-            <label for="lightingPoolInput">병렬 라이팅</label>
-            <input id="lightingPoolInput" class="config-check" type="checkbox">
-          </div>
-        </section>
-
-        <section class="tip-card">
-          <span class="tip-icon">i</span>
-          <p>처음 실행이라면 <b>eula.txt</b>에 <code>eula=true</code>를 직접 설정해야 월드가 열립니다.</p>
-        </section>
-      </aside>
-
-      <section class="console-card">
-        <div class="console-head">
-          <div class="console-title-wrap">
-            <div>
-              <h2>콘솔</h2>
-              <span id="consoleSub">서버 출력이 여기에 표시됩니다</span>
+          <div class="toolbar-right">
+            <input id="logSearchInput" class="search-pill" type="search" placeholder="검색 (Ctrl+F)" autocomplete="off" spellcheck="false">
+            <div class="seg-pills" id="levelPills">
+              <span class="seg-indicator" id="pillIndicator" aria-hidden="true"></span>
+              <button class="seg-btn active" type="button" data-level="all">전체</button>
+              <button class="seg-btn" type="button" data-level="warn">WARN+</button>
+              <button class="seg-btn" type="button" data-level="error">ERROR</button>
             </div>
-          </div>
-          <div class="console-tools">
-            <button id="autoScrollButton" class="tool-toggle active" type="button" aria-pressed="true">
+            <button id="autoScrollButton" class="glass-toggle active" type="button" aria-pressed="true" title="자동 스크롤">
               <span class="switch-track"><span></span></span>
-              자동 스크롤
+              <span>자동</span>
             </button>
-            <button id="clearButton" class="tool-button" type="button">지우기</button>
+            <button id="copyLogButton" class="ghost-pill" type="button" title="표시된 로그 복사">복사</button>
+            <button id="clearButton" class="ghost-pill" type="button" title="콘솔 지우기 (Ctrl+L)">지우기</button>
           </div>
         </div>
 
-        <div id="console" class="console" aria-live="polite">
+        <!-- Full-Width Scrollable Console Surface -->
+        <div id="console" class="console-surface" aria-live="polite">
           <div id="welcome" class="welcome">
-            <p>서버를 시작하면 로그가 여기에 흐릅니다.</p>
-            <span>준비되면 왼쪽의 <b>서버 시작</b>을 누르세요.</span>
+            <div class="welcome-orb" aria-hidden="true">
+              <svg viewBox="0 0 32 32"><path d="M8.5 7.5h16v4.4H14v3.2h8.4v4.4H14v5H8.5z" fill="currentColor"/></svg>
+            </div>
+            <h1 id="statusHeading">서버가 중지되어 있습니다</h1>
+            <p id="statusDetail">상단의 <b>시작</b> 버튼을 눌러 월드와 플러그인을 불러오세요.</p>
           </div>
         </div>
 
-        <form id="commandForm" class="command-bar">
-          <span class="prompt" aria-hidden="true">›</span>
-          <input id="commandInput" type="text" placeholder="명령어를 입력하세요" autocomplete="off" spellcheck="false" disabled>
-          <button id="sendButton" class="send-button" type="submit" disabled>전송 <kbd>↵</kbd></button>
-        </form>
+        <!-- Floating Bottom Command Dock (blurs scrolling logs underneath) -->
+        <div class="floating-dock glass">
+          <div class="dock-top">
+            <div class="quick-chips">
+              <button class="chip-btn" type="button" data-cmd="list" disabled>list</button>
+              <button class="chip-btn" type="button" data-cmd="tps" disabled>tps</button>
+              <button class="chip-btn" type="button" data-cmd="save-all" disabled>save-all</button>
+              <button class="chip-btn" type="button" data-cmd="help" disabled>help</button>
+            </div>
+            <span class="spacer"></span>
+            <span id="lineCount" class="dock-meta">0 lines</span>
+            <span class="dock-sep">·</span>
+            <span class="dock-meta">↑/↓ 기록 · Ctrl+F 검색</span>
+          </div>
+          <form id="commandForm" class="command-form">
+            <span class="prompt" aria-hidden="true">›</span>
+            <input id="commandInput" type="text" placeholder="서버 명령어를 입력하세요..." autocomplete="off" spellcheck="false" disabled>
+            <button id="sendButton" class="send-pill" type="submit" disabled>전송 <kbd>↵</kbd></button>
+          </form>
+        </div>
+      </section>
 
-        <div class="console-foot">
-          <span id="consoleStatus"><span class="foot-dot"></span>대기 중</span>
-          <span>Enter 전송 · ↑/↓ 명령 기록</span>
+      <!-- VIEW 2: SPACIOUS BENTO SETTINGS GRID -->
+      <section class="view view-settings" id="viewSettings" aria-label="서버 설정">
+        <div class="settings-wrap">
+          <div class="settings-head">
+            <div>
+              <h2>런타임 및 엔진 설정</h2>
+              <p>서버가 중지된 상태에서 변경할 수 있으며, 다음 시작 시 즉시 적용됩니다.</p>
+            </div>
+            <span id="settingsLockBadge" class="lock-badge">편집 가능</span>
+          </div>
+
+          <div class="bento-grid">
+            <article class="bento-card glass">
+              <h3>스토리지 · 멀티스레딩</h3>
+              <div class="field-list">
+                <div class="field-row">
+                  <div>
+                    <label for="storageSelect">월드 저장 백엔드</label>
+                    <span>기본 .fworld RAM-Blob 또는 표준 Anvil MCA</span>
+                  </div>
+                  <select id="storageSelect" class="field-input">
+                    <option value="fworld" selected>fworld (.fworld)</option>
+                    <option value="anvil">anvil (MCA)</option>
+                  </select>
+                </div>
+                <div class="field-row">
+                  <div>
+                    <label for="compressionSelect">청크 압축 방식</label>
+                    <span>저장소 압축 코덱 선택</span>
+                  </div>
+                  <select id="compressionSelect" class="field-input">
+                    <option value="auto">auto</option>
+                    <option value="lz4">lz4</option>
+                    <option value="zlib">zlib</option>
+                    <option value="gzip">gzip</option>
+                    <option value="none">none</option>
+                  </select>
+                </div>
+                <div class="field-row">
+                  <div>
+                    <label for="threadsInput">워커 스레드 수</label>
+                    <span id="threadsHint">0 = 시스템 코어 자동 감지</span>
+                  </div>
+                  <input id="threadsInput" class="field-input num" type="number" min="0" max="256" value="0">
+                </div>
+                <div class="field-row">
+                  <div>
+                    <label for="lightingPoolInput">병렬 라이팅 풀</label>
+                    <span>ScalableLux 스타일 멀티스레드 조명 계산</span>
+                  </div>
+                  <label class="ios-switch">
+                    <input id="lightingPoolInput" type="checkbox">
+                    <span class="ios-track"></span>
+                  </label>
+                </div>
+              </div>
+            </article>
+
+            <article class="bento-card glass">
+              <h3>네트워크 파이프라인</h3>
+              <div class="field-list">
+                <div class="field-row">
+                  <div>
+                    <label for="compressionThresholdInput">압축 임계값 (Bytes)</label>
+                    <span>-1 = 끔, 0 = 모든 패킷 압축</span>
+                  </div>
+                  <input id="compressionThresholdInput" class="field-input num" type="number" min="-1" max="65536" value="256">
+                </div>
+                <div class="field-row">
+                  <div>
+                    <label for="compressionLevelInput">libdeflate 압축 레벨</label>
+                    <span>1 (최고 속도) ~ 12 (최대 압축)</span>
+                  </div>
+                  <input id="compressionLevelInput" class="field-input num" type="number" min="1" max="12" value="6">
+                </div>
+                <div class="field-row">
+                  <div>
+                    <label for="skipIncompressibleInput">비압축 패킷 폴백</label>
+                    <span>압축 시 오히려 커지는 패킷은 원본 전송</span>
+                  </div>
+                  <label class="ios-switch">
+                    <input id="skipIncompressibleInput" type="checkbox" checked>
+                    <span class="ios-track"></span>
+                  </label>
+                </div>
+                <div class="field-row">
+                  <div>
+                    <label for="writerOffloadInput">배치 오프로드 기준 (B)</label>
+                    <span>기준 이상 배치를 블로킹 풀로 오프로드</span>
+                  </div>
+                  <input id="writerOffloadInput" class="field-input num" type="number" min="0" max="1048576" value="4096">
+                </div>
+                <div class="field-row">
+                  <div>
+                    <label for="batchLingerInput">배칭 대기 시간 (ms)</label>
+                    <span>소형 패킷 병합 대기 (0..100 ms)</span>
+                  </div>
+                  <input id="batchLingerInput" class="field-input num" type="number" min="0" max="100" value="2">
+                </div>
+                <div class="field-row">
+                  <div>
+                    <label for="maxConnectionsInput">최대 TCP 연결</label>
+                    <span>0 = 무제한</span>
+                  </div>
+                  <input id="maxConnectionsInput" class="field-input num" type="number" min="0" max="65536" value="4096">
+                </div>
+              </div>
+            </article>
+          </div>
+
+          <div class="eula-banner glass">
+            <span class="eula-badge">EULA</span>
+            <p>최초 실행 시 생성되는 <code>eula.txt</code>에서 <code>eula=true</code>로 동의해야 월드가 열립니다. · <span id="footerHint">Minecraft Java 26.3 · protocol 777</span></p>
+          </div>
         </div>
       </section>
     </main>
 
-    <footer class="statusbar">
-      <span class="status-brand">FERRITE</span>
-      <span class="spacer"></span>
-      <span id="footerHint">Minecraft Java 26.3 · protocol 777</span>
-    </footer>
-
-    <div id="toast" class="toast" role="status"></div>
+    <div id="toast" class="toast glass" role="status"></div>
   </div>
   <script src="app.js"></script>
 </body>
