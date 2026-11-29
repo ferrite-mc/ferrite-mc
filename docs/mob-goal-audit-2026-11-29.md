@@ -304,7 +304,18 @@ raid membership across saves.
   (run-up `6 - d..7 - d`) blocks straight away from the target. Open: the random scatter of
   `LandRandomPos.getPosAway`, the passenger `+2` distance and mount charge speed, and the
   navigation-done trigger.
-- Priority fix: a burning animal (wolf, goat, polar bear, ...) now panics (`PanicGoal`, priority 1)
-  instead of continuing an attack (`MeleeAttackGoal`, priority 5).
+- Priority fix: a burning wolf now panics (`TamableAnimalPanicGoal`, priority 1) instead of
+  continuing an attack (`MeleeAttackGoal`, priority 5). Polar bears (melee 1, panic 1) and llamas
+  (ranged 3, panic 3) tie, so they keep attacking.
 - `tools/extract_goals.py` output was compared for the animal panic/breed/tempt order; those
   already agree. Every other mob's goal order still needs the same one-by-one comparison.
+
+## Goal order compared against `extract_goals.py` (fifth pass)
+
+Compared against Ferrite's chain order and found consistent: animal panic > breed > tempt (cow,
+pig, sheep, chicken), raider `PathfindToRaid` (3) and `MoveThroughVillage` (4) above the
+`LongDistancePatrolGoal` (4) formation walk (the patrol branch only runs when nothing is
+`directed`), pillager/vindicator melee and crossbow only with a target, llama spit before panic
+(equal priority, registered first), and the wolf fix above. Not compared one by one: the other
+mobs in `goals.json` (rabbit, strider, parrot, cat/ocelot, iron golem, evoker spells, guardian,
+phantom, shulker, vex, slime, blaze, ghast), so their relative order is unverified.

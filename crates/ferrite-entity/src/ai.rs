@@ -3376,7 +3376,7 @@ pub fn tick_full_with_scratch(
                     speed = CHASE_ACCELERATION;
                 }
             } else if let Some(target) = angry_at
-                && !(kind.is_animal() && fire > 0)
+                && !(kind == MobKind::Wolf && fire > 0)
             {
                 // A wild wolf chases and bites the player who hurt it.
                 directed = true;
@@ -6398,7 +6398,8 @@ mod tests {
 
     #[test]
     fn a_burning_angry_wolf_panics_instead_of_chasing() {
-        // Vanilla: `PanicGoal` (priority 1) outranks `MeleeAttackGoal` (5).
+        // Vanilla: `TamableAnimalPanicGoal` (priority 1) outranks `MeleeAttackGoal` (5). Polar
+        // bears, llamas and the like tie their panic and attack priorities, so only wolves move.
         let world = TestWorld::flat(64);
         let run = |fire: u16| {
             let (mut store, wolf) = one_mob(MobKind::Wolf, 0.5);
