@@ -468,9 +468,10 @@ a missing leader frees them; a lone leader disbands 1 in 200 ticks, loose fish a
 Still differs (honest list):
 - Structure `bounding_box: piece` overrides (nether fortress, trial chambers) use the whole
   structure's generator bounds. The fortress has no generated pieces at all and the jigsaw
-  assembler is not vanilla-exact, so a piece-accurate test needs a real structure generator.
-- The census is eventually consistent: a region reads its neighbours' counts from the previous
-  tick, and a just-merged or split region can be off by a tick.
+  assembler is not vanilla-exact, so a piece-accurate test needs a real structure generator. Ferrite places no fortress blocks at
+  all (only the overall bounds exist), so the pieces would have nothing to match.
+- The census is not a single lock-step count: regions tick in parallel, so a neighbour's spawns
+  of the same tick are visible only once it has published them (right after its spawn pass).
 
 ### Pathfinding (`PathType` malus, 26.3)
 Done: blocked fence/wall/closed gate, lava, powder snow, damaging blocks and leaves as a *feet*

@@ -9543,6 +9543,15 @@ impl Region {
                 self.entities.insert(rider);
             }
         }
+        // Publish the counts again with this pass's spawns, so regions that tick after this
+        // one in the same game tick already see them against the level-wide cap.
+        spawn_census_others(
+            ctx.world_id,
+            self.census_id,
+            game_time,
+            ferrite_entity::natural::census(&self.entities),
+            spawn_chunks.len(),
+        );
         // `NaturalSpawner.spawnMobsForChunkGeneration`: animals of a freshly generated chunk.
         // A few held chunks are checked per tick; `claim_generation_spawn` answers `Some(true)`
         // once per chunk this server generated.
