@@ -4421,22 +4421,11 @@ impl Player {
         let bonus = self.effects.attributes().max_health_bonus;
         self.survival
             .set_max_health(self.survival.base_max_health + bonus);
-        let armor_slots = [
-            self.inventory.get(ferrite_inventory::FEET),
-            self.inventory.get(ferrite_inventory::LEGS),
-            self.inventory.get(ferrite_inventory::CHEST),
-            self.inventory.get(ferrite_inventory::HEAD),
-        ];
-        // Armor-derived attributes can only change while a worn stack exists; scanning four
-        // empty slots every tick is pure overhead (and the common case for new players).
-        let (depth_strider, swift_sneak) = if armor_slots.iter().any(|stack| !stack.is_empty()) {
-            (
-                combat::depth_strider_level(&armor_slots),
-                combat::swift_sneak_level(&armor_slots),
-            )
-        } else {
-            (0, 0)
-        };
+        // Vanilla restricts each enchantment to its own slot (depth strider `feet`, swift sneak
+        // `legs`); the helpers return 0 for an empty slot without scanning components.
+        let depth_strider =
+            combat::depth_strider_level(self.inventory.get(ferrite_inventory::FEET));
+        let swift_sneak = combat::swift_sneak_level(self.inventory.get(ferrite_inventory::LEGS));
         let mut updates = Vec::new();
         // The client sizes the health bar from its own `max_health` attribute, so tell it.
         if self.survival.max_health.to_bits() != self.survival.sent_max_health.to_bits()
@@ -4577,16 +4566,12 @@ impl Player {
             self.inventory.get(ferrite_inventory::CHEST),
             self.inventory.get(ferrite_inventory::HEAD),
         ];
-        let (respiration, frost_walker, wearing_leather) =
-            if armor_slots.iter().any(|stack| !stack.is_empty()) {
-                (
-                    combat::respiration_level(&armor_slots),
-                    combat::frost_walker_level(&armor_slots),
-                    combat::is_wearing_leather_armor(&armor_slots),
-                )
-            } else {
-                (0, 0, false)
-            };
+        // Respiration is a `head` enchantment and frost walker a `feet` one; both helpers return
+        // 0 for an empty slot. The leather scan only runs when something is worn.
+        let respiration = combat::respiration_level(self.inventory.get(ferrite_inventory::HEAD));
+        let frost_walker = combat::frost_walker_level(self.inventory.get(ferrite_inventory::FEET));
+        let wearing_leather = armor_slots.iter().any(|stack| !stack.is_empty())
+            && combat::is_wearing_leather_armor(&armor_slots);
         self.survival.shrieker_cooldown = self.survival.shrieker_cooldown.saturating_sub(1);
         self.refresh_attributes();
         let in_powder_snow = ferrite_data::blocks::state(feet_state)
@@ -22269,6 +22254,58 @@ mod tests {
         player.permission = 0;
         player.survival.spawn_protection = 0;
         assert!(!player.spawn_protected([4, 65, 4], spawn));
+    }
+
+    fn enchanted_armor(item: &str, enchantment: &str, level: i32) -> ferrite_item::ItemStack {
+        let mut stack = ferrite_item::ItemStack::from_name(item).unwrap();
+        let mut enchantments = ferrite_item::Enchantments::default();
+        enchantments.levels.insert(enchantment.into(), level);
+        stack.components.insert(
+            ferrite_item::component_ids::ENCHANTMENTS,
+            ferrite_item::Component::Enchantments(enchantments),
+        );
+        stack
+    }
+
+    /// Vanilla 26.3 limits depth strider to `feet` and swift sneak to `legs`; a stack in any other
+    /// armor slot (reachable with `/give` or `/item replace`) must not change the attributes.
+    #[test]
+    fn armor_attribute_enchantments_only_apply_in_their_vanilla_slot() {
+        let ctx = tick_context();
+        let mut player = test_player(Uuid::from_u128(0xA2307), 4001, [4.5, 65.0, 4.5], 0, &ctx);
+        player.inventory.set(
+            ferrite_inventory::CHEST,
+            enchanted_armor("minecraft:diamond_chestplate", "minecraft:depth_strider", 3),
+        );
+        player.inventory.set(
+            ferrite_inventory::HEAD,
+            enchanted_armor("minecraft:diamond_helmet", "minecraft:swift_sneak", 3),
+        );
+        player.refresh_attributes();
+        assert_eq!(player.survival.sent_depth_strider, 0);
+        assert_eq!(player.survival.sent_swift_sneak, 0);
+
+        player.inventory.set(
+            ferrite_inventory::FEET,
+            enchanted_armor("minecraft:diamond_boots", "minecraft:depth_strider", 3),
+        );
+        player.inventory.set(
+            ferrite_inventory::LEGS,
+            enchanted_armor("minecraft:diamond_leggings", "minecraft:swift_sneak", 2),
+        );
+        player.refresh_attributes();
+        assert_eq!(player.survival.sent_depth_strider, 3);
+        assert_eq!(player.survival.sent_swift_sneak, 2);
+
+        player
+            .inventory
+            .set(ferrite_inventory::FEET, ferrite_item::ItemStack::empty());
+        player
+            .inventory
+            .set(ferrite_inventory::LEGS, ferrite_item::ItemStack::empty());
+        player.refresh_attributes();
+        assert_eq!(player.survival.sent_depth_strider, 0);
+        assert_eq!(player.survival.sent_swift_sneak, 0);
     }
 
     fn end_tick_context() -> TickContext {

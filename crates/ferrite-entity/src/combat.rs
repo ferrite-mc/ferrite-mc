@@ -441,44 +441,35 @@ pub fn mining_speed_multiplier(stack: &ferrite_item::ItemStack) -> f64 {
     }
 }
 
-/// Combined `minecraft:respiration` level across worn armor (extends underwater air supply).
-pub fn respiration_level(armor_slots: &[&ferrite_item::ItemStack]) -> i32 {
-    armor_slots
-        .iter()
-        .map(|s| enchantment_level(s, "minecraft:respiration"))
-        .max()
-        .unwrap_or(0)
-        .clamp(0, 3)
+/// Level of `name` on a stack worn in the one slot the enchantment is active in, or 0 for an
+/// empty slot. Vanilla 26.3 restricts these enchantments by `slots` (respiration `head`,
+/// depth strider and frost walker `feet`, swift sneak `legs`), so a stack in any other armor slot
+/// contributes nothing; callers pass only the matching slot.
+fn worn_level(worn: &ferrite_item::ItemStack, name: &str, max: i32) -> i32 {
+    if worn.is_empty() {
+        return 0;
+    }
+    enchantment_level(worn, name).clamp(0, max)
 }
 
-/// `minecraft:depth_strider` level on worn boots (0..=3, scales underwater movement speed).
-pub fn depth_strider_level(armor_slots: &[&ferrite_item::ItemStack]) -> i32 {
-    armor_slots
-        .iter()
-        .map(|s| enchantment_level(s, "minecraft:depth_strider"))
-        .max()
-        .unwrap_or(0)
-        .clamp(0, 3)
+/// `minecraft:respiration` level of the worn helmet (0..=3, extends underwater air supply).
+pub fn respiration_level(head: &ferrite_item::ItemStack) -> i32 {
+    worn_level(head, "minecraft:respiration", 3)
 }
 
-/// `minecraft:frost_walker` level on worn boots (0..=2, freezes surface water within `2 + lvl`).
-pub fn frost_walker_level(armor_slots: &[&ferrite_item::ItemStack]) -> i32 {
-    armor_slots
-        .iter()
-        .map(|s| enchantment_level(s, "minecraft:frost_walker"))
-        .max()
-        .unwrap_or(0)
-        .clamp(0, 2)
+/// `minecraft:depth_strider` level of the worn boots (0..=3, scales underwater movement speed).
+pub fn depth_strider_level(feet: &ferrite_item::ItemStack) -> i32 {
+    worn_level(feet, "minecraft:depth_strider", 3)
 }
 
-/// `minecraft:swift_sneak` level on worn leggings (0..=3, increases sneaking speed).
-pub fn swift_sneak_level(armor_slots: &[&ferrite_item::ItemStack]) -> i32 {
-    armor_slots
-        .iter()
-        .map(|s| enchantment_level(s, "minecraft:swift_sneak"))
-        .max()
-        .unwrap_or(0)
-        .clamp(0, 3)
+/// `minecraft:frost_walker` level of the worn boots (0..=2, freezes surface water within `2 + lvl`).
+pub fn frost_walker_level(feet: &ferrite_item::ItemStack) -> i32 {
+    worn_level(feet, "minecraft:frost_walker", 2)
+}
+
+/// `minecraft:swift_sneak` level of the worn leggings (0..=3, increases sneaking speed).
+pub fn swift_sneak_level(legs: &ferrite_item::ItemStack) -> i32 {
+    worn_level(legs, "minecraft:swift_sneak", 3)
 }
 
 /// Whether `stack` carries `minecraft:binding_curse`.
@@ -1001,10 +992,19 @@ mod tests {
         leather_boots
             .components
             .insert(component_ids::ENCHANTMENTS, Component::Enchantments(bench));
-        assert_eq!(respiration_level(&[&leather_boots]), 3);
-        assert_eq!(depth_strider_level(&[&leather_boots]), 3);
-        assert_eq!(frost_walker_level(&[&leather_boots]), 2);
-        assert_eq!(swift_sneak_level(&[&leather_boots]), 3);
+        assert_eq!(respiration_level(&leather_boots), 3);
+        assert_eq!(depth_strider_level(&leather_boots), 3);
+        assert_eq!(frost_walker_level(&leather_boots), 2);
+        assert_eq!(swift_sneak_level(&leather_boots), 3);
+        // An empty slot never contributes, and levels clamp to the vanilla maximum.
+        assert_eq!(respiration_level(&ferrite_item::ItemStack::empty()), 0);
+        assert_eq!(depth_strider_level(&ferrite_item::ItemStack::empty()), 0);
+        let mut over = stack("minecraft:leather_boots");
+        let mut oench = Enchantments::default();
+        oench.levels.insert("minecraft:frost_walker".into(), 9);
+        over.components
+            .insert(component_ids::ENCHANTMENTS, Component::Enchantments(oench));
+        assert_eq!(frost_walker_level(&over), 2);
         assert!(has_binding_curse(&leather_boots));
         assert!(is_wearing_leather_armor(&[&leather_boots]));
     }
