@@ -27,6 +27,7 @@ pub mod breed;
 pub mod combat;
 pub mod creeper;
 pub mod dragon;
+pub mod drowned;
 pub mod effect;
 pub mod enderman;
 pub mod equipment;

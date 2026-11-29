@@ -2896,6 +2896,20 @@ pub fn tick_full_with_scratch(
                         f64::from(kind.props().eye_height),
                         player_positions.as_slice(),
                     );
+                } else if kind == MobKind::Drowned
+                    && let Some(goal) =
+                        crate::drowned::daylight_target(blocks, start, in_water, bright_now, rng)
+                {
+                    // `DrownedGoToWaterGoal` / `GoToBeachGoal` / `SwimUpGoal`.
+                    directed = true;
+                    walking = follow_path_with(store, key, blocks, start, goal, &path_opts)
+                        .or_else(|| Some(yaw_towards(goal.x - start.x, goal.z - start.z)));
+                    speed = 1.0;
+                    look = look_at(
+                        start,
+                        f64::from(kind.props().eye_height),
+                        player_positions.as_slice(),
+                    );
                 } else {
                     look = look_at(
                         start,

@@ -369,7 +369,7 @@ fn travel_step(
 pub const WATER_SEARCH_RADIUS: i32 = 24;
 /// `TurtlePanicGoal`: the water search radius when a turtle is hurt.
 pub const PANIC_WATER_RADIUS: i32 = 7;
-const SEA_LEVEL: i32 = 63;
+pub(crate) const SEA_LEVEL: i32 = 63;
 
 /// A random water source target for the turtle water goal.
 pub fn find_water(
@@ -402,7 +402,7 @@ pub fn block_center(at: [i32; 3]) -> Vec3 {
     )
 }
 
-fn is_water_block(blocks: &impl BlockGetter, at: [i32; 3]) -> bool {
+pub(crate) fn is_water_block(blocks: &impl BlockGetter, at: [i32; 3]) -> bool {
     blocks
         .block_state(at[0], at[1], at[2])
         .is_some_and(is_water)

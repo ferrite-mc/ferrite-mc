@@ -241,7 +241,7 @@ that name", which is a lead, not proof) found these behaviors with **no Ferrite 
 
 - Silverfish `MergeWithStoneGoal` / `WakeUpFriendsGoal` (no infested-block handling at all).
 - Panda roll, lie-on-back and sit goals; Dolphin treasure search and item play.
-- Drowned `GoToWaterGoal`, `GoToBeachGoal`, `SwimUpGoal`.
+- Drowned `GoToWaterGoal`, `GoToBeachGoal`, `SwimUpGoal`: done (`drowned.rs`; daylight, no target; exact goal priorities against the other goals are unverified).
 - Fox `SeekShelterGoal` and item search; raider `PathfindToRaidGoal` and village movement.
 Hits exist for the rest (bee, cat, squid ink, strider lava, illusioner, shulker peek, schooling
 fish, banner captains), but whether their timings match was not compared.
@@ -260,5 +260,5 @@ on tries one random neighbouring block each tick with probability 1/10 and, on a
 turns it infested and vanishes (`SilverfishMerge`). Breaking an infested block in survival without
 Silk Touch releases a silverfish. Simplified: the wake-up scan takes the first blocks found in a
 fixed order rather than vanilla's incremental per-tick scan, and the merge needs no idle
-navigation check. Still open from the fourth slice: Panda, Dolphin, Drowned water goals, Fox
+navigation check. Still open from the fourth slice: Panda, Dolphin, Fox
 shelter and item search, raider raid pathing.
