@@ -99,6 +99,16 @@ p99는 8.7/12.5 ms로 11-23의 8.7/16.8 ms와 비슷하거나 좋다. 평균 차
   (p99 11.790 / 15.608, RSS 1,319 / 1,687 MiB, 800/800 접속). **이 날짜 이전의 봇 수치와
   직접 비교하지 말 것.**
 
+**PGO (`tools/pgo.sh`):** 학습(걷기·view 6·forceload·300봇)과 측정(still·view 10·400봇)을 다르게
+하고 교차 3라운드로 쟀다. 평균 MSPT superflat 2.824→2.472 ms(-12.4%), fixture 2.849→2.476 ms
+(-13.1%). **`examples/bots` 바이너리에서 잰 값이고, 배포용 `ferrite-server`/Windows 릴리스는
+PGO 빌드가 아니다.** 릴리스 파이프라인에 넣으려면 실제 서버 바이너리로 학습하고 릴리스마다
+프로파일을 다시 만들어야 한다(프로파일은 소스에 묶여 오래되면 효과가 떨어진다).
+
+**좀비 무기 롤 (`62ab4988`):** `Zombie.populateDefaultEquipmentSlots`(Hard 5%/그 외 1%, 철 검·창·삽
+1:1:4)를 Zombie/Husk/ZombieVillager에 추가했다. 창 AI(`SpearUseGoal`)는 없어서 철 창 좀비는
+창을 들고 근접 공격만 한다. 상세와 jar에서 뽑은 상수는 `docs/mob-goal-audit-2026-11-29.md`.
+
 **바닐라 차이 수정 (`b6a68ddd`):** 호흡·물갈퀴·차가운 걸음·신속한 잠행이 갑옷 4칸 전체의
 최댓값으로 계산되어, `/give`로 가슴 갑옷에 물갈퀴를 붙이면 효과가 났다. 바닐라 26.3 데이터의
 `slots`는 `head`/`feet`/`feet`/`legs`다. `ferrite_entity::combat::{respiration,depth_strider,

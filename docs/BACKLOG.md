@@ -375,7 +375,12 @@ Real-client plugin UI checks remain manual.
   superflat p99 (RSS +40%), so bot numbers in these docs are conservative; `examples/bots` now
   uses mimalloc too, and the new reference is 400 bots 2.721 / 2.897 ms and 800 bots
   4.848 / 4.893 ms (superflat / fixture, 800/800 joined). Do not compare with pre-2026-11-29 bot
-  numbers. Locator bar pair loop:
+  numbers. PGO (`tools/pgo.sh`, trained on a walking/forceload 300-bot run, measured on still/view10
+  400 bots, 3 interleaved rounds, mimalloc harness): average MSPT superflat 2.824 -> 2.472 ms
+  (-12.4%), fixture 2.849 -> 2.476 ms (-13.1%). This was measured on the `examples/bots`
+  binary; the shipped `ferrite-server` and the Windows release are **not** PGO-built, so wiring
+  it into the release pipeline (train the real binary, rebuild per release) is still open.
+  Locator bar pair loop:
   per-receiver lookups hoisted and one `sent` probe per pair, `ferrite-locator` ~22% -> ~18% of
   samples (no MSPT change, it is off the coordinator). Still the largest serial item:
   `global-tick/entity-tracking` ~2.15 ms/tick at 400 clustered bots.
