@@ -1905,8 +1905,6 @@ pub fn tick_full_with_scratch(
                         }
                         MobKind::Ghast => {
                             directed = true;
-                            walking = None;
-                            speed = 0.0;
                             // `RandomFloatAroundGoal`: drift to a random point within 16 blocks
                             // on every axis, picking a new one on arrival.
                             let anchor = mob::state(store, key).and_then(|s| s.ram_target);
