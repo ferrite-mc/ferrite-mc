@@ -354,10 +354,15 @@ Real-client plugin UI checks remain manual.
   lock/wake per packet or command batch. The 2026-11-19 40-cycle `/forceload` run measured 5,078
   vs 5,112 changes/s (0.99x, i.e. no throughput gain) but 50.9 vs 426.8 ms total holder-signal
   time (8.39x lower). The player chunk-stream harness is experimental and opt-in. The 800-bot
-  rerun landed on 2026-11-23 (`docs/perf/2026-11-23/chunk-and-fixture.md`:   `superflat` p50 14.030 ms / p99 42.730 ms, 800/800, 35.3 s). The post-2026-11-27 rerun was
-  taken on 2026-11-28 but the shared host was at load 21.5, so its raw numbers are recorded in
-  `docs/perf/2026-11-28/800-bots.md` and are **not** comparable; a quiet-host repeat (load under
-  2) is still open. See also `docs/perf/2026-11-19/holder-batching.md`.
+  rerun landed on 2026-11-23 (`docs/perf/2026-11-23/chunk-and-fixture.md`: `superflat` p50
+  14.030 ms / p99 42.730 ms, 800/800, 35.3 s). The post-2026-11-27 rerun is now complete: the
+  first pass on 2026-11-28 was contended, but a quiet-host repeat reproduced ~105 ms and an A/B
+  bisect found a 17x per-player `survival_tick` regression at `ff791dd4` (empty armor slots were
+  rescanned for enchantments every tick). Skipping those scans and hoisting the `block_drops`
+  gamerule read out of the per-player loop restored 400 bots to 3.225 / 2.981 ms and 800 bots to
+  6.012 / 6.448 ms (superflat / fixture, average; p99 8.686 / 12.525 and 20.399 / 28.555 ms).
+  Details, bisect and raw runs: `docs/perf/2026-11-28/800-bots.md`. See also
+  `docs/perf/2026-11-19/holder-batching.md`.
 - `/tick rate 10000` coordinator event-branch starvation is fixed (`events.recv()` now precedes
   `clock.tick()` in `game/mod.rs`, keeping `signals.recv()` first; pinned by
   `unpaced_tick_rate_does_not_starve_console_commands_or_shutdown`). The unpaced holder suites in

@@ -60,9 +60,10 @@
 | **`superflat` 400 Bots** | 400 / 400 | **44.44 / 51.88 ms** | **2.816 / 9.483 ms** | **317.3 MiB** | 583.8% |
 | **`fixture` 400 Bots** | 400 / 400 | **44.33 / 63.40 ms** | **2.399 / 14.556 ms** | **504.1 MiB** | 571.9% |
 
+- **`2026-11-28` detailed 800-bot rerun (Ferrite-only)**: at `view=10`, 800 still bots average **`6.012 ms`** (`superflat`) / **`6.448 ms`** (`fixture`), p99 **`20.399 / 28.555 ms`**, 800/800, RSS `625.8 / 907.2 MiB`, CPU `826 / 839%`. The same shape at 400 bots is `3.225 / 2.981 ms`. This pass found and fixed a **17x `survival_tick` regression** since 2026-11-25 (all four empty armor slots were rescanned for enchantments every tick); the pre-fix 800-bot result was `105.6 / 106.8 ms`. Details, bisect and raw data: [2026-11-28 report](docs/perf/2026-11-28/800-bots.md). The other servers (Folia, Paper, Vanilla, Pumpkin) were not rerun because their jars and server setup are not in this repository.
 - **Pure-Rust Worldgen Scaling (`worldgen_bench`, `2026-11-25`)**: Overworld `1T 315.5/s (p50 2.79 ms) → 4T 1,251.9/s (99.2% eff.) → 6T 1,845.9/s (97.5% eff.) → 12T 2,109.6/s (6.69x, peak 2,136.7/s)`, Nether **`11,766.3/s` (peak `12,365.9/s`, `0.085 ms/chunk`)**, End **`21,572.4/s` (`0.046 ms/chunk`, peak `21,605.9/s`)**
 - **Engine Hotpaths (`flush_bench`, `2026-11-25`)**: `.fworld` v3 LZ4 64-chunk save **`3.21 ms`** (**2.01x** vs serial Anvil Zlib `6.46 ms`), 200-player chunk fan-out **`0.21 ms`** (**186.6x**), `1,000x` heightmap recompute **`14.02 ms`** (`14.0 us/chunk`), `50,000x` raycast **`1.09 ms`** (`21.9 ns/ray`)
-- <sub>Full report: [2026-11-25 Benchmark Report](docs/perf/2026-11-25/README.md) · Historical: [2026-11-24 Report](docs/perf/2026-11-24/README.md) · [2026-11-23 Report](docs/perf/2026-11-23/server-comparison.md)</sub>
+- <sub>Latest 800-bot report: [2026-11-28 regression analysis and detailed run](docs/perf/2026-11-28/800-bots.md) · 5-way comparison: [2026-11-25 Benchmark Report](docs/perf/2026-11-25/README.md) · Historical: [2026-11-24 Report](docs/perf/2026-11-24/README.md) · [2026-11-23 Report](docs/perf/2026-11-23/server-comparison.md)</sub>
 
 ---
 

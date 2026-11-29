@@ -4427,8 +4427,16 @@ impl Player {
             self.inventory.get(ferrite_inventory::CHEST),
             self.inventory.get(ferrite_inventory::HEAD),
         ];
-        let depth_strider = combat::depth_strider_level(&armor_slots);
-        let swift_sneak = combat::swift_sneak_level(&armor_slots);
+        // Armor-derived attributes can only change while a worn stack exists; scanning four
+        // empty slots every tick is pure overhead (and the common case for new players).
+        let (depth_strider, swift_sneak) = if armor_slots.iter().any(|stack| !stack.is_empty()) {
+            (
+                combat::depth_strider_level(&armor_slots),
+                combat::swift_sneak_level(&armor_slots),
+            )
+        } else {
+            (0, 0)
+        };
         let mut updates = Vec::new();
         // The client sizes the health bar from its own `max_health` attribute, so tell it.
         if self.survival.max_health.to_bits() != self.survival.sent_max_health.to_bits()
@@ -4569,9 +4577,16 @@ impl Player {
             self.inventory.get(ferrite_inventory::CHEST),
             self.inventory.get(ferrite_inventory::HEAD),
         ];
-        let respiration = combat::respiration_level(&armor_slots);
-        let frost_walker = combat::frost_walker_level(&armor_slots);
-        let wearing_leather = combat::is_wearing_leather_armor(&armor_slots);
+        let (respiration, frost_walker, wearing_leather) =
+            if armor_slots.iter().any(|stack| !stack.is_empty()) {
+                (
+                    combat::respiration_level(&armor_slots),
+                    combat::frost_walker_level(&armor_slots),
+                    combat::is_wearing_leather_armor(&armor_slots),
+                )
+            } else {
+                (0, 0, false)
+            };
         self.survival.shrieker_cooldown = self.survival.shrieker_cooldown.saturating_sub(1);
         self.refresh_attributes();
         let in_powder_snow = ferrite_data::blocks::state(feet_state)
@@ -16235,12 +16250,7 @@ impl Region {
         ferrite_entity::falling::tick_falling_blocks(&mut self.entities, &mut adapter, -64, 320);
     }
     /// Spawns the loot of the blocks a player broke in survival as item entities.
-    fn drop_broken_blocks(&mut self, p: &mut Player, ctx: &TickContext) {
-        let block_drops = ctx
-            .rules
-            .lock()
-            .map(|r| SurvivalRules::from(&r).block_drops)
-            .unwrap_or(true);
+    fn drop_broken_blocks(&mut self, p: &mut Player, ctx: &TickContext, block_drops: bool) {
         let held = p.inventory.selected_item();
         for (pos, state) in p.broken.drain(..) {
             let Ok(state) = u16::try_from(state) else {
@@ -18969,7 +18979,7 @@ impl Region {
                 }
                 None => p.chunks_tick(&mut self.generator, &moving_pistons),
             }
-            self.drop_broken_blocks(&mut p, ctx);
+            self.drop_broken_blocks(&mut p, ctx, rules.block_drops);
             self.players.insert(id, p);
         }
         self.scratch_ids = ids;

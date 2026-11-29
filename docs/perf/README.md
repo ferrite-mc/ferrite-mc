@@ -1,15 +1,17 @@
 # Performance baseline (2026-11-11, base `6aca3fc`)
 
-> Latest result: [Ferrite vs Folia · Leaf · Paper · Purpur — full 100/200/400-bot run](2026-11-23/server-comparison.md)
-> (Ferrite `5e76edd2`; every server was rerun on 2026-11-23). The historical baseline below
-> is unchanged.
+> Latest cross-server results: [Ferrite vs Folia · Leaf · Paper · Purpur — full 100/200/400-bot
+> run](2026-11-23/server-comparison.md) and the [2026-11-25 comprehensive five-way
+> report](2026-11-25/README.md). The historical baseline below is unchanged.
 >
-> A post-2026-11-27 800-bot rerun is in [`2026-11-28/800-bots.md`](2026-11-28/800-bots.md), but
-> the shared host was at load 21.5 on 12 CPUs, so it is raw evidence only, not a new baseline.
+> Latest detailed 800-bot Ferrite rerun: [`2026-11-28/800-bots.md`](2026-11-28/800-bots.md). On a
+> quiet host, 800 bots at `view=10` measure **6.012 ms superflat / 6.448 ms fixture** average
+> (p99 20.399 / 28.555 ms) after fixing a **17x `survival_tick` regression** introduced after
+> 2026-11-25; the same report keeps the pre-fix 105 ms numbers, the bisect and the raw data.
 
-Raw outputs are committed next to this file. Nothing here claims a speedup: the only
-server-side change on this branch that touches the measured paths is a statistics counter and a
-gateway age write that only runs in the End, so these numbers are the baseline for later work.
+Raw outputs are committed next to this file. The 2026-11-28 report is a within-Ferrite
+regression repair, not a cross-server speedup claim; the historical baseline below is retained
+unchanged as the reference for later work.
 
 Machine: Linux 7.0 x86_64, Intel Xeon Platinum 8358 (12 logical CPUs), 62 GiB RAM.
 Server and bots share one process (`examples/bots.rs`), so CPU and RSS include the 800 bot
