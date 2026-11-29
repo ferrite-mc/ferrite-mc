@@ -228,3 +228,25 @@ started; breeding in particular depends on it (willingness is food-based in vani
   to the crop, and this path has no region-level test.
 - Not done: vanilla's exact spear pathing and the priority/timing comparison of every mob's
   existing goals (only goal lists were read).
+
+### Fourth slice: automated goal extraction and feature-keyword gaps
+
+`tools/extract_goals.py <out.json>` reads `registerGoals`/`addBehaviourGoals` of every entity class
+in the local 26.3 jar and writes `{class: [[priority, goal class], ...]}` (57 classes have the
+method; only class names and priorities are kept, no Mojang code). It is a generator, not a
+comparison: priorities were not checked against Ferrite's branch order.
+
+A feature-keyword search of `ferrite-entity` and `ferrite-server` (zero hits means "no code with
+that name", which is a lead, not proof) found these behaviors with **no Ferrite counterpart**:
+
+- Silverfish `MergeWithStoneGoal` / `WakeUpFriendsGoal` (no infested-block handling at all).
+- Panda roll, lie-on-back and sit goals; Dolphin treasure search and item play.
+- Drowned `GoToWaterGoal`, `GoToBeachGoal`, `SwimUpGoal`.
+- Fox `SeekShelterGoal` and item search; raider `PathfindToRaidGoal` and village movement.
+Hits exist for the rest (bee, cat, squid ink, strider lava, illusioner, shulker peek, schooling
+fish, banner captains), but whether their timings match was not compared.
+
+What was **not** done and why: none of the five gaps above was implemented in this pass. Silverfish
+needs the infested block family plus a region-side block event, Panda and Dolphin need new
+per-mob state and metadata, and the Drowned goals need water-aware pathing; each deserves its own
+slice with the jar read first.
