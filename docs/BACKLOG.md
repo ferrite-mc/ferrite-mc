@@ -198,6 +198,11 @@ and vault and trading screens.
 
 ## 2. Entity and mob parity
 
+- Goal-by-goal audit against the 26.3 jar has started: `docs/mob-goal-audit-2026-11-29.md`
+  (zombie, skeleton, creeper). One verified gap so far: `SpearUseGoal` and the iron-spear
+  equipment roll for Zombie-family mobs and Zombified Piglin. Priorities and timings of the
+  goals that do exist are still unaudited; villager, piglin/hoglin, witch and enderman are next.
+
 - Entity replacement when a player leaves and returns to chunks is pinned by regression tests
   (`two_viewers_one_leaving_first_then_reentry_keeps_one_entity` in `game/mod.rs`,
   `a_chunk_stays_held_until_the_last_viewer_releases_it` in `game/region.rs`). A real-client
