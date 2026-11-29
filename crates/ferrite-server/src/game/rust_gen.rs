@@ -20,6 +20,8 @@ use super::generator::{ChunkGenerator, Generated, Placed, StructureStart, TreeCo
 
 #[path = "rust_decorate.rs"]
 mod decorate;
+#[path = "rust_fortress.rs"]
+mod fortress;
 #[path = "rust_jigsaw.rs"]
 mod jigsaw;
 
@@ -678,6 +680,46 @@ pub struct RustGenerator {
 }
 
 impl RustGenerator {
+    /// The memoised piece boxes of the fortress starting in a chunk.
+    fn fortress_layout(&self, spec: &StructureSpec, cx: i32, cz: i32) -> Vec<[i32; 6]> {
+        type Layouts = std::sync::Mutex<HashMap<(u64, i32, i32), Arc<Vec<[i32; 6]>>>>;
+        static CACHE: std::sync::OnceLock<Layouts> = std::sync::OnceLock::new();
+        let mut cache = CACHE
+            .get_or_init(Default::default)
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        if cache.len() > 4096 {
+            cache.clear();
+        }
+        cache
+            .entry((self.seed, cx, cz))
+            .or_insert_with(|| {
+                Arc::new(fortress::layout(self.seed, cx, cz, spec.y_min, spec.y_max))
+            })
+            .as_ref()
+            .clone()
+    }
+
+    /// The fortress piece boxes of the start in `(chunk_x, chunk_z)`, when `id` is a fortress.
+    fn fortress_pieces(
+        &self,
+        dimension: Dimension,
+        id: &str,
+        chunk_x: i32,
+        chunk_z: i32,
+    ) -> Option<Vec<[i32; 6]>> {
+        let spec = STRUCTURE_SPECS.iter().find(|s| {
+            s.dimension == dimension && s.id == "minecraft:fortress" && structure_matches(s, id)
+        })?;
+        let (rx, rz) = (
+            chunk_x.div_euclid(spec.spacing),
+            chunk_z.div_euclid(spec.spacing),
+        );
+        let (scx, scz) =
+            structure_chunk_in_region(self.seed, spec.salt, spec.spacing, spec.separation, rx, rz);
+        ((scx, scz) == (chunk_x, chunk_z)).then(|| self.fortress_layout(spec, scx, scz))
+    }
+
     /// Builds a `RustGenerator` for `seed` using vanilla data under `vanilla_data` when present.
     pub fn new(seed: u64, registry: Arc<RuntimeRegistry>) -> Self {
         let default_data =
@@ -1516,6 +1558,9 @@ impl ChunkGenerator for RustGenerator {
         chunk_x: i32,
         chunk_z: i32,
     ) -> anyhow::Result<Vec<[i32; 6]>> {
+        if let Some(boxes) = self.fortress_pieces(dimension, id, chunk_x, chunk_z) {
+            return Ok(boxes);
+        }
         let starts = self.structure_starts(dimension, chunk_x, chunk_z)?;
         Ok(starts
             .into_iter()
@@ -1534,6 +1579,33 @@ impl ChunkGenerator for RustGenerator {
     ) -> anyhow::Result<bool> {
         let cx = x.div_euclid(16);
         let cz = z.div_euclid(16);
+        if let Some(spec) = STRUCTURE_SPECS.iter().find(|s| {
+            s.dimension == dimension && s.id == "minecraft:fortress" && structure_matches(s, id)
+        }) {
+            // A fortress reaches up to 112 blocks, so its start may sit in a neighbouring cell.
+            let (rx, rz) = (cx.div_euclid(spec.spacing), cz.div_euclid(spec.spacing));
+            for dz in -1..=1 {
+                for dx in -1..=1 {
+                    let (scx, scz) = structure_chunk_in_region(
+                        self.seed,
+                        spec.salt,
+                        spec.spacing,
+                        spec.separation,
+                        rx + dx,
+                        rz + dz,
+                    );
+                    let hit = self.fortress_layout(spec, scx, scz).iter().any(|b| {
+                        (b[0]..=b[3]).contains(&x)
+                            && (b[1]..=b[4]).contains(&y)
+                            && (b[2]..=b[5]).contains(&z)
+                    });
+                    if hit {
+                        return Ok(true);
+                    }
+                }
+            }
+            return Ok(false);
+        }
         for spec in STRUCTURE_SPECS
             .iter()
             .filter(|s| s.dimension == dimension && structure_matches(s, id))
@@ -1689,6 +1761,50 @@ impl ChunkGenerator for RustGenerator {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn fortress_structure_at_follows_the_pieces_not_the_whole_bounds() {
+        let base = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../vanilla/26.3/generated");
+        if !base.exists() {
+            return;
+        }
+        let registry = Arc::new(RuntimeRegistry::load(&base).unwrap());
+        let generator = RustGenerator::with_vanilla_data(77, Arc::clone(&registry), &base);
+        let spec = STRUCTURE_SPECS
+            .iter()
+            .find(|s| s.id == "minecraft:fortress")
+            .unwrap();
+        let (scx, scz) =
+            structure_chunk_in_region(77, spec.salt, spec.spacing, spec.separation, 0, 0);
+        let pieces = generator.fortress_layout(spec, scx, scz);
+        let first = pieces[0];
+        let centre = [
+            (first[0] + first[3]) / 2,
+            (first[1] + first[4]) / 2,
+            (first[2] + first[5]) / 2,
+        ];
+        let at = |p: [i32; 3]| {
+            generator
+                .structure_at(Dimension::Nether, "minecraft:fortress", p[0], p[1], p[2])
+                .unwrap()
+        };
+        assert!(at(centre), "inside a piece");
+        assert!(!at([centre[0], 200, centre[2]]), "above every piece");
+        let whole = structure_bounds(spec, scx, scz);
+        let gap = (whole[0]..=whole[3])
+            .flat_map(|x| (whole[2]..=whole[5]).map(move |z| [x, whole[1], z]))
+            .any(|p| !at(p));
+        assert!(
+            gap,
+            "the whole bounds contain positions outside every piece"
+        );
+        assert_eq!(
+            generator
+                .structure_pieces(Dimension::Nether, "minecraft:fortress", scx, scz)
+                .unwrap(),
+            pieces
+        );
+    }
 
     #[test]
     fn rust_generator_decorates_ores_caves_and_structures_deterministically() {

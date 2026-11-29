@@ -466,10 +466,12 @@ spawn as a school (first fish leads, the rest follow and swim back once more tha
 a missing leader frees them; a lone leader disbands 1 in 200 ticks, loose fish adopt or become leaders within 8 blocks up to the cluster size).
 
 Still differs (honest list):
-- Structure `bounding_box: piece` overrides (nether fortress, trial chambers) use the whole
-  structure's generator bounds. The fortress has no generated pieces at all and the jigsaw
-  assembler is not vanilla-exact, so a piece-accurate test needs a real structure generator. Ferrite places no fortress blocks at
-  all (only the overall bounds exist), so the pieces would have nothing to match.
+- Nether fortress `bounding_box: piece` overrides test a generated piece layout
+  (`rust_fortress.rs`: bridge crossing start, bridges, crossings, rooms, throne, entrance and
+  castle corridors with vanilla's weights and limits, 112-block reach). The shape follows
+  vanilla's design but is Ferrite's own random stream, so a seed's fortress is not the vanilla
+  fortress, and the world still places only the blaze balcony template. Trial chambers still
+  use their whole bounds.
 - The census is not a single lock-step count: regions tick in parallel, so a neighbour's spawns
   of the same tick are visible only once it has published them (right after its spawn pass).
 
