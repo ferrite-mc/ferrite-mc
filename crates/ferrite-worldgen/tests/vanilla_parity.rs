@@ -202,8 +202,8 @@ fn compare_against_vanilla_fixture_chunks() {
         "expected mean_abs_height_err < 0.1 blocks against vanilla fixture, got {mae:.3}"
     );
     assert!(
-        exact_surface * 100 >= total_cols * 95,
-        "expected >= 95% exact surface columns, got {exact_surface}/{total_cols}"
+        exact_surface * 100 >= total_cols * 99,
+        "expected >= 99% exact surface columns, got {exact_surface}/{total_cols}"
     );
     assert!(
         exact_biome * 100 >= total_biome_cells * 90,

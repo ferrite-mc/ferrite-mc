@@ -554,6 +554,24 @@ impl NoiseChunkGenerator {
             .sole_interpolated()
             .filter(|_| self.settings.final_density.eval_outer_f32(0.0) == 0.0);
 
+        // `min(squeeze(interpolated(..)), other)`: the first operand is interpolated exactly, the
+        // second one is sampled at the corners that matter and interpolated alongside it.
+        let min_exact =
+            self.settings
+                .final_density
+                .as_top_level_min()
+                .filter(|(primary, secondary)| {
+                    !secondary.has_cached_nodes()
+                        && primary.sole_interpolated().is_some()
+                        && primary.eval_outer_f32(0.0) == 0.0
+                });
+        let mut inner_c: Vec<f32> = Vec::new();
+        let mut sec_c: Vec<f32> = Vec::new();
+        if min_exact.is_some() {
+            inner_c.resize(corner_count, 0.0);
+            sec_c.resize(corner_count, 1.0e9);
+        }
+
         if let Some((primary, secondary)) = self.settings.final_density.as_top_level_min()
             && !secondary.has_cached_nodes()
             && exact_inner.is_none()
@@ -575,13 +593,27 @@ impl NoiseChunkGenerator {
                     let wx = base_x + (cx * cell_w) as i32;
                     for cy in 0..cells_y {
                         let wy = min_y + (cy * cell_h) as i32;
-                        let val = primary.compute_cached_clamped(
-                            FunctionContext::new(wx, wy, wz),
-                            &self.noises,
-                            &mut eval_cache,
-                            f64::NEG_INFINITY,
-                            f64::INFINITY,
-                        );
+                        let val = if let Some(inner) = primary.sole_interpolated()
+                            && min_exact.is_some()
+                        {
+                            let v = inner.compute_cached_clamped(
+                                FunctionContext::new(wx, wy, wz),
+                                &self.noises,
+                                &mut eval_cache,
+                                f64::NEG_INFINITY,
+                                f64::INFINITY,
+                            ) as f32;
+                            inner_c[idx(cx, cy, cz)] = v;
+                            f64::from(primary.eval_outer_f32(v))
+                        } else {
+                            primary.compute_cached_clamped(
+                                FunctionContext::new(wx, wy, wz),
+                                &self.noises,
+                                &mut eval_cache,
+                                f64::NEG_INFINITY,
+                                f64::INFINITY,
+                            )
+                        };
                         corners[idx(cx, cy, cz)] = val;
                         if val > 0.0 {
                             y_flags[cy] = true;
@@ -624,6 +656,9 @@ impl NoiseChunkGenerator {
                             let wy = min_y + (cy * cell_h) as i32;
                             let s =
                                 secondary.compute(FunctionContext::new(wx, wy, wz), &self.noises);
+                            if min_exact.is_some() {
+                                sec_c[i] = s as f32;
+                            }
                             if s < corners[i] {
                                 corners[i] = s;
                             }
@@ -763,15 +798,11 @@ impl NoiseChunkGenerator {
 
                     // Vanilla's float cell interpolation (`InterpolatedFunction.fillCell`): lerp along z,
                     // then x, then step the remaining y gradient with `value += valueStep`.
-                    let mut cell_dens = [0.0f32; 512];
-                    {
+                    let fill = |out: &mut [f32; 512], v: [f32; 8]| {
                         let lerp = |a: f32, p0: f32, p1: f32| p0 + a * (p1 - p0);
                         let inv_xz = 1.0f32 / cell_w as f32;
                         let inv_y = 1.0f32 / cell_h as f32;
-                        let (v000, v100, v010, v110) =
-                            (c000 as f32, c100 as f32, c010 as f32, c110 as f32);
-                        let (v001, v101, v011, v111) =
-                            (c001 as f32, c101 as f32, c011 as f32, c111 as f32);
+                        let [v000, v100, v010, v110, v001, v101, v011, v111] = v;
                         for dz in 0..cell_w {
                             let az = dz as f32 * inv_xz;
                             let v00 = lerp(az, v000, v001);
@@ -785,11 +816,46 @@ impl NoiseChunkGenerator {
                                 let step = (v_1 - v_0) * inv_y;
                                 let mut value = v_0;
                                 for dy in 0..cell_h {
-                                    cell_dens[(dy * cell_w + dz) * cell_w + dx] = value;
+                                    out[(dy * cell_w + dz) * cell_w + dx] = value;
                                     value += step;
                                 }
                             }
                         }
+                    };
+                    let mut cell_dens = [0.0f32; 512];
+                    let mut cell_sec = [0.0f32; 512];
+                    if min_exact.is_some() {
+                        let g = |dx: usize, dy: usize, dz: usize, a: &[f32]| {
+                            a[idx(cx + dx, cy + dy, cz + dz)]
+                        };
+                        let pick = |a: &[f32]| {
+                            [
+                                g(0, 0, 0, a),
+                                g(1, 0, 0, a),
+                                g(0, 1, 0, a),
+                                g(1, 1, 0, a),
+                                g(0, 0, 1, a),
+                                g(1, 0, 1, a),
+                                g(0, 1, 1, a),
+                                g(1, 1, 1, a),
+                            ]
+                        };
+                        fill(&mut cell_dens, pick(&inner_c));
+                        fill(&mut cell_sec, pick(&sec_c));
+                    } else {
+                        fill(
+                            &mut cell_dens,
+                            [
+                                c000 as f32,
+                                c100 as f32,
+                                c010 as f32,
+                                c110 as f32,
+                                c001 as f32,
+                                c101 as f32,
+                                c011 as f32,
+                                c111 as f32,
+                            ],
+                        );
                     }
                     for dy in 0..cell_h {
                         let wy = cell_wy_base + dy as i32;
@@ -800,7 +866,10 @@ impl NoiseChunkGenerator {
                             for dx in 0..cell_w {
                                 let lx = cx * cell_w + dx;
                                 let interpolated = cell_dens[(dy * cell_w + dz) * cell_w + dx];
-                                let density = if exact_inner.is_some() {
+                                let density = if let Some((primary, _)) = min_exact {
+                                    let i = (dy * cell_w + dz) * cell_w + dx;
+                                    f64::from(primary.eval_outer_f32(interpolated).min(cell_sec[i]))
+                                } else if exact_inner.is_some() {
                                     f64::from(
                                         self.settings.final_density.eval_outer_f32(interpolated),
                                     )

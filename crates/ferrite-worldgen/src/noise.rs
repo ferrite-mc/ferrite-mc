@@ -689,12 +689,13 @@ impl NormalNoise {
     /// Creates a `NormalNoise` matching Minecraft 26.3's `NormalNoise(Parameters)` formula:
     /// octaves have `amp_i = base_amplitude * (2^(n-1)/(2^n-1)) * 0.5^i * mod_i`, and
     /// `normalizationFactor = (sum_amps / 3) / (sqrt(sum((0.2702247831245211 * |amp_i|)^2)) * sqrt(2))`.
-    pub fn with_base_amplitude<R: NoiseRandom>(
+    pub fn with_base_amplitude<R: NoiseRandom + Clone>(
         rng: &mut R,
         first_octave: i32,
         amplitudes: &[f64],
         base_amplitude: f64,
     ) -> Self {
+        let mut float_rng = rng.clone();
         let mut n = Self::new(rng, first_octave, amplitudes);
         let count = amplitudes.len();
         if count == 0 {
@@ -720,6 +721,29 @@ impl NormalNoise {
             n.first.rebuild_active();
             n.second.rebuild_active();
             n.value_factor = (sum_amps / 3.0) / (est_dev * std::f64::consts::SQRT_2);
+            // 26.3 samples `NormalNoise` as an interleaved float `NoiseStack`.
+            let first_factory = float_rng.fork_positional_rng();
+            let second_factory = float_rng.fork_positional_rng();
+            let mut layers = Vec::new();
+            let mut frequency = 2.0_f64.powi(first_octave);
+            let mut amplitude = base_amplitude * lfvf;
+            for (i, &m) in amplitudes.iter().enumerate() {
+                if m != 0.0 {
+                    let seed = format!("octave_{}", first_octave + i as i32);
+                    let factor = (n.value_factor * (amplitude * m)) as f32;
+                    let mut a = first_factory.hash_of(&seed);
+                    layers.push((FloatPerlinBox(FloatPerlin::new(&mut a)), frequency, factor));
+                    let mut b = second_factory.hash_of(&seed);
+                    layers.push((
+                        FloatPerlinBox(FloatPerlin::new(&mut b)),
+                        frequency * 1.018_126_888_217_522_7,
+                        factor,
+                    ));
+                }
+                frequency *= 2.0;
+                amplitude *= 0.5;
+            }
+            n.legacy = Some(std::sync::Arc::new(LegacyNetherNoise { layers }));
         }
         n
     }
