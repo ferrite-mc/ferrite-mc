@@ -397,3 +397,38 @@ Now matching 26.3:
 
 Known remaining differences: none tracked. The golem scan is local to the golem rather than a
 world-wide POI table, which gives the same answer for the 32-block village test it is used for.
+
+## Ninth pass: gaps outside the goal audit (inventory, not yet fixed)
+
+Collected from `not modelled` / `simplified` / `approximated` notes in the code and docs plus a
+spot check of spawning. Attributes (health, speed, damage, follow range) come straight from the
+generated vanilla data, so they are not a gap.
+
+### Simplified goal behaviour (known)
+- Cat: bed lie-down uses a simplified facing offset; chest sit skips the open-count check.
+- Golem village: local block scan plus claimed POIs instead of a world POI table.
+- `AvoidEntityGoal`: one angle held for 40 ticks instead of a single computed path.
+- Raid: per-difficulty raider counts are fixed groups, not the `RaiderType` tables; raid radius is a
+  horizontal distance.
+- Villager: claims are per region (two regions may claim one block near a border); profession work
+  goals, sleeping pose and gossip decay/sharing are absent; breeding and trading are simplified;
+  villager type is always plains; offers with `merchant_predicate` are skipped.
+- Panda: scared, eating, item search and ground-item sit are absent.
+- Fox: thunder and the village check are absent. Piglin: item-pickup behaviours, armour
+  enchantments and drop chances. Creeper: flint ignition handled elsewhere.
+- Turtle: 34-chunk loaded-area check approximated by the target chunk read.
+- Enderman, dragon: perched phase timings are "as remembered", not checked against the jar.
+- Sun-avoid door search looks one to two blocks ahead (`sun.rs`).
+- Physics: bouncy blocks (slime) are not modelled; fishing bobber constants "as remembered";
+  rain/sky/open-water checks absent; crit condition ignores climbing, water, blindness.
+
+### Not compared at all
+- Natural spawning has only the creature and monster categories. Ambient (bats), water creature
+  (squid, cod, dolphin), underground water (glow squid), water ambient (tropical fish) and axolotl
+  spawning and their mob caps are missing, as is spawn-cap tracking per category.
+- Pathfinding is a bounded weighted A* (1.5 * h, at most 4096 expansions, 128 waypoints), not
+  vanilla's `PathFinder`: node costs, `PathType` penalties (danger/damage blocks, cactus, fire),
+  and the path-recompute cadence are not compared with the jar.
+- Movement: `MoveControl`/`LookControl`/`JumpControl` smoothing (rotation limits per tick) is not
+  checked against vanilla.
+- Stale text: the villager header comment still says 16 waypoints; the pathfinder keeps 128.
