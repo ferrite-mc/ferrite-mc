@@ -260,7 +260,7 @@ on tries one random neighbouring block each tick with probability 1/10 and, on a
 turns it infested and vanishes (`SilverfishMerge`). Breaking an infested block in survival without
 Silk Touch releases a silverfish. Simplified: the wake-up scan takes the first blocks found in a
 fixed order rather than vanilla's incremental per-tick scan, and the merge needs no idle
-navigation check. Still open from the fourth slice: exact spear pathing and priority/timing parity
+navigation check. Still open from the fourth slice: the one-by-one priority/timing comparison of the remaining mobs
 (see below).
 
 ## Panda pose goals (`panda.rs`)
@@ -296,3 +296,15 @@ raid membership across saves.
   world source for the nearest `#minecraft:dolphin_located` structure within 50 chunks and the
   dolphin swims there at 1.3 until within 4 blocks. No structure found clears `gotFish`. Open: the
   air supply check (`>= 100`), the stuck state and the entity-event particles.
+
+## Spear pathing and a priority fix
+
+- `spear.rs` now matches `SpearUseGoal`: the run-up triggers inside the target-in-range radius
+  (squared 2.0) at any point of the charge, and retreat/run-up points walk `max(0, 9 - d)..max(1, 11 - d)`
+  (run-up `6 - d..7 - d`) blocks straight away from the target. Open: the random scatter of
+  `LandRandomPos.getPosAway`, the passenger `+2` distance and mount charge speed, and the
+  navigation-done trigger.
+- Priority fix: a burning animal (wolf, goat, polar bear, ...) now panics (`PanicGoal`, priority 1)
+  instead of continuing an attack (`MeleeAttackGoal`, priority 5).
+- `tools/extract_goals.py` output was compared for the animal panic/breed/tempt order; those
+  already agree. Every other mob's goal order still needs the same one-by-one comparison.

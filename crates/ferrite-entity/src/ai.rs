@@ -3375,7 +3375,9 @@ pub fn tick_full_with_scratch(
                     walking = follow_path_with(store, key, blocks, start, victim_pos, &path_opts);
                     speed = CHASE_ACCELERATION;
                 }
-            } else if let Some(target) = angry_at {
+            } else if let Some(target) = angry_at
+                && !(kind.is_animal() && fire > 0)
+            {
                 // A wild wolf chases and bites the player who hurt it.
                 directed = true;
                 let dx = target.pos.x - start.x;
@@ -6378,6 +6380,29 @@ mod tests {
         let mut store = EntityStore::default();
         let key = store.insert(new_mob(kind, Vec3::new(x, 64.0, 0.5), &mut Rng::new(5)));
         (store, key)
+    }
+
+    #[test]
+    fn a_burning_angry_wolf_panics_instead_of_chasing() {
+        // Vanilla: `PanicGoal` (priority 1) outranks `MeleeAttackGoal` (5).
+        let world = TestWorld::flat(64);
+        let run = |fire: u16| {
+            let (mut store, wolf) = one_mob(MobKind::Wolf, 0.5);
+            mob::retaliate(&mut store, wolf, Uuid::from_u128(9));
+            mob::state_mut(&mut store, wolf).unwrap().fire = fire;
+            let mut rng = Rng::new(6);
+            for _ in 0..20 {
+                tick_with(&mut store, &world, &[target(6.5, 0.5)], &mut rng);
+            }
+            store.pos(wolf).unwrap().x
+        };
+        let chasing = run(0);
+        let burning = run(100);
+        assert!(chasing > 1.5, "an unburnt wolf closes in, got {chasing}");
+        assert!(
+            burning < chasing - 0.5,
+            "a burning wolf does not chase: {burning} vs {chasing}"
+        );
     }
 
     #[test]

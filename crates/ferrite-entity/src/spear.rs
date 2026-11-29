@@ -15,6 +15,8 @@ use crate::rng::Rng;
 pub const APPROACH_DISTANCE_SQR: f64 = 10.0 * 10.0;
 /// Horizontal reach of a stab (`2.0` in the constructor).
 pub const STAB_RANGE: f64 = 2.0;
+/// `SpearUseGoal` `targetInRangeRadiusSq` (2.0 for zombies).
+pub const TARGET_IN_RANGE_SQR: f64 = 2.0;
 /// Ticks the mob runs away after a stab or an expired charge.
 pub const MAX_FLEEING_TICKS: i32 = 100;
 /// Back-off distance after a stab (vanilla cooldown distance 9..=11).
@@ -121,8 +123,9 @@ impl SpearUse {
             self.begin_retreat();
             return SpearAction::Charge;
         }
-        if in_reach && elapsed <= delay {
-            // Reached the target before the spear can hit: back off for a run-up.
+        if dist_sqr < TARGET_IN_RANGE_SQR {
+            // `SpearUseGoal`: within the target-in-range radius (squared 2.0) the mob backs off
+            // for a run-up instead of pressing against the target.
             let to = away_point_between(
                 pos,
                 target,
@@ -159,18 +162,26 @@ fn away_point(pos: Vec3, target: Vec3, rng: &mut Rng) -> Vec3 {
     )
 }
 
-/// A point `min..=max` blocks from `target`, on the far side of `pos`.
+/// `LandRandomPos.getPosAway(mob, min - d, max - d, ..)`: the mob walks `min - d ..= max - d`
+/// blocks (floored at 0 and 1 for the retreat, unclamped for the run-up) straight away from the
+/// target, so it ends `min..=max` blocks from it. The vanilla sample also scatters the direction
+/// randomly; here the line is exact.
 fn away_point_between(pos: Vec3, target: Vec3, min: i32, max: i32, rng: &mut Rng) -> Vec3 {
     let dx = pos.x - target.x;
     let dz = pos.z - target.z;
-    let len = (dx * dx + dz * dz).sqrt();
-    let (ux, uz) = if len > 1e-6 {
-        (dx / len, dz / len)
+    let d = (dx * dx + dz * dz).sqrt();
+    let (ux, uz) = if d > 1e-6 {
+        (dx / d, dz / d)
     } else {
         (1.0, 0.0)
     };
-    let dist = f64::from(min + rng.next_int(max - min + 1));
-    Vec3::new(target.x + ux * dist, pos.y, target.z + uz * dist)
+    let (lo, hi) = if min == COOLDOWN_DISTANCE_MIN {
+        ((f64::from(min) - d).max(0.0), (f64::from(max) - d).max(1.0))
+    } else {
+        (f64::from(min) - d, f64::from(max) - d)
+    };
+    let travel = lo + f64::from(rng.next_f32()) * (hi - lo);
+    Vec3::new(pos.x + ux * travel, pos.y, pos.z + uz * travel)
 }
 
 #[cfg(test)]

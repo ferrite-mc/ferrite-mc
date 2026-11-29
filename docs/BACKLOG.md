@@ -204,7 +204,7 @@ and vault and trading screens.
   Villager breeding, hero gifts, farmer composter work, bed jumping, food sharing and inventory
   drops are in (simplified), as are Johnny, the raider shout, wolf llama avoidance and spear
   repositioning. Open:
-  exact spear pathing and priority/timing parity of existing goals for every mob.
+  priority/timing parity of the goals of mobs not yet compared one by one.
 
 - Entity replacement when a player leaves and returns to chunks is pinned by regression tests
   (`two_viewers_one_leaving_first_then_reentry_keeps_one_entity` in `game/mod.rs`,
