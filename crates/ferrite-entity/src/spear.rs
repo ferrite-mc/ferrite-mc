@@ -89,11 +89,12 @@ impl SpearUse {
         let dx = target.x - pos.x;
         let dz = target.z - pos.z;
         let in_reach = dx * dx + dz * dz <= STAB_RANGE * STAB_RANGE + 1.0;
+        // The player-side `KineticCondition` also demands a minimum relative speed (4.6 blocks/s
+        // for damage), which an ordinary mob walking speed (about 3-4 blocks/s) never reaches, so
+        // mobs only honor the duration window; the speed still scales the damage.
         if elapsed > delay
             && in_reach
-            && combat::SPEAR_KINETIC_WEAPON
-                .damage
-                .test(elapsed - delay, speed, speed, 1.0)
+            && elapsed - delay <= combat::SPEAR_KINETIC_WEAPON.damage.max_duration_ticks
         {
             self.begin_retreat();
             return SpearAction::Stab {

@@ -1656,7 +1656,20 @@ pub fn tick_full_with_scratch(
                         }
                         MobKind::Piglin => {
                             directed = true;
-                            if !tick_piglin_crossbow(
+                            if tick_spear(
+                                store,
+                                key,
+                                kind,
+                                start,
+                                target,
+                                blocks,
+                                &path_opts,
+                                rng,
+                                &mut events,
+                                &mut walking,
+                                &mut speed,
+                            ) {
+                            } else if !tick_piglin_crossbow(
                                 store,
                                 key,
                                 kind,
@@ -4701,6 +4714,61 @@ fn reset_piglin_charge(store: &mut EntityStore, key: crate::EntityKey) {
     if changed {
         sync_mob_metadata_now(store, key);
     }
+}
+
+/// Spear charge / stab / retreat for a mob holding a spear (vanilla `SpearApproach`,
+/// `SpearAttack`, `SpearRetreat` on Piglin; `SpearUseGoal` on the zombie family). Returns
+/// `false` when the mob holds no spear or is still far enough away to chase normally.
+#[allow(clippy::too_many_arguments)]
+fn tick_spear(
+    store: &mut EntityStore,
+    key: crate::EntityKey,
+    kind: MobKind,
+    start: Vec3,
+    target: Target,
+    blocks: &impl BlockGetter,
+    path_opts: &path::PathOptions,
+    rng: &mut Rng,
+    events: &mut Vec<MobEvent>,
+    walking: &mut Option<f32>,
+    speed: &mut f64,
+) -> bool {
+    let holds_spear = mob::equipment_stack(store, key, crate::EquipmentSlot::MainHand)
+        .is_some_and(|stack| crate::combat::is_spear(&stack));
+    let Some(state) = mob::state_mut(store, key) else {
+        return false;
+    };
+    if !holds_spear {
+        state.spear.reset();
+        return false;
+    }
+    let dist_sqr = start.distance_to_sqr(target.pos);
+    let action = state.spear.tick(
+        start,
+        target.pos,
+        dist_sqr,
+        f64::from(kind.attack_damage()),
+        rng,
+    );
+    let goal = match action {
+        crate::spear::SpearAction::Approach => return false,
+        crate::spear::SpearAction::Stab { damage } => {
+            events.push(MobEvent::Melee {
+                player: target.uuid,
+                damage,
+                from: start,
+                attacker: key,
+            });
+            state.attack_cooldown =
+                crate::combat::SPEAR_KINETIC_WEAPON.contact_cooldown_ticks as u16;
+            target.pos
+        }
+        crate::spear::SpearAction::Retreat { to } => to,
+        crate::spear::SpearAction::Charge => target.pos,
+    };
+    *walking = follow_path_with(store, key, blocks, start, goal, path_opts);
+    *speed = chase_speed(store, key);
+    true
 }
 
 /// Vanilla `Piglin` `CrossbowAttack` + `BackUpIfTooClose(5, 0.75f)`. Returns `false` if not
@@ -8338,6 +8406,48 @@ mod tests {
                     .any(|e| matches!(e, MobEvent::PiglinBarter { .. }))
             );
         }
+    }
+
+    #[test]
+    fn spear_wielding_zombie_charges_stabs_and_backs_off() {
+        let mut store = EntityStore::default();
+        let mut rng = Rng::new(73);
+        let world = TestWorld::flat(64);
+        let rules = MobRules::default();
+        let player = Uuid::from_u128(0x5EA2);
+        let targets = [Target {
+            uuid: player,
+            pos: Vec3::new(8.5, 64.0, 0.5),
+        }];
+        let zombie = store.insert(new_mob(
+            MobKind::Zombie,
+            Vec3::new(0.5, 64.0, 0.5),
+            &mut rng,
+        ));
+        let spear = ferrite_item::ItemStack::from_name("minecraft:iron_spear").unwrap();
+        mob::set_equipment_stack(
+            &mut store,
+            zombie,
+            crate::EquipmentSlot::MainHand,
+            Some(spear),
+        );
+        let mut stab = None;
+        for _ in 0..300 {
+            for ev in tick_full(&mut store, &world, &targets, &rules, &[], &[], &mut rng) {
+                if let MobEvent::Melee { damage, .. } = ev {
+                    stab.get_or_insert(damage);
+                }
+            }
+            if stab.is_some() {
+                break;
+            }
+        }
+        let damage = stab.expect("the charging zombie stabs");
+        assert!(
+            damage > MobKind::Zombie.attack_damage(),
+            "kinetic bonus: {damage}"
+        );
+        assert!(mob::state(&store, zombie).unwrap().spear.fleeing > 0);
     }
 
     #[test]
