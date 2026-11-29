@@ -131,8 +131,8 @@ const STRUCTURE_SPECS: &[StructureSpec] = &[
     StructureSpec {
         id: "minecraft:stronghold",
         dimension: Dimension::Overworld,
-        spacing: 64,
-        separation: 16,
+        spacing: 8,
+        separation: 0,
         salt: 91731317,
         half_xz: 24,
         y_min: -16,
@@ -688,6 +688,19 @@ impl RustGenerator {
     /// rings and keep the generator's own spread.
     fn spec_start_chunk(&self, spec: &StructureSpec, rx: i32, rz: i32) -> Option<(i32, i32)> {
         let short = spec.id.strip_prefix("minecraft:").unwrap_or(spec.id);
+        if short == "stronghold" {
+            let (cx, cz) = *self.stronghold_cells().get(&(rx, rz))?;
+            // `StrongholdStructure.findGenerationPoint`: the chunk's world position (y 0).
+            return self
+                .biome_in_tag(
+                    spec.dimension,
+                    "minecraft:has_structure/stronghold",
+                    cx * 16,
+                    0,
+                    cz * 16,
+                )
+                .then_some((cx, cz));
+        }
         let Some(set) = placement::set_of(short) else {
             return Some(structure_chunk_in_region(
                 self.seed,
@@ -705,6 +718,39 @@ impl RustGenerator {
         }
         let picked = self.set_pick(set, spec.dimension, cx, cz)?;
         (picked == short).then_some((cx, cz))
+    }
+
+    /// The 128 stronghold start chunks (`concentric_rings`: distance 32, spread 3), keyed by the
+    /// 8-chunk cell they fall in, computed once per world seed.
+    fn stronghold_cells(&self) -> Arc<HashMap<(i32, i32), (i32, i32)>> {
+        type Rings = std::sync::Mutex<HashMap<u64, Arc<HashMap<(i32, i32), (i32, i32)>>>>;
+        static CACHE: std::sync::OnceLock<Rings> = std::sync::OnceLock::new();
+        let cache = CACHE.get_or_init(Default::default);
+        if let Some(hit) = cache
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .get(&self.seed)
+        {
+            return Arc::clone(hit);
+        }
+        let preferred: HashSet<u32> = self
+            .resolve_biome_targets("#minecraft:stronghold_biased_to")
+            .into_iter()
+            .collect();
+        let overworld = &self.overworld;
+        let positions = placement::ring_positions(self.seed, 32, 3, 128, &|quart_x, quart_z| {
+            preferred.contains(&overworld.biome_id_at(quart_x << 2, 0, quart_z << 2))
+        });
+        let cells: HashMap<(i32, i32), (i32, i32)> = positions
+            .into_iter()
+            .map(|(x, z)| ((x.div_euclid(8), z.div_euclid(8)), (x, z)))
+            .collect();
+        let cells = Arc::new(cells);
+        cache
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .insert(self.seed, Arc::clone(&cells));
+        cells
     }
 
     /// The structure of `set` that starts in the placement chunk, memoised per chunk.
@@ -2042,6 +2088,43 @@ impl ChunkGenerator for RustGenerator {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn strongholds_follow_the_concentric_rings_and_the_nearest_is_found() {
+        let base = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../vanilla/26.3/generated");
+        if !base.exists() {
+            return;
+        }
+        let registry = Arc::new(RuntimeRegistry::load(&base).unwrap());
+        let generator = RustGenerator::with_vanilla_data(77, Arc::clone(&registry), &base);
+        let cells = generator.stronghold_cells();
+        assert_eq!(cells.len(), 128);
+        // The first ring holds 3 strongholds within 4 * 32 +- 40 chunks (+- the 7-chunk biome search).
+        let near = cells
+            .values()
+            .filter(|(x, z)| f64::from(*x).hypot(f64::from(*z)) < 180.0)
+            .count();
+        assert_eq!(near, 3);
+        let found = generator
+            .locate_structure(Dimension::Overworld, "minecraft:stronghold", 0, 0, 3200)
+            .unwrap()
+            .expect("a stronghold within 200 chunks");
+        let nearest = cells
+            .values()
+            .map(|(x, z)| (x * 16 + 8, z * 16 + 8))
+            .min_by_key(|(x, z)| i64::from(*x).pow(2) + i64::from(*z).pow(2))
+            .unwrap();
+        // A stronghold whose start biome is not allowed is skipped, so the answer is a ring entry.
+        assert!(
+            cells
+                .values()
+                .any(|(x, z)| (x * 16 + 8, z * 16 + 8) == (found.0, found.2))
+        );
+        assert!(
+            i64::from(found.0).pow(2) + i64::from(found.2).pow(2)
+                >= i64::from(nearest.0).pow(2) + i64::from(nearest.1).pow(2)
+        );
+    }
 
     #[test]
     fn fortress_structure_at_follows_the_pieces_not_the_whole_bounds() {

@@ -42,7 +42,7 @@ impl Legacy {
         }
     }
 
-    fn next_long(&mut self) -> i64 {
+    pub(super) fn next_long(&mut self) -> i64 {
         (i64::from(self.next(32)) << 32).wrapping_add(i64::from(self.next(32)))
     }
 

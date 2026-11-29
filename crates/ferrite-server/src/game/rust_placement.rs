@@ -635,6 +635,92 @@ pub(super) fn pick(
     None
 }
 
+/// `ConcentricRingsStructurePlacement` positions (`ChunkGeneratorStructureState
+/// .generateRingPositions`): the start chunks of the strongholds. `allowed(quart_x, quart_z)` is
+/// whether the preferred-biome tag holds at that quart column (at block y 0).
+pub(super) fn ring_positions(
+    seed: u64,
+    distance: i32,
+    spread: i32,
+    count: i32,
+    allowed: &(dyn Fn(i32, i32) -> bool + Sync),
+) -> Vec<(i32, i32)> {
+    if count == 0 {
+        return Vec::new();
+    }
+    // `RandomSource.create(seed)` is the legacy LCG.
+    let mut random = Legacy::new(seed as i64);
+    let mut angle = random.next_double() * std::f64::consts::PI * 2.0;
+    let mut position_in_circle = 0;
+    let mut circle = 0;
+    let mut spread = spread;
+    // The ring sequence is sequential (it forks the random per position); the biome searches
+    // that follow are independent.
+    let mut searches = Vec::with_capacity(count as usize);
+    for i in 0..count {
+        let dist = f64::from(4 * distance)
+            + f64::from(distance * circle * 6)
+            + (random.next_double() - 0.5) * (f64::from(distance) * 2.5);
+        let initial_x = (angle.cos() * dist + 0.5).floor() as i64 as i32;
+        let initial_z = (angle.sin() * dist + 0.5).floor() as i64 as i32;
+        let fork = Legacy::new(random.next_long());
+        searches.push((initial_x, initial_z, fork));
+        angle += std::f64::consts::PI * 2.0 / f64::from(spread);
+        position_in_circle += 1;
+        if position_in_circle == spread {
+            circle += 1;
+            position_in_circle = 0;
+            spread += 2 * spread / (circle + 1);
+            spread = spread.min(count - i);
+            angle += random.next_double() * std::f64::consts::PI * 2.0;
+        }
+    }
+    let workers = std::thread::available_parallelism()
+        .map_or(1, usize::from)
+        .min(8);
+    let per = searches.len().div_ceil(workers).max(1);
+    let mut positions = vec![(0, 0); searches.len()];
+    std::thread::scope(|scope| {
+        for (jobs, out) in searches.chunks_mut(per).zip(positions.chunks_mut(per)) {
+            scope.spawn(move || {
+                for ((initial_x, initial_z, fork), slot) in jobs.iter_mut().zip(out) {
+                    *slot = ring_biome_search(*initial_x, *initial_z, fork, allowed)
+                        .unwrap_or((*initial_x, *initial_z));
+                }
+            });
+        }
+    });
+    positions
+}
+
+/// `BiomeSource.findBiomeHorizontal` (radius 112, one-quart steps, `findClosest` false): a
+/// uniformly random allowed quart column, by reservoir sampling on the forked random.
+fn ring_biome_search(
+    initial_x: i32,
+    initial_z: i32,
+    random: &mut Legacy,
+    allowed: &(dyn Fn(i32, i32) -> bool + Sync),
+) -> Option<(i32, i32)> {
+    let center_x = (initial_x * 16 + 8) >> 2;
+    let center_z = (initial_z * 16 + 8) >> 2;
+    let radius = 112 >> 2;
+    let mut result = None;
+    let mut found = 0;
+    for z in -radius..=radius {
+        for x in -radius..=radius {
+            let (quart_x, quart_z) = (center_x + x, center_z + z);
+            if allowed(quart_x, quart_z) {
+                if result.is_none() || random.next_int(found + 1) == 0 {
+                    result = Some((quart_x, quart_z));
+                }
+                found += 1;
+            }
+        }
+    }
+    // `blockToSectionCoord(quart * 4)`.
+    result.map(|(quart_x, quart_z)| ((quart_x * 4) >> 4, (quart_z * 4) >> 4))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -688,6 +774,38 @@ mod tests {
                 }
             }
             assert_eq!(folded, *want, "{name}");
+        }
+    }
+
+    #[test]
+    fn stronghold_rings_start_at_the_vanilla_distances() {
+        let positions = ring_positions(1234, 32, 3, 128, &|_, _| false);
+        assert_eq!(positions.len(), 128);
+        // The first ring has 3 strongholds 4 * 32 +- 40 chunks from the origin.
+        for &(x, z) in &positions[..3] {
+            let dist = f64::from(x).hypot(f64::from(z));
+            assert!((88.0..=168.0).contains(&dist), "{dist}");
+        }
+    }
+
+    /// The ring walk and the reservoir biome search against the server's own random classes, with
+    /// a fixed predicate standing in for the biome tag.
+    #[test]
+    fn stronghold_rings_match_the_26_3_server() {
+        let allowed = |qx: i32, qz: i32| {
+            (qx * 7 + qz * 13).rem_euclid(5) == 0 && (qx / 3 + qz).rem_euclid(7) < 3
+        };
+        for (seed, want) in [
+            (1234_u64, -5_691_453_107_725_324_986_i64),
+            ((-99_i64) as u64, 8_239_882_394_205_092_099),
+            (987_654_321_987, -6_048_729_265_731_141_600),
+        ] {
+            let mut folded: i64 = 0;
+            for (x, z) in ring_positions(seed, 32, 3, 128, &allowed) {
+                folded = folded.wrapping_mul(31).wrapping_add(i64::from(x));
+                folded = folded.wrapping_mul(31).wrapping_add(i64::from(z));
+            }
+            assert_eq!(folded, want, "seed {seed}");
         }
     }
 
