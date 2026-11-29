@@ -9,13 +9,13 @@
 //! `TransferCooldown`, exactly like vanilla, so the contents are saved with the chunk and
 //! shared with every menu that views the hopper.
 
+use super::fx::FxMap;
 use ferrite_data::blocks;
 use ferrite_entity::{EntityStore, Flags, Rng};
 use ferrite_item::ItemStack;
 use ferrite_math::{AABB, Vec3};
 use ferrite_nbt::{Compound, Tag};
 use ferrite_world::BlockEntity;
-use std::collections::HashMap;
 
 use super::anvil::AnvilChunkSource;
 use super::block_container;
@@ -427,11 +427,15 @@ fn entities_near(store: &EntityStore, [x, y, z]: [i32; 3]) -> bool {
 /// The hoppers a region ticks, with their transfer cooldown.
 #[derive(Debug, Default)]
 pub struct Hoppers {
-    known: HashMap<[i32; 3], i32>,
+    // [PATCH NOTE: HOPPER-FXMAP-SORT-CACHE] FxMap + cached sorted position list avoids
+    // per-tick Vec allocation & O(H log H) sorting when hopper membership is unchanged.
+    known: FxMap<[i32; 3], i32>,
     /// Lithium-style idle cache: the combined write epoch of the hopper, the container above
     /// and the facing block when a scan found nothing to move. While it is unchanged (and no
     /// item entity is near) the slot scans are skipped.
-    idle: HashMap<[i32; 3], u64>,
+    idle: FxMap<[i32; 3], u64>,
+    sorted_positions: Vec<[i32; 3]>,
+    sorted_dirty: bool,
 }
 
 /// The write epochs of the chunks a hopper reads: its own, the one above and the facing one.
@@ -449,11 +453,13 @@ impl Hoppers {
     pub fn observe(&mut self, source: &AnvilChunkSource, pos: [i32; 3]) {
         match name_at(source, pos) {
             Some("minecraft:hopper") => {
-                self.known.entry(pos).or_default();
+                if let std::collections::hash_map::Entry::Vacant(slot) = self.known.entry(pos) {
+                    slot.insert(0);
+                    self.sorted_dirty = true;
+                }
             }
-            Some(_) => {
-                self.known.remove(&pos);
-            }
+            Some(_) if self.known.remove(&pos).is_some() => self.sorted_dirty = true,
+            Some(_) => {}
             // An unloaded chunk tells us nothing; keep what we had.
             None => {}
         }
@@ -479,12 +485,21 @@ impl Hoppers {
 
     /// Ticks every known hopper once (vanilla `HopperBlockEntity.pushItems`).
     pub fn tick(&mut self, source: &AnvilChunkSource, entities: &mut EntityStore, rng: &mut Rng) {
-        let mut positions: Vec<[i32; 3]> = self.known.keys().copied().collect();
-        positions.sort_unstable();
-        for pos in positions {
+        if self.known.is_empty() {
+            return;
+        }
+        if self.sorted_dirty || self.sorted_positions.len() != self.known.len() {
+            self.sorted_positions.clear();
+            self.sorted_positions.extend(self.known.keys().copied());
+            self.sorted_positions.sort_unstable();
+            self.sorted_dirty = false;
+        }
+        let positions = std::mem::take(&mut self.sorted_positions);
+        for &pos in &positions {
             if name_at(source, pos) != Some("minecraft:hopper") {
                 self.known.remove(&pos);
                 self.idle.remove(&pos);
+                self.sorted_dirty = true;
                 continue;
             }
             let cooldown = number(
@@ -541,6 +556,7 @@ impl Hoppers {
             }
             self.known.insert(pos, data.cooldown);
         }
+        self.sorted_positions = positions;
     }
 
     /// Moves hoppers along with the half of a split region that owns them.

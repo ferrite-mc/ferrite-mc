@@ -58,6 +58,12 @@ pub(super) const ALLOWED: &[(&str, &str, char, &str)] = &[
         'c',
         "Spark-style profiling command (intentional non-vanilla extension)",
     ),
+    (
+        "backup",
+        "backup: root only in ferrite",
+        'c',
+        "Live non-blocking world backup command (intentional non-vanilla extension)",
+    ),
 ];
 
 /// `*` matches any run of characters.

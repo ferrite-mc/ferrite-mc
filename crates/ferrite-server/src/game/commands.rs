@@ -953,6 +953,12 @@ pub enum Action {
     },
     ProfileStart,
     ProfileStop,
+    /// [PATCH NOTE: INTERACTIVE-FLAMEGRAPH-HTML] Export profiler snapshot to HTML flamegraph.
+    ProfileExport,
+    /// [PATCH NOTE: LIVE-WORLD-BACKUP] Non-blocking live world backup with rotation.
+    Backup {
+        label: Option<String>,
+    },
     Plugin {
         name: String,
         args: Vec<String>,
@@ -2457,14 +2463,26 @@ pub fn dispatcher() -> CommandDispatcher<Source> {
     );
     tree.register(literal::<Source>("tps").executes(|ctx| send(ctx.source(), Action::Tps)));
     tree.register(literal::<Source>("mspt").executes(|ctx| send(ctx.source(), Action::Mspt)));
+    // `/backup [label]`: live non-blocking world backup.
+    tree.register(
+        literal::<Source>("backup")
+            .requires(|s| s.permission >= 2)
+            .executes(|ctx| send(ctx.source(), Action::Backup { label: None }))
+            .then(argument("label", ArgumentType::word()).executes(|ctx| {
+                let label = ctx.string("label").map(str::to_owned);
+                send(ctx.source(), Action::Backup { label })
+            })),
+    );
     tree.register(
         literal::<Source>("profile")
             .requires(|s| s.permission >= 2)
             .then(
                 literal::<Source>("start").executes(|ctx| send(ctx.source(), Action::ProfileStart)),
             )
+            .then(literal::<Source>("stop").executes(|ctx| send(ctx.source(), Action::ProfileStop)))
             .then(
-                literal::<Source>("stop").executes(|ctx| send(ctx.source(), Action::ProfileStop)),
+                literal::<Source>("export")
+                    .executes(|ctx| send(ctx.source(), Action::ProfileExport)),
             ),
     );
     tree.register(
@@ -4393,8 +4411,18 @@ mod tests {
         assert!(matches!(received.try_recv().unwrap(), Action::Mspt));
         tree.execute("profile start", operator.clone()).unwrap();
         assert!(matches!(received.try_recv().unwrap(), Action::ProfileStart));
-        tree.execute("profile stop", operator).unwrap();
+        tree.execute("profile stop", operator.clone()).unwrap();
         assert!(matches!(received.try_recv().unwrap(), Action::ProfileStop));
+        tree.execute("profile export", operator.clone()).unwrap();
+        assert!(matches!(
+            received.try_recv().unwrap(),
+            Action::ProfileExport
+        ));
+        tree.execute("backup nightly", operator).unwrap();
+        assert!(matches!(
+            received.try_recv().unwrap(),
+            Action::Backup { label: Some(label) } if label == "nightly"
+        ));
     }
 
     #[test]

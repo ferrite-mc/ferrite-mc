@@ -1703,22 +1703,14 @@ impl ChunkGenerator for RustGenerator {
         let min_y = chunk.min_y();
         let height_blocks = chunk.height_blocks();
         let sections = chunk.sections().len();
+        // [PATCH NOTE: AVX2-HEIGHTMAP-SCAN] Runtime-dispatched AVX2 16-lane surface scan.
         let air_u16 = self.deco.air as u16;
         let mut surface_h = [0u16; 256];
-        let mut rem_cols = 256usize;
-        for y_idx in (0..active_sections * 16).rev() {
-            let row = &raw_blocks[y_idx * 256..(y_idx + 1) * 256];
-            let h = (y_idx + 1) as u16;
-            for col in 0..256 {
-                if surface_h[col] == 0 && row[col] != air_u16 {
-                    surface_h[col] = h;
-                    rem_cols -= 1;
-                }
-            }
-            if rem_cols == 0 {
-                break;
-            }
-        }
+        ferrite_world::simd_heightmap::scan_surface_heights_u16(
+            &raw_blocks[..active_sections * 4096],
+            air_u16,
+            &mut surface_h,
+        );
 
         let starts = self.structure_starts(dimension, x, z).unwrap_or_default();
         let assembled_structure: Option<Vec<([i32; 3], u32)>> =

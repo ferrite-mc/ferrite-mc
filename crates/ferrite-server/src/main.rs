@@ -2,7 +2,7 @@
 
 //! Ferrite server entry point.
 use anyhow::Context;
-use ferrite_server::{game, plugin_host};
+use ferrite_server::{game, plugin_host, rcon};
 use serde::Deserialize;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -54,6 +54,10 @@ struct Config {
     rate_limits: RateLimitSettings,
     /// Settings for the embedded plugin host (`[plugins]`).
     plugins: plugin_host::PluginsSettings,
+    /// Source RCON listener address (for example `127.0.0.1:25575`); unset disables it.
+    rcon_bind: Option<String>,
+    /// RCON password; RCON stays off while this is empty.
+    rcon_password: String,
 }
 
 /// The `[network]` table: fine-grained packet compression and TCP batching knobs.
@@ -360,6 +364,8 @@ impl Default for Config {
             network: NetworkSettings::default(),
             rate_limits: RateLimitSettings::default(),
             plugins: plugin_host::PluginsSettings::default(),
+            rcon_bind: None,
+            rcon_password: String::new(),
         }
     }
 }
@@ -404,6 +410,9 @@ log-language = "auto"
 forwarding = "none"
 forwarding-secret = ""
 whitelist = false
+# Source RCON (remote console). Needs both an address and a password, for example
+# rcon-bind = "127.0.0.1:25575". Commands run as the console.
+# rcon-password = ""
 
 # Fine-grained network traffic compression and TCP batching knobs.
 [network]
@@ -821,6 +830,35 @@ async fn run_server(
         return Ok(());
     }
     let (config, _created) = load_config()?;
+    let (rcon_tx, mut rcon_rx) = tokio::sync::mpsc::unbounded_channel::<String>();
+    let _rcon = match (&config.rcon_bind, config.rcon_password.is_empty()) {
+        (Some(bind), false) => {
+            let handler: rcon::RconCommandHandler = Arc::new(move |command: String| {
+                let _ = rcon_tx.send(command);
+                "Command sent to the server console".to_owned()
+            });
+            match rcon::spawn_rcon_server(
+                rcon::RconConfig {
+                    bind_address: bind.clone(),
+                    password: config.rcon_password.clone(),
+                },
+                handler,
+            )
+            .await
+            {
+                Ok(handle) => Some(handle),
+                Err(error) => {
+                    tracing::warn!(%error, "could not start the RCON listener");
+                    None
+                }
+            }
+        }
+        (Some(_), true) => {
+            tracing::warn!("rcon-bind is set but rcon-password is empty; RCON stays off");
+            None
+        }
+        _ => None,
+    };
     if launch.lang.is_none()
         && let Some(lang) = log_i18n::LogLang::parse(&config.log_language)
     {
@@ -1318,6 +1356,11 @@ async fn run_server(
                 Ok(true) => break None,
                 Ok(false) => {},
                 Err(error) => tracing::warn!(%error, "console command failed"),
+            },
+            Some(command) = rcon_rx.recv() => match world.console_command(command).await {
+                Ok(true) => break None,
+                Ok(false) => {},
+                Err(error) => tracing::warn!(%error, "rcon command failed"),
             },
             _ = async {
                 loop {

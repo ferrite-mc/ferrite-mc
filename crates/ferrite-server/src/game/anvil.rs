@@ -1905,6 +1905,13 @@ impl AnvilChunkSource {
     /// Saves every pending column. Columns are serialized and compressed across CPU cores in
     /// parallel, then committed per region file (up to [`FLUSH_PARALLELISM`] concurrent region
     /// files) with one header write per `.mca` file, or in one atomic `.fworld` disk flush.
+    /// [PATCH NOTE: ASYNC-AUTOSAVE-OFFLOAD] Runs `flush_all` on a detached background task so
+    /// periodic 60s autosaves never stall the coordinator tick loop.
+    pub fn spawn_background_flush(self: &Arc<Self>) -> tokio::task::JoinHandle<anyhow::Result<()>> {
+        let this = Arc::clone(self);
+        tokio::spawn(async move { this.flush_all().await })
+    }
+
     pub async fn flush_all(self: &Arc<Self>) -> anyhow::Result<()> {
         if self.path.is_none() && self.fworld.is_none() {
             return Ok(());

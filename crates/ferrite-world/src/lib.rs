@@ -1,5 +1,8 @@
 //! Chunk storage primitives.
 
+pub mod section_intern;
+pub mod simd_heightmap;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PaletteKind {
     Blocks,

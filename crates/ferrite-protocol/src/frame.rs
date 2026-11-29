@@ -42,6 +42,12 @@ pub struct FrameEncoder {
 
 impl FrameEncoder {
     /// Creates a [`FrameEncoder`] pre-configured with compression threshold, zlib level, and skip policy.
+    /// [PATCH NOTE: DUAL-TIER-COMPRESSION] Fast level-1 compression preset for 1:1 unicast
+    /// connection encoders (while keeping level-6 for multi-viewer `SharedFrame` fan-out).
+    pub fn new_fast_unicast(threshold: Option<usize>) -> Self {
+        Self::new_compressed(threshold, 1, true)
+    }
+
     pub fn new_compressed(threshold: Option<usize>, level: u32, skip_incompressible: bool) -> Self {
         let mut enc = Self::default();
         enc.set_compression(threshold, level);

@@ -39,6 +39,7 @@
 
 #![warn(missing_docs)]
 
+pub mod flamegraph;
 pub mod paper;
 pub mod prometheus;
 mod sampler;

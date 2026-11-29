@@ -1,5 +1,7 @@
 pub mod cfb8;
+pub mod firewall;
 pub mod forwarding;
+pub mod proxy_protocol;
 pub mod rate_limit;
 mod raw;
 pub mod settings;

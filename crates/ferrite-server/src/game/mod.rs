@@ -1,6 +1,8 @@
 mod advancement_packets;
+pub mod anti_xray;
 mod anvil;
 mod attributes;
+pub mod backup;
 mod biome_spawns;
 mod chunk_level;
 pub mod core_types;
@@ -13,6 +15,7 @@ mod recipe_unlock;
 mod recipe_wire;
 pub(crate) mod ride;
 mod slot_ops;
+pub mod spatial;
 mod structure_template;
 mod targeting;
 mod variants;
@@ -3670,6 +3673,35 @@ async fn run(
                               Ok(report) => for line in report.lines() { tracing::info!("{line}"); },
                               Err(error) => tracing::warn!(%error, "profile stop failed"),
                           },
+                          commands::Action::ProfileExport => match profiler.stop_profile() {
+                              Ok(report) => {
+                                  let html = ferrite_profiler::flamegraph::render_flamegraph_html(&report.lines().join("\n"), "Ferrite-MC Live Profile Flamegraph");
+                                  let ts = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+                                  let path = format!("profile-flamegraph-{ts}.html");
+                                  match std::fs::write(&path, html) {
+                                      Ok(()) => tracing::info!(path = %path, "exported interactive HTML flamegraph"),
+                                      Err(error) => tracing::warn!(%error, "failed to write flamegraph HTML"),
+                                  }
+                              }
+                              Err(error) => tracing::warn!(%error, "profile export failed (run /profile start first)"),
+                          },
+                          commands::Action::Backup { label } => {
+                              let world_dir = entity_world.clone().unwrap_or_else(|| std::path::PathBuf::from("world"));
+                              let backup_root = std::path::PathBuf::from("backups");
+                              tracing::info!(?label, "starting non-blocking live world backup");
+                              tokio::task::spawn_blocking(move || {
+                                  match backup::run_backup(&world_dir, &backup_root, label.as_deref(), 10) {
+                                      Ok(sum) => tracing::info!(
+                                          dest = %sum.destination.display(),
+                                          files = sum.files_copied,
+                                          bytes = sum.total_bytes,
+                                          pruned = sum.pruned_old,
+                                          "live world backup completed"
+                                      ),
+                                      Err(error) => tracing::warn!(%error, "live world backup failed"),
+                                  }
+                              });
+                          },
                           commands::Action::Plugin { name, args } => {
                               // Off the loop, as for players: the command may wait on this loop.
                               if let Some(plugins) = settings.plugins.clone() {
@@ -7267,6 +7299,49 @@ impl CommandRuntime<'_> {
                         .text("Profiling started; run /profile stop to dump the slowest systems"),
                     Err(error) => self.reply.text(&format!("Cannot start profiling: {error}")),
                 }
+                false
+            }
+            Action::ProfileExport => {
+                match self.profiler.stop_profile() {
+                    Ok(report) => {
+                        let html = ferrite_profiler::flamegraph::render_flamegraph_html(
+                            &report.lines().join("\n"),
+                            "Ferrite-MC Live Profile Flamegraph",
+                        );
+                        let ts = std::time::SystemTime::now()
+                            .duration_since(std::time::UNIX_EPOCH)
+                            .map_or(0, |d| d.as_secs());
+                        let path = format!("profile-flamegraph-{ts}.html");
+                        match std::fs::write(&path, html) {
+                            Ok(()) => self
+                                .reply
+                                .text(&format!("Exported HTML flamegraph to {path}")),
+                            Err(error) => self
+                                .reply
+                                .text(&format!("Failed to write flamegraph: {error}")),
+                        }
+                    }
+                    Err(error) => self.reply.text(&format!("profile export failed: {error}")),
+                }
+                false
+            }
+            Action::Backup { label } => {
+                let world_dir = std::path::PathBuf::from("world");
+                let backup_root = std::path::PathBuf::from("backups");
+                self.reply
+                    .text("Started non-blocking live world backup in backups/...");
+                tokio::task::spawn_blocking(move || {
+                    match backup::run_backup(&world_dir, &backup_root, label.as_deref(), 10) {
+                        Ok(sum) => tracing::info!(
+                            dest = %sum.destination.display(),
+                            files = sum.files_copied,
+                            bytes = sum.total_bytes,
+                            pruned = sum.pruned_old,
+                            "live world backup completed"
+                        ),
+                        Err(error) => tracing::warn!(%error, "live world backup failed"),
+                    }
+                });
                 false
             }
             Action::ProfileStop => {
