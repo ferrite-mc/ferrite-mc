@@ -1461,6 +1461,27 @@ pub fn new_mob_with_difficulty(
             data.equipment.clear_dirty();
         }
     }
+    if matches!(
+        kind,
+        MobKind::Zombie | MobKind::Husk | MobKind::ZombieVillager
+    ) {
+        // `Zombie.populateDefaultEquipmentSlots` (26.3 jar; `Husk` and `ZombieVillager` inherit
+        // it, `Drowned` and `ZombifiedPiglin` override it): a main-hand weapon with probability
+        // 0.05 on Hard and 0.01 otherwise; `nextInt(6)` picks an iron sword (0), an iron spear
+        // (1) or an iron shovel (2..=5).
+        let chance = if hard { 0.05 } else { 0.01 };
+        if rng.next_f32() < chance {
+            let weapon = match rng.next_int(6) {
+                0 => "minecraft:iron_sword",
+                1 => "minecraft:iron_spear",
+                _ => "minecraft:iron_shovel",
+            };
+            if let Some(stack) = ferrite_item::ItemStack::from_name(weapon) {
+                set_equipment_stack_on_data(&mut data, crate::EquipmentSlot::MainHand, Some(stack));
+            }
+            data.equipment.clear_dirty();
+        }
+    }
     // `Cow`/`Chicken`/`Pig`/`Wolf`/`Cat.finalizeSpawn` pick a random sound variant.
     if crate::variant::sound_names(kind).is_some()
         && let Some(mob) = data.mob.as_mut()
@@ -2960,6 +2981,62 @@ mod tests {
         state_mut(&mut plain, wolf).unwrap().owner = Some(attacker);
         assert!(!retaliate_with(&mut plain, wolf, attacker, true, &players));
         assert_eq!(state(&plain, wolf).unwrap().target, None);
+    }
+
+    /// `Zombie.populateDefaultEquipmentSlots`: 5% on Hard and 1% otherwise to carry an iron
+    /// sword, iron spear or iron shovel (1:1:4); Husk and ZombieVillager inherit it, Drowned and
+    /// ZombifiedPiglin do not.
+    #[test]
+    fn zombie_family_weapon_roll_matches_vanilla_odds_and_inheritance() {
+        let sword = ferrite_item::item_id("minecraft:iron_sword").unwrap();
+        let spear = ferrite_item::item_id("minecraft:iron_spear").unwrap();
+        let shovel = ferrite_item::item_id("minecraft:iron_shovel").unwrap();
+        let mut rng = Rng::new(2026);
+        let tally = |kind: MobKind, hard: bool, rng: &mut Rng| {
+            let (mut armed, mut swords, mut spears, mut shovels) = (0, 0, 0, 0);
+            for _ in 0..4000 {
+                let rec = new_mob_with_difficulty(kind, Vec3::new(0.5, 64.0, 0.5), rng, hard);
+                let main = rec.data.mob.unwrap().equipment[MAIN_HAND as usize];
+                if main == 0 {
+                    continue;
+                }
+                armed += 1;
+                if main == sword {
+                    swords += 1;
+                } else if main == spear {
+                    spears += 1;
+                } else if main == shovel {
+                    shovels += 1;
+                }
+                // Anything else is a subclass's own weapon (Drowned trident, Zombified Piglin
+                // sword), which is not this roll.
+            }
+            (armed, swords, spears, shovels)
+        };
+        for kind in [MobKind::Zombie, MobKind::Husk, MobKind::ZombieVillager] {
+            let (hard, swords, spears, shovels) = tally(kind, true, &mut rng);
+            // 5% of 4000 = 200 expected; the split is 1:1:4.
+            assert!((130..270).contains(&hard), "{kind:?} hard armed={hard}");
+            assert!(
+                swords > 5 && spears > 5,
+                "{kind:?} swords={swords} spears={spears}"
+            );
+            assert!(
+                shovels > swords && shovels > spears,
+                "{kind:?} shovels={shovels}"
+            );
+            let (normal, ..) = tally(kind, false, &mut rng);
+            // 1% of 4000 = 40 expected.
+            assert!((10..90).contains(&normal), "{kind:?} normal armed={normal}");
+        }
+        for kind in [MobKind::Drowned, MobKind::ZombifiedPiglin] {
+            let (_, swords, spears, shovels) = tally(kind, true, &mut rng);
+            assert_eq!(
+                swords + spears + shovels,
+                0,
+                "{kind:?} must not use the Zombie weapon roll"
+            );
+        }
     }
 
     #[test]

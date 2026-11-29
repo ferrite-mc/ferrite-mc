@@ -111,3 +111,25 @@ behaviors (Ferrite only equips `golden_spear`), the same gap as the Zombie-famil
 1. Spear AI for Zombie-family, Zombified Piglin and Piglin (plus the iron-spear equipment roll).
 2. Confirm and, if absent, implement the villager behaviors listed under "Not found".
 3. Priority/timing parity of the goals that exist is still unaudited for every mob.
+
+### Spear AI: what is known so far (not implemented)
+
+Extracted from the 26.3 jar so the next worker does not start from zero. **Not** implemented:
+Ferrite has kinetic-weapon logic for players only (`combat.rs`), and the mob side needs a new
+"using a spear" state in the mob attack path, which was judged too large to add without a design.
+
+- `Zombie` and `ZombifiedPiglin` register `SpearUseGoal(mob, 1.0, 1.0, 10.0f, 2.0f)` at priority 2:
+  charge speed modifier 1.0, reposition speed modifier 1.0, approach distance 10 (stored squared),
+  target-in-range radius 2 (stored squared).
+- Constants: reposition distance 6..=7, cooldown distance 9..=11, a `MAX_FLEEING_TIME` double.
+- State object `SpearUseState`: `engageTime`, `fleeingTime`, `awayPos`, `done`, with
+  `startEngagement(int)`, `tickAndCheckEngagement()` and `tickAndCheckFleeing()`; the engagement
+  length comes from the held weapon's kinetic-weapon use duration (`getKineticWeaponUseDuration`).
+- Methods to port: `canUse`, `ableToAttack`, `canContinueToUse`, `start`, `stop`, `tick`.
+- Zombie equipment: the weapon roll that can put an `iron_spear` in the main hand is now
+  implemented (`mob.rs`, test `zombie_family_weapon_roll_matches_vanilla_odds_and_inheritance`), so
+  such zombies currently hold the spear but melee instead of charging. Piglins use three Brain
+  behaviors instead (`SpearApproach`, `SpearAttack`, `SpearRetreat`).
+- Still missing on the equipment side: `Monster.populateDefaultEquipmentSlots` armor roll for
+  zombies (the weapon roll above is only the `Zombie` override), and the `Drowned` /
+  `ZombifiedPiglin` overrides were not audited.
