@@ -4541,10 +4541,18 @@ impl Player {
         let eye_y = (self.pos[1] + 1.62).floor() as i32;
         let feet_state = blocks.block_state(feet[0], feet[1], feet[2]).unwrap_or(0);
         let eye_state = blocks.block_state(feet[0], eye_y, feet[2]).unwrap_or(0);
-        let feet_fluid = ferrite_fluid::fluid_state(u32::from(feet_state)).kind;
-        let eye_fluid = ferrite_fluid::fluid_state(u32::from(eye_state)).kind;
-        let fire =
-            super::survival::is_fire_block(feet_state) || super::survival::is_fire_block(eye_state);
+        let feet_fluid = if feet_state == 0 {
+            ferrite_fluid::FluidKind::Empty
+        } else {
+            ferrite_fluid::fluid_state(u32::from(feet_state)).kind
+        };
+        let eye_fluid = if eye_state == 0 {
+            ferrite_fluid::FluidKind::Empty
+        } else {
+            ferrite_fluid::fluid_state(u32::from(eye_state)).kind
+        };
+        let fire = (feet_state != 0 && super::survival::is_fire_block(feet_state))
+            || (eye_state != 0 && super::survival::is_fire_block(eye_state));
         let fire_resistance = self.effects.fire_resistance();
         let water_breathing = self.effects.water_breathing();
         let slow_falling = self.effects.slow_falling();
@@ -4568,10 +4576,14 @@ impl Player {
             && combat::is_wearing_leather_armor(&armor_slots);
         self.survival.shrieker_cooldown = self.survival.shrieker_cooldown.saturating_sub(1);
         self.refresh_attributes();
-        let in_powder_snow = ferrite_data::blocks::state(feet_state)
-            .is_some_and(|(n, _)| n == "minecraft:powder_snow")
-            || ferrite_data::blocks::state(eye_state)
-                .is_some_and(|(n, _)| n == "minecraft:powder_snow");
+        let in_powder_snow = if feet_state == 0 && eye_state == 0 {
+            false
+        } else {
+            static POWDER_SNOW: std::sync::OnceLock<Option<u16>> = std::sync::OnceLock::new();
+            let ps =
+                *POWDER_SNOW.get_or_init(|| ferrite_data::blocks::default_state("powder_snow"));
+            ps.is_some_and(|id| feet_state == id || eye_state == id)
+        };
         if in_powder_snow && !wearing_leather && matches!(self.gamemode, 0 | 2) {
             self.survival.freeze_ticks = (self.survival.freeze_ticks + 1).min(140);
             if self.survival.freeze_ticks >= 140
@@ -4591,25 +4603,30 @@ impl Player {
         {
             let radius = 2 + frost_walker;
             let below_y = feet[1] - 1;
-            for dx in -radius..=radius {
-                for dz in -radius..=radius {
-                    if dx * dx + dz * dz > radius * radius {
-                        continue;
-                    }
-                    let bx = feet[0] + dx;
-                    let bz = feet[2] + dz;
-                    let water_source_state =
-                        ferrite_data::blocks::default_state("water").map(u32::from);
-                    let is_water_source = source.block(bx, below_y, bz).is_some()
-                        && source.block(bx, below_y, bz) == water_source_state;
-                    let air_above = source
-                        .block(bx, feet[1], bz)
-                        .and_then(|s| u16::try_from(s).ok())
-                        .is_some_and(|s| ferrite_data::block_props::get(s).is_air);
-                    if is_water_source && air_above {
-                        let loc = ferrite_protocol::types::BlockPos::new(bx, below_y, bz).pack();
+            static WATER_SOURCE: std::sync::OnceLock<Option<u32>> = std::sync::OnceLock::new();
+            let water_source_state = *WATER_SOURCE
+                .get_or_init(|| ferrite_data::blocks::default_state("water").map(u32::from));
+            if let Some(water_state) = water_source_state {
+                for dx in -radius..=radius {
+                    for dz in -radius..=radius {
+                        if dx * dx + dz * dz > radius * radius {
+                            continue;
+                        }
+                        let bx = feet[0] + dx;
+                        let bz = feet[2] + dz;
                         let cur = source.block(bx, below_y, bz);
-                        self.change_block(loc, cur, u32::from(frosted));
+                        if cur != Some(water_state) {
+                            continue;
+                        }
+                        let air_above = source
+                            .block(bx, feet[1], bz)
+                            .and_then(|s| u16::try_from(s).ok())
+                            .is_some_and(|s| ferrite_data::block_props::get(s).is_air);
+                        if air_above {
+                            let loc =
+                                ferrite_protocol::types::BlockPos::new(bx, below_y, bz).pack();
+                            self.change_block(loc, cur, u32::from(frosted));
+                        }
                     }
                 }
             }

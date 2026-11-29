@@ -4047,25 +4047,41 @@ async fn run(
                          // `Player#discoverRecipe`/`undiscoverRecipe` changes reach the book here,
                          // where the per-player recipe set lives.
                          let discovery = recipe_packets::take_discovery();
-                         if !discovery.is_empty() {
+                         let submit = {
                              let mut game = command_state.lock().unwrap();
-                             let mut changed = false;
-                             for (who, id, discover) in discovery {
-                                 let recipes = game.more.recipes.entry(who).or_default();
-                                 changed |= if discover { recipes.insert(id) } else { recipes.remove(&id) };
+                             if !discovery.is_empty() {
+                                 let mut changed = false;
+                                 for (who, id, discover) in discovery {
+                                     let recipes = game.more.recipes.entry(who).or_default();
+                                     changed |= if discover { recipes.insert(id) } else { recipes.remove(&id) };
+                                 }
+                                 if changed {
+                                     game.more.recipes_rev = game.more.recipes_rev.wrapping_add(1);
+                                 }
                              }
-                             if changed {
-                                 game.more.recipes_rev = game.more.recipes_rev.wrapping_add(1);
+                             let rec_rev = game.more.recipes_rev;
+                             if last_rec_state != Some((online_membership_rev, rec_rev))
+                                 && (!online.is_empty() || last_rec_state.is_some())
+                             {
+                                 last_rec_state = Some((online_membership_rev, rec_rev));
+                                 Some((
+                                     if game.more.recipes.is_empty() {
+                                         Default::default()
+                                     } else {
+                                         game.more.recipes.clone()
+                                     },
+                                     if game.more.recipe_settings.is_empty() {
+                                         Default::default()
+                                     } else {
+                                         game.more.recipe_settings.clone()
+                                     },
+                                 ))
+                             } else {
+                                 None
                              }
-                         }
-                         let rec_rev = command_state.lock().unwrap().more.recipes_rev;
-                         if last_rec_state != Some((online_membership_rev, rec_rev)) && (!online.is_empty() || last_rec_state.is_some()) {
-                             let (owned, recipe_settings) = {
-                                 let game = command_state.lock().unwrap();
-                                 (game.more.recipes.clone(), game.more.recipe_settings.clone())
-                             };
+                         };
+                         if let Some((owned, recipe_settings)) = submit {
                              recipe_worker.submit((online.clone(), owned, recipe_settings));
-                             last_rec_state = Some((online_membership_rev, rec_rev));
                          }
                      }
         laps.lap("scan");
