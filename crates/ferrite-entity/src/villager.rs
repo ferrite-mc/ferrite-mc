@@ -478,6 +478,8 @@ pub struct VillagerState {
     /// Ticks until the next Hero of the Village gift (`GiveGiftToHero.timeUntilNextGift`);
     /// derived and not persisted.
     pub gift_cooldown: i32,
+    /// Vanilla `Villager.foodLevel`: food already eaten and not yet digested.
+    pub food_level: i32,
 }
 
 impl VillagerState {
@@ -501,6 +503,7 @@ impl VillagerState {
             search_timer: 0,
             home,
             gift_cooldown: GIFT_FIRST_COOLDOWN,
+            food_level: 0,
         }
     }
 
@@ -1103,19 +1106,24 @@ pub fn inventory_food_points(inventory: &crate::piglin::PiglinInventory) -> i32 
         .sum()
 }
 
-/// Eats `points` of food out of the inventory (`eatAndDigestFood`), slot by slot.
-fn take_food_points(inventory: &mut crate::piglin::PiglinInventory, mut points: i32) {
-    for slot in 0..crate::piglin::INVENTORY_SLOTS {
-        let Some(stack) = inventory.get(slot).cloned() else {
-            continue;
-        };
-        let value = stack.name().map_or(0, food_points);
-        if stack.is_empty() || value == 0 {
-            continue;
+/// `Villager.eatUntilFull`: eats from the inventory until `food_level` reaches 12 or no food
+/// is left.
+pub fn eat_until_full(food_level: &mut i32, inventory: &mut crate::piglin::PiglinInventory) {
+    while *food_level < BREED_FOOD_POINTS {
+        let before = inventory_food_points(inventory);
+        if before == 0 {
+            return;
         }
-        let eaten = ((points + value - 1) / value).min(stack.count).max(0);
-        points -= eaten * value;
-        let rest = stack.count - eaten;
+        // One item at a time from the first food slot, like the vanilla loop.
+        let Some((slot, value)) = (0..crate::piglin::INVENTORY_SLOTS).find_map(|slot| {
+            let stack = inventory.get(slot)?;
+            let value = stack.name().map_or(0, food_points);
+            (!stack.is_empty() && value > 0).then_some((slot, value))
+        }) else {
+            return;
+        };
+        let stack = inventory.get(slot).cloned().unwrap_or_default();
+        let rest = stack.count - 1;
         inventory.set(
             slot,
             if rest > 0 {
@@ -1124,9 +1132,7 @@ fn take_food_points(inventory: &mut crate::piglin::PiglinInventory, mut points: 
                 ferrite_item::ItemStack::empty()
             },
         );
-        if points <= 0 {
-            return;
-        }
+        *food_level += value;
     }
 }
 
@@ -1146,7 +1152,7 @@ fn can_breed(store: &EntityStore, key: EntityKey) -> bool {
         && mob.health > 0.0
         && mob.age == 0
         && villager.activity != Activity::Rest
-        && inventory_food_points(inventory) >= BREED_FOOD_POINTS
+        && villager.food_level + inventory_food_points(inventory) >= BREED_FOOD_POINTS
 }
 
 /// `TradeWithVillager`, simplified: a villager within `sqrt(5)` blocks of one that wants more
@@ -1260,8 +1266,12 @@ pub fn tick_breeding(
         for key in [a, b] {
             used.push(key);
             if let Some(data) = store.data_mut(key) {
-                if let Some(inventory) = data.piglin_inventory.as_mut() {
-                    take_food_points(inventory, BREED_FOOD_POINTS);
+                // `eatAndDigestFood`: eat until full, then digest 12 points.
+                if let (Some(inventory), Some(villager)) =
+                    (data.piglin_inventory.as_mut(), data.villager.as_mut())
+                {
+                    eat_until_full(&mut villager.food_level, inventory);
+                    villager.food_level -= BREED_FOOD_POINTS;
                 }
                 if let Some(mob) = data.mob.as_mut() {
                     mob.age = crate::breed::PARENT_COOLDOWN;
@@ -1715,6 +1725,19 @@ mod tests {
             inventory_food_points(store.data(key).unwrap().piglin_inventory.as_ref().unwrap())
         };
         assert_eq!(points(giver) + points(receiver), 40);
+    }
+
+    #[test]
+    fn a_villager_eats_until_its_food_level_is_full() {
+        let mut inv = crate::piglin::PiglinInventory::new();
+        let bread = ferrite_item::ItemStack::from_name("minecraft:bread").unwrap();
+        inv.add_item(&bread.copy_with_count(5));
+        let mut level = 0;
+        eat_until_full(&mut level, &mut inv);
+        assert_eq!(level, 12, "three bread fill 12 points");
+        assert_eq!(inventory_food_points(&inv), 8);
+        eat_until_full(&mut level, &mut inv);
+        assert_eq!(inventory_food_points(&inv), 8, "already full");
     }
 
     #[test]

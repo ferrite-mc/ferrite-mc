@@ -501,6 +501,10 @@ fn villager_to_nbt(state: &ferrite_entity::villager::VillagerState, c: &mut Comp
     }
     c.insert("LastRestock".into(), Tag::Long(state.last_restock));
     c.insert(
+        "FoodLevel".into(),
+        Tag::Byte(state.food_level.clamp(0, 127) as i8),
+    );
+    c.insert(
         "RestocksToday".into(),
         Tag::Int(i32::from(state.restocks_today)),
     );
@@ -587,6 +591,10 @@ fn villager_from_nbt(
         _ => None,
     };
     state.last_restock = long(c, "LastRestock").unwrap_or(-villager::RESTOCK_COOLDOWN_TICKS);
+    state.food_level = match c.get("FoodLevel") {
+        Some(Tag::Byte(v)) => i32::from(*v),
+        _ => 0,
+    };
     state.restocks_today = int(c, "RestocksToday")
         .unwrap_or(0)
         .clamp(0, i32::from(villager::RESTOCKS_PER_DAY)) as u8;

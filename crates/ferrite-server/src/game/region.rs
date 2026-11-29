@@ -8459,6 +8459,7 @@ impl Region {
             ferrite_entity::villager::share_food(&mut self.entities);
             self.tick_hero_gifts();
             self.tick_farmer_composters(ctx, game_time);
+            self.tick_farmer_harvest(ctx, game_time);
         }
         // Read immutable player snapshots across regions without taking another region's state.
         // Read the two shared maps separately so no locks are held together.
@@ -16336,6 +16337,106 @@ impl Region {
         // Like vanilla: the take animation first, the inventory sync at the end of the tick.
         for (viewer, bytes) in sent {
             deliver(&self.players, ctx, viewer, &bytes);
+        }
+    }
+
+    /// `HarvestFarmland`, simplified: a working farmer breaks one mature crop within six blocks
+    /// every 100 ticks (staggered), keeps the drops in its inventory and replants with a seed
+    /// from it when it has one.
+    fn tick_farmer_harvest(&mut self, ctx: &TickContext, game_time: i64) {
+        use ferrite_entity::villager::{Activity, Profession};
+        let Some(source) = ctx.source.as_deref() else {
+            return;
+        };
+        let keys: Vec<_> = self.entities.keys().to_vec();
+        for key in keys {
+            let Some(at) = self.entities.pos(key) else {
+                continue;
+            };
+            let Some(data) = self.entities.data(key) else {
+                continue;
+            };
+            let Some(state) = data.villager.as_ref() else {
+                continue;
+            };
+            if state.profession != Profession::Farmer
+                || state.activity != Activity::Work
+                || data.piglin_inventory.is_none()
+                || data
+                    .mob
+                    .as_ref()
+                    .is_none_or(|m| m.age < 0 || m.health <= 0.0)
+                || (game_time / 20 + i64::from(data.uuid.as_u128() as u8)) % 5 != 0
+            {
+                continue;
+            }
+            let (ox, oy, oz) = (
+                at.x.floor() as i32,
+                at.y.floor() as i32,
+                at.z.floor() as i32,
+            );
+            let mut found = None;
+            'scan: for dx in -6..=6 {
+                for dz in -6..=6 {
+                    for dy in -1..=1 {
+                        let pos = [ox + dx, oy + dy, oz + dz];
+                        let Some(block) = source
+                            .block(pos[0], pos[1], pos[2])
+                            .and_then(|s| u16::try_from(s).ok())
+                        else {
+                            continue;
+                        };
+                        let Some((name, _)) = ferrite_data::blocks::state(block) else {
+                            continue;
+                        };
+                        let max_age = match name {
+                            "minecraft:wheat" | "minecraft:carrots" | "minecraft:potatoes" => "7",
+                            "minecraft:beetroots" => "3",
+                            _ => continue,
+                        };
+                        if super::blocks::property(block, "age") == Some(max_age) {
+                            found = Some((pos, block, name));
+                            break 'scan;
+                        }
+                    }
+                }
+            }
+            let Some((pos, block, name)) = found else {
+                continue;
+            };
+            let (crop, seed, extra_seed) = match name {
+                "minecraft:wheat" => ("minecraft:wheat", "minecraft:wheat_seeds", true),
+                "minecraft:carrots" => ("minecraft:carrot", "minecraft:carrot", false),
+                "minecraft:potatoes" => ("minecraft:potato", "minecraft:potato", false),
+                _ => ("minecraft:beetroot", "minecraft:beetroot_seeds", true),
+            };
+            let crop_count = if extra_seed {
+                1
+            } else {
+                1 + self.rng.next_int(4)
+            };
+            let seed_count = if extra_seed { self.rng.next_int(4) } else { 0 };
+            let Some(inventory) = self
+                .entities
+                .data_mut(key)
+                .and_then(|d| d.piglin_inventory.as_mut())
+            else {
+                continue;
+            };
+            for (item, count) in [(crop, crop_count), (seed, seed_count)] {
+                if count > 0
+                    && let Some(stack) = ferrite_item::ItemStack::from_name(item)
+                {
+                    inventory.add_item(&stack.copy_with_count(count));
+                }
+            }
+            let replanted = ferrite_entity::villager::remove_item(inventory, seed, 1) == 1;
+            let next = if replanted {
+                super::blocks::with_props(block, &[("age", "0")]).unwrap_or(0)
+            } else {
+                0
+            };
+            self.place_blocks(ctx, &[(pos, next)]);
         }
     }
 

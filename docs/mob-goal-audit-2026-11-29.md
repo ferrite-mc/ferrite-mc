@@ -216,3 +216,15 @@ started; breeding in particular depends on it (willingness is food-based in vani
   hand-over instead of a thrown stack).
 - Still open: `foodLevel` and the hunger eating of villagers, farmland harvesting into the
   inventory, vanilla's exact spear pathing, and priority/timing parity of the existing goals.
+
+### Closed after the villager food pass
+
+- `Villager.foodLevel` (`VillagerState::food_level`, saved as `FoodLevel`): `canBreed` counts
+  level plus inventory points, and breeding runs `eatAndDigestFood` (eat until 12, digest 12)
+  (`villager::eat_until_full`).
+- `HarvestFarmland`, simplified (`region::tick_farmer_harvest`): a working farmer breaks one
+  mature wheat, carrot, potato or beetroot within six blocks every 100 ticks, keeps the drops
+  (fixed counts, not the loot table) and replants from a seed in its inventory. It does not walk
+  to the crop, and this path has no region-level test.
+- Not done: vanilla's exact spear pathing and the priority/timing comparison of every mob's
+  existing goals (only goal lists were read).
