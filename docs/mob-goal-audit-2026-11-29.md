@@ -463,7 +463,7 @@ spawn inside them; the global cap sums every region of the same world through a 
 (each region publishes its counted mobs and spawnable chunks, neighbours read the last two
 ticks); squid, glow squid and dolphins use the 5% baby chance; cod, salmon and tropical fish
 spawn as a school (first fish leads, the rest follow and swim back once more than 11 blocks away,
-a missing leader frees them).
+a missing leader frees them; a lone leader disbands 1 in 200 ticks, loose fish adopt or become leaders within 8 blocks up to the cluster size).
 
 Still differs (honest list):
 - Structure `bounding_box: piece` overrides (nether fortress, trial chambers) use the whole
@@ -471,8 +471,6 @@ Still differs (honest list):
   assembler is not vanilla-exact, so a piece-accurate test needs a real structure generator.
 - The census is eventually consistent: a region reads its neighbours' counts from the previous
   tick, and a just-merged or split region can be off by a tick.
-- Fish schooling omits `AbstractSchoolingFish`'s follower-count bookkeeping (`maxSchoolSize`
-  shrink on the 1/200 roll) and the leader-adoption scan of loose fish.
 
 ### Pathfinding (`PathType` malus, 26.3)
 Done: blocked fence/wall/closed gate, lava, powder snow, damaging blocks and leaves as a *feet*

@@ -287,7 +287,7 @@ fn has_possible_cost(kind: MobKind) -> bool {
 }
 
 /// `Mob.getMaxSpawnClusterSize` of the kinds that override the default of four.
-fn max_cluster_size(kind: MobKind) -> i32 {
+pub(crate) fn max_cluster_size(kind: MobKind) -> i32 {
     match kind {
         MobKind::Horse
         | MobKind::Donkey

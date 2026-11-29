@@ -328,6 +328,95 @@ fn nearest_caravan_head(
         .map(|(head, _)| head)
 }
 
+/// `AbstractSchoolingFish.tick` and `FollowFlockLeaderGoal.canUse`: a leader with followers
+/// disbands when nothing else is within 8 blocks (1 in 200 per tick); a loose fish now and then
+/// adopts a leader (or becomes one) among the same-kind fish within 8 blocks, up to
+/// `maxSchoolSize` (the kind's spawn-cluster size).
+fn tick_school(
+    store: &mut EntityStore,
+    key: crate::EntityKey,
+    kind: MobKind,
+    at: Vec3,
+    rng: &mut Rng,
+) {
+    let Some(me) = store.data(key).map(|d| d.uuid) else {
+        return;
+    };
+    let Some(state) = mob::state(store, key) else {
+        return;
+    };
+    let follower = state.school_leader.is_some();
+    let followers_of = |store: &EntityStore, lead: Uuid| {
+        store
+            .keys()
+            .iter()
+            .filter(|&&k| mob::state(store, k).is_some_and(|s| s.school_leader == Some(lead)))
+            .count()
+    };
+    let near = |store: &EntityStore| -> Vec<crate::EntityKey> {
+        let area = ferrite_math::AABB::new(
+            at.x - 8.0,
+            at.y - 8.0,
+            at.z - 8.0,
+            at.x + 8.0,
+            at.y + 8.0,
+            at.z + 8.0,
+        );
+        store
+            .query_vec(area)
+            .into_iter()
+            .filter(|&k| k != key && mob::state(store, k).is_some_and(|s| s.kind == kind))
+            .collect()
+    };
+    if follower {
+        return;
+    }
+    let count = followers_of(store, me);
+    if count > 0 {
+        if rng.next_int(200) == 1 && near(store).is_empty() {
+            for k in store.keys().to_vec() {
+                if let Some(s) = mob::state_mut(store, k)
+                    && s.school_leader == Some(me)
+                {
+                    s.school_leader = None;
+                }
+            }
+        }
+        return;
+    }
+    if rng.next_int(200) != 0 {
+        return;
+    }
+    let nearby = near(store);
+    let max = crate::natural::max_cluster_size(kind) as usize;
+    let leader = nearby.iter().copied().find(|&k| {
+        let Some(uuid) = store.data(k).map(|d| d.uuid) else {
+            return false;
+        };
+        let lead_state = mob::state(store, k);
+        let followers = followers_of(store, uuid);
+        (followers > 0 && 1 + followers < max)
+            || lead_state.is_some_and(|s| s.school_leader.is_none() && followers == 0)
+    });
+    let (lead_key, lead_uuid) = match leader {
+        Some(k) => (k, store.data(k).map(|d| d.uuid).unwrap_or(me)),
+        None => (key, me),
+    };
+    let mut room = max.saturating_sub(1 + followers_of(store, lead_uuid));
+    for k in std::iter::once(key).chain(nearby) {
+        if k == lead_key || room == 0 {
+            continue;
+        }
+        if let Some(s) = mob::state_mut(store, k)
+            && s.school_leader.is_none()
+            && s.kind == kind
+        {
+            s.school_leader = Some(lead_uuid);
+            room -= 1;
+        }
+    }
+}
+
 fn entity_by_uuid(store: &EntityStore, uuid: Uuid) -> Option<crate::EntityKey> {
     store
         .keys()
@@ -3591,6 +3680,7 @@ pub fn tick_full_with_scratch(
                     if !in_water && let Some(vel) = store.vel(key) {
                         store.set_vel(key, Vec3::new(vel.x, vel.y.max(0.18), vel.z));
                     }
+                    tick_school(store, key, kind, start, rng);
                     // `FollowFlockLeaderGoal`: a follower swims back once it is more than
                     // 11 blocks (121 squared) from its leader; a leader that is gone frees it.
                     if let Some(lead) = mob::state(store, key).and_then(|s| s.school_leader) {
@@ -8172,6 +8262,48 @@ mod tests {
             mob::state(&store, follower).unwrap().school_leader,
             None,
             "a follower whose leader is gone is freed"
+        );
+    }
+
+    #[test]
+    fn loose_fish_form_a_school_and_a_lonely_leader_disbands_it() {
+        let mut rng = Rng::new(41);
+        let mut store = EntityStore::default();
+        let fish: Vec<_> = (0..4)
+            .map(|i| {
+                store.insert(new_mob(
+                    MobKind::Cod,
+                    Vec3::new(0.5 + f64::from(i), 50.0, 0.5),
+                    &mut rng,
+                ))
+            })
+            .collect();
+        for _ in 0..2000 {
+            for &k in &fish {
+                let at = store.pos(k).unwrap();
+                tick_school(&mut store, k, MobKind::Cod, at, &mut rng);
+            }
+        }
+        let leaders: Vec<_> = fish
+            .iter()
+            .filter(|&&k| mob::state(&store, k).unwrap().school_leader.is_none())
+            .collect();
+        assert_eq!(leaders.len(), 1, "one leader, three followers");
+        let lead = store.data(*leaders[0]).unwrap().uuid;
+        for &k in &fish {
+            let l = mob::state(&store, k).unwrap().school_leader;
+            assert!(l.is_none() || l == Some(lead));
+        }
+        // Move the leader far from the rest: with nothing near it, the school disbands.
+        store.set_pos(*leaders[0], Vec3::new(500.5, 50.0, 0.5));
+        for _ in 0..4000 {
+            let at = store.pos(*leaders[0]).unwrap();
+            tick_school(&mut store, *leaders[0], MobKind::Cod, at, &mut rng);
+        }
+        assert!(
+            fish.iter()
+                .all(|&k| mob::state(&store, k).unwrap().school_leader.is_none()),
+            "a leader with nobody within 8 blocks frees its followers"
         );
     }
 
