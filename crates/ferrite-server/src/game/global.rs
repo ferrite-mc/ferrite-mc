@@ -407,6 +407,7 @@ fn run_tracking_chunk(
             scratch.candidates.clear();
             scratch.candidates.extend_from_slice(&input.moved_targets);
         }
+        let mut removed_ids: Vec<VarInt> = Vec::new();
         for &ti in &scratch.candidates {
             let target = &input.players[ti];
             if observer.uuid == target.uuid {
@@ -421,6 +422,10 @@ fn run_tracking_chunk(
                 let dz = observer.pos[2] - target.pos[2];
                 dx * dx + dy * dy + dz * dz <= 48.0 * 48.0
             };
+            // Skip HashMap probe entirely when out of range and observer currently tracks nobody.
+            if !inside && seen.is_empty() {
+                continue;
+            }
             match seen.entry(target.uuid) {
                 Entry::Vacant(entry) => {
                     if inside {
@@ -451,9 +456,7 @@ fn run_tracking_chunk(
                 }
                 Entry::Occupied(mut entry) => {
                     if !inside {
-                        let _ = observer.outbound.send(packet(&RemoveEntities {
-                            ids: vec![VarInt(target.entity)],
-                        }));
+                        removed_ids.push(VarInt(target.entity));
                         entry.remove();
                         continue;
                     }
@@ -498,6 +501,11 @@ fn run_tracking_chunk(
                     }
                 }
             }
+        }
+        if !removed_ids.is_empty() {
+            let _ = observer
+                .outbound
+                .send(packet(&RemoveEntities { ids: removed_ids }));
         }
     }
 }
@@ -1142,7 +1150,6 @@ impl GlobalRegion {
                 .workers
                 .get_or_insert_with(|| TrackingWorkers::new(threads));
             let per = n_players.div_ceil(threads);
-            let mut offset = 0usize;
             let (lock, work_cv, done_cv) = &*pool.state;
             {
                 let mut job = lock.lock().unwrap();
@@ -1151,17 +1158,20 @@ impl GlobalRegion {
                 job.shared_encoder = self.shared_encoder.clone();
                 job.pending_chunks.clear();
                 job.done_chunks.clear();
+                // Split from the tail in O(1) instead of O(N) front-drain memmoves.
                 while !self.observed_buf.is_empty() {
-                    let take = per.min(self.observed_buf.len());
-                    let chunk: Vec<_> = self.observed_buf.drain(..take).collect();
-                    job.pending_chunks.push((offset, chunk));
-                    offset += take;
+                    let len = self.observed_buf.len();
+                    let split_at = len.saturating_sub(per);
+                    let chunk = self.observed_buf.split_off(split_at);
+                    job.pending_chunks.push((split_at, chunk));
                 }
                 work_cv.notify_all();
                 while !job.pending_chunks.is_empty() || job.active_workers > 0 {
                     job = done_cv.wait(job).unwrap();
                 }
-                job.input = Arc::new(TickInput::default());
+                static EMPTY_INPUT: std::sync::OnceLock<Arc<TickInput>> =
+                    std::sync::OnceLock::new();
+                job.input = Arc::clone(EMPTY_INPUT.get_or_init(|| Arc::new(TickInput::default())));
                 job.shared_encoder = None;
                 for (first, chunk) in job.done_chunks.drain(..) {
                     for (local_i, seen) in chunk.into_iter().enumerate() {

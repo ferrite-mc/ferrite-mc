@@ -17613,6 +17613,12 @@ impl Region {
     /// `Level.tickBlockEntities` -> `CommandBlockEntity.tick`), then sends each changed block
     /// entity to its viewers through `block_entity_data`.
     fn tick_command_blocks(&mut self, ctx: &TickContext, changed: &[[i32; 3]]) {
+        let Some(source) = ctx.source.as_ref() else {
+            return;
+        };
+        let Some(tree) = ctx.tree.as_ref() else {
+            return;
+        };
         let (command_blocks_work, command_block_output) = ctx
             .rules
             .lock()
@@ -17624,12 +17630,6 @@ impl Region {
         if !command_blocks_work {
             return;
         }
-        let Some(source) = ctx.source.as_ref() else {
-            return;
-        };
-        let Some(tree) = ctx.tree.as_ref() else {
-            return;
-        };
         let Self {
             command_blocks,
             redstone,
@@ -17793,24 +17793,26 @@ impl Region {
         let mut world =
             super::fluid::RegionFluidWorld::new(source, &self.held_chunks, &ctx.tracking)
                 .with_signals(ctx.signals.clone());
-        let (due, waiting): (Vec<_>, Vec<_>) = std::mem::take(&mut self.delayed_updates)
-            .into_iter()
-            .partition(|update| update.due <= now);
-        self.delayed_updates = waiting;
         let mut settled_pumpkins = Vec::new();
-        for update in due {
-            let current = super::redstone::RedstoneWorld::block(&world, update.pos);
-            if !delayed_piston_update_matches_current(update.expected_state, current) {
-                continue;
-            }
-            broadcast_tracked_chunk(
-                &ctx.tracking.lock().unwrap(),
-                ctx.dimension,
-                update.chunk,
-                &update.packet,
-            );
-            if super::golem::is_pumpkin_state(update.expected_state as u16) {
-                settled_pumpkins.push(update.pos);
+        if !self.delayed_updates.is_empty() {
+            let (due, waiting): (Vec<_>, Vec<_>) = std::mem::take(&mut self.delayed_updates)
+                .into_iter()
+                .partition(|update| update.due <= now);
+            self.delayed_updates = waiting;
+            for update in due {
+                let current = super::redstone::RedstoneWorld::block(&world, update.pos);
+                if !delayed_piston_update_matches_current(update.expected_state, current) {
+                    continue;
+                }
+                broadcast_tracked_chunk(
+                    &ctx.tracking.lock().unwrap(),
+                    ctx.dimension,
+                    update.chunk,
+                    &update.packet,
+                );
+                if super::golem::is_pumpkin_state(update.expected_state as u16) {
+                    settled_pumpkins.push(update.pos);
+                }
             }
         }
         self.moving_pistons.advance();
