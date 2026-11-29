@@ -133,6 +133,19 @@ Ferrite has kinetic-weapon logic for players only (`combat.rs`), and the mob sid
   implemented (`mob.rs`, test `zombie_family_weapon_roll_matches_vanilla_odds_and_inheritance`), so
   such zombies currently hold the spear but melee instead of charging. Piglins use three Brain
   behaviors instead (`SpearApproach`, `SpearAttack`, `SpearRetreat`).
-- Still missing on the equipment side: `Monster.populateDefaultEquipmentSlots` armor roll for
-  zombies (the weapon roll above is only the `Zombie` override), and the `Drowned` /
-  `ZombifiedPiglin` overrides were not audited.
+- The `Mob.populateDefaultEquipmentSlots` armor roll is now implemented for the same three kinds
+  (`mob::apply_default_armor`): probability `0.15 * special multiplier`, tier `nextInt(3)` plus
+  three 0.1087 chances of +1, head -> chest -> legs -> feet with a stop chance of 0.1 on Hard and
+  0.25 otherwise. **The 26.3 tier table is leather, copper, golden, chainmail, iron, diamond**
+  (copper is new; older tables omit it). The multiplier comes from `spawn::special_multiplier`,
+  a port of the jar's `DifficultyInstance.calculateDifficulty` / `getSpecialMultiplier`.
+  Not modelled: armor enchantments (`populateDefaultEquipmentEnchantments`) and drop chances; the
+  `Drowned` / `ZombifiedPiglin` overrides and skeleton-family armor were not audited.
+- Bug found and fixed on the way: natural monster spawns went through `new_mob`, which assumes
+  Hard, so every difficulty rolled the Hard-only 5% zombie weapon (and door breaking). The world
+  difficulty now reaches `new_mob_with_difficulty`
+  (`natural_monster_spawns_honor_the_hard_flag`).
+- **Discrepancy, not fixed:** `spawn::LocalDifficulty::value()` is not vanilla's
+  `getEffectiveDifficulty` (it omits the difficulty-id factor and applies the moon term only on
+  Hard). Patrol and phantom group sizing use it, so audit those against the jar before relying on
+  the numbers.

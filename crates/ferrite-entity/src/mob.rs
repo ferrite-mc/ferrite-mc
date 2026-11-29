@@ -1292,6 +1292,95 @@ pub enum Hurt {
     Died,
 }
 
+/// `Mob.getEquipmentForSlot(slot, tier)` (26.3 jar): leather, copper, golden, chainmail, iron,
+/// diamond for tiers 0..=5; any other tier gives nothing. `slot` is 0 head, 1 chest, 2 legs, 3 feet.
+fn default_armor_item(slot: usize, tier: i32) -> Option<&'static str> {
+    const ARMOR: [[&str; 6]; 4] = [
+        [
+            "minecraft:leather_helmet",
+            "minecraft:copper_helmet",
+            "minecraft:golden_helmet",
+            "minecraft:chainmail_helmet",
+            "minecraft:iron_helmet",
+            "minecraft:diamond_helmet",
+        ],
+        [
+            "minecraft:leather_chestplate",
+            "minecraft:copper_chestplate",
+            "minecraft:golden_chestplate",
+            "minecraft:chainmail_chestplate",
+            "minecraft:iron_chestplate",
+            "minecraft:diamond_chestplate",
+        ],
+        [
+            "minecraft:leather_leggings",
+            "minecraft:copper_leggings",
+            "minecraft:golden_leggings",
+            "minecraft:chainmail_leggings",
+            "minecraft:iron_leggings",
+            "minecraft:diamond_leggings",
+        ],
+        [
+            "minecraft:leather_boots",
+            "minecraft:copper_boots",
+            "minecraft:golden_boots",
+            "minecraft:chainmail_boots",
+            "minecraft:iron_boots",
+            "minecraft:diamond_boots",
+        ],
+    ];
+    ARMOR.get(slot)?.get(usize::try_from(tier).ok()?).copied()
+}
+
+/// `Mob.populateDefaultEquipmentSlots` armor roll, applied to the zombie family that inherits it
+/// (`Zombie`, `Husk`, `ZombieVillager`). With probability `0.15 * special_multiplier` it picks a
+/// tier (`nextInt(3)` plus three 0.1087 chances of +1) and fills head, chest, legs, feet in that
+/// order, stopping after the first piece with probability 0.1 on Hard and 0.25 otherwise.
+/// `special_multiplier` is `DifficultyInstance.getSpecialMultiplier` at the spawn position.
+/// Armor enchantments (`populateDefaultEquipmentEnchantments`) and drop chances are not modelled.
+pub fn apply_default_armor(
+    data: &mut EntityData,
+    rng: &mut Rng,
+    hard: bool,
+    special_multiplier: f32,
+) {
+    if !data.mob.as_ref().is_some_and(|m| {
+        matches!(
+            m.kind,
+            MobKind::Zombie | MobKind::Husk | MobKind::ZombieVillager
+        )
+    }) {
+        return;
+    }
+    if rng.next_f32() >= 0.15 * special_multiplier {
+        return;
+    }
+    let mut tier = rng.next_int(3);
+    for _ in 0..3 {
+        if rng.next_f32() < 0.1087 {
+            tier += 1;
+        }
+    }
+    let stop_chance = if hard { 0.1 } else { 0.25 };
+    let slots = [
+        crate::EquipmentSlot::Head,
+        crate::EquipmentSlot::Chest,
+        crate::EquipmentSlot::Legs,
+        crate::EquipmentSlot::Feet,
+    ];
+    for (index, slot) in slots.into_iter().enumerate() {
+        if index > 0 && rng.next_f32() < stop_chance {
+            break;
+        }
+        if let Some(name) = default_armor_item(index, tier)
+            && let Some(stack) = ferrite_item::ItemStack::from_name(name)
+        {
+            set_equipment_stack_on_data(data, slot, Some(stack));
+        }
+    }
+    data.equipment.clear_dirty();
+}
+
 /// A new mob at `pos` with a random yaw, like vanilla's `Mob.finalizeSpawn`-created entity.
 pub fn new_mob(kind: MobKind, pos: Vec3, rng: &mut Rng) -> EntityRecord {
     new_mob_with_difficulty(kind, pos, rng, true)
@@ -3036,6 +3125,70 @@ mod tests {
                 0,
                 "{kind:?} must not use the Zombie weapon roll"
             );
+        }
+    }
+
+    /// `Mob.populateDefaultEquipmentSlots`: no armor at multiplier 0, about 15% at 1, the helmet
+    /// first, only the zombie family, and every piece comes from the 26.3 tier table.
+    #[test]
+    fn default_armor_roll_scales_with_the_special_multiplier() {
+        use crate::EquipmentSlot::{Chest, Feet, Head, Legs};
+        let mut rng = Rng::new(7);
+        let materials = [
+            "leather",
+            "copper",
+            "golden",
+            "chainmail",
+            "iron",
+            "diamond",
+        ];
+        let roll = |kind: MobKind, special: f32, rng: &mut Rng| {
+            let mut data =
+                new_mob_with_difficulty(kind, Vec3::new(0.5, 64.0, 0.5), rng, false).data;
+            apply_default_armor(&mut data, rng, false, special);
+            data
+        };
+        let worn = |data: &EntityData| {
+            [Head, Chest, Legs, Feet].map(|slot| data.equipment.get(slot).and_then(|s| s.name()))
+        };
+        let (mut armored, mut four) = (0, 0);
+        for _ in 0..4000 {
+            assert!(
+                worn(&roll(MobKind::Zombie, 0.0, &mut rng))
+                    .iter()
+                    .all(Option::is_none),
+                "multiplier 0 never arms"
+            );
+            let pieces = worn(&roll(MobKind::Zombie, 1.0, &mut rng));
+            if pieces.iter().any(Option::is_some) {
+                armored += 1;
+                assert!(pieces[0].is_some(), "the helmet is filled first");
+                if pieces.iter().all(Option::is_some) {
+                    four += 1;
+                }
+                // Every worn piece comes from the 26.3 tier table, in the right slot.
+                for (piece, name) in ["helmet", "chestplate", "leggings", "boots"]
+                    .iter()
+                    .zip(pieces)
+                {
+                    if let Some(name) = name {
+                        assert!(
+                            materials
+                                .iter()
+                                .any(|m| name == format!("minecraft:{m}_{piece}")),
+                            "unexpected {name} in the {piece} slot"
+                        );
+                    }
+                }
+            }
+        }
+        // 15% of 4000 = 600 expected.
+        assert!((480..720).contains(&armored), "armored={armored}");
+        assert!(four > 0 && four < armored, "four={four} armored={armored}");
+        for kind in [MobKind::Skeleton, MobKind::Creeper, MobKind::Drowned] {
+            for _ in 0..500 {
+                assert!(worn(&roll(kind, 1.0, &mut rng)).iter().all(Option::is_none));
+            }
         }
     }
 

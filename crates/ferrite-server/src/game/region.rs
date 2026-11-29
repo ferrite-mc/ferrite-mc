@@ -9400,6 +9400,7 @@ impl Region {
                 &mut self.rng,
                 1,
                 self.held_chunks.len(),
+                hard,
             ) {
                 if let Some((hooks, _)) = &spawn_hooks
                     && !hooks
@@ -9414,6 +9415,21 @@ impl Region {
                     continue;
                 }
                 let mut record = record;
+                // `Mob.populateDefaultEquipmentSlots`: the armor roll scales with the local
+                // difficulty at the spawn position (world age, chunk inhabited time, moon).
+                let special = spawn::special_multiplier(
+                    difficulty,
+                    game_time,
+                    self.inhabited
+                        .get(&ChunkPos(
+                            record.pos.x.floor() as i32 >> 4,
+                            record.pos.z.floor() as i32 >> 4,
+                        ))
+                        .copied()
+                        .unwrap_or(0),
+                    moon as f32,
+                );
+                mob::apply_default_armor(&mut record.data, &mut self.rng, hard, special);
                 if record
                     .data
                     .mob

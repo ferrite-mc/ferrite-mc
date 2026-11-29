@@ -235,10 +235,13 @@ pub fn natural_spawn_monsters(
         rng,
         attempts,
         players.len().saturating_mul(SPAWN_CHUNK_AREA),
+        true,
     )
 }
 
-/// [`natural_spawn_monsters`] with the number of chunks that can accept natural spawns.
+/// [`natural_spawn_monsters`] with the number of chunks that can accept natural spawns and
+/// whether the world difficulty is Hard (it gates the Hard-only rolls in `new_mob_with_difficulty`,
+/// such as the zombie weapon chance and door breaking).
 pub fn natural_spawn_monsters_in_chunks(
     store: &EntityStore,
     env: &impl SpawnEnv,
@@ -246,6 +249,7 @@ pub fn natural_spawn_monsters_in_chunks(
     rng: &mut Rng,
     attempts: usize,
     spawnable_chunks: usize,
+    hard: bool,
 ) -> Vec<EntityRecord> {
     if players.is_empty() {
         return Vec::new();
@@ -307,13 +311,47 @@ pub fn natural_spawn_monsters_in_chunks(
                 continue;
             }
             let pos = Vec3::new(f64::from(ox) + 0.5, f64::from(y), f64::from(oz) + 0.5);
-            out.push(new_mob(kind, pos, rng));
+            out.push(mob::new_mob_with_difficulty(kind, pos, rng, hard));
             if monster_count(store) + out.len() >= cap {
                 break;
             }
         }
     }
     out
+}
+
+/// Vanilla `DifficultyInstance.getSpecialMultiplier` for one position: 0 below an effective
+/// difficulty of 2, 1 above 4 and linear between (`(effective - 2) / 2`). The effective difficulty
+/// is the 26.3 `calculateDifficulty`: `id * (0.75 + g + h)`, where `g` is the world-age term
+/// (`clamp((time - 72000) / 1440000) * 0.25`) and `h` the chunk-inhabited term (`clamp(t /
+/// 3600000)` times 1 on Hard, else 0.75) plus `clamp(moon * 0.25, 0, g)`, halved on Easy.
+/// Peaceful is 0. Note this is not [`LocalDifficulty::value`], which omits the difficulty id.
+pub fn special_multiplier(
+    base: i32,
+    total_time: i64,
+    inhabited_time: i64,
+    moon_brightness: f32,
+) -> f32 {
+    let base = base.clamp(0, 3);
+    if base == 0 {
+        return 0.0;
+    }
+    let hard = base == 3;
+    let g = (((total_time as f32) + -72_000.0) / 1_440_000.0).clamp(0.0, 1.0) * 0.25;
+    let mut h =
+        ((inhabited_time as f32) / 3_600_000.0).clamp(0.0, 1.0) * if hard { 1.0 } else { 0.75 };
+    h += (moon_brightness * 0.25).clamp(0.0, g);
+    if base == 1 {
+        h *= 0.5;
+    }
+    let effective = base as f32 * (0.75 + g + h);
+    if effective < 2.0 {
+        0.0
+    } else if effective > 4.0 {
+        1.0
+    } else {
+        (effective - 2.0) / 2.0
+    }
 }
 
 /// Whether a block can carry a monster: a solid floor, two passable blocks above and a light
@@ -844,6 +882,28 @@ mod tests {
         }
     }
 
+    /// 26.3 `DifficultyInstance.getSpecialMultiplier`: 0 below effective difficulty 2, 1 above 4.
+    #[test]
+    fn special_multiplier_follows_the_vanilla_effective_difficulty() {
+        // Peaceful is always 0; a brand new Normal world (2 * 0.75 = 1.5) is still below 2.
+        assert_eq!(special_multiplier(0, 10_000_000, 10_000_000, 1.0), 0.0);
+        assert_eq!(special_multiplier(2, 0, 0, 0.0), 0.0);
+        // A brand new Hard world is 3 * 0.75 = 2.25 -> (2.25 - 2) / 2.
+        assert!((special_multiplier(3, 0, 0, 0.0) - 0.125).abs() < 1e-6);
+        // A fully settled Normal world with a full moon: 2 * (1.0 + 0.75 + 0.25) = 4 -> 1.
+        assert_eq!(special_multiplier(2, 10_000_000, 10_000_000, 1.0), 1.0);
+        // Easy halves the regional term: 1 * (1.0 + 0.375) stays below 2.
+        assert_eq!(special_multiplier(1, 10_000_000, 10_000_000, 1.0), 0.0);
+        // Hard with an old, inhabited chunk is capped at 1.
+        assert_eq!(special_multiplier(3, 10_000_000, 10_000_000, 0.0), 1.0);
+        // The world-age term only starts after 72,000 ticks.
+        assert_eq!(
+            special_multiplier(3, 72_000, 0, 0.0),
+            special_multiplier(3, 0, 0, 0.0)
+        );
+        assert!(special_multiplier(3, 500_000, 0, 0.0) > special_multiplier(3, 72_000, 0, 0.0));
+    }
+
     #[test]
     fn spawn_cap_scales_with_spawnable_chunks() {
         assert_eq!(super::category_cap(70, 289), 70);
@@ -943,6 +1003,64 @@ mod tests {
         // A second player raises the cap, so the meadow is used again.
         let other = Vec3::new(64.5, 64.0, 64.5);
         assert!(!natural_spawn(&store, &env, &[player(), other], &mut rng, 64).is_empty());
+    }
+
+    /// Regression: natural monster spawns used `new_mob` (always Hard), so every difficulty rolled
+    /// the Hard-only 5% zombie weapon. The world difficulty now reaches `new_mob_with_difficulty`.
+    #[test]
+    fn natural_monster_spawns_honor_the_hard_flag() {
+        struct Cave;
+        impl BlockGetter for Cave {
+            fn block_state(&self, _x: i32, y: i32, _z: i32) -> Option<u16> {
+                let name = if y < 50 { "stone" } else { "air" };
+                Some(ferrite_data::blocks::default_state(name).unwrap())
+            }
+        }
+        impl SpawnEnv for Cave {
+            fn light(&self, _x: i32, _y: i32, _z: i32) -> u8 {
+                3
+            }
+        }
+        let armed = |hard: bool| {
+            let mut rng = Rng::new(404);
+            let (mut zombies, mut armed) = (0u32, 0u32);
+            for _ in 0..400 {
+                let store = EntityStore::default();
+                for record in natural_spawn_monsters_in_chunks(
+                    &store,
+                    &Cave,
+                    &[player()],
+                    &mut rng,
+                    8,
+                    200,
+                    hard,
+                ) {
+                    let mob = record.data.mob.unwrap();
+                    if matches!(
+                        mob.kind,
+                        MobKind::Zombie | MobKind::Husk | MobKind::ZombieVillager
+                    ) {
+                        zombies += 1;
+                        armed += u32::from(mob.equipment[mob::MAIN_HAND as usize] != 0);
+                    }
+                }
+            }
+            (zombies, armed)
+        };
+        let (hard_zombies, hard_armed) = armed(true);
+        let (normal_zombies, normal_armed) = armed(false);
+        assert!(
+            hard_zombies > 300 && normal_zombies > 300,
+            "{hard_zombies} {normal_zombies}"
+        );
+        let hard_rate = f64::from(hard_armed) / f64::from(hard_zombies);
+        let normal_rate = f64::from(normal_armed) / f64::from(normal_zombies);
+        // 5% on Hard against 1% otherwise.
+        assert!(
+            hard_rate > 0.03 && hard_rate < 0.08,
+            "hard rate {hard_rate}"
+        );
+        assert!(normal_rate < 0.025, "normal rate {normal_rate}");
     }
 
     #[test]

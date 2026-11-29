@@ -107,7 +107,10 @@ PGO 빌드가 아니다.** 릴리스 파이프라인에 넣으려면 실제 서�
 
 **좀비 무기 롤 (`62ab4988`):** `Zombie.populateDefaultEquipmentSlots`(Hard 5%/그 외 1%, 철 검·창·삽
 1:1:4)를 Zombie/Husk/ZombieVillager에 추가했다. 창 AI(`SpearUseGoal`)는 없어서 철 창 좀비는
-창을 들고 근접 공격만 한다. 상세와 jar에서 뽑은 상수는 `docs/mob-goal-audit-2026-11-29.md`.
+창을 들고 근접 공격만 한다. 같은 대상에 방어구 롤(`Mob.populateDefaultEquipmentSlots`, 26.3 등급표는
+가죽·**구리**·금·사슬·철·다이아)도 추가했고, 자연 스폰이 항상 Hard 가정(`new_mob`)으로 몹을 만들던
+버그(Normal에서도 무기 5%)를 고쳤다. `LocalDifficulty::value()`가 바닐라 유효 난이도와 다르다는
+점은 고치지 않고 기록만 했다. 상세와 jar에서 뽑은 상수는 `docs/mob-goal-audit-2026-11-29.md`.
 
 **바닐라 차이 수정 (`b6a68ddd`):** 호흡·물갈퀴·차가운 걸음·신속한 잠행이 갑옷 4칸 전체의
 최댓값으로 계산되어, `/give`로 가슴 갑옷에 물갈퀴를 붙이면 효과가 났다. 바닐라 26.3 데이터의
