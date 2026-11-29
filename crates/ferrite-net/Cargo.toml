@@ -9,6 +9,7 @@ ferrite-protocol.workspace = true
 ferrite-nbt.workspace = true
 ferrite-item = { path = "../ferrite-item", features = ["protocol"] }
 tokio.workspace = true
+parking_lot.workspace = true
 socket2 = "0.6"
 tracing.workspace = true
 anyhow.workspace = true

@@ -284,11 +284,15 @@ impl FworldColdStore {
                 max: max_uncompressed_bytes,
             });
         }
-        if let Ok(meta) = reader.get_ref().metadata() {
-            let remaining = meta.len().saturating_sub(HEADER_LEN_V3 as u64);
-            if (count as u64) > remaining / (RECORD_HEADER_LEN_V3 as u64) {
-                return Err(BlobError::Truncated);
-            }
+        let mut remaining_bytes = reader
+            .get_ref()
+            .metadata()
+            .ok()
+            .map(|meta| meta.len().saturating_sub(HEADER_LEN_V3 as u64));
+        if let Some(remaining) = remaining_bytes
+            && (count as u64) > remaining / (RECORD_HEADER_LEN_V3 as u64)
+        {
+            return Err(BlobError::Truncated);
         }
         let map_io = |err: std::io::Error| {
             if err.kind() == std::io::ErrorKind::UnexpectedEof {
@@ -298,6 +302,7 @@ impl FworldColdStore {
             }
         };
         let mut total_raw = 0usize;
+        let mut total_stored = 0usize;
         let mut chunks = HashMap::with_capacity(count.min(65_536));
         for _ in 0..count {
             let mut rec_hdr = [0u8; RECORD_HEADER_LEN_V3];
@@ -318,8 +323,20 @@ impl FworldColdStore {
                     max: max_uncompressed_bytes,
                 });
             }
-            if stored_len > max_uncompressed_bytes {
-                return Err(BlobError::Truncated);
+            total_stored = total_stored
+                .checked_add(stored_len)
+                .ok_or(BlobError::Truncated)?;
+            if total_stored > max_uncompressed_bytes {
+                return Err(BlobError::PayloadTooLarge {
+                    max: max_uncompressed_bytes,
+                });
+            }
+            if let Some(rem) = remaining_bytes.as_mut() {
+                let need = (RECORD_HEADER_LEN_V3 as u64).saturating_add(stored_len as u64);
+                if need > *rem {
+                    return Err(BlobError::Truncated);
+                }
+                *rem -= need;
             }
             let mut stored = vec![0u8; stored_len];
             reader.read_exact(&mut stored).map_err(map_io)?;
@@ -375,16 +392,62 @@ impl FworldColdStore {
         Ok(out)
     }
 
+    pub fn encode_into_writer(&self, writer: &mut impl std::io::Write) -> Result<(), BlobError> {
+        let mut entries: Vec<(&(i32, i32), &CompressedChunkRecord)> = self.chunks.iter().collect();
+        entries.sort_by_key(|&(&(x, z), _)| (z, x));
+        let mut total_raw = 0usize;
+        for (_, rec) in &entries {
+            total_raw =
+                total_raw
+                    .checked_add(rec.raw_len as usize)
+                    .ok_or(BlobError::PayloadTooLarge {
+                        max: MAX_FWORLD_UNCOMPRESSED_BYTES,
+                    })?;
+        }
+        let total_raw_u32 = u32::try_from(total_raw).map_err(|_| BlobError::PayloadTooLarge {
+            max: MAX_FWORLD_UNCOMPRESSED_BYTES,
+        })?;
+        let mut hdr = Vec::with_capacity(HEADER_LEN_V3);
+        write_v3_header(
+            &mut hdr,
+            self.compression,
+            self.spawn,
+            entries.len() as u32,
+            total_raw_u32,
+        );
+        writer.write_all(&hdr)?;
+        for (&(x, z), rec) in entries {
+            let mut rec_hdr = [0u8; RECORD_HEADER_LEN_V3];
+            rec_hdr[0..4].copy_from_slice(&x.to_be_bytes());
+            rec_hdr[4..8].copy_from_slice(&z.to_be_bytes());
+            rec_hdr[8..12].copy_from_slice(&rec.raw_len.to_be_bytes());
+            rec_hdr[12..16].copy_from_slice(&(rec.stored.len() as u32).to_be_bytes());
+            rec_hdr[16..20].copy_from_slice(&rec.checksum.to_be_bytes());
+            writer.write_all(&rec_hdr)?;
+            writer.write_all(&rec.stored)?;
+        }
+        Ok(())
+    }
+
     pub fn write_file_atomic(&self, path: impl AsRef<Path>) -> Result<(), BlobError> {
+        use std::io::Write as _;
         let path = path.as_ref();
         if let Some(parent) = path.parent()
             && !parent.as_os_str().is_empty()
         {
             std::fs::create_dir_all(parent)?;
         }
-        let encoded = self.encode_to_bytes()?;
         let tmp = path.with_extension("fworld.tmp");
-        std::fs::write(&tmp, encoded)?;
+        {
+            let file = std::fs::File::create(&tmp)?;
+            let mut writer = std::io::BufWriter::with_capacity(256 * 1024, file);
+            self.encode_into_writer(&mut writer)?;
+            writer.flush()?;
+            writer
+                .into_inner()
+                .map_err(|e| e.into_error())?
+                .sync_all()?;
+        }
         std::fs::rename(&tmp, path)?;
         Ok(())
     }

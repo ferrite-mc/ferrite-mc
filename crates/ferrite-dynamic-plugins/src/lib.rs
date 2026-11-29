@@ -945,12 +945,14 @@ impl DynamicPluginManager {
 
     /// Unloads a dynamic plugin by name (case-insensitive), running `on_disable` first.
     pub fn unload_by_name(&self, name: &str) -> bool {
-        let mut guard = self.plugins.lock().unwrap_or_else(|p| p.into_inner());
-        if let Some(idx) = guard
-            .iter()
-            .position(|p| p.meta.name.eq_ignore_ascii_case(name))
-        {
-            let removed = guard.remove(idx);
+        let removed = {
+            let mut guard = self.plugins.lock().unwrap_or_else(|p| p.into_inner());
+            guard
+                .iter()
+                .position(|p| p.meta.name.eq_ignore_ascii_case(name))
+                .map(|idx| guard.remove(idx))
+        };
+        if let Some(removed) = removed {
             let plugin_name = removed.meta.name.clone();
             drop(removed);
             tracing::info!(plugin = %plugin_name, "unloaded dynamic native plugin");

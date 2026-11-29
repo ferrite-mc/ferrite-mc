@@ -221,7 +221,6 @@ pub struct Regionizer<D: RegionData> {
     sections: FastMap<SectionPos, (usize, RegionId)>,
     regions: FastMap<RegionId, Region<D>>,
     retired: Vec<D>,
-    dead_regions: FastSet<RegionId>,
     next_id: RegionId,
 }
 impl<D: RegionData> Default for Regionizer<D> {
@@ -262,7 +261,6 @@ impl<D: RegionData> Regionizer<D> {
             sections: FastMap::default(),
             regions: FastMap::default(),
             retired: Vec::new(),
-            dead_regions: FastSet::default(),
             next_id: 0,
         }
     }
@@ -298,7 +296,7 @@ impl<D: RegionData> Regionizer<D> {
         self.regions
             .get(&id)
             .map(|r| r.state)
-            .or_else(|| self.dead_regions.contains(&id).then_some(RegionState::Dead))
+            .or_else(|| (id < self.next_id).then_some(RegionState::Dead))
     }
     pub fn data_mut(&mut self, id: RegionId) -> Option<&mut D> {
         self.regions.get_mut(&id)?.data.as_mut()
@@ -473,7 +471,6 @@ impl<D: RegionData> Regionizer<D> {
         for other in neighbors.into_iter().skip(1) {
             let mut old = self.regions.remove(&other).unwrap();
             old.state = RegionState::Dead;
-            self.dead_regions.insert(other);
             for s in &old.sections {
                 self.sections.get_mut(s).unwrap().1 = id;
             }
@@ -564,7 +561,6 @@ impl<D: RegionData> Regionizer<D> {
         if self.regions[&id].sections.is_empty() {
             let mut region = self.regions.remove(&id).unwrap();
             region.state = RegionState::Dead;
-            self.dead_regions.insert(id);
             self.retired.push(region.data.unwrap());
             return true;
         }
@@ -1344,7 +1340,6 @@ fn finish_region_safe_point<D: RegionData, G>(
     for source in incoming {
         let mut old = s.topology.regions.remove(&source).unwrap();
         old.state = RegionState::Dead;
-        s.topology.dead_regions.insert(source);
         old.merge_targets.remove(&id);
         for target in &old.merge_targets {
             let ticking = s.topology.regions.get_mut(target).unwrap();

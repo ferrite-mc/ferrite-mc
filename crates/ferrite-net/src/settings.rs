@@ -3,10 +3,11 @@
 //!
 //! Settings the client changes later in play are not tracked: only the configuration values.
 
+use parking_lot::Mutex;
 use std::{
     collections::HashMap,
     hash::{BuildHasherDefault, Hasher},
-    sync::{Mutex, OnceLock},
+    sync::OnceLock,
 };
 use uuid::Uuid;
 
@@ -77,24 +78,18 @@ pub struct ClientSettings {
 }
 
 pub fn record(player: Uuid, settings: ClientSettings) {
-    shard_for(player)
-        .lock()
-        .unwrap()
-        .entry(player)
-        .or_default()
-        .settings = Some(settings);
+    shard_for(player).lock().entry(player).or_default().settings = Some(settings);
 }
 
 pub fn get(player: Uuid) -> Option<ClientSettings> {
     shard_for(player)
         .lock()
-        .unwrap()
         .get(&player)
         .and_then(|meta| meta.settings.clone())
 }
 
 pub fn forget(player: Uuid) {
-    shard_for(player).lock().unwrap().remove(&player);
+    shard_for(player).lock().remove(&player);
 }
 
 /// The host name and port the client typed to connect (the handshake's `server_address` and
@@ -112,7 +107,6 @@ pub fn record_virtual_host(player: Uuid, address: &str, port: u16) {
     if !host.is_empty() {
         shard_for(player)
             .lock()
-            .unwrap()
             .entry(player)
             .or_default()
             .virtual_host = Some((host, port));
@@ -122,7 +116,6 @@ pub fn record_virtual_host(player: Uuid, address: &str, port: u16) {
 pub fn virtual_host(player: Uuid) -> Option<(String, u16)> {
     shard_for(player)
         .lock()
-        .unwrap()
         .get(&player)
         .and_then(|meta| meta.virtual_host.clone())
 }
@@ -140,12 +133,8 @@ pub fn record_brand_payload(player: Uuid, data: &[u8]) {
         return;
     }
     if let Ok(text) = std::str::from_utf8(&buf[..len]) {
-        shard_for(player)
-            .lock()
-            .unwrap()
-            .entry(player)
-            .or_default()
-            .brand = Some(text.chars().filter(|c| !c.is_control()).collect());
+        shard_for(player).lock().entry(player).or_default().brand =
+            Some(text.chars().filter(|c| !c.is_control()).collect());
     }
 }
 
@@ -153,7 +142,6 @@ pub fn record_brand_payload(player: Uuid, data: &[u8]) {
 pub fn brand(player: Uuid) -> Option<String> {
     shard_for(player)
         .lock()
-        .unwrap()
         .get(&player)
         .and_then(|meta| meta.brand.clone())
 }
@@ -162,7 +150,6 @@ pub fn brand(player: Uuid) -> Option<String> {
 pub fn ping(player: Uuid) -> Option<i32> {
     shard_for(player)
         .lock()
-        .unwrap()
         .get(&player)
         .and_then(|meta| meta.ping)
 }
@@ -171,7 +158,7 @@ pub fn ping(player: Uuid) -> Option<i32> {
 pub fn ping_snapshot() -> Vec<i32> {
     let mut out = Vec::new();
     for shard in shards() {
-        let map = shard.lock().unwrap();
+        let map = shard.lock();
         out.extend(map.values().filter_map(|meta| meta.ping));
     }
     out
@@ -195,24 +182,21 @@ impl PingProbe {
 
     /// A keepalive left; an earlier unanswered one keeps its older timestamp.
     pub fn sent(&self) {
-        self.sent
-            .lock()
-            .unwrap()
-            .get_or_insert_with(std::time::Instant::now);
+        self.sent.lock().get_or_insert_with(std::time::Instant::now);
     }
 
     /// How long the oldest unanswered keepalive has been outstanding, if one is pending.
     pub fn unanswered_for(&self) -> Option<std::time::Duration> {
-        self.sent.lock().unwrap().map(|at| at.elapsed())
+        self.sent.lock().map(|at| at.elapsed())
     }
 
     /// The client answered the keepalive.
     pub fn answered(&self) {
-        let Some(at) = self.sent.lock().unwrap().take() else {
+        let Some(at) = self.sent.lock().take() else {
             return;
         };
         let rtt = i32::try_from(at.elapsed().as_millis()).unwrap_or(i32::MAX);
-        let mut shard = shard_for(self.player).lock().unwrap();
+        let mut shard = shard_for(self.player).lock();
         let entry = shard.entry(self.player).or_default();
         entry.ping = Some(match entry.ping {
             Some(old) => ((i64::from(old) * 3 + i64::from(rtt)) / 4) as i32,
