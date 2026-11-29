@@ -1495,7 +1495,7 @@ pub fn entity_from_nbt(c: &Compound) -> Option<EntityRecord> {
                 ferrite_protocol::packets::play::MetaValue::Byte(flags),
             );
         }
-        if kind == MobKind::Piglin {
+        if matches!(kind, MobKind::Piglin | MobKind::Villager) {
             data.piglin_inventory = Some(
                 c.get("Inventory")
                     .map(ferrite_entity::piglin::PiglinInventory::from_nbt)

@@ -1508,6 +1508,7 @@ pub fn new_mob_with_difficulty(
             [pos.x, pos.y, pos.z],
         );
         data.villager = Some(state);
+        data.piglin_inventory = Some(crate::piglin::PiglinInventory::new());
     }
     if kind == MobKind::WanderingTrader {
         let mut state = crate::villager::VillagerState::new(

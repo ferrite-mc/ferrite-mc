@@ -8453,6 +8453,10 @@ impl Region {
             )
         };
         ferrite_entity::villager::tick_all(&mut self.entities, blocks, day_time, game_time);
+        // Breeding checks are cheap but pairwise, so run them on a slow cadence.
+        if game_time % 20 == 0 {
+            ferrite_entity::villager::tick_breeding(&mut self.entities, blocks, &mut self.rng);
+        }
         // Read immutable player snapshots across regions without taking another region's state.
         // Read the two shared maps separately so no locks are held together.
         // Publish every player's cross-region view in three lock acquisitions instead of three
@@ -16343,7 +16347,10 @@ impl Region {
             };
             if state.is_dead()
                 || state.age < 0
-                || !matches!(state.kind, MobKind::Piglin | MobKind::SulfurCube)
+                || !matches!(
+                    state.kind,
+                    MobKind::Piglin | MobKind::SulfurCube | MobKind::Villager
+                )
             {
                 continue;
             }
@@ -16447,6 +16454,17 @@ impl Region {
                         inventory.add_item(&stack)
                     }
                 }
+                MobKind::Villager => {
+                    let Some(inventory) =
+                        ferrite_entity::piglin::inventory_mut(&mut self.entities, key)
+                    else {
+                        continue;
+                    };
+                    if !inventory.can_add(&stack) {
+                        continue;
+                    }
+                    inventory.add_item(&stack)
+                }
                 MobKind::SulfurCube => {
                     let Some(data) = self.entities.data_mut(key) else {
                         continue;
@@ -16494,6 +16512,7 @@ impl Region {
     fn mob_picks_up(kind: MobKind, item: &str) -> bool {
         match kind {
             MobKind::Piglin => ferrite_data::tags::contains("item", "piglin_loved", item),
+            MobKind::Villager => ferrite_entity::villager::wants_to_pick_up(item),
             // Any of the twelve archetype tags: the cube swallows the stack and takes its
             // archetype (`#minecraft:sulfur_cube_swallowable`).
             MobKind::SulfurCube => {

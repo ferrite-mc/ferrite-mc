@@ -16,8 +16,9 @@
 //!   so two regions can claim the same block near a boundary.
 //! - The pathfinder keeps 16 waypoints; a destination farther than that needs a shorter path or
 //!   the direct fallback, and can still be blocked by terrain.
-//! - Sleeping pose, profession-specific work goals (harvesting, fishing, bookshelf inspection),
-//!   breeding and gossip decay are not modelled.
+//! - Sleeping pose, profession-specific work goals (harvesting, fishing, bookshelf inspection)
+//!   and gossip decay are not modelled. Breeding (`tick_breeding`) is simplified: no walk to the
+//!   partner, and the vacant-bed check can count a parent's own bed.
 //! - Offers with a `merchant_predicate` are skipped, and results whose data attaches item
 //!   modifiers keep their base item (see `ferrite_data::villager_trades`).
 //! - The villager type is always plains.
@@ -963,6 +964,148 @@ pub fn tick(
     }
 }
 
+/// `Villager.canBreed` threshold: food points (inventory plus `foodLevel`) needed to breed.
+pub const BREED_FOOD_POINTS: i32 = 12;
+/// How close two willing villagers must be to breed (`VillagerMakeLove` walks to within 5).
+const BREED_RANGE: f64 = 5.0;
+
+/// The `minecraft:villager_food` nutrition of an item (`Items`: bread 4; carrot, potato and
+/// beetroot 1), or 0 for anything a villager does not eat.
+pub fn food_points(item: &str) -> i32 {
+    match item.strip_prefix("minecraft:").unwrap_or(item) {
+        "bread" => 4,
+        "carrot" | "potato" | "beetroot" => 1,
+        _ => 0,
+    }
+}
+
+/// `Villager.wantsToPickUp`: the items a villager collects (`WANTED_ITEMS` plus its food).
+pub fn wants_to_pick_up(item: &str) -> bool {
+    food_points(item) > 0
+        || matches!(
+            item.strip_prefix("minecraft:").unwrap_or(item),
+            "wheat" | "wheat_seeds" | "beetroot_seeds" | "torchflower_seeds" | "pitcher_pod"
+        )
+}
+
+/// `Villager.countFoodPointsInInventory`.
+pub fn inventory_food_points(inventory: &crate::piglin::PiglinInventory) -> i32 {
+    inventory
+        .slots()
+        .iter()
+        .filter(|stack| !stack.is_empty())
+        .map(|stack| stack.name().map_or(0, food_points) * stack.count)
+        .sum()
+}
+
+/// Eats `points` of food out of the inventory (`eatAndDigestFood`), slot by slot.
+fn take_food_points(inventory: &mut crate::piglin::PiglinInventory, mut points: i32) {
+    for slot in 0..crate::piglin::INVENTORY_SLOTS {
+        let Some(stack) = inventory.get(slot).cloned() else {
+            continue;
+        };
+        let value = stack.name().map_or(0, food_points);
+        if stack.is_empty() || value == 0 {
+            continue;
+        }
+        let eaten = ((points + value - 1) / value).min(stack.count).max(0);
+        points -= eaten * value;
+        let rest = stack.count - eaten;
+        inventory.set(
+            slot,
+            if rest > 0 {
+                stack.copy_with_count(rest)
+            } else {
+                ferrite_item::ItemStack::empty()
+            },
+        );
+        if points <= 0 {
+            return;
+        }
+    }
+}
+
+/// `Villager.canBreed`: an awake adult with no cooldown and at least 12 food points.
+fn can_breed(store: &EntityStore, key: EntityKey) -> bool {
+    let Some(data) = store.data(key) else {
+        return false;
+    };
+    let (Some(mob), Some(villager), Some(inventory)) = (
+        data.mob.as_ref(),
+        data.villager.as_ref(),
+        data.piglin_inventory.as_ref(),
+    ) else {
+        return false;
+    };
+    mob.kind == MobKind::Villager
+        && mob.health > 0.0
+        && mob.age == 0
+        && villager.activity != Activity::Rest
+        && inventory_food_points(inventory) >= BREED_FOOD_POINTS
+}
+
+/// `VillagerMakeLove`, simplified: two willing adults within five blocks of each other, with a
+/// vacant bed nearby, eat 12 food points each, take the 6000-tick breeding cooldown and produce
+/// a baby villager. Returns how many babies were born.
+pub fn tick_breeding(
+    store: &mut EntityStore,
+    blocks: &impl BlockGetter,
+    rng: &mut crate::Rng,
+) -> usize {
+    let willing: Vec<(EntityKey, Vec3)> = store
+        .keys()
+        .iter()
+        .copied()
+        .filter(|&key| can_breed(store, key))
+        .filter_map(|key| Some((key, store.pos(key)?)))
+        .collect();
+    let mut born = 0;
+    let mut used: Vec<EntityKey> = Vec::new();
+    for (i, &(a, pos_a)) in willing.iter().enumerate() {
+        if used.contains(&a) {
+            continue;
+        }
+        let partner = willing[i + 1..].iter().find(|(b, pos_b)| {
+            !used.contains(b)
+                && (pos_a.x - pos_b.x).powi(2) + (pos_a.z - pos_b.z).powi(2)
+                    <= BREED_RANGE * BREED_RANGE
+        });
+        let Some(&(b, pos_b)) = partner else {
+            continue;
+        };
+        if nearest_bed(store, a, blocks, pos_a).is_none() {
+            continue;
+        }
+        for key in [a, b] {
+            used.push(key);
+            if let Some(data) = store.data_mut(key) {
+                if let Some(inventory) = data.piglin_inventory.as_mut() {
+                    take_food_points(inventory, BREED_FOOD_POINTS);
+                }
+                if let Some(mob) = data.mob.as_mut() {
+                    mob.age = crate::breed::PARENT_COOLDOWN;
+                }
+            }
+        }
+        let pos = Vec3::new(
+            (pos_a.x + pos_b.x) / 2.0,
+            pos_a.y,
+            (pos_a.z + pos_b.z) / 2.0,
+        );
+        let mut baby = crate::mob::new_mob(MobKind::Villager, pos, rng);
+        if let Some(state) = baby.data.mob.as_mut() {
+            state.age = crate::breed::BABY_AGE;
+        }
+        if let Some(state) = baby.data.mob {
+            crate::breed::define_metadata(&mut baby.data.metadata, &state);
+        }
+        crate::mob::sync_state_metadata(&mut baby.data);
+        store.insert(baby);
+        born += 1;
+    }
+    born
+}
+
 /// Ticks every villager in one region. Called once per region tick before mob AI.
 pub fn tick_all(store: &mut EntityStore, blocks: &impl BlockGetter, day_time: i64, game_time: i64) {
     for key in store.keys().to_vec() {
@@ -1296,6 +1439,52 @@ mod tests {
             tick(&mut store, key, &world, 2000, 2000);
         }
         assert_eq!(state(&store, key).unwrap().workstation, Some([4, 64, 0]));
+    }
+
+    #[test]
+    fn two_fed_villagers_with_a_vacant_bed_have_a_baby() {
+        let (mut store, first, _) = villager();
+        let (second, _) = villager_at(&mut store, 1.5, 0.5);
+        let mut rng = crate::Rng::new(5);
+        let world = Flat::with("red_bed", [3, 64, 0]);
+        // Nothing to eat: no baby.
+        assert_eq!(tick_breeding(&mut store, &world, &mut rng), 0);
+        let bread = ferrite_item::ItemStack::from_name("minecraft:bread").unwrap();
+        for key in [first, second] {
+            let data = store.data_mut(key).unwrap();
+            let inventory = data.piglin_inventory.get_or_insert_with(Default::default);
+            inventory.add_item(&bread.copy_with_count(4));
+        }
+        assert_eq!(tick_breeding(&mut store, &world, &mut rng), 1);
+        // 12 of the 16 points were eaten (3 bread), both parents are on cooldown.
+        for key in [first, second] {
+            let data = store.data(key).unwrap();
+            assert_eq!(
+                inventory_food_points(data.piglin_inventory.as_ref().unwrap()),
+                4
+            );
+            assert_eq!(
+                data.mob.as_ref().unwrap().age,
+                crate::breed::PARENT_COOLDOWN
+            );
+        }
+        assert_eq!(tick_breeding(&mut store, &world, &mut rng), 0);
+        let babies = store
+            .keys()
+            .iter()
+            .filter(|&&k| crate::mob::state(&store, k).is_some_and(|m| m.age < 0))
+            .count();
+        assert_eq!(babies, 1);
+        // Without a vacant bed there is no baby.
+        let (mut store2, a, _) = villager();
+        let (b, _) = villager_at(&mut store2, 1.5, 0.5);
+        for key in [a, b] {
+            let data = store2.data_mut(key).unwrap();
+            data.piglin_inventory
+                .get_or_insert_with(Default::default)
+                .add_item(&bread.copy_with_count(4));
+        }
+        assert_eq!(tick_breeding(&mut store2, &Flat::empty(), &mut rng), 0);
     }
 
     #[test]
