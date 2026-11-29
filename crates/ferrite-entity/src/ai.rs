@@ -36,6 +36,8 @@ pub const TEMPT_RANGE: f64 = 10.0;
 const TEMPT_STOP_DISTANCE_SQR: f64 = 2.5 * 2.5;
 /// Vanilla `AvoidEntityGoal(Wolf, 6.0f, 1.0, 1.2)` radius for skeletons.
 const WOLF_AVOID_RADIUS: f64 = 6.0;
+/// `WolfAvoidEntityGoal(Llama, 24.0, 1.5, 1.5)`.
+const WOLF_LLAMA_AVOID_RADIUS: f64 = 24.0;
 /// Horizontal range of `VillagerHostilesSensor` for most hostiles.
 const VILLAGER_PANIC_RADIUS: f64 = 8.0;
 /// Flee speed of a panicking villager.
@@ -973,6 +975,8 @@ pub struct AiScratch {
     hostile_targets: Vec<Target>,
     cats: Vec<Vec3>,
     wolves: Vec<Vec3>,
+    /// Llama positions with their strength, for `WolfAvoidEntityGoal`.
+    llamas: Vec<(Vec3, i32)>,
     /// Hostiles a villager flees from (`VillagerHostilesSensor`).
     villager_threats: Vec<Vec3>,
     stare_candidates: Vec<crate::enderman::Candidate>,
@@ -1046,6 +1050,7 @@ pub fn tick_full_with_scratch(
         hostile_targets: hostile_scratch,
         cats,
         wolves,
+        llamas,
         villager_threats,
         stare_candidates,
         piglin_candidates,
@@ -1058,6 +1063,7 @@ pub fn tick_full_with_scratch(
     owners.extend(players.iter().map(|target| (target.uuid, target.pos)));
     cats.clear();
     wolves.clear();
+    llamas.clear();
     villager_threats.clear();
     let mut events = Vec::new();
     let hostile_targets: &[Target] = if untargetable.is_empty() {
@@ -1084,6 +1090,10 @@ pub fn tick_full_with_scratch(
                 && let Some(p) = store.pos(k)
             {
                 wolves.push(p);
+            } else if s.kind.is_llama()
+                && let Some(p) = store.pos(k)
+            {
+                llamas.push((p, crate::horse::llama_strength(store, k)));
             } else if is_villager_threat(s.kind)
                 && let Some(p) = store.pos(k)
             {
@@ -1469,6 +1479,30 @@ pub fn tick_full_with_scratch(
                         f64::from(kind.props().eye_height),
                         player_positions.as_slice(),
                     );
+                } else if kind == MobKind::Vindicator
+                    && target.is_none()
+                    && crate::golem::is_johnny(store, key)
+                    && let Some((victim, victim_pos)) =
+                        crate::golem::nearest_living_mob(store, key, start, kind.follow_range())
+                {
+                    // `VindicatorJohnnyAttackGoal`: Johnny attacks every living mob in range.
+                    directed = true;
+                    let dx = victim_pos.x - start.x;
+                    let dz = victim_pos.z - start.z;
+                    let horizontal = (dx * dx + dz * dz).sqrt();
+                    look = Some((yaw_towards(dx, dz), 0.0));
+                    if in_melee_reach(kind, start, victim_pos, horizontal) {
+                        if mob::state(store, key).is_some_and(|s| s.attack_cooldown == 0) {
+                            mob::hurt(store, victim, kind.attack_damage(), Some(start));
+                            if let Some(state) = mob::state_mut(store, key) {
+                                state.attack_cooldown = MELEE_COOLDOWN;
+                            }
+                        }
+                    } else {
+                        walking =
+                            follow_path_with(store, key, blocks, start, victim_pos, &path_opts);
+                        speed = CHASE_ACCELERATION;
+                    }
                 } else if let Some(target) = target {
                     let dx = target.pos.x - start.x;
                     let dz = target.pos.z - start.z;
@@ -3198,7 +3232,24 @@ pub fn tick_full_with_scratch(
             } else {
                 None
             };
-            if let Some((victim, victim_pos)) = defend {
+            // `Wolf$WolfAvoidEntityGoal` (priority 3): a wild wolf flees llamas within 24 blocks,
+            // each one scaring it with probability `strength / 5` (`strength >= nextInt(5)`).
+            let wolf_flee_llama = (kind == MobKind::Wolf
+                && mob::state(store, key).is_some_and(|s| s.owner.is_none()))
+            .then(|| {
+                let scary: Vec<Vec3> = llamas
+                    .iter()
+                    .filter(|(_, strength)| *strength >= rng.next_int(5))
+                    .map(|(p, _)| *p)
+                    .collect();
+                flee_entity_direction(start, &scary, WOLF_LLAMA_AVOID_RADIUS)
+            })
+            .flatten();
+            if let Some(away) = wolf_flee_llama {
+                directed = true;
+                walking = Some(yaw_towards(away.x, away.z));
+                speed = 1.5;
+            } else if let Some((victim, victim_pos)) = defend {
                 // A tamed wolf bites the monster hunting its owner.
                 directed = true;
                 let dx = victim_pos.x - start.x;
@@ -8448,6 +8499,92 @@ mod tests {
                     .any(|e| matches!(e, MobEvent::PiglinBarter { .. }))
             );
         }
+    }
+
+    #[test]
+    fn wild_wolf_flees_a_strong_llama_but_a_tame_one_does_not() {
+        let mut rng = Rng::new(75);
+        let world = TestWorld::flat(64);
+        let rules = MobRules::default();
+        for tame in [false, true] {
+            let mut store = EntityStore::default();
+            let wolf = store.insert(new_mob(MobKind::Wolf, Vec3::new(10.5, 64.0, 0.5), &mut rng));
+            let llama = store.insert(new_mob(MobKind::Llama, Vec3::new(5.5, 64.0, 0.5), &mut rng));
+            crate::horse::set_strength(store.data_mut(llama).unwrap(), 5);
+            if tame {
+                mob::state_mut(&mut store, wolf).unwrap().owner = Some(Uuid::from_u128(1));
+            }
+            for _ in 0..30 {
+                tick_full(&mut store, &world, &[], &rules, &[], &[], &mut rng);
+            }
+            let x = store.pos(wolf).unwrap().x;
+            if tame {
+                assert!(x < 10.5 + 1.0, "tame wolf ignores the llama: {x}");
+            } else {
+                assert!(x > 12.0, "wild wolf ran from the llama: {x}");
+            }
+        }
+    }
+
+    #[test]
+    fn johnny_the_vindicator_attacks_other_mobs() {
+        let mut store = EntityStore::default();
+        let mut rng = Rng::new(76);
+        let world = TestWorld::flat(64);
+        let rules = MobRules::default();
+        // A distant player keeps the mobs active without being a target (outside follow range).
+        let far_player = [Target {
+            uuid: Uuid::from_u128(0xF4A),
+            pos: Vec3::new(40.5, 64.0, 0.5),
+        }];
+        let mut record = new_mob(MobKind::Vindicator, Vec3::new(0.5, 64.0, 0.5), &mut rng);
+        record.data.custom_name = Some("Johnny".into());
+        let johnny = store.insert(record);
+        let cow = store.insert(new_mob(MobKind::Cow, Vec3::new(3.5, 64.0, 0.5), &mut rng));
+        let before = mob::state(&store, cow).unwrap().health;
+        for _ in 0..120 {
+            tick_full(&mut store, &world, &far_player, &rules, &[], &[], &mut rng);
+        }
+        assert!(mob::state(&store, cow).map_or(true, |s| s.health < before));
+        let _ = johnny;
+        // A vindicator with another name leaves the cow alone.
+        let mut store = EntityStore::default();
+        store.insert(new_mob(
+            MobKind::Vindicator,
+            Vec3::new(0.5, 64.0, 0.5),
+            &mut rng,
+        ));
+        let cow = store.insert(new_mob(MobKind::Cow, Vec3::new(3.5, 64.0, 0.5), &mut rng));
+        let before = mob::state(&store, cow).unwrap().health;
+        for _ in 0..120 {
+            tick_full(&mut store, &world, &far_player, &rules, &[], &[], &mut rng);
+        }
+        assert_eq!(mob::state(&store, cow).unwrap().health, before);
+    }
+
+    #[test]
+    fn a_hurt_illager_shouts_and_nearby_raiders_take_the_attacker() {
+        let mut store = EntityStore::default();
+        let mut rng = Rng::new(77);
+        let near = store.insert(new_mob(
+            MobKind::Pillager,
+            Vec3::new(3.5, 64.0, 0.5),
+            &mut rng,
+        ));
+        let far = store.insert(new_mob(
+            MobKind::Pillager,
+            Vec3::new(30.5, 64.0, 0.5),
+            &mut rng,
+        ));
+        let hurt = store.insert(new_mob(
+            MobKind::Vindicator,
+            Vec3::new(0.5, 64.0, 0.5),
+            &mut rng,
+        ));
+        let player = Uuid::from_u128(0xA77);
+        assert!(mob::retaliate(&mut store, hurt, player));
+        assert_eq!(mob::state(&store, near).unwrap().target, Some(player));
+        assert_eq!(mob::state(&store, far).unwrap().target, None);
     }
 
     #[test]

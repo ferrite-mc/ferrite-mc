@@ -2398,7 +2398,43 @@ pub fn retaliate_with(
             mob.anger = ENDERMAN_ANGER_TICKS;
         }
     }
+    if matches!(
+        kind,
+        MobKind::Vindicator | MobKind::Pillager | MobKind::Evoker | MobKind::Illusioner
+    ) {
+        shout_to_raiders(store, key, target);
+    }
     true
+}
+
+/// `Raider$HoldGroundAttackGoal.start`: a hurt illager shouts and every raider within 8 blocks
+/// that is not already hunting takes the attacker as its target. Vanilla also requires the
+/// illager to belong to a raid; the raid membership is not stored on the mob, so patrol members
+/// shout too.
+pub const HOLD_GROUND_SHOUT_RADIUS: f64 = 8.0;
+
+fn shout_to_raiders(store: &mut EntityStore, key: EntityKey, attacker: uuid::Uuid) {
+    let Some(center) = store.pos(key) else {
+        return;
+    };
+    let near: Vec<EntityKey> = store
+        .keys()
+        .iter()
+        .copied()
+        .filter(|&other| other != key)
+        .filter(|&other| {
+            store.pos(other).is_some_and(|p| {
+                let (dx, dy, dz) = (p.x - center.x, p.y - center.y, p.z - center.z);
+                dx * dx + dy * dy + dz * dz <= HOLD_GROUND_SHOUT_RADIUS * HOLD_GROUND_SHOUT_RADIUS
+            }) && state(store, other)
+                .is_some_and(|m| m.kind.is_raider() && !m.is_dead() && m.target.is_none())
+        })
+        .collect();
+    for other in near {
+        if let Some(mob) = state_mut(store, other) {
+            mob.target = Some(attacker);
+        }
+    }
 }
 
 /// Wild wolves (and zombified piglins) within this distance join one that was attacked. It is

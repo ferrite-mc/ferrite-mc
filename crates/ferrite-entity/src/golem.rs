@@ -163,6 +163,40 @@ pub fn nearest_hostile_mob(
         .map(|(k, p, _)| (k, p))
 }
 
+/// The nearest living mob other than `self_key` within `range` blocks (`NearestAttackableTargetGoal`
+/// over `LivingEntity` with the `attackable` selector, used by Johnny the vindicator).
+pub fn nearest_living_mob(
+    store: &EntityStore,
+    self_key: EntityKey,
+    pos: Vec3,
+    range: f64,
+) -> Option<(EntityKey, Vec3)> {
+    let max_sqr = range * range;
+    store
+        .keys()
+        .iter()
+        .copied()
+        .filter(|&other| other != self_key)
+        .filter_map(|other| {
+            let state = mob::state(store, other)?;
+            if state.is_dead() {
+                return None;
+            }
+            let p = store.pos(other)?;
+            let dist_sqr = (p.x - pos.x).powi(2) + (p.z - pos.z).powi(2);
+            (dist_sqr <= max_sqr && (p.y - pos.y).abs() <= 8.0).then_some((other, p, dist_sqr))
+        })
+        .min_by(|a, b| a.2.total_cmp(&b.2))
+        .map(|(k, p, _)| (k, p))
+}
+
+/// Whether this vindicator carries the easter-egg name (`Vindicator.isJohnny`).
+pub fn is_johnny(store: &EntityStore, key: EntityKey) -> bool {
+    store
+        .data(key)
+        .is_some_and(|d| d.custom_name.as_deref() == Some("Johnny"))
+}
+
 /// Computes the snowball velocity vector from `from` to `target_pos` (with target eye height),
 /// matching `SnowGolem.performRangedAttack` (`dy = target_eye - 1.1 - from.y + horiz * 0.2`,
 /// speed 1.6, Gaussian-like spread from `SNOWBALL_UNCERTAINTY`).
