@@ -12,6 +12,7 @@ locally with Vineflower; nothing from Mojang is committed.
 | Jigsaw assembly (`rust_jigsaw_exact.rs`) | oracle checksum test (villages, outposts, trails, trials, camps, city) |
 | Nether biomes | legacy float `temperature`/`vegetation` noise, quantised fitness; 23 RTree ties remain |
 | Nether structure starts (fossils, ruined portals, bastions, fortresses, ...) | `nether_structure_starts_match_the_26_3_server`: 83/83 starts, FNV-1a pinned |
+| Overworld structure starts (mineshaft, buried treasure, shipwreck, ocean ruin, swamp hut, jigsaw) | `overworld_structure_starts_match_the_26_3_server`: 63/63 starts vs `tests/fixtures/overworld_structure_starts.jsonl`; x/z and piece layout exact, y only up to the placement-time offset |
 | Overworld surface (fixture) | 99.24 % exact `OCEAN_FLOOR` columns, 100 % biomes |
 
 ## What changed in the density pipeline
@@ -31,6 +32,8 @@ locally with Vineflower; nothing from Mojang is committed.
 * Overworld `final_density` interpolates the noodle branch from corners instead of its four own
   `interpolated` nodes.
 * `beardifier` is constant 0 (no terrain adaptation around structures).
-* Non-jigsaw structure pieces (shipwreck, ruins, igloo, temples, mansion, mineshaft, monument,
-  end city, buried treasure) are not oracle-checked block by block; fortress piece blocks are not generated.
+* Not yet oracle-checked: igloo, desert/jungle pyramid, woodland mansion, ocean monument, end
+  city (the seed-777 oracle area contains none). Fortress piece blocks are not generated.
+* Buried treasure, shipwreck, ocean ruin and swamp hut y is the pre-placement constant; vanilla
+  moves them to the terrain at placement time.
 * Nether biome ties (23) depend on vanilla's thread-local RTree `lastResult`.
