@@ -352,7 +352,7 @@ Now matching 26.3:
 Still unchecked or simplified: parrot `LandOnOwnersShoulderGoal` trigger, strider
 `MoveToBlockGoal` retry details, dolphin air-supply check, `getPosAway` scatter, raid visited POI
 list, ocelot pounce speeds, cat goals (relax on owner, lie on block, sit on block), ghast
-`RandomFloatAroundGoal`, shulker peek and defense goals, guardian line-of-sight target clearing and
+idle drift without a target (`RandomFloatAroundGoal` only runs while a target is held), shulker peek and defense goals, guardian target clearing (it re-chases instead) and
 the elder curse cadence, evoker wololo (needs sheep access), vex `CopyOwnerTarget` and random
 move, phantom anchor circle shape (an 8-block orbit, not vanilla's randomised radius and
 direction), and iron golem village goals (`MoveBackToVillage`, `GolemRandomStrollInVillage`).

@@ -1907,6 +1907,26 @@ pub fn tick_full_with_scratch(
                             directed = true;
                             walking = None;
                             speed = 0.0;
+                            // `RandomFloatAroundGoal`: drift to a random point within 16 blocks
+                            // on every axis, picking a new one on arrival.
+                            let anchor = mob::state(store, key).and_then(|s| s.ram_target);
+                            let wander = match anchor {
+                                Some(p) if start.distance_to_sqr(p) > 2.25 => p,
+                                _ => {
+                                    let p = Vec3::new(
+                                        start.x + f64::from(rng.next_int(33) - 16),
+                                        (start.y + f64::from(rng.next_int(33) - 16)).max(5.0),
+                                        start.z + f64::from(rng.next_int(33) - 16),
+                                    );
+                                    if let Some(state) = mob::state_mut(store, key) {
+                                        state.ram_target = Some(p);
+                                    }
+                                    p
+                                }
+                            };
+                            walking = Some(yaw_towards(wander.x - start.x, wander.z - start.z));
+                            speed = 0.3;
+                            flying_to = Some(wander.y);
                             // `GhastShootFireballGoal`: 3D distance < 64 and line of sight;
                             // chargeTime 10 warns, 20 fires and resets to -40, and it decays
                             // by one per tick while the target is out of range or sight.
@@ -10082,6 +10102,32 @@ mod tests {
         let idle = hops(&chase);
         let aggressive = hops(&near);
         assert!(aggressive > idle, "{aggressive} vs {idle}");
+    }
+
+    #[test]
+    fn a_ghast_drifts_to_random_points_while_it_watches_its_target() {
+        let mut store = EntityStore::default();
+        let mut rng = Rng::new(13);
+        let world = TestWorld::flat(64);
+        let target = [Target {
+            uuid: Uuid::from_u128(7),
+            pos: Vec3::new(30.0, 64.0, 0.5),
+        }];
+        let ghast = store.insert(new_mob(MobKind::Ghast, Vec3::new(0.5, 90.0, 0.5), &mut rng));
+        let first = store.pos(ghast).unwrap();
+        for _ in 0..200 {
+            tick_full(
+                &mut store,
+                &world,
+                &target,
+                &MobRules::default(),
+                &[],
+                &[],
+                &mut rng,
+            );
+        }
+        assert!(store.pos(ghast).unwrap().distance_to_sqr(first) > 1.0);
+        assert!(mob::state(&store, ghast).unwrap().ram_target.is_some());
     }
 
     #[test]
