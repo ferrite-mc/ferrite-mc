@@ -203,7 +203,7 @@ and vault and trading screens.
   Zombified Piglin and Piglin (simplified), the zombie weapon/armor rolls, villager panic.
   Villager breeding, hero gifts, farmer composter work, bed jumping, food sharing and inventory
   drops are in (simplified), as are Johnny, the raider shout, wolf llama avoidance and spear
-  repositioning. Open: Dolphin treasure/play, Fox
+  repositioning. Open: Dolphin treasure,
   shelter/item search, raider raid pathing (see the fourth slice of the audit), exact spear pathing and priority/timing parity of existing goals for every mob.
 
 - Entity replacement when a player leaves and returns to chunks is pinned by regression tests

@@ -536,6 +536,15 @@ pub enum MobEvent {
     },
     /// Drops a named item stack at `at` (e.g., Sniffer digging up ancient seeds).
     DropItem { at: Vec3, item_name: &'static str },
+    /// Throws `count` of item `item_id` from `at` with `velocity` and a pickup delay (a dolphin
+    /// playing with an item).
+    ThrowItem {
+        at: Vec3,
+        velocity: Vec3,
+        item_id: u16,
+        count: i32,
+        pickup_delay: i32,
+    },
     /// A witch throws a `minecraft:splash_potion` carrying `potion`.
     SplashPotion {
         from: Vec3,
@@ -3107,6 +3116,12 @@ pub fn tick_full_with_scratch(
                     }
                 }
                 MobKind::Dolphin => {
+                    let yaw_deg = f64::from(store.data(key).map_or(0.0, |d| d.yaw));
+                    if let Some(event) = crate::dolphin::tick_dolphin_items(
+                        store, key, start, yaw_deg, in_water, blocks, rng,
+                    ) {
+                        events.push(event);
+                    }
                     let grant = if let Some(state) = mob::state_mut(store, key) {
                         if state.special_cooldown > 0 {
                             state.special_cooldown -= 1;
@@ -3656,7 +3671,25 @@ pub fn tick_full_with_scratch(
                     was_on_ground,
                 ) {
                     crate::fox::FoxStep::Idle => {
-                        if let Some(bush) = (*griefing && rng.next_int(60) == 0)
+                        if let Some(shade) =
+                            crate::fox::seek_shelter(store, key, blocks, start, bright_now, rng)
+                        {
+                            // `SeekShelterGoal`: run for cover at normal speed.
+                            directed = true;
+                            let goal = Vec3::new(
+                                f64::from(shade[0]) + 0.5,
+                                f64::from(shade[1]),
+                                f64::from(shade[2]) + 0.5,
+                            );
+                            walking = follow_path_with(store, key, blocks, start, goal, &path_opts);
+                        } else if let Some(item) = crate::fox::search_items(store, key, start, rng)
+                        {
+                            // `FoxSearchForItemsGoal`: walk to the nearest item at 1.2.
+                            directed = true;
+                            walking = follow_path_with(store, key, blocks, start, item, &path_opts)
+                                .or_else(|| Some(yaw_towards(item.x - start.x, item.z - start.z)));
+                            speed = crate::fox::ITEM_SEARCH_SPEED;
+                        } else if let Some(bush) = (*griefing && rng.next_int(60) == 0)
                             .then(|| crate::fox::find_sweet_berry_bush(blocks, start))
                             .flatten()
                         {

@@ -9001,6 +9001,27 @@ impl Region {
                         self.entities.insert(record);
                     }
                 }
+                ai::MobEvent::ThrowItem {
+                    at,
+                    velocity,
+                    item_id,
+                    count,
+                    pickup_delay,
+                } => {
+                    let mut record = item::new_item(
+                        at,
+                        velocity,
+                        ferrite_protocol::packets::play::ItemStack {
+                            count,
+                            item_id: i32::from(item_id),
+                        },
+                        &mut self.rng,
+                    );
+                    if let Some(state) = record.data.item.as_mut() {
+                        state.pickup_delay = pickup_delay;
+                    }
+                    self.entities.insert(record);
+                }
                 ai::MobEvent::SplashPotion {
                     from,
                     velocity,

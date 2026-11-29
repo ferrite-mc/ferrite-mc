@@ -269,3 +269,13 @@ shelter and item search, raider raid pathing.
 random genes drawn at spawn (`Gene.getRandom`). Sitting only happens with an item in the mouth.
 Still open: the ground-item search of the sit goal, `canPerformAction` scared/eating checks, gene
 inheritance from breeding parents, and persisting genes in NBT.
+
+## Fox shelter and item search, Dolphin item play
+
+- `fox.rs`: `SeekShelterGoal` (daylight under open sky: run to a covered spot within ±10/±3) and
+  `FoxSearchForItemsGoal` (empty mouth, no target: 1/10 per tick, walk at 1.2 to the nearest
+  pickable item within 8 and take one). Open: thunder and village checks for shelter, and the
+  fox spitting out held items.
+- `dolphin.rs`: pickup of a whole in-water stack and the `PlayWithItemsGoal` throw-back (40 tick
+  pickup delay) through `MobEvent::ThrowItem`. Open: `DolphinSwimToTreasureGoal` (needs the
+  structure locator and `gotFish` feeding) and the dolphin moving toward items.

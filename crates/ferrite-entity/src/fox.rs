@@ -357,3 +357,219 @@ mod tests {
         );
     }
 }
+
+/// `Fox$FoxSearchForItemsGoal` search radius.
+pub const ITEM_SEARCH_RADIUS: f64 = 8.0;
+/// `Fox$FoxSearchForItemsGoal` walks at 1.2.
+pub const ITEM_SEARCH_SPEED: f64 = 1.2;
+/// Distance at which an item entity is picked up by a mob (`Mob.getPickupReach`).
+const PICKUP_REACH_SQR: f64 = 1.5 * 1.5;
+
+/// `FoxSearchForItemsGoal`: an idle fox with an empty mouth heads for the nearest pickable item
+/// within 8 blocks (1/10 chance per tick) and takes one from the stack on reaching it.
+/// Returns the point to walk to.
+pub fn search_items(
+    store: &mut EntityStore,
+    key: EntityKey,
+    start: Vec3,
+    rng: &mut crate::rng::Rng,
+) -> Option<Vec3> {
+    let state = mob::state(store, key)?;
+    if state.equipment[usize::from(mob::MAIN_HAND)] != 0
+        || state.target.is_some()
+        || state.fox_crouching
+        || rng.next_int(10) != 0
+    {
+        return None;
+    }
+    let mut best: Option<(f64, EntityKey, Vec3)> = None;
+    for (&other, &pos) in store.keys().iter().zip(store.positions()) {
+        let Some(item) = store.data(other).and_then(|d| d.item.as_ref()) else {
+            continue;
+        };
+        if !item.can_mob_pickup || item.pickup_delay > 0 {
+            continue;
+        }
+        let dx = (pos.x - start.x).abs();
+        let dy = (pos.y - start.y).abs();
+        let dz = (pos.z - start.z).abs();
+        if dx > ITEM_SEARCH_RADIUS || dy > ITEM_SEARCH_RADIUS || dz > ITEM_SEARCH_RADIUS {
+            continue;
+        }
+        let d = start.distance_to_sqr(pos);
+        if best.is_none_or(|(b, _, _)| d < b) {
+            best = Some((d, other, pos));
+        }
+    }
+    let (d, item_key, pos) = best?;
+    if d <= PICKUP_REACH_SQR {
+        take_item(store, key, item_key);
+    }
+    Some(pos)
+}
+
+/// `Fox.pickUpItem`: the fox holds one item of the stack; the rest stays on the ground.
+fn take_item(store: &mut EntityStore, fox: EntityKey, item_key: EntityKey) {
+    let Some(data) = store.data_mut(item_key) else {
+        return;
+    };
+    let mut stack = crate::item::stack(data);
+    if stack.count <= 0 {
+        return;
+    }
+    let Ok(id) = u16::try_from(stack.item_id) else {
+        return;
+    };
+    stack.count -= 1;
+    let emptied = stack.count <= 0;
+    crate::item::set_stack(data, stack);
+    if emptied && let Some(flags) = store.flags_mut(item_key) {
+        flags.set(crate::store::Flags::REMOVED, true);
+    }
+    if let Some(state) = mob::state_mut(store, fox) {
+        state.equipment[usize::from(mob::MAIN_HAND)] = id;
+    }
+}
+
+/// `Fox$SeekShelterGoal` (a `FleeSunGoal`): a fox under open sky in daylight and outside a
+/// village picks a covered spot within ±10 horizontal and ±3 vertical and runs there.
+/// Thunder and the village check are not modelled.
+pub fn seek_shelter(
+    store: &mut EntityStore,
+    key: EntityKey,
+    blocks: &impl BlockGetter,
+    start: Vec3,
+    bright: bool,
+    rng: &mut crate::rng::Rng,
+) -> Option<[i32; 3]> {
+    let state = mob::state(store, key)?;
+    if state.target.is_some() {
+        return None;
+    }
+    let here = [
+        start.x.floor() as i32,
+        start.y.floor() as i32,
+        start.z.floor() as i32,
+    ];
+    if let Some(shade) = state.shade_pos {
+        let close = (shade[0] - here[0]).abs() <= 1
+            && (shade[1] - here[1]).abs() <= 1
+            && (shade[2] - here[2]).abs() <= 1;
+        if !close {
+            return Some(shade);
+        }
+        if let Some(state) = mob::state_mut(store, key) {
+            state.shade_pos = None;
+        }
+        return None;
+    }
+    if !bright || !crate::sun::sees_sky(blocks, here[0], here[1] + 1, here[2]) {
+        return None;
+    }
+    for _ in 0..10 {
+        let spot = [
+            here[0] + rng.next_int(21) - 10,
+            here[1] + rng.next_int(7) - 3,
+            here[2] + rng.next_int(21) - 10,
+        ];
+        if !crate::sun::sees_sky(blocks, spot[0], spot[1] + 1, spot[2])
+            && crate::path::start_node(blocks, spot) == Some(spot)
+        {
+            if let Some(state) = mob::state_mut(store, key) {
+                state.shade_pos = Some(spot);
+            }
+            return Some(spot);
+        }
+    }
+    None
+}
+
+#[cfg(test)]
+mod goal_tests {
+    use super::*;
+    use crate::mob::new_mob;
+    use crate::physics::tests::TestWorld;
+    use crate::rng::Rng;
+
+    fn fox_at(store: &mut EntityStore, x: f64) -> EntityKey {
+        let mut rng = Rng::new(1);
+        store.insert(new_mob(MobKind::Fox, Vec3::new(x, 64.0, 0.5), &mut rng))
+    }
+
+    fn drop_item(store: &mut EntityStore, x: f64, count: i32) -> EntityKey {
+        let mut rng = Rng::new(2);
+        let id = ferrite_item::item_id("minecraft:apple").unwrap();
+        let mut rec = crate::item::new_item(
+            Vec3::new(x, 64.0, 0.5),
+            Vec3::default(),
+            ferrite_protocol::packets::play::ItemStack {
+                count,
+                item_id: i32::from(id),
+            },
+            &mut rng,
+        );
+        if let Some(item) = rec.data.item.as_mut() {
+            item.pickup_delay = 0;
+        }
+        store.insert(rec)
+    }
+
+    #[test]
+    fn fox_walks_to_a_nearby_item_and_takes_one() {
+        let mut store = EntityStore::default();
+        let fox = fox_at(&mut store, 0.5);
+        let item = drop_item(&mut store, 4.5, 3);
+        let mut rng = Rng::new(3);
+        let mut target = None;
+        for _ in 0..200 {
+            target = search_items(&mut store, fox, Vec3::new(0.5, 64.0, 0.5), &mut rng).or(target);
+        }
+        assert!(target.is_some_and(|t| (t.x - 4.5).abs() < 0.01));
+        // Standing on the item takes exactly one.
+        for _ in 0..200 {
+            if search_items(&mut store, fox, Vec3::new(4.5, 64.0, 0.5), &mut rng).is_some() {
+                break;
+            }
+        }
+        assert_ne!(
+            mob::state(&store, fox).unwrap().equipment[usize::from(mob::MAIN_HAND)],
+            0
+        );
+        assert_eq!(crate::item::stack(store.data(item).unwrap()).count, 2);
+    }
+
+    #[test]
+    fn fox_with_full_mouth_ignores_items() {
+        let mut store = EntityStore::default();
+        let fox = fox_at(&mut store, 0.5);
+        drop_item(&mut store, 2.5, 1);
+        mob::state_mut(&mut store, fox).unwrap().equipment[0] = 5;
+        let mut rng = Rng::new(3);
+        for _ in 0..200 {
+            assert!(search_items(&mut store, fox, Vec3::new(0.5, 64.0, 0.5), &mut rng).is_none());
+        }
+    }
+
+    #[test]
+    fn sunlit_fox_seeks_cover_but_a_night_fox_does_not() {
+        let mut world = TestWorld::flat(64);
+        // A roof over x in 5..=9.
+        for x in 5..=9 {
+            for z in -3..=3 {
+                world.blocks.insert(
+                    (x, 67, z),
+                    ferrite_data::blocks::default_state("stone").unwrap(),
+                );
+            }
+        }
+        let mut store = EntityStore::default();
+        let fox = fox_at(&mut store, 0.5);
+        let mut rng = Rng::new(4);
+        let start = Vec3::new(0.5, 64.0, 0.5);
+        assert!(seek_shelter(&mut store, fox, &world, start, false, &mut rng).is_none());
+        let found =
+            (0..100).find_map(|_| seek_shelter(&mut store, fox, &world, start, true, &mut rng));
+        let spot = found.expect("covered spot within range");
+        assert!(!crate::sun::sees_sky(&world, spot[0], spot[1] + 1, spot[2]));
+    }
+}

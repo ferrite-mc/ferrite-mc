@@ -26,6 +26,7 @@ pub mod bobber;
 pub mod breed;
 pub mod combat;
 pub mod creeper;
+pub mod dolphin;
 pub mod dragon;
 pub mod drowned;
 pub mod effect;
