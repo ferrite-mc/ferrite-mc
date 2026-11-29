@@ -2764,20 +2764,7 @@ mod tests {
             }
             count += 1;
         }
-        // Known gaps: two savanna villages and a desert village differ (one piece template at a deep
-        // branch / terrain-matched y off by 1-2) and the woodland mansion is a single approximate
-        // box; every other start is exact.
-        let known = [
-            "minecraft:village_savanna -19 -51:",
-            "minecraft:village_desert 148 -68:",
-            "minecraft:village_savanna -167 89:",
-        ];
-        assert!(
-            bad.iter().all(|b| known.iter().any(|k| b.starts_with(k))),
-            "{} diverge:\n{}",
-            bad.len(),
-            bad.join("\n")
-        );
+        assert!(bad.is_empty(), "{} diverge:\n{}", bad.len(), bad.join("\n"));
         assert_eq!(count, 322);
     }
 

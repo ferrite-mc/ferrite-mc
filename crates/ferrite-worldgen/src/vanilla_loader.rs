@@ -6,6 +6,7 @@ use std::sync::Arc;
 
 use serde_json::Value;
 
+use crate::aquifer::AquiferConfig;
 use crate::biome::{
     ClimateSampler, EndBiomeSource, MultiNoiseBiomeSource, Parameter, ParameterPoint,
 };
@@ -261,6 +262,20 @@ pub fn load_dimension_generator(
     };
 
     let mut final_density = resolve(&router["final_density"])?;
+    let aquifer_json = ns.get("aquifers").filter(|v| v.is_object());
+    let mut aquifer = match aquifer_json {
+        Some(json) => Some(Arc::new(AquiferConfig {
+            barrier: resolve(&json["barrier"])?,
+            fluid_level_floodedness: resolve(&json["fluid_level_floodedness"])?,
+            fluid_level_spread: resolve(&json["fluid_level_spread"])?,
+            lava: resolve(&json["lava"])?,
+            exclusion: resolve(&json["exclusion"])?,
+            surface_level: resolve(&json["surface_level"])?,
+            random: factory.from_hash_of("minecraft:aquifer").fork_positional(),
+            sea_level,
+        })),
+        None => None,
+    };
     let temperature = resolve(&router["temperature"])?;
     let humidity = resolve(&router["vegetation"])?;
     let continentalness = resolve(&router["continents"])?;
@@ -278,6 +293,9 @@ pub fn load_dimension_generator(
     };
     final_density.bind_noises(&noises);
     climate.bind_noises(&noises);
+    if let Some(config) = aquifer.as_mut().and_then(Arc::get_mut) {
+        config.bind_noises(&noises);
+    }
 
     Ok(NoiseChunkGenerator {
         seed,
@@ -292,6 +310,7 @@ pub fn load_dimension_generator(
             cell_w,
             cell_h,
             final_density,
+            aquifer,
             climate,
             biome_source,
             end_biomes,

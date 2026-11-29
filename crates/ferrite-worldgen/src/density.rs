@@ -577,6 +577,107 @@ impl DensityFunction {
         }
     }
 
+    /// Collects the inputs of every `interpolated` node in pre-order when the rest of `self` is a
+    /// pure expression (constants, unary maps, binary ops, `range_choice`); `None` otherwise.
+    pub fn pure_outer_interpolated<'a>(&'a self, out: &mut Vec<&'a DensityFunction>) -> bool {
+        match self {
+            DensityFunction::Interpolated(inner) => {
+                out.push(inner);
+                true
+            }
+            DensityFunction::Constant(_) => true,
+            DensityFunction::Wrapper(inner) => inner.pure_outer_interpolated(out),
+            DensityFunction::Mapped { input, .. } => input.pure_outer_interpolated(out),
+            DensityFunction::Binary { arg1, arg2, .. } => {
+                arg1.pure_outer_interpolated(out) && arg2.pure_outer_interpolated(out)
+            }
+            DensityFunction::RangeChoice {
+                input,
+                when_in_range,
+                when_out_of_range,
+                ..
+            } => {
+                input.pure_outer_interpolated(out)
+                    && when_in_range.pure_outer_interpolated(out)
+                    && when_out_of_range.pure_outer_interpolated(out)
+            }
+            _ => false,
+        }
+    }
+
+    /// The number of `interpolated` nodes under `self` (see [`Self::pure_outer_interpolated`]).
+    fn interpolated_count(&self) -> usize {
+        let mut nodes = Vec::new();
+        self.pure_outer_interpolated(&mut nodes);
+        nodes.len()
+    }
+
+    /// Evaluates a pure expression in vanilla's `f32` arithmetic with the pre-order `k`-th
+    /// `interpolated` node replaced by `vals[k]`; `base` is the index of this subtree's first node.
+    pub fn eval_outer_multi_f32(&self, vals: &[f32], base: usize) -> f32 {
+        match self {
+            DensityFunction::Interpolated(_) => vals[base],
+            DensityFunction::Constant(c) => *c as f32,
+            DensityFunction::Wrapper(inner) => inner.eval_outer_multi_f32(vals, base),
+            DensityFunction::Mapped { op, input } => {
+                let x = input.eval_outer_multi_f32(vals, base);
+                match op {
+                    MappedOp::Abs => x.abs(),
+                    MappedOp::Square => x * x,
+                    MappedOp::Cube => x * x * x,
+                    MappedOp::HalfNegative => {
+                        if x > 0.0 {
+                            x
+                        } else {
+                            x * 0.5
+                        }
+                    }
+                    MappedOp::QuarterNegative => {
+                        if x > 0.0 {
+                            x
+                        } else {
+                            x * 0.25
+                        }
+                    }
+                    MappedOp::Squeeze => {
+                        let c = x.clamp(-1.0, 1.0);
+                        c / 2.0 - c * c * c / 24.0
+                    }
+                    MappedOp::Negate => -x,
+                }
+            }
+            DensityFunction::Binary { op, arg1, arg2 } => {
+                let a = arg1.eval_outer_multi_f32(vals, base);
+                let b = arg2.eval_outer_multi_f32(vals, base + arg1.interpolated_count());
+                match op {
+                    BinaryOp::Add => a + b,
+                    BinaryOp::Mul => a * b,
+                    BinaryOp::Min => a.min(b),
+                    BinaryOp::Max => a.max(b),
+                    BinaryOp::Sub => a - b,
+                    BinaryOp::Div => a / b,
+                }
+            }
+            DensityFunction::RangeChoice {
+                input,
+                min_inclusive,
+                max_exclusive,
+                when_in_range,
+                when_out_of_range,
+            } => {
+                let v = f64::from(input.eval_outer_multi_f32(vals, base));
+                let inner = base + input.interpolated_count();
+                if v >= *min_inclusive && v < *max_exclusive {
+                    when_in_range.eval_outer_multi_f32(vals, inner)
+                } else {
+                    when_out_of_range
+                        .eval_outer_multi_f32(vals, inner + when_in_range.interpolated_count())
+                }
+            }
+            _ => 0.0,
+        }
+    }
+
     /// Evaluates the expression validated by [`Self::sole_interpolated`] with the interpolated
     /// node replaced by `v`, using vanilla's `f32` arithmetic.
     pub fn eval_outer_f32(&self, v: f32) -> f32 {
@@ -1248,5 +1349,44 @@ mod tests {
         }));
         let val = spline.compute(FunctionContext::new(16, 64, -32), &noises);
         assert!(val.is_finite());
+    }
+
+    /// Regression: the noodle expression has four `interpolated` nodes; each must be replaced by
+    /// its own interpolated value in pre-order (an untaken `range_choice` branch still counts).
+    #[test]
+    fn pure_outer_expression_substitutes_interpolated_nodes_in_pre_order() {
+        let node = |n: f64| DensityFunction::Interpolated(Box::new(DensityFunction::Constant(n)));
+        let tree = DensityFunction::RangeChoice {
+            input: Box::new(node(0.0)),
+            min_inclusive: -1.0e6,
+            max_exclusive: 0.0,
+            when_in_range: Box::new(DensityFunction::Constant(64.0)),
+            when_out_of_range: Box::new(DensityFunction::Binary {
+                op: BinaryOp::Add,
+                arg1: Box::new(node(0.0)),
+                arg2: Box::new(DensityFunction::Binary {
+                    op: BinaryOp::Mul,
+                    arg1: Box::new(DensityFunction::Binary {
+                        op: BinaryOp::Max,
+                        arg1: Box::new(DensityFunction::Mapped {
+                            op: MappedOp::Abs,
+                            input: Box::new(node(0.0)),
+                        }),
+                        arg2: Box::new(DensityFunction::Mapped {
+                            op: MappedOp::Abs,
+                            input: Box::new(node(0.0)),
+                        }),
+                    }),
+                    arg2: Box::new(DensityFunction::Constant(1.5)),
+                }),
+            }),
+        };
+        let mut nodes = Vec::new();
+        assert!(tree.pure_outer_interpolated(&mut nodes));
+        assert_eq!(nodes.len(), 4);
+        // toggle < 0 selects the constant branch.
+        assert_eq!(tree.eval_outer_multi_f32(&[-0.5, 1.0, 2.0, 3.0], 0), 64.0);
+        // toggle >= 0: thickness + max(|ridge a|, |ridge b|) * 1.5.
+        assert_eq!(tree.eval_outer_multi_f32(&[0.5, -0.25, -2.0, 1.0], 0), 2.75);
     }
 }

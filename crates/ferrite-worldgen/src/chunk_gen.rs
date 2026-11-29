@@ -4,6 +4,7 @@ use std::sync::Arc;
 
 use ferrite_world::{BlockInfo, Chunk};
 
+use crate::aquifer::{Aquifer, AquiferConfig, Fluid};
 use crate::biome::{ClimateSampler, EndBiomeSource, MultiNoiseBiomeSource};
 use crate::density::{Axis, BinaryOp, DensityFunction, EvalCache, FunctionContext, NoiseMap};
 use crate::noise::{NormalNoise, SimplexNoise};
@@ -129,6 +130,8 @@ pub struct NoiseGeneratorSettings {
     pub cell_w: usize,
     pub cell_h: usize,
     pub final_density: DensityFunction,
+    /// Vanilla's aquifer (overworld only); `None` fills below sea level with the default fluid.
+    pub aquifer: Option<Arc<AquiferConfig>>,
     pub climate: ClimateSampler,
     pub biome_source: MultiNoiseBiomeSource,
     pub end_biomes: Option<EndBiomeSource>,
@@ -266,6 +269,7 @@ impl NoiseChunkGenerator {
                 cell_w: 4,
                 cell_h: 8,
                 final_density,
+                aquifer: None,
                 climate,
                 biome_source,
                 end_biomes: None,
@@ -357,6 +361,7 @@ impl NoiseChunkGenerator {
                 cell_w: 4,
                 cell_h: 8,
                 final_density,
+                aquifer: None,
                 climate,
                 biome_source,
                 end_biomes: None,
@@ -404,6 +409,7 @@ impl NoiseChunkGenerator {
                 cell_w: 8,
                 cell_h: 4,
                 final_density,
+                aquifer: None,
                 climate,
                 biome_source: MultiNoiseBiomeSource::new(Vec::new()),
                 end_biomes: Some(end_biomes),
@@ -577,9 +583,25 @@ impl NoiseChunkGenerator {
                 });
         let mut inner_c: Vec<f32> = Vec::new();
         let mut sec_c: Vec<f32> = Vec::new();
+        // The second operand (noodle caves) holds its own `interpolated` nodes: vanilla
+        // interpolates each of them and evaluates the expression around them per block.
+        let mut sec_nodes: Vec<&DensityFunction> = Vec::new();
+        let sec_pure = min_exact.is_some()
+            && self
+                .settings
+                .final_density
+                .as_top_level_min()
+                .is_some_and(|(_, secondary)| secondary.pure_outer_interpolated(&mut sec_nodes))
+            && !sec_nodes.is_empty()
+            && sec_nodes.len() <= 8;
+        let mut sec_inputs: Vec<Vec<f32>> = Vec::new();
         if min_exact.is_some() {
             inner_c.resize(corner_count, 0.0);
-            sec_c.resize(corner_count, 1.0e9);
+            if sec_pure {
+                sec_inputs = vec![vec![0.0; corner_count]; sec_nodes.len()];
+            } else {
+                sec_c.resize(corner_count, 1.0e9);
+            }
         }
 
         if let Some((primary, secondary)) = self.settings.final_density.as_top_level_min()
@@ -666,7 +688,13 @@ impl NoiseChunkGenerator {
                             let wy = min_y + (cy * cell_h) as i32;
                             let s =
                                 secondary.compute(FunctionContext::new(wx, wy, wz), &self.noises);
-                            if min_exact.is_some() {
+                            if sec_pure {
+                                for (node, values) in sec_nodes.iter().zip(&mut sec_inputs) {
+                                    values[i] = node
+                                        .compute(FunctionContext::new(wx, wy, wz), &self.noises)
+                                        as f32;
+                                }
+                            } else if min_exact.is_some() {
                                 sec_c[i] = s as f32;
                             }
                             if s < corners[i] {
@@ -706,6 +734,24 @@ impl NoiseChunkGenerator {
         blocks.clear();
         blocks.resize(total_blocks, pal.air);
 
+        // Vanilla's aquifer decides the fluid of every non-solid block (overworld only).
+        let mut aquifer = if dim == DimensionKind::Overworld {
+            self.settings.aquifer.as_deref().map(|config| {
+                Aquifer::new(
+                    config,
+                    &self.noises,
+                    &mut eval_cache,
+                    [base_x, min_y, base_z],
+                    [base_x + 15, min_y + gen_height - 1, base_z + 15],
+                )
+            })
+        } else {
+            None
+        };
+        let aquifer_skip_y = aquifer
+            .as_ref()
+            .map_or(i32::MIN, |a| a.skip_sampling_above_y);
+
         // Trilinearly interpolate within each cell and place base blocks (heightmaps updated once at end).
         for cy in 0..(cells_y - 1) {
             let cell_wy_base = min_y + (cy * cell_h) as i32;
@@ -731,7 +777,9 @@ impl NoiseChunkGenerator {
                         && c011 <= 0.0
                         && c111 <= 0.0;
                     if all_non_pos
-                        && ((dim != DimensionKind::Nether && cell_wy_base >= sea_level)
+                        && ((dim != DimensionKind::Nether
+                            && cell_wy_base >= sea_level
+                            && cell_wy_base > aquifer_skip_y)
                             || (dim == DimensionKind::Nether
                                 && cell_wy_base > sea_level
                                 && cell_wy_end <= top_gen_y))
@@ -743,6 +791,7 @@ impl NoiseChunkGenerator {
                         && all_non_pos
                         && cell_wy_base > min_y
                         && cell_wy_end <= sea_level
+                        && cell_wy_base > aquifer_skip_y
                     {
                         for dy in 0..cell_h {
                             let y_off = ((cell_wy_base + dy as i32 - min_y) as usize) * 256;
@@ -834,6 +883,7 @@ impl NoiseChunkGenerator {
                     };
                     let mut cell_dens = [0.0f32; 512];
                     let mut cell_sec = [0.0f32; 512];
+                    let mut cell_nodes = [[0.0f32; 512]; 8];
                     if min_exact.is_some() {
                         let g = |dx: usize, dy: usize, dz: usize, a: &[f32]| {
                             a[idx(cx + dx, cy + dy, cz + dz)]
@@ -851,7 +901,13 @@ impl NoiseChunkGenerator {
                             ]
                         };
                         fill(&mut cell_dens, pick(&inner_c));
-                        fill(&mut cell_sec, pick(&sec_c));
+                        if sec_pure {
+                            for (cell, values) in cell_nodes.iter_mut().zip(&sec_inputs) {
+                                fill(cell, pick(values));
+                            }
+                        } else {
+                            fill(&mut cell_sec, pick(&sec_c));
+                        }
                     } else {
                         fill(
                             &mut cell_dens,
@@ -876,9 +932,18 @@ impl NoiseChunkGenerator {
                             for dx in 0..cell_w {
                                 let lx = cx * cell_w + dx;
                                 let interpolated = cell_dens[(dy * cell_w + dz) * cell_w + dx];
-                                let density = if let Some((primary, _)) = min_exact {
+                                let density = if let Some((primary, secondary)) = min_exact {
                                     let i = (dy * cell_w + dz) * cell_w + dx;
-                                    f64::from(primary.eval_outer_f32(interpolated).min(cell_sec[i]))
+                                    let other = if sec_pure {
+                                        let mut vals = [0.0f32; 8];
+                                        for (v, cell) in vals.iter_mut().zip(&cell_nodes) {
+                                            *v = cell[i];
+                                        }
+                                        secondary.eval_outer_multi_f32(&vals, 0)
+                                    } else {
+                                        cell_sec[i]
+                                    };
+                                    f64::from(primary.eval_outer_f32(interpolated).min(other))
                                 } else if exact_inner.is_some() {
                                     f64::from(
                                         self.settings.final_density.eval_outer_f32(interpolated),
@@ -907,6 +972,24 @@ impl NoiseChunkGenerator {
                                             pal.bedrock
                                         } else if density > 0.0 {
                                             if wy < 0 { pal.deepslate } else { pal.stone }
+                                        } else if let Some(aq) = aquifer.as_mut() {
+                                            let substance = if wy > aquifer_skip_y {
+                                                Some(aq.global_fluid_at(wy))
+                                            } else {
+                                                aq.compute_substance(
+                                                    base_x + lx as i32,
+                                                    wy,
+                                                    base_z + lz as i32,
+                                                    density,
+                                                )
+                                            };
+                                            match substance {
+                                                None if wy < 0 => pal.deepslate,
+                                                None => pal.stone,
+                                                Some(Fluid::Water) => pal.water,
+                                                Some(Fluid::Lava) => pal.lava,
+                                                Some(Fluid::Air) => pal.air,
+                                            }
                                         } else if wy < sea_level {
                                             pal.water
                                         } else {
@@ -948,6 +1031,7 @@ impl NoiseChunkGenerator {
                 }
             }
         }
+        drop(aquifer);
         GEN_CORNERS.with(|cell| {
             let mut slot = cell.borrow_mut();
             if corners.capacity() > slot.capacity() {
@@ -958,7 +1042,7 @@ impl NoiseChunkGenerator {
         // Underground noise caves below solid terrain must stay air (or deep lava at y <= -55),
         // never flooded to sea level like open ocean/river basins. Iterate in [y][z][x] memory
         // order so each Y-slice is a contiguous 256-entry L1-cache scan.
-        if dim == DimensionKind::Overworld {
+        if dim == DimensionKind::Overworld && self.settings.aquifer.is_none() {
             let lava_or_air = |wy: i32| {
                 if wy <= -55 && pal.lava != 0 {
                     pal.lava

@@ -3,6 +3,7 @@
 //! Implements Minecraft 26.3's noise, density functions, multi-noise biome source,
 //! and noise chunk generator.
 
+pub mod aquifer;
 pub mod biome;
 pub mod chunk_gen;
 pub mod density;
