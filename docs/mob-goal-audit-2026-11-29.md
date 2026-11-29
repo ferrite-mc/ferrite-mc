@@ -62,3 +62,52 @@ One verified gap in this slice: **spear use for Zombie-family mobs and Zombified
 (equipment roll plus `SpearUseGoal`). Everything else listed exists in some form; exact priority,
 condition and timing parity is still unaudited. Next audit slices, by player impact: villager,
 piglin/hoglin, witch, enderman, then the rest of `docs/mob-ai-parity.md`.
+
+## Second slice: witch, enderman, villager, piglin, hoglin
+
+Same method and limits as above (goal/behavior class names from the 26.3 jar; "found" means a
+keyword search of `ferrite-entity` and `ferrite-server` hit the concept). **A concept not found by
+that search may exist under another name, so every "not found" below needs confirmation in the
+source before anyone implements it.**
+
+### Witch (`Witch.registerGoals`)
+
+Vanilla goals: `FloatGoal` (1), `RangedAttackGoal` (2), `WaterAvoidingRandomStrollGoal`,
+`LookAtPlayerGoal`, `RandomLookAroundGoal`, targets `HurtByTargetGoal` (1),
+`NearestHealableRaiderTargetGoal` and `NearestAttackableWitchTargetGoal` (their priorities sit in a
+separate construction path and were not extracted). Ferrite: ranged attack, self-drinking, raider
+healing and celebration are implemented (`mob-ai-parity.md`). No new gap found.
+
+### Enderman (`Enderman.registerGoals`)
+
+Vanilla: `FloatGoal` (0), `MeleeAttackGoal` (2), `WaterAvoidingRandomStrollGoal` (7),
+`LookAtPlayerGoal` and `RandomLookAroundGoal` (8), `EndermanLeaveBlockGoal` (10),
+`EndermanTakeBlockGoal` (11); targets `EndermanLookForPlayerGoal` (1), `HurtByTargetGoal` (2),
+`NearestAttackableTargetGoal` (3), `ResetUniversalAngerTargetGoal` (4). Ferrite has the stare/freeze
+logic, the carry loop (take/leave block) and universal-anger plumbing. No new gap found; priority
+parity not compared.
+
+### Villager (Brain, `VillagerGoalPackages`)
+
+Behaviors the jar uses: `Swim`, `MoveToTargetSink`, `LookAtTargetSink`, `WorkAtPoi`,
+`GoToPotentialJobSite`, `SleepInBed`, `HarvestFarmland`, `UseBonemeal`, `WorkAtComposter`,
+`VillagerMakeLove`, `GiveGiftToHero`, `JumpOnBed`, `VillagerPanicTrigger`,
+`CelebrateVillagersSurvivedRaid`, `TradeWithVillager`, `ShowTradesToPlayer`,
+`LookAndFollowTradingPlayerSink`.
+
+Found in Ferrite: job sites, sleeping in a bed, farm harvesting and bone meal, food sharing and
+gossip, raid celebration. **Not found by search (confirm first):** villager breeding
+(`VillagerMakeLove`), `WorkAtComposter`, `GiveGiftToHero`, `JumpOnBed`, `VillagerPanicTrigger`.
+
+### Piglin and Hoglin (Brain)
+
+`PiglinAi` uses `CrossbowAttack`, `SpearApproach`, `SpearAttack`, `SpearRetreat` among others.
+`HoglinAi` uses `AnimalMakeLove`, `MoveToTargetSink`, `LookAtTargetSink`. Ferrite implements the
+crossbow path, bartering, anger and zombification. **Not found:** the three piglin spear
+behaviors (Ferrite only equips `golden_spear`), the same gap as the Zombie-family `SpearUseGoal`.
+
+### Open items from this slice
+
+1. Spear AI for Zombie-family, Zombified Piglin and Piglin (plus the iron-spear equipment roll).
+2. Confirm and, if absent, implement the villager behaviors listed under "Not found".
+3. Priority/timing parity of the goals that exist is still unaudited for every mob.
