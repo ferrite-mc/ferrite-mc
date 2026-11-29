@@ -25,6 +25,48 @@ pub const SIZE: usize = 5;
 /// Vanilla `HopperBlockEntity.MOVE_ITEM_SPEED`: the transfer cooldown after a move.
 pub const COOLDOWN: i32 = 8;
 
+/// Lithium-style container change-generation tracker so idle hoppers skip full slot scans
+/// when neither the hopper nor its adjacent container has changed since the last failed scan.
+// Not wired into the hopper tick yet: that needs a `bump` on every container change.
+#[allow(dead_code)]
+#[derive(Debug, Default)]
+pub struct HopperGenerationCache {
+    container_gen: HashMap<[i32; 3], u64>,
+    last_checked: HashMap<([i32; 3], [i32; 3]), (u64, u64)>,
+}
+
+#[allow(dead_code)]
+impl HopperGenerationCache {
+    /// Increments the change generation of the container or hopper at `pos`.
+    #[inline]
+    pub fn bump(&mut self, pos: [i32; 3]) {
+        let entry = self.container_gen.entry(pos).or_insert(0);
+        *entry = entry.wrapping_add(1);
+    }
+
+    /// Returns the current change generation for `pos`.
+    #[inline]
+    pub fn generation(&self, pos: [i32; 3]) -> u64 {
+        self.container_gen.get(&pos).copied().unwrap_or(0)
+    }
+
+    /// Records that `hopper` scanned `target` and found no transferable items at the current generations.
+    #[inline]
+    pub fn mark_idle_pair(&mut self, hopper: [i32; 3], target: [i32; 3]) {
+        let pair = (self.generation(hopper), self.generation(target));
+        self.last_checked.insert((hopper, target), pair);
+    }
+
+    /// Returns `true` when neither `hopper` nor `target` has changed since the last idle scan.
+    #[inline]
+    pub fn can_skip(&self, hopper: [i32; 3], target: [i32; 3]) -> bool {
+        let Some(&(h_gen, t_gen)) = self.last_checked.get(&(hopper, target)) else {
+            return false;
+        };
+        h_gen == self.generation(hopper) && t_gen == self.generation(target)
+    }
+}
+
 /// The block entity state of a hopper.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct HopperData {
@@ -744,5 +786,24 @@ mod tests {
         assert_eq!(insert_slots("brewing_stand", Face::Top, 5), vec![3]);
         assert_eq!(extract_slots("furnace", 3), vec![2]);
         assert_eq!(extract_slots("hopper", SIZE), (0..SIZE).collect::<Vec<_>>());
+    }
+}
+
+#[cfg(test)]
+mod generation_cache_tests {
+    use super::HopperGenerationCache;
+
+    #[test]
+    fn an_idle_pair_is_skipped_until_either_side_changes() {
+        let mut cache = HopperGenerationCache::default();
+        let (h, c) = ([0, 64, 0], [0, 65, 0]);
+        assert!(!cache.can_skip(h, c));
+        cache.mark_idle_pair(h, c);
+        assert!(cache.can_skip(h, c));
+        cache.bump(c);
+        assert!(!cache.can_skip(h, c));
+        cache.mark_idle_pair(h, c);
+        cache.bump(h);
+        assert!(!cache.can_skip(h, c));
     }
 }

@@ -40,6 +40,7 @@
 #![warn(missing_docs)]
 
 pub mod paper;
+pub mod prometheus;
 mod sampler;
 mod stats;
 mod tick;

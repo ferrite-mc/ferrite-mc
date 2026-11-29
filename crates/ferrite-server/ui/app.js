@@ -40,6 +40,9 @@
     address: $('#addressValue'),
     version: $('#versionValue'),
     protocolChip: $('#protocolChip'),
+    metricsChip: $('#metricsChip'),
+    tpsValue: $('#tpsValue'),
+    msptValue: $('#msptValue'),
     threadsHint: $('#threadsHint'),
     storage: $('#storageSelect'),
     compression: $('#compressionSelect'),
@@ -408,6 +411,13 @@
   listen('server-log', (e) => appendLog(e.payload)).catch(() => {});
   listen('server-started', () => setPhase('running')).catch(() => {});
   listen('server-stopped', () => { setPhase('stopped'); appendLog('서버가 종료되었습니다.'); }).catch(() => {});
+  listen('server-metrics', (e) => {
+    const m = e.payload;
+    if (!m || !el.metricsChip) return;
+    el.metricsChip.hidden = false;
+    if (typeof m.tps === 'number' && el.tpsValue) el.tpsValue.textContent = m.tps.toFixed(1);
+    if (typeof m.mspt === 'number' && el.msptValue) el.msptValue.textContent = `${m.mspt.toFixed(1)}ms`;
+  }).catch(() => {});
 
   initTheme();
   requestAnimationFrame(() => {
