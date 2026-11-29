@@ -132,3 +132,150 @@ mod tests {
         assert!(boosted.z > normal.z);
     }
 }
+
+/// `Strider$StriderGoToLavaGoal` (a `MoveToBlockGoal`, range 8, vertical range 2): out of lava, a
+/// strider looks for lava with open space above every 200..400 ticks and walks to it at 1.0.
+/// The wanted block is kept in `shade_pos` and the search countdown in `special_cooldown`.
+pub fn go_to_lava(
+    store: &mut EntityStore,
+    key: EntityKey,
+    blocks: &impl crate::physics::BlockGetter,
+    start: Vec3,
+    in_lava: bool,
+    rng: &mut crate::Rng,
+) -> Option<Vec3> {
+    let state = crate::mob::state(store, key)?;
+    if in_lava {
+        if let Some(state) = crate::mob::state_mut(store, key) {
+            state.shade_pos = None;
+        }
+        return None;
+    }
+    let center = |at: [i32; 3]| {
+        Vec3::new(
+            f64::from(at[0]) + 0.5,
+            f64::from(at[1]),
+            f64::from(at[2]) + 0.5,
+        )
+    };
+    if let Some(at) = state.shade_pos {
+        let goal = center(at);
+        let dx = goal.x - start.x;
+        let dz = goal.z - start.z;
+        if dx * dx + dz * dz <= 1.0 && (goal.y - start.y).abs() <= 2.0 {
+            if let Some(state) = crate::mob::state_mut(store, key) {
+                state.shade_pos = None;
+            }
+            return None;
+        }
+        return Some(goal);
+    }
+    if state.special_cooldown > 0 {
+        if let Some(state) = crate::mob::state_mut(store, key) {
+            state.special_cooldown -= 1;
+        }
+        return None;
+    }
+    if let Some(state) = crate::mob::state_mut(store, key) {
+        state.special_cooldown = 200 + rng.next_int(200) as u16;
+    }
+    let base = [
+        start.x.floor() as i32,
+        start.y.floor() as i32,
+        start.z.floor() as i32,
+    ];
+    let is_lava = |at: [i32; 3]| {
+        blocks.block_state(at[0], at[1], at[2]).is_some_and(|s| {
+            matches!(
+                ferrite_data::block_props::get(s).fluid,
+                Some((
+                    ferrite_data::block_props::FluidKind::Lava
+                        | ferrite_data::block_props::FluidKind::FlowingLava,
+                    _,
+                    _
+                ))
+            )
+        })
+    };
+    let mut best: Option<(i32, [i32; 3])> = None;
+    for dy in -2..=2 {
+        for dx in -8..=8 {
+            for dz in -8..=8 {
+                let at = [base[0] + dx, base[1] + dy, base[2] + dz];
+                let above = [at[0], at[1] + 1, at[2]];
+                let open = blocks
+                    .block_state(above[0], above[1], above[2])
+                    .is_some_and(|s| !crate::spawn::is_solid(s))
+                    && !is_lava(above);
+                if is_lava(at) && open {
+                    let d = dx * dx + dy * dy + dz * dz;
+                    if best.is_none_or(|(b, _)| d < b) {
+                        best = Some((d, at));
+                    }
+                }
+            }
+        }
+    }
+    let (_, at) = best?;
+    if let Some(state) = crate::mob::state_mut(store, key) {
+        state.shade_pos = Some(at);
+    }
+    Some(center(at))
+}
+
+#[cfg(test)]
+mod lava_tests {
+    use super::*;
+    use crate::mob::{MobKind, new_mob};
+    use crate::physics::tests::TestWorld;
+
+    #[test]
+    fn strider_walks_to_nearby_lava_and_ignores_it_once_inside() {
+        let mut world = TestWorld::flat(64);
+        let lava = ferrite_data::blocks::default_state("lava").unwrap();
+        world.blocks.insert((5, 63, 0), lava);
+        let mut store = EntityStore::default();
+        let mut rng = crate::Rng::new(1);
+        let key = store.insert(new_mob(
+            MobKind::Strider,
+            Vec3::new(0.5, 64.0, 0.5),
+            &mut rng,
+        ));
+        let start = Vec3::new(0.5, 64.0, 0.5);
+        let mut goal = None;
+        for _ in 0..500 {
+            goal = go_to_lava(&mut store, key, &world, start, false, &mut rng).or(goal);
+        }
+        let goal = goal.expect("lava within 8 blocks is found within one search interval");
+        assert!((goal.x - 5.5).abs() < 0.01);
+        assert!(go_to_lava(&mut store, key, &world, goal, true, &mut rng).is_none());
+        assert!(crate::mob::state(&store, key).unwrap().shade_pos.is_none());
+    }
+
+    #[test]
+    fn lava_out_of_range_is_not_a_goal() {
+        let mut world = TestWorld::flat(64);
+        let lava = ferrite_data::blocks::default_state("lava").unwrap();
+        world.blocks.insert((20, 63, 0), lava);
+        let mut store = EntityStore::default();
+        let mut rng = crate::Rng::new(1);
+        let key = store.insert(new_mob(
+            MobKind::Strider,
+            Vec3::new(0.5, 64.0, 0.5),
+            &mut rng,
+        ));
+        for _ in 0..600 {
+            assert!(
+                go_to_lava(
+                    &mut store,
+                    key,
+                    &world,
+                    Vec3::new(0.5, 64.0, 0.5),
+                    false,
+                    &mut rng
+                )
+                .is_none()
+            );
+        }
+    }
+}

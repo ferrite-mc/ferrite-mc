@@ -11433,6 +11433,31 @@ impl Region {
         }
     }
 
+    /// `Ocelot.mobInteract`: raw fish given to an ocelot that does not trust players yet.
+    fn use_ocelot(
+        &mut self,
+        ctx: &TickContext,
+        key: ferrite_entity::EntityKey,
+        held: &str,
+    ) -> bool {
+        let Some(state) = ferrite_entity::mob::state(&self.entities, key) else {
+            return false;
+        };
+        if state.kind != ferrite_entity::mob::MobKind::Ocelot
+            || state.is_dead()
+            || !ferrite_entity::tame::is_cat_food(held)
+            || ferrite_entity::ocelot::is_trusting(&self.entities, key)
+        {
+            return false;
+        }
+        if let Some(status) =
+            ferrite_entity::ocelot::feed_fish(&mut self.entities, key, &mut self.rng)
+        {
+            self.broadcast_status(ctx, key, status);
+        }
+        true
+    }
+
     /// `Dolphin.mobInteract`: a fish grows a baby or sets `gotFish` on an adult.
     fn use_dolphin(&mut self, key: ferrite_entity::EntityKey, held: &str) -> bool {
         let Some(state) = ferrite_entity::mob::state(&self.entities, key) else {
@@ -11730,6 +11755,14 @@ impl Region {
                     continue;
                 }
                 if self.use_allay(uuid, key, name, slot, gamemode) {
+                    continue;
+                }
+                if self.use_ocelot(ctx, key, name) {
+                    if gamemode != 1
+                        && let Some(p) = self.players.get_mut(&uuid)
+                    {
+                        p.inventory.set(slot, held.copy_with_count(held.count - 1));
+                    }
                     continue;
                 }
                 if self.use_dolphin(key, name) {

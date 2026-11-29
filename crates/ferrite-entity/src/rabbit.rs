@@ -82,6 +82,38 @@ pub fn flee_player_direction(start: Vec3, players: &[Target]) -> Option<Vec3> {
     ))
 }
 
+/// `RabbitAvoidEntityGoal` for wolves (10 blocks) and monsters (4 blocks), both at 2.2.
+pub const WOLF_AVOID_RADIUS: f64 = 10.0;
+pub const MONSTER_AVOID_RADIUS: f64 = 4.0;
+
+/// The direction away from the nearest wolf within 10 blocks or monster within 4 blocks.
+pub fn flee_threat_direction(store: &EntityStore, key: EntityKey, start: Vec3) -> Option<Vec3> {
+    let mut best: Option<(f64, Vec3)> = None;
+    for (&other, &pos) in store.keys().iter().zip(store.positions()) {
+        if other == key {
+            continue;
+        }
+        let Some(state) = mob::state(store, other) else {
+            continue;
+        };
+        if state.is_dead() {
+            continue;
+        }
+        let radius = if state.kind == MobKind::Wolf {
+            WOLF_AVOID_RADIUS
+        } else if state.kind.is_hostile() {
+            MONSTER_AVOID_RADIUS
+        } else {
+            continue;
+        };
+        let d = start.distance_to_sqr(pos);
+        if d <= radius * radius && best.is_none_or(|(b, _)| d < b) {
+            best = Some((d, pos));
+        }
+    }
+    best.map(|(_, pos)| Vec3::new(start.x - pos.x, 0.0, start.z - pos.z))
+}
+
 /// Applies rabbit hop gating to `walking` and `vel` when `was_on_ground`.
 ///
 /// When `walking` is `Some(yaw)` and the rabbit is on the ground:
@@ -126,4 +158,40 @@ pub fn apply_hop(
         };
     }
     Some(yaw)
+}
+
+#[cfg(test)]
+mod avoid_tests {
+    use super::*;
+    use crate::mob::new_mob;
+    use crate::rng::Rng;
+
+    #[test]
+    fn rabbits_flee_wolves_within_ten_and_monsters_within_four() {
+        let mut store = EntityStore::default();
+        let mut rng = Rng::new(1);
+        let rabbit = store.insert(new_mob(
+            MobKind::Rabbit,
+            Vec3::new(0.5, 64.0, 0.5),
+            &mut rng,
+        ));
+        let start = Vec3::new(0.5, 64.0, 0.5);
+        assert!(flee_threat_direction(&store, rabbit, start).is_none());
+        let wolf = store.insert(new_mob(MobKind::Wolf, Vec3::new(8.5, 64.0, 0.5), &mut rng));
+        let away = flee_threat_direction(&store, rabbit, start).unwrap();
+        assert!(away.x < 0.0, "runs west from a wolf in the east");
+        store.set_pos(wolf, Vec3::new(12.5, 64.0, 0.5));
+        assert!(flee_threat_direction(&store, rabbit, start).is_none());
+        let zombie = store.insert(new_mob(
+            MobKind::Zombie,
+            Vec3::new(0.5, 64.0, 6.5),
+            &mut rng,
+        ));
+        assert!(
+            flee_threat_direction(&store, rabbit, start).is_none(),
+            "6 blocks is too far"
+        );
+        store.set_pos(zombie, Vec3::new(0.5, 64.0, 3.5));
+        assert!(flee_threat_direction(&store, rabbit, start).unwrap().z < 0.0);
+    }
 }

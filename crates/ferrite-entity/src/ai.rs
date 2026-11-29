@@ -1188,6 +1188,7 @@ pub fn tick_full_with_scratch(
         let mut walking = None;
         let mut look = None;
         let mut speed = 1.0;
+        let mut flying_to: Option<f64> = None;
 
         {
             let Some(state) = mob::state_mut(store, key) else {
@@ -3251,17 +3252,12 @@ pub fn tick_full_with_scratch(
                     }
                 }
                 MobKind::Ocelot => {
-                    // Vanilla `Ocelot`: flees nearby players within 6 blocks at high speed.
-                    if let Some(nearest) = players.iter().min_by(|a, b| {
-                        start
-                            .distance_to_sqr(a.pos)
-                            .total_cmp(&start.distance_to_sqr(b.pos))
-                    }) && start.distance_to_sqr(nearest.pos) <= 36.0
+                    // `OcelotAvoidEntityGoal` (priority 4) while it does not trust players.
+                    if let Some((away, avoid_speed)) =
+                        crate::ocelot::avoid_players(store, key, start, players)
                     {
-                        let away_x = start.x - nearest.pos.x;
-                        let away_z = start.z - nearest.pos.z;
-                        walking = Some(yaw_towards(away_x, away_z));
-                        speed = 1.33;
+                        walking = Some(yaw_towards(away.x, away.z));
+                        speed = avoid_speed;
                     }
                 }
                 MobKind::Panda => {
@@ -3296,6 +3292,18 @@ pub fn tick_full_with_scratch(
                         store.set_vel(key, Vec3::new(vel.x, vel.y.max(0.18), vel.z));
                     }
                 }
+                MobKind::Parrot => {
+                    // `ParrotWanderGoal` (2) and `FollowMobGoal` (3): wild parrots fly.
+                    if panic == 0
+                        && let Some(goal) =
+                            crate::parrot::flight_goal(store, key, blocks, start, rng)
+                    {
+                        directed = true;
+                        walking = Some(yaw_towards(goal.x - start.x, goal.z - start.z));
+                        speed = 1.0;
+                        flying_to = Some(goal.y);
+                    }
+                }
                 MobKind::Strider => {
                     // Vanilla `Strider`: prefers lava and avoids water.
                     let in_water = blocks
@@ -3310,6 +3318,33 @@ pub fn tick_full_with_scratch(
                         });
                     if in_water && let Some(state) = mob::state_mut(store, key) {
                         state.special_timer = state.special_timer.saturating_add(1);
+                    }
+                    // `StriderGoToLavaGoal` (priority 4, speed 1.0).
+                    let in_lava = blocks
+                        .block_state(
+                            start.x.floor() as i32,
+                            start.y.floor() as i32,
+                            start.z.floor() as i32,
+                        )
+                        .is_some_and(|s| {
+                            matches!(
+                                ferrite_data::block_props::get(s).fluid,
+                                Some((
+                                    ferrite_data::block_props::FluidKind::Lava
+                                        | ferrite_data::block_props::FluidKind::FlowingLava,
+                                    _,
+                                    _
+                                ))
+                            )
+                        });
+                    if panic == 0
+                        && let Some(goal) =
+                            crate::strider::go_to_lava(store, key, blocks, start, in_lava, rng)
+                    {
+                        directed = true;
+                        walking = follow_path_with(store, key, blocks, start, goal, &path_opts)
+                            .or_else(|| Some(yaw_towards(goal.x - start.x, goal.z - start.z)));
+                        speed = 1.0;
                     }
                 }
                 MobKind::Horse
@@ -3809,6 +3844,13 @@ pub fn tick_full_with_scratch(
                 walking = Some(yaw_towards(away.x, away.z));
                 speed = crate::rabbit::FLEE_SPEED_MOD;
             } else if kind == MobKind::Rabbit
+                && let Some(away) = crate::rabbit::flee_threat_direction(store, key, start)
+            {
+                // `RabbitAvoidEntityGoal` for wolves and monsters.
+                directed = true;
+                walking = Some(yaw_towards(away.x, away.z));
+                speed = crate::rabbit::FLEE_SPEED_MOD;
+            } else if kind == MobKind::Rabbit
                 && *griefing
                 && rng.next_int(40) == 0
                 && let Some((crop_at, new_age)) = crate::rabbit::find_carrot_crop(blocks, start)
@@ -4019,7 +4061,10 @@ pub fn tick_full_with_scratch(
                 vel.y += 0.04;
             }
         }
-        if kind == MobKind::Bee && !no_ai {
+        if let Some(goal_y) = flying_to.filter(|_| !no_ai) {
+            // `FlyingMoveControl`: no gravity while the parrot has somewhere to go.
+            vel.y = crate::parrot::climb(vel.y, start.y, goal_y);
+        } else if kind == MobKind::Bee && !no_ai {
             if !was_on_ground {
                 vel.y = (vel.y - GRAVITY * 0.1).max(-0.05);
             }
@@ -4194,36 +4239,77 @@ fn has_float_goal(kind: MobKind) -> bool {
     !(kind.is_zombie_like() || kind.is_skeleton_like() || kind == MobKind::IronGolem)
 }
 
+/// `PanicGoal` (and the per-mob variants) speed modifier, from `registerGoals` of 26.3.
 fn panic_speed(kind: MobKind) -> f64 {
     match kind {
         MobKind::Chicken => 1.4,
-        MobKind::Cow | MobKind::Mooshroom => 2.0,
-        MobKind::Pig | MobKind::Sheep => 1.25,
+        MobKind::Cow | MobKind::Mooshroom | MobKind::Panda | MobKind::PolarBear => 2.0,
+        MobKind::TraderLlama => 2.0,
+        MobKind::Pig | MobKind::Sheep | MobKind::Parrot => 1.25,
+        MobKind::Fox | MobKind::Rabbit => 2.2,
+        MobKind::Strider => 1.65,
+        MobKind::Turtle | MobKind::Llama => 1.2,
+        MobKind::Horse
+        | MobKind::Donkey
+        | MobKind::Mule
+        | MobKind::SkeletonHorse
+        | MobKind::ZombieHorse => 1.2,
+        MobKind::WanderingTrader => 0.5,
         _ => 1.5,
     }
 }
 
+/// `TemptGoal` speed modifier.
 fn tempt_speed(kind: MobKind) -> f64 {
     match kind {
-        MobKind::Chicken => 1.0,
-        MobKind::Cow | MobKind::Mooshroom => 1.25,
+        MobKind::Cow | MobKind::Mooshroom | MobKind::Bee | MobKind::Llama => 1.25,
+        MobKind::Horse
+        | MobKind::Donkey
+        | MobKind::Mule
+        | MobKind::SkeletonHorse
+        | MobKind::ZombieHorse => 1.25,
         MobKind::Pig => 1.2,
-        MobKind::Sheep => 1.1,
+        MobKind::Sheep | MobKind::Turtle => 1.1,
+        MobKind::Strider => 1.4,
+        MobKind::Cat | MobKind::Ocelot => 0.6,
         _ => 1.0,
     }
 }
 
+/// `FollowParentGoal` speed modifier.
 fn follow_parent_speed(kind: MobKind) -> f64 {
     match kind {
-        MobKind::Cow | MobKind::Mooshroom => 1.25,
+        MobKind::Cow
+        | MobKind::Mooshroom
+        | MobKind::Bee
+        | MobKind::Fox
+        | MobKind::Panda
+        | MobKind::PolarBear => 1.25,
         MobKind::Chicken | MobKind::Pig | MobKind::Sheep => 1.1,
         _ => 1.0,
     }
 }
 
+/// The idle `RandomStrollGoal` speed modifier.
 fn wander_speed(kind: MobKind) -> f64 {
     match kind {
         MobKind::Spider | MobKind::CaveSpider | MobKind::Creeper => 0.8,
+        MobKind::Cat | MobKind::Ocelot => 0.8,
+        MobKind::Rabbit
+        | MobKind::Evoker
+        | MobKind::Illusioner
+        | MobKind::Pillager
+        | MobKind::Vindicator
+        | MobKind::IronGolem => 0.6,
+        MobKind::Horse
+        | MobKind::Donkey
+        | MobKind::Mule
+        | MobKind::SkeletonHorse
+        | MobKind::ZombieHorse
+        | MobKind::Llama
+        | MobKind::TraderLlama => 0.7,
+        MobKind::Ravager => 0.4,
+        MobKind::WanderingTrader => 0.35,
         _ => 1.0,
     }
 }
@@ -6394,6 +6480,24 @@ mod tests {
         let mut store = EntityStore::default();
         let key = store.insert(new_mob(kind, Vec3::new(x, 64.0, 0.5), &mut Rng::new(5)));
         (store, key)
+    }
+
+    #[test]
+    fn goal_speed_modifiers_match_the_26_3_register_goals_tables() {
+        // Values read with `tools/extract_goal_speeds.py`.
+        assert_eq!(panic_speed(MobKind::Rabbit), 2.2);
+        assert_eq!(panic_speed(MobKind::Fox), 2.2);
+        assert_eq!(panic_speed(MobKind::Strider), 1.65);
+        assert_eq!(panic_speed(MobKind::Panda), 2.0);
+        assert_eq!(panic_speed(MobKind::Horse), 1.2);
+        assert_eq!(panic_speed(MobKind::Wolf), 1.5);
+        assert_eq!(tempt_speed(MobKind::Strider), 1.4);
+        assert_eq!(tempt_speed(MobKind::Cat), 0.6);
+        assert_eq!(follow_parent_speed(MobKind::Fox), 1.25);
+        assert_eq!(follow_parent_speed(MobKind::Strider), 1.0);
+        assert_eq!(wander_speed(MobKind::Rabbit), 0.6);
+        assert_eq!(wander_speed(MobKind::Ravager), 0.4);
+        assert_eq!(wander_speed(MobKind::Zombie), 1.0);
     }
 
     #[test]
