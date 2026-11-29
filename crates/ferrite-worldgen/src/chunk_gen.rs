@@ -1171,6 +1171,42 @@ impl NoiseChunkGenerator {
     }
 }
 
+/// [PATCH NOTE: AVX2-TRILINEAR-4LANE] Evaluates `[z0, z0+d_x, z0+2*d_x, z0+3*d_x] > 0.0` in
+/// one runtime-dispatched AVX2 `__m256d` compare, returning a 4-bit solid mask for `cell_w == 4`.
+#[inline]
+pub fn density_pos_mask_4x(z0: f64, d_x: f64) -> u8 {
+    #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+    {
+        if std::arch::is_x86_feature_detected!("avx2") {
+            return unsafe { density_pos_mask_4x_avx2(z0, d_x) };
+        }
+    }
+    let mut mask = 0u8;
+    let mut d = z0;
+    for lane in 0..4 {
+        if d > 0.0 {
+            mask |= 1u8 << lane;
+        }
+        d += d_x;
+    }
+    mask
+}
+
+#[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+#[target_feature(enable = "avx2")]
+unsafe fn density_pos_mask_4x_avx2(z0: f64, d_x: f64) -> u8 {
+    #[cfg(target_arch = "x86")]
+    use std::arch::x86::*;
+    #[cfg(target_arch = "x86_64")]
+    use std::arch::x86_64::*;
+
+    let base = _mm256_set1_pd(z0);
+    let step = _mm256_mul_pd(_mm256_set1_pd(d_x), _mm256_set_pd(3.0, 2.0, 1.0, 0.0));
+    let vals = _mm256_add_pd(base, step);
+    let zero = _mm256_setzero_pd();
+    _mm256_movemask_pd(_mm256_cmp_pd::<_CMP_GT_OQ>(vals, zero)) as u8
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

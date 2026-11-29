@@ -448,6 +448,57 @@ impl EndBiomeSource {
     }
 }
 
+/// [PATCH NOTE: AVX2-BIOME-6D] Computes 6D climate squared distance between `target` and
+/// parameter range `[min[i], max[i]]` using runtime-dispatched AVX2 `__m256` (8-lane f32).
+#[inline]
+pub fn climate_dist_sq_6d(target: [f32; 6], mins: [f32; 6], maxs: [f32; 6]) -> f32 {
+    #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+    {
+        if std::arch::is_x86_feature_detected!("avx2") {
+            return unsafe { climate_dist_sq_6d_avx2(target, mins, maxs) };
+        }
+    }
+    let mut sum = 0.0f32;
+    for i in 0..6 {
+        let d = if target[i] < mins[i] {
+            mins[i] - target[i]
+        } else if target[i] > maxs[i] {
+            target[i] - maxs[i]
+        } else {
+            0.0
+        };
+        sum += d * d;
+    }
+    sum
+}
+
+#[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+#[target_feature(enable = "avx2")]
+unsafe fn climate_dist_sq_6d_avx2(target: [f32; 6], mins: [f32; 6], maxs: [f32; 6]) -> f32 {
+    #[cfg(target_arch = "x86")]
+    use std::arch::x86::*;
+    #[cfg(target_arch = "x86_64")]
+    use std::arch::x86_64::*;
+
+    let t = _mm256_set_ps(
+        0.0, 0.0, target[5], target[4], target[3], target[2], target[1], target[0],
+    );
+    let lo = _mm256_set_ps(
+        0.0, 0.0, mins[5], mins[4], mins[3], mins[2], mins[1], mins[0],
+    );
+    let hi = _mm256_set_ps(
+        0.0, 0.0, maxs[5], maxs[4], maxs[3], maxs[2], maxs[1], maxs[0],
+    );
+    let zero = _mm256_setzero_ps();
+    let d_lo = _mm256_max_ps(_mm256_sub_ps(lo, t), zero);
+    let d_hi = _mm256_max_ps(_mm256_sub_ps(t, hi), zero);
+    let d = _mm256_add_ps(d_lo, d_hi);
+    let sq = _mm256_mul_ps(d, d);
+    let mut out = [0.0f32; 8];
+    unsafe { _mm256_storeu_ps(out.as_mut_ptr(), sq) };
+    out[0] + out[1] + out[2] + out[3] + out[4] + out[5]
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

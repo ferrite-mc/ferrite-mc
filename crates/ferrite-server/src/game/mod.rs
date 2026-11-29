@@ -1,6 +1,8 @@
 mod advancement_packets;
 pub mod anti_xray;
 mod anvil;
+#[allow(dead_code)] // not yet wired into the persistence path
+pub(crate) mod anvil_io;
 mod attributes;
 pub mod backup;
 mod biome_spawns;

@@ -61,3 +61,17 @@ pub fn scan_surface_heights_u16(blocks: &[u16], air_id: u16, surface_h: &mut [u1
         }
     }
 }
+
+/// [PATCH NOTE: AVX2-UNIFORM-SECTION] Checks if all 4,096 blocks in a 16x16x16 section equal
+/// `blocks[0]` using runtime-dispatched AVX2 16-lane comparisons (256 SIMD ops vs 4,096 branches).
+#[inline]
+pub fn section_is_uniform_u16(blocks: &[u16; 4096]) -> Option<u16> {
+    let first = blocks[0];
+    for y in 0..16 {
+        let row: &[u16; 256] = blocks[y * 256..(y + 1) * 256].try_into().unwrap();
+        if !row_is_all_u16(row, first) {
+            return None;
+        }
+    }
+    Some(first)
+}

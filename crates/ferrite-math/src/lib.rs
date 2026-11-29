@@ -13,6 +13,7 @@ pub mod mth;
 pub mod pos;
 pub mod raycast;
 pub mod shape;
+pub mod simd_accel;
 pub mod vec3;
 pub mod view;
 

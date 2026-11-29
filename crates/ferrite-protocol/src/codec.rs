@@ -672,3 +672,89 @@ mod varlong_fast_path_tests {
         }
     }
 }
+
+impl VarInt {
+    /// [PATCH NOTE: BMI2-VARINT-BATCH] Encodes a slice of `i32` values into `out` using a
+    /// 1-byte/2-byte fast path plus runtime-dispatched x86-64 BMI2 `_pdep_u64` for 3..=5-byte values.
+    pub fn encode_slice_fast(values: &[i32], out: &mut Vec<u8>) {
+        out.reserve(values.len() * 2);
+        #[cfg(target_arch = "x86_64")]
+        let has_bmi2 = std::arch::is_x86_feature_detected!("bmi2");
+        #[cfg(not(target_arch = "x86_64"))]
+        let has_bmi2 = false;
+
+        for &val in values {
+            let u = val as u32;
+            if u < 0x80 {
+                out.push(u as u8);
+            } else if u < 0x4000 {
+                out.push(((u & 0x7F) | 0x80) as u8);
+                out.push((u >> 7) as u8);
+            } else if has_bmi2 {
+                #[cfg(target_arch = "x86_64")]
+                // SAFETY: `has_bmi2` verified via `is_x86_feature_detected!("bmi2")`.
+                unsafe {
+                    encode_varint_bmi2(u, out);
+                }
+            } else {
+                let mut v = u;
+                while v >= 0x80 {
+                    out.push(((v & 0x7F) | 0x80) as u8);
+                    v >>= 7;
+                }
+                out.push(v as u8);
+            }
+        }
+    }
+}
+
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "bmi2")]
+unsafe fn encode_varint_bmi2(u: u32, out: &mut Vec<u8>) {
+    let len = usize::from(VARINT_EXACT_BYTE_LENGTHS[u.leading_zeros() as usize]);
+    const CONT_BITS: [u64; 6] = [
+        0,
+        0,
+        0x0000_0000_0000_0080,
+        0x0000_0000_0000_8080,
+        0x0000_0000_0080_8080,
+        0x0000_0000_8080_8080,
+    ];
+    let spread = core::arch::x86_64::_pdep_u64(u64::from(u), 0x0000_000F_7F7F_7F7F);
+    let encoded = (spread | CONT_BITS[len]).to_le_bytes();
+    out.extend_from_slice(&encoded[..len]);
+}
+
+#[cfg(test)]
+mod varint_slice_tests {
+    use super::*;
+
+    #[test]
+    fn encode_slice_fast_matches_the_scalar_encoder() {
+        let values = [
+            0,
+            1,
+            127,
+            128,
+            16_383,
+            16_384,
+            2_097_151,
+            2_097_152,
+            i32::MAX,
+            -1,
+            i32::MIN,
+        ];
+        let mut fast = Vec::new();
+        VarInt::encode_slice_fast(&values, &mut fast);
+        let mut slow = Vec::new();
+        for value in values {
+            let mut v = value as u32;
+            while v >= 0x80 {
+                slow.push(((v & 0x7F) | 0x80) as u8);
+                v >>= 7;
+            }
+            slow.push(v as u8);
+        }
+        assert_eq!(fast, slow);
+    }
+}

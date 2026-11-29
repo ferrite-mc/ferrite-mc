@@ -131,7 +131,36 @@ fn collide_axis(entity_box: AABB, axis: Axis, movement: f64, shapes: &[AABB]) ->
     let max = entity_box.max.component(axis);
     let mut closest = movement;
 
-    for shape in shapes {
+    // [PATCH NOTE: AVX2-AABB-4WAY] Filter 4 shapes at once via runtime-dispatched AVX2 `__m256d`.
+    let mut i = 0usize;
+    while i + 4 <= shapes.len() {
+        let batch: &[AABB; 4] = shapes[i..i + 4].try_into().unwrap();
+        let mut mask = crate::simd_accel::collide_axis_mask_4x(entity_box, axis, batch);
+        while mask != 0 {
+            let lane = mask.trailing_zeros() as usize;
+            mask &= mask - 1;
+            let shape = &batch[lane];
+            let shape_min = shape.min.component(axis);
+            let shape_max = shape.max.component(axis);
+            if movement > 0.0 {
+                let gap = shape_min - max;
+                if gap < -EPSILON {
+                    closest = 0.0;
+                } else if gap < closest {
+                    closest = gap.max(0.0);
+                }
+            } else {
+                let gap = shape_max - min;
+                if gap > EPSILON {
+                    closest = 0.0;
+                } else if gap > closest {
+                    closest = gap.min(0.0);
+                }
+            }
+        }
+        i += 4;
+    }
+    for shape in &shapes[i..] {
         if !overlaps_on_other_axes(entity_box, *shape, axis) {
             continue;
         }
