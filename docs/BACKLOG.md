@@ -198,10 +198,12 @@ and vault and trading screens.
 
 ## 2. Entity and mob parity
 
-- Goal-by-goal audit against the 26.3 jar has started: `docs/mob-goal-audit-2026-11-29.md`
-  (zombie, skeleton, creeper). One verified gap so far: `SpearUseGoal` and the iron-spear
-  equipment roll for Zombie-family mobs and Zombified Piglin. Priorities and timings of the
-  goals that do exist are still unaudited; villager, piglin/hoglin, witch and enderman are next.
+- Goal-by-goal audit against the 26.3 jar: `docs/mob-goal-audit-2026-11-29.md` (zombie, skeleton,
+  creeper, witch, enderman, villager, piglin/hoglin). Done: spear AI for the zombie family,
+  Zombified Piglin and Piglin (simplified), the zombie weapon/armor rolls, villager panic.
+  Open: villager breeding, `WorkAtComposter`, `GiveGiftToHero`, `JumpOnBed` (all need a villager
+  food inventory first), exact reposition/navigation timing of the spear goal, and priority/timing
+  parity of existing goals for every mob.
 
 - Entity replacement when a player leaves and returns to chunks is pinned by regression tests
   (`two_viewers_one_leaving_first_then_reentry_keeps_one_entity` in `game/mod.rs`,
