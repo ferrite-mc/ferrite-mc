@@ -8,28 +8,28 @@
 //! `bounding_box: piece` test, and what a fortress's blocks would be placed inside.
 
 /// `net.minecraft.world.level.levelgen.LegacyRandomSource` (the `java.util.Random` LCG).
-struct Legacy(u64);
+pub(super) struct Legacy(u64);
 
 const MULTIPLIER: u64 = 0x5_DEEC_E66D;
 const MASK: u64 = (1 << 48) - 1;
 
 impl Legacy {
-    fn new(seed: i64) -> Self {
+    pub(super) fn new(seed: i64) -> Self {
         let mut random = Self(0);
         random.set_seed(seed);
         random
     }
 
-    fn set_seed(&mut self, seed: i64) {
+    pub(super) fn set_seed(&mut self, seed: i64) {
         self.0 = (seed as u64 ^ MULTIPLIER) & MASK;
     }
 
-    fn next(&mut self, bits: u32) -> i32 {
+    pub(super) fn next(&mut self, bits: u32) -> i32 {
         self.0 = self.0.wrapping_mul(MULTIPLIER).wrapping_add(0xB) & MASK;
         (self.0 >> (48 - bits)) as i64 as i32
     }
 
-    fn next_int(&mut self, bound: i32) -> i32 {
+    pub(super) fn next_int(&mut self, bound: i32) -> i32 {
         if bound & (bound - 1) == 0 {
             return ((i64::from(bound) * i64::from(self.next(31))) >> 31) as i32;
         }
@@ -46,8 +46,18 @@ impl Legacy {
         (i64::from(self.next(32)) << 32).wrapping_add(i64::from(self.next(32)))
     }
 
+    pub(super) fn next_float(&mut self) -> f32 {
+        self.next(24) as f32 / (1 << 24) as f32
+    }
+
+    pub(super) fn next_double(&mut self) -> f64 {
+        let high = i64::from(self.next(26));
+        let low = i64::from(self.next(27));
+        ((high << 27) + low) as f64 * (1.0 / (1_u64 << 53) as f64)
+    }
+
     /// `WorldgenRandom.setLargeFeatureSeed`.
-    fn large_feature_seed(seed: i64, chunk_x: i32, chunk_z: i32) -> Self {
+    pub(super) fn large_feature_seed(seed: i64, chunk_x: i32, chunk_z: i32) -> Self {
         let mut random = Self::new(seed);
         let x_scale = random.next_long();
         let z_scale = random.next_long();
@@ -60,7 +70,7 @@ impl Legacy {
     }
 
     /// `WorldgenRandom.setLargeFeatureWithSalt`.
-    fn with_salt(seed: i64, x: i32, z: i32, salt: i32) -> Self {
+    pub(super) fn with_salt(seed: i64, x: i32, z: i32, salt: i32) -> Self {
         let mut random = Self::new(0);
         random.set_seed(
             i64::from(x)
@@ -71,66 +81,6 @@ impl Legacy {
         );
         random
     }
-}
-
-/// `RandomSpreadStructurePlacement.getPotentialStructureChunk` with `spread_type: linear`.
-pub(super) fn potential_chunk(
-    seed: u64,
-    salt: u64,
-    spacing: i32,
-    separation: i32,
-    source_x: i32,
-    source_z: i32,
-) -> (i32, i32) {
-    let (grid_x, grid_z) = (source_x.div_euclid(spacing), source_z.div_euclid(spacing));
-    let mut random = Legacy::with_salt(seed as i64, grid_x, grid_z, salt as i32);
-    let limit = spacing - separation;
-    let spread_x = random.next_int(limit);
-    let spread_z = random.next_int(limit);
-    (grid_x * spacing + spread_x, grid_z * spacing + spread_z)
-}
-
-/// The two structures of `nether_complexes`.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub(super) enum Complex {
-    Fortress,
-    Bastion,
-}
-
-/// Which structure of the set starts in chunk `(chunk_x, chunk_z)`, when it is the set's
-/// placement chunk: the weighted pick of `ChunkGenerator.createStructures` (fortress 2, bastion
-/// 3), retried without a candidate whose start biome is not allowed.
-pub(super) fn complex_at(
-    seed: u64,
-    chunk_x: i32,
-    chunk_z: i32,
-    biome_allowed: &dyn Fn(Complex, i32, i32, i32) -> bool,
-) -> Option<Complex> {
-    if potential_chunk(seed, 30_084_232, 27, 4, chunk_x, chunk_z) != (chunk_x, chunk_z) {
-        return None;
-    }
-    let mut options = vec![(Complex::Fortress, 2), (Complex::Bastion, 3)];
-    let mut random = Legacy::large_feature_seed(seed as i64, chunk_x, chunk_z);
-    let mut total: i32 = options.iter().map(|(_, w)| w).sum();
-    while !options.is_empty() {
-        let mut choice = random.next_int(total);
-        let mut index = 0;
-        for (_, weight) in &options {
-            choice -= weight;
-            if choice < 0 {
-                break;
-            }
-            index += 1;
-        }
-        let (picked, weight) = options[index];
-        // `NetherFortressStructure.findGenerationPoint`: block (minX, 64, minZ).
-        if biome_allowed(picked, chunk_x * 16, 64, chunk_z * 16) {
-            return Some(picked);
-        }
-        options.remove(index);
-        total -= weight;
-    }
-    None
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -610,44 +560,6 @@ mod tests {
         );
     }
 
-    #[test]
-    fn placement_picks_the_set_chunk_and_a_weighted_structure() {
-        let any = |_: Complex, _: i32, _: i32, _: i32| true;
-        let seed = 4242;
-        let mut fortress = 0;
-        let mut bastion = 0;
-        for gx in -20..20 {
-            for gz in -20..20 {
-                let (cx, cz) = potential_chunk(seed, 30_084_232, 27, 4, gx * 27, gz * 27);
-                assert!((0..23).contains(&(cx - gx * 27)) && (0..23).contains(&(cz - gz * 27)));
-                match complex_at(seed, cx, cz, &any) {
-                    Some(Complex::Fortress) => fortress += 1,
-                    Some(Complex::Bastion) => bastion += 1,
-                    None => panic!("a placement chunk always holds a structure"),
-                }
-                assert_eq!(
-                    complex_at(seed, cx + 1, cz, &any),
-                    None,
-                    "only the placement chunk"
-                );
-            }
-        }
-        let share = f64::from(fortress) / f64::from(fortress + bastion);
-        assert!(
-            (0.3..0.5).contains(&share),
-            "weights 2:3 give ~40% fortresses: {share}"
-        );
-        // A biome that rejects the fortress hands the chunk to the bastion.
-        let (cx, cz) = potential_chunk(seed, 30_084_232, 27, 4, 0, 0);
-        let only_bastion = |c: Complex, _: i32, _: i32, _: i32| c == Complex::Bastion;
-        assert_eq!(
-            complex_at(seed, cx, cz, &only_bastion),
-            Some(Complex::Bastion)
-        );
-        let none = |_: Complex, _: i32, _: i32, _: i32| false;
-        assert_eq!(complex_at(seed, cx, cz, &none), None);
-    }
-
     /// Values taken by running the 26.3 server's own `NetherFortressStructure` generation for
     /// each `(seed, chunk)`: piece count, a weighted checksum of every box, and the first boxes.
     #[test]
@@ -679,22 +591,5 @@ mod tests {
         assert_eq!(pieces[1], [9, 52, 21, 13, 61, 39]);
         assert_eq!(pieces[2], [-5, 55, 8, 1, 65, 14]);
         assert_eq!(pieces[3], [21, 55, 8, 29, 62, 14]);
-    }
-
-    /// Placement chunks and the fortress/bastion pick the 26.3 server makes for seed 4242.
-    #[test]
-    fn placement_matches_the_26_3_server() {
-        let any = |_: Complex, _: i32, _: i32, _: i32| true;
-        for (cx, cz, fortress) in [(-80, -81, true), (-80, -43, true), (-74, -19, true)] {
-            assert_eq!(
-                potential_chunk(4242, 30_084_232, 27, 4, cx, cz),
-                (cx, cz),
-                "{cx} {cz} is a placement chunk"
-            );
-            assert_eq!(
-                complex_at(4242, cx, cz, &any) == Some(Complex::Fortress),
-                fortress
-            );
-        }
     }
 }

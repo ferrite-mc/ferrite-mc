@@ -24,6 +24,8 @@ mod decorate;
 mod fortress;
 #[path = "rust_jigsaw.rs"]
 mod jigsaw;
+#[path = "rust_placement.rs"]
+mod placement;
 
 struct StructureSpec {
     id: &'static str,
@@ -195,8 +197,8 @@ const STRUCTURE_SPECS: &[StructureSpec] = &[
     StructureSpec {
         id: "minecraft:ruined_portal_nether",
         dimension: Dimension::Nether,
-        spacing: 25,
-        separation: 10,
+        spacing: 40,
+        separation: 15,
         salt: 34222645,
         half_xz: 6,
         y_min: 32,
@@ -220,7 +222,7 @@ const STRUCTURE_SPECS: &[StructureSpec] = &[
         dimension: Dimension::Overworld,
         spacing: 34,
         separation: 8,
-        salt: 10387314,
+        salt: 10387312,
         half_xz: 24,
         y_min: 62,
         y_max: 96,
@@ -231,7 +233,7 @@ const STRUCTURE_SPECS: &[StructureSpec] = &[
         dimension: Dimension::Overworld,
         spacing: 34,
         separation: 8,
-        salt: 10387315,
+        salt: 10387312,
         half_xz: 24,
         y_min: 62,
         y_max: 96,
@@ -242,7 +244,7 @@ const STRUCTURE_SPECS: &[StructureSpec] = &[
         dimension: Dimension::Overworld,
         spacing: 34,
         separation: 8,
-        salt: 10387316,
+        salt: 10387312,
         half_xz: 24,
         y_min: 62,
         y_max: 96,
@@ -253,7 +255,7 @@ const STRUCTURE_SPECS: &[StructureSpec] = &[
         dimension: Dimension::Overworld,
         spacing: 34,
         separation: 8,
-        salt: 10387317,
+        salt: 10387312,
         half_xz: 24,
         y_min: 62,
         y_max: 96,
@@ -263,9 +265,9 @@ const STRUCTURE_SPECS: &[StructureSpec] = &[
     StructureSpec {
         id: "minecraft:mineshaft",
         dimension: Dimension::Overworld,
-        spacing: 32,
-        separation: 10,
-        salt: 14357621,
+        spacing: 1,
+        separation: 0,
+        salt: 0,
         half_xz: 16,
         y_min: -32,
         y_max: 32,
@@ -274,9 +276,9 @@ const STRUCTURE_SPECS: &[StructureSpec] = &[
     StructureSpec {
         id: "minecraft:mineshaft_mesa",
         dimension: Dimension::Overworld,
-        spacing: 36,
-        separation: 12,
-        salt: 14357622,
+        spacing: 1,
+        separation: 0,
+        salt: 0,
         half_xz: 16,
         y_min: 32,
         y_max: 72,
@@ -285,9 +287,9 @@ const STRUCTURE_SPECS: &[StructureSpec] = &[
     StructureSpec {
         id: "minecraft:buried_treasure",
         dimension: Dimension::Overworld,
-        spacing: 24,
-        separation: 8,
-        salt: 10387320,
+        spacing: 1,
+        separation: 0,
+        salt: 0,
         half_xz: 2,
         y_min: 52,
         y_max: 64,
@@ -296,9 +298,9 @@ const STRUCTURE_SPECS: &[StructureSpec] = &[
     StructureSpec {
         id: "minecraft:ocean_ruin_cold",
         dimension: Dimension::Overworld,
-        spacing: 28,
-        separation: 10,
-        salt: 14357623,
+        spacing: 20,
+        separation: 8,
+        salt: 14357621,
         half_xz: 8,
         y_min: 36,
         y_max: 60,
@@ -307,9 +309,9 @@ const STRUCTURE_SPECS: &[StructureSpec] = &[
     StructureSpec {
         id: "minecraft:ocean_ruin_warm",
         dimension: Dimension::Overworld,
-        spacing: 28,
-        separation: 10,
-        salt: 14357624,
+        spacing: 20,
+        separation: 8,
+        salt: 14357621,
         half_xz: 8,
         y_min: 36,
         y_max: 60,
@@ -318,8 +320,8 @@ const STRUCTURE_SPECS: &[StructureSpec] = &[
     StructureSpec {
         id: "minecraft:shipwreck",
         dimension: Dimension::Overworld,
-        spacing: 28,
-        separation: 8,
+        spacing: 24,
+        separation: 4,
         salt: 165745295,
         half_xz: 10,
         y_min: 40,
@@ -329,9 +331,9 @@ const STRUCTURE_SPECS: &[StructureSpec] = &[
     StructureSpec {
         id: "minecraft:shipwreck_beached",
         dimension: Dimension::Overworld,
-        spacing: 32,
-        separation: 10,
-        salt: 165745297,
+        spacing: 24,
+        separation: 4,
+        salt: 165745295,
         half_xz: 10,
         y_min: 60,
         y_max: 72,
@@ -341,7 +343,7 @@ const STRUCTURE_SPECS: &[StructureSpec] = &[
         id: "minecraft:trail_ruins",
         dimension: Dimension::Overworld,
         spacing: 34,
-        separation: 12,
+        separation: 8,
         salt: 83469867,
         half_xz: 12,
         y_min: 40,
@@ -351,8 +353,8 @@ const STRUCTURE_SPECS: &[StructureSpec] = &[
     StructureSpec {
         id: "minecraft:nether_fossil",
         dimension: Dimension::Nether,
-        spacing: 24,
-        separation: 8,
+        spacing: 2,
+        separation: 1,
         salt: 14357921,
         half_xz: 8,
         y_min: 32,
@@ -363,9 +365,9 @@ const STRUCTURE_SPECS: &[StructureSpec] = &[
     StructureSpec {
         id: "minecraft:ruined_portal_desert",
         dimension: Dimension::Overworld,
-        spacing: 44,
-        separation: 16,
-        salt: 34222646,
+        spacing: 40,
+        separation: 15,
+        salt: 34222645,
         half_xz: 6,
         y_min: 60,
         y_max: 80,
@@ -374,9 +376,9 @@ const STRUCTURE_SPECS: &[StructureSpec] = &[
     StructureSpec {
         id: "minecraft:ruined_portal_jungle",
         dimension: Dimension::Overworld,
-        spacing: 44,
-        separation: 16,
-        salt: 34222647,
+        spacing: 40,
+        separation: 15,
+        salt: 34222645,
         half_xz: 6,
         y_min: 60,
         y_max: 84,
@@ -385,9 +387,9 @@ const STRUCTURE_SPECS: &[StructureSpec] = &[
     StructureSpec {
         id: "minecraft:ruined_portal_mountain",
         dimension: Dimension::Overworld,
-        spacing: 44,
-        separation: 16,
-        salt: 34222648,
+        spacing: 40,
+        separation: 15,
+        salt: 34222645,
         half_xz: 6,
         y_min: 72,
         y_max: 120,
@@ -396,9 +398,9 @@ const STRUCTURE_SPECS: &[StructureSpec] = &[
     StructureSpec {
         id: "minecraft:ruined_portal_ocean",
         dimension: Dimension::Overworld,
-        spacing: 44,
-        separation: 16,
-        salt: 34222649,
+        spacing: 40,
+        separation: 15,
+        salt: 34222645,
         half_xz: 6,
         y_min: 36,
         y_max: 60,
@@ -407,9 +409,9 @@ const STRUCTURE_SPECS: &[StructureSpec] = &[
     StructureSpec {
         id: "minecraft:ruined_portal_swamp",
         dimension: Dimension::Overworld,
-        spacing: 44,
-        separation: 16,
-        salt: 34222650,
+        spacing: 40,
+        separation: 15,
+        salt: 34222645,
         half_xz: 6,
         y_min: 58,
         y_max: 72,
@@ -419,9 +421,9 @@ const STRUCTURE_SPECS: &[StructureSpec] = &[
     StructureSpec {
         id: "minecraft:abandoned_camp_bamboo_jungle",
         dimension: Dimension::Overworld,
-        spacing: 64,
-        separation: 24,
-        salt: 26300001,
+        spacing: 37,
+        separation: 8,
+        salt: 91231127,
         half_xz: 8,
         y_min: 64,
         y_max: 96,
@@ -430,9 +432,9 @@ const STRUCTURE_SPECS: &[StructureSpec] = &[
     StructureSpec {
         id: "minecraft:abandoned_camp_birch_forest",
         dimension: Dimension::Overworld,
-        spacing: 64,
-        separation: 24,
-        salt: 26300002,
+        spacing: 37,
+        separation: 8,
+        salt: 91231127,
         half_xz: 8,
         y_min: 64,
         y_max: 96,
@@ -441,9 +443,9 @@ const STRUCTURE_SPECS: &[StructureSpec] = &[
     StructureSpec {
         id: "minecraft:abandoned_camp_cherry_grove",
         dimension: Dimension::Overworld,
-        spacing: 64,
-        separation: 24,
-        salt: 26300003,
+        spacing: 37,
+        separation: 8,
+        salt: 91231127,
         half_xz: 8,
         y_min: 72,
         y_max: 120,
@@ -452,9 +454,9 @@ const STRUCTURE_SPECS: &[StructureSpec] = &[
     StructureSpec {
         id: "minecraft:abandoned_camp_dappled_forest",
         dimension: Dimension::Overworld,
-        spacing: 64,
-        separation: 24,
-        salt: 26300004,
+        spacing: 37,
+        separation: 8,
+        salt: 91231127,
         half_xz: 8,
         y_min: 64,
         y_max: 96,
@@ -463,9 +465,9 @@ const STRUCTURE_SPECS: &[StructureSpec] = &[
     StructureSpec {
         id: "minecraft:abandoned_camp_flower_forest",
         dimension: Dimension::Overworld,
-        spacing: 64,
-        separation: 24,
-        salt: 26300005,
+        spacing: 37,
+        separation: 8,
+        salt: 91231127,
         half_xz: 8,
         y_min: 64,
         y_max: 96,
@@ -474,9 +476,9 @@ const STRUCTURE_SPECS: &[StructureSpec] = &[
     StructureSpec {
         id: "minecraft:abandoned_camp_forest",
         dimension: Dimension::Overworld,
-        spacing: 64,
-        separation: 24,
-        salt: 26300006,
+        spacing: 37,
+        separation: 8,
+        salt: 91231127,
         half_xz: 8,
         y_min: 64,
         y_max: 96,
@@ -485,9 +487,9 @@ const STRUCTURE_SPECS: &[StructureSpec] = &[
     StructureSpec {
         id: "minecraft:abandoned_camp_meadow",
         dimension: Dimension::Overworld,
-        spacing: 64,
-        separation: 24,
-        salt: 26300007,
+        spacing: 37,
+        separation: 8,
+        salt: 91231127,
         half_xz: 8,
         y_min: 72,
         y_max: 120,
@@ -496,9 +498,9 @@ const STRUCTURE_SPECS: &[StructureSpec] = &[
     StructureSpec {
         id: "minecraft:abandoned_camp_old_growth_birch_forest",
         dimension: Dimension::Overworld,
-        spacing: 64,
-        separation: 24,
-        salt: 26300008,
+        spacing: 37,
+        separation: 8,
+        salt: 91231127,
         half_xz: 8,
         y_min: 64,
         y_max: 96,
@@ -507,9 +509,9 @@ const STRUCTURE_SPECS: &[StructureSpec] = &[
     StructureSpec {
         id: "minecraft:abandoned_camp_old_growth_pine_taiga",
         dimension: Dimension::Overworld,
-        spacing: 64,
-        separation: 24,
-        salt: 26300009,
+        spacing: 37,
+        separation: 8,
+        salt: 91231127,
         half_xz: 8,
         y_min: 64,
         y_max: 96,
@@ -518,9 +520,9 @@ const STRUCTURE_SPECS: &[StructureSpec] = &[
     StructureSpec {
         id: "minecraft:abandoned_camp_old_growth_spruce_taiga",
         dimension: Dimension::Overworld,
-        spacing: 64,
-        separation: 24,
-        salt: 26300010,
+        spacing: 37,
+        separation: 8,
+        salt: 91231127,
         half_xz: 8,
         y_min: 64,
         y_max: 96,
@@ -529,9 +531,9 @@ const STRUCTURE_SPECS: &[StructureSpec] = &[
     StructureSpec {
         id: "minecraft:abandoned_camp_pale_garden",
         dimension: Dimension::Overworld,
-        spacing: 64,
-        separation: 24,
-        salt: 26300011,
+        spacing: 37,
+        separation: 8,
+        salt: 91231127,
         half_xz: 8,
         y_min: 64,
         y_max: 96,
@@ -540,9 +542,9 @@ const STRUCTURE_SPECS: &[StructureSpec] = &[
     StructureSpec {
         id: "minecraft:abandoned_camp_savanna",
         dimension: Dimension::Overworld,
-        spacing: 64,
-        separation: 24,
-        salt: 26300012,
+        spacing: 37,
+        separation: 8,
+        salt: 91231127,
         half_xz: 8,
         y_min: 64,
         y_max: 96,
@@ -551,9 +553,9 @@ const STRUCTURE_SPECS: &[StructureSpec] = &[
     StructureSpec {
         id: "minecraft:abandoned_camp_snowy_taiga",
         dimension: Dimension::Overworld,
-        spacing: 64,
-        separation: 24,
-        salt: 26300013,
+        spacing: 37,
+        separation: 8,
+        salt: 91231127,
         half_xz: 8,
         y_min: 64,
         y_max: 96,
@@ -562,9 +564,9 @@ const STRUCTURE_SPECS: &[StructureSpec] = &[
     StructureSpec {
         id: "minecraft:abandoned_camp_sparse_jungle",
         dimension: Dimension::Overworld,
-        spacing: 64,
-        separation: 24,
-        salt: 26300014,
+        spacing: 37,
+        separation: 8,
+        salt: 91231127,
         half_xz: 8,
         y_min: 64,
         y_max: 96,
@@ -573,9 +575,9 @@ const STRUCTURE_SPECS: &[StructureSpec] = &[
     StructureSpec {
         id: "minecraft:abandoned_camp_swamp",
         dimension: Dimension::Overworld,
-        spacing: 64,
-        separation: 24,
-        salt: 26300015,
+        spacing: 37,
+        separation: 8,
+        salt: 91231127,
         half_xz: 8,
         y_min: 60,
         y_max: 76,
@@ -584,9 +586,9 @@ const STRUCTURE_SPECS: &[StructureSpec] = &[
     StructureSpec {
         id: "minecraft:abandoned_camp_taiga",
         dimension: Dimension::Overworld,
-        spacing: 64,
-        separation: 24,
-        salt: 26300016,
+        spacing: 37,
+        separation: 8,
+        salt: 91231127,
         half_xz: 8,
         y_min: 64,
         y_max: 96,
@@ -595,9 +597,9 @@ const STRUCTURE_SPECS: &[StructureSpec] = &[
     StructureSpec {
         id: "minecraft:abandoned_camp_windswept_forest",
         dimension: Dimension::Overworld,
-        spacing: 64,
-        separation: 24,
-        salt: 26300017,
+        spacing: 37,
+        separation: 8,
+        salt: 91231127,
         half_xz: 8,
         y_min: 72,
         y_max: 120,
@@ -606,9 +608,9 @@ const STRUCTURE_SPECS: &[StructureSpec] = &[
     StructureSpec {
         id: "minecraft:abandoned_camp_wooded_badlands",
         dimension: Dimension::Overworld,
-        spacing: 64,
-        separation: 24,
-        salt: 26300018,
+        spacing: 37,
+        separation: 8,
+        salt: 91231127,
         half_xz: 8,
         y_min: 68,
         y_max: 112,
@@ -680,54 +682,287 @@ pub struct RustGenerator {
 }
 
 impl RustGenerator {
-    /// Whether `id` is allowed at a nether start position: the structure's `biomes` tag.
-    fn complex_biome_allowed(&self, complex: fortress::Complex, x: i32, y: i32, z: i32) -> bool {
-        let tag = match complex {
-            fortress::Complex::Fortress => "#minecraft:has_structure/nether_fortress",
-            fortress::Complex::Bastion => "#minecraft:has_structure/bastion_remnant",
-        };
-        let allowed = self.resolve_biome_targets(tag);
-        let here = self.nether_biome_id(x, y, z);
-        allowed.contains(&here)
-    }
-
-    fn nether_biome_id(&self, x: i32, y: i32, z: i32) -> u32 {
-        self.generator_for(Dimension::Nether).biome_id_at(x, y, z)
-    }
-
-    /// The structure of `nether_complexes` that starts in this chunk, with vanilla placement.
-    fn nether_complex_at(&self, chunk_x: i32, chunk_z: i32) -> Option<fortress::Complex> {
-        fortress::complex_at(self.seed, chunk_x, chunk_z, &|c, x, y, z| {
-            self.complex_biome_allowed(c, x, y, z)
-        })
-    }
-
-    /// The start chunk of `spec` in a placement grid cell; the nether complexes follow vanilla's
-    /// placement and weighted choice, every other spec the generator's own spread.
+    /// The start chunk of `spec` in a placement grid cell: the set's vanilla placement chunk,
+    /// frequency roll and exclusion zone, then the weighted choice between the set's structures
+    /// with each one's own start check (vanilla `createStructures`). Strongholds are placed in
+    /// rings and keep the generator's own spread.
     fn spec_start_chunk(&self, spec: &StructureSpec, rx: i32, rz: i32) -> Option<(i32, i32)> {
-        let complex = match spec.id {
-            "minecraft:fortress" => fortress::Complex::Fortress,
-            "minecraft:bastion_remnant" => fortress::Complex::Bastion,
-            _ => {
-                return Some(structure_chunk_in_region(
-                    self.seed,
-                    spec.salt,
-                    spec.spacing,
-                    spec.separation,
-                    rx,
-                    rz,
-                ));
-            }
+        let short = spec.id.strip_prefix("minecraft:").unwrap_or(spec.id);
+        let Some(set) = placement::set_of(short) else {
+            return Some(structure_chunk_in_region(
+                self.seed,
+                spec.salt,
+                spec.spacing,
+                spec.separation,
+                rx,
+                rz,
+            ));
         };
-        let (cx, cz) = fortress::potential_chunk(
-            self.seed,
-            spec.salt,
-            spec.spacing,
-            spec.separation,
-            rx * spec.spacing,
-            rz * spec.spacing,
-        );
-        (self.nether_complex_at(cx, cz) == Some(complex)).then_some((cx, cz))
+        let (cx, cz) =
+            placement::potential_chunk(set, self.seed, rx * set.spacing, rz * set.spacing);
+        if !placement::is_structure_chunk(set, self.seed, cx, cz) {
+            return None;
+        }
+        let picked = self.set_pick(set, spec.dimension, cx, cz)?;
+        (picked == short).then_some((cx, cz))
+    }
+
+    /// The structure of `set` that starts in the placement chunk, memoised per chunk.
+    fn set_pick(
+        &self,
+        set: &'static placement::Set,
+        dimension: Dimension,
+        cx: i32,
+        cz: i32,
+    ) -> Option<&'static str> {
+        type Picks =
+            std::sync::Mutex<HashMap<(u64, u8, &'static str, i32, i32), Option<&'static str>>>;
+        static CACHE: std::sync::OnceLock<Picks> = std::sync::OnceLock::new();
+        let key = (self.seed, dimension as u8, set.id, cx, cz);
+        if let Some(hit) = CACHE
+            .get_or_init(Default::default)
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .get(&key)
+        {
+            return *hit;
+        }
+        let picked = placement::pick(set, self.seed, cx, cz, &mut |member| {
+            self.start_is_valid(dimension, member, cx, cz)
+        })
+        .map(|member| member.id);
+        let mut cache = CACHE
+            .get_or_init(Default::default)
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        if cache.len() > 4096 {
+            cache.clear();
+        }
+        cache.insert(key, picked);
+        picked
+    }
+
+    /// `WORLD_SURFACE_WG` / `OCEAN_FLOOR_WG` first occupied height of a column: the y of the
+    /// first free block above the terrain.
+    fn first_occupied_height(
+        &self,
+        dimension: Dimension,
+        x: i32,
+        z: i32,
+        ocean_floor: bool,
+    ) -> i32 {
+        type Tops = std::sync::Mutex<HashMap<(u64, u8, i32, i32), Arc<(i32, Vec<[i16; 2]>)>>>;
+        static CACHE: std::sync::OnceLock<Tops> = std::sync::OnceLock::new();
+        let (cx, cz) = (x.div_euclid(16), z.div_euclid(16));
+        let key = (self.seed, dimension as u8, cx, cz);
+        let cached = CACHE
+            .get_or_init(Default::default)
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .get(&key)
+            .cloned();
+        let tops = cached.unwrap_or_else(|| {
+            let mut raw = Vec::new();
+            let (chunk, active) = self
+                .generator_for(dimension)
+                .generate_chunk_into_u16(cx, cz, &mut raw);
+            let (air, water) = (self.deco.air as u16, self.deco.water as u16);
+            let mut columns = vec![[0_i16; 2]; 256];
+            for y_idx in (0..active * 16).rev() {
+                let row = &raw[y_idx * 256..(y_idx + 1) * 256];
+                for (column, &block) in columns.iter_mut().zip(row) {
+                    if column[0] == 0 && block != air {
+                        column[0] = y_idx as i16 + 1;
+                    }
+                    if column[1] == 0 && block != air && block != water {
+                        column[1] = y_idx as i16 + 1;
+                    }
+                }
+            }
+            let tops = Arc::new((chunk.min_y(), columns));
+            let mut cache = CACHE
+                .get_or_init(Default::default)
+                .lock()
+                .unwrap_or_else(|error| error.into_inner());
+            if cache.len() > 512 {
+                cache.clear();
+            }
+            cache.insert(key, Arc::clone(&tops));
+            tops
+        });
+        let column = tops.1[(z.rem_euclid(16) * 16 + x.rem_euclid(16)) as usize];
+        let top = if ocean_floor { column[1] } else { column[0] };
+        tops.0 + i32::from(top)
+    }
+
+    /// Whether the biome at a block position is in a biome tag, sampled like vanilla at the
+    /// quart position.
+    fn biome_in_tag(&self, dimension: Dimension, tag: &str, x: i32, y: i32, z: i32) -> bool {
+        let allowed = self.resolve_biome_targets(&format!("#{tag}"));
+        let id =
+            self.generator_for(dimension)
+                .biome_id_at((x >> 2) << 2, (y >> 2) << 2, (z >> 2) << 2);
+        allowed.contains(&id)
+    }
+
+    /// `Structure.findValidGenerationPoint` for one structure: whether it can start in the
+    /// placement chunk, from its generation point and that point's biome.
+    fn start_is_valid(
+        &self,
+        dimension: Dimension,
+        member: &placement::Member,
+        cx: i32,
+        cz: i32,
+    ) -> bool {
+        let Some(spec) = STRUCTURE_SPECS
+            .iter()
+            .find(|s| s.id.strip_prefix("minecraft:") == Some(member.id))
+        else {
+            return false;
+        };
+        if spec.dimension != dimension {
+            return false;
+        }
+        let Some((x, y, z)) = self.generation_point(dimension, member.id, cx, cz) else {
+            return false;
+        };
+        if !self.biome_in_tag(dimension, member.biomes, x, y, z) {
+            return false;
+        }
+        if member.id == "monument" {
+            // Every biome within 29 blocks of the monument's centre must be ocean or river.
+            let sea = self.generator_for(dimension).settings.sea_level;
+            let (mx, mz) = (cx * 16 + 9, cz * 16 + 9);
+            let mut quart_z = (mz - 29) >> 2;
+            while quart_z <= (mz + 29) >> 2 {
+                let mut quart_x = (mx - 29) >> 2;
+                while quart_x <= (mx + 29) >> 2 {
+                    let mut quart_y = (sea - 29) >> 2;
+                    while quart_y <= (sea + 29) >> 2 {
+                        if !self.biome_in_tag(
+                            dimension,
+                            "minecraft:required_ocean_monument_surrounding",
+                            quart_x << 2,
+                            quart_y << 2,
+                            quart_z << 2,
+                        ) {
+                            return false;
+                        }
+                        quart_y += 1;
+                    }
+                    quart_x += 1;
+                }
+                quart_z += 1;
+            }
+        }
+        true
+    }
+
+    /// `Structure.findGenerationPoint`: where a structure starts in its placement chunk, or none
+    /// when its terrain conditions fail. The jigsaw structures start at the middle of their first
+    /// piece, which is taken as the chunk's middle here.
+    fn generation_point(
+        &self,
+        dimension: Dimension,
+        id: &str,
+        cx: i32,
+        cz: i32,
+    ) -> Option<(i32, i32, i32)> {
+        let sea = self.generator_for(dimension).settings.sea_level;
+        let (mid_x, mid_z) = (cx * 16 + 8, cz * 16 + 8);
+        let surface = |x: i32, z: i32| self.first_occupied_height(dimension, x, z, false);
+        let floor = |x: i32, z: i32| self.first_occupied_height(dimension, x, z, true);
+        // `Structure.getLowestY`: the lowest of four corner heights of a box from the chunk corner.
+        let lowest = |min_x: i32, min_z: i32, size_x: i32, size_z: i32| {
+            [
+                surface(min_x, min_z),
+                surface(min_x, min_z + size_z),
+                surface(min_x + size_x, min_z),
+                surface(min_x + size_x, min_z + size_z),
+            ]
+            .into_iter()
+            .min()
+            .unwrap_or(0)
+        };
+        // `Rotation.getRandom` on the context random, then `getLowestYIn5by5Box`.
+        let five_by_five = || {
+            let mut random = fortress::Legacy::large_feature_seed(self.seed as i64, cx, cz);
+            let (block_x, block_z) = (cx * 16 + 7, cz * 16 + 7);
+            let (off_x, off_z) = match random.next_int(4) {
+                0 => (5, 5),
+                1 => (-5, 5),
+                2 => (-5, -5),
+                _ => (5, -5),
+            };
+            let y = lowest(block_x, block_z, off_x, off_z);
+            (y >= 60).then_some((block_x, y, block_z))
+        };
+        match id {
+            "desert_pyramid" | "jungle_pyramid" => {
+                let (width, depth) = if id == "desert_pyramid" {
+                    (21, 21)
+                } else {
+                    (12, 15)
+                };
+                (lowest(cx * 16, cz * 16, width, depth) >= sea)
+                    .then(|| (mid_x, surface(mid_x, mid_z), mid_z))
+            }
+            "igloo" | "swamp_hut" => Some((mid_x, surface(mid_x, mid_z), mid_z)),
+            "buried_treasure" | "monument" | "ocean_ruin_cold" | "ocean_ruin_warm"
+            | "shipwreck" => Some((mid_x, floor(mid_x, mid_z), mid_z)),
+            "shipwreck_beached" => Some((mid_x, surface(mid_x, mid_z), mid_z)),
+            "end_city" | "mansion" => five_by_five(),
+            "village_plains" | "village_desert" | "village_savanna" | "village_snowy"
+            | "village_taiga" | "pillager_outpost" => Some((mid_x, surface(mid_x, mid_z), mid_z)),
+            "trail_ruins" => Some((mid_x, surface(mid_x, mid_z) - 15, mid_z)),
+            "ancient_city" => Some((mid_x, -27, mid_z)),
+            "trial_chambers" => {
+                // The first draw of the context random is the uniform start height.
+                let mut random = fortress::Legacy::large_feature_seed(self.seed as i64, cx, cz);
+                Some((mid_x, -40 + random.next_int(21), mid_z))
+            }
+            "fortress" => Some((cx * 16, 64, cz * 16)),
+            "bastion_remnant" => Some((mid_x, 33, mid_z)),
+            "nether_fossil" => {
+                let mut random = fortress::Legacy::large_feature_seed(self.seed as i64, cx, cz);
+                let x = cx * 16 + random.next_int(16);
+                let z = cz * 16 + random.next_int(16);
+                let settings = &self.generator_for(dimension).settings;
+                let top = settings.min_y + settings.height - 1 - 2;
+                let mut y = 32 + random.next_int(top - 32 + 1);
+                let mut raw = Vec::new();
+                let (chunk, _) = self
+                    .generator_for(dimension)
+                    .generate_chunk_into_u16(cx, cz, &mut raw);
+                let (air, water, lava) = (
+                    self.deco.air as u16,
+                    self.deco.water as u16,
+                    self.deco.lava as u16,
+                );
+                let at = |y: i32| -> u16 {
+                    let index = (y - chunk.min_y()) * 256 + (z - cz * 16) * 16 + (x - cx * 16);
+                    usize::try_from(index)
+                        .ok()
+                        .and_then(|i| raw.get(i).copied())
+                        .unwrap_or(air)
+                };
+                while y > sea {
+                    let current = at(y);
+                    y -= 1;
+                    let below = at(y);
+                    if current == air && below != air && below != water && below != lava {
+                        break;
+                    }
+                }
+                (y > sea).then_some((x, y, z))
+            }
+            "mineshaft" | "mineshaft_mesa" => Some((cx * 16 + 8, 50, cz * 16)),
+            id if id.starts_with("ruined_portal") => {
+                Some((cx * 16, surface(mid_x, mid_z), cz * 16))
+            }
+            id if id.starts_with("abandoned_camp") => Some((mid_x, surface(mid_x, mid_z), mid_z)),
+            _ => Some((mid_x, 64, mid_z)),
+        }
     }
 
     /// The memoised piece boxes of the fortress starting in a chunk.
