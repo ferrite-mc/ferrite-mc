@@ -163,15 +163,29 @@ pub fn nearest_hostile_mob(
         .map(|(k, p, _)| (k, p))
 }
 
-/// Where villagers stand: the stand-in for the village POIs (`ServerLevel.isVillage`) because
-/// Ferrite has no global point-of-interest table.
+/// The village points of interest (`ServerLevel.isVillage` counts home, job-site and meeting
+/// POIs): the beds, workstations and meeting points that villagers have claimed.
 fn village_points(store: &EntityStore) -> Vec<Vec3> {
-    store
-        .keys()
-        .iter()
-        .filter(|&&k| mob::state(store, k).is_some_and(|s| s.kind == MobKind::Villager))
-        .filter_map(|&k| store.pos(k))
-        .collect()
+    let mut points = Vec::new();
+    for &k in store.keys().iter() {
+        if !mob::state(store, k).is_some_and(|s| s.kind == MobKind::Villager) {
+            continue;
+        }
+        let Some(villager) = store.data(k).and_then(|d| d.villager.as_ref()) else {
+            continue;
+        };
+        for block in [villager.bed, villager.workstation, villager.meeting_point]
+            .into_iter()
+            .flatten()
+        {
+            points.push(Vec3::new(
+                f64::from(block[0]) + 0.5,
+                f64::from(block[1]),
+                f64::from(block[2]) + 0.5,
+            ));
+        }
+    }
+    points
 }
 
 /// Whether `pos` is inside a village: a village point within two sections (32 blocks).

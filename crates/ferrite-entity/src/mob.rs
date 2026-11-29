@@ -1099,6 +1099,11 @@ pub struct MobState {
     pub circle: [f32; 4],
     /// The point a phantom is flying to (`Phantom.moveTargetPoint`).
     pub move_point: Option<Vec3>,
+    /// Angle (radians) the current flee path is turned away from the straight line, rolled once
+    /// per path like `DefaultRandomPos.getPosAway` and kept until the threat is gone.
+    pub flee_jitter: f32,
+    /// Ticks the current flee path has run; a new path is picked after [`FLEE_REPATH`].
+    pub flee_ticks: u16,
     /// Air supply of a dolphin (`Entity.airSupply`, 4800 when full).
     pub air: i32,
     /// Dolphin moistness (`Dolphin.MOISTNESS`, 2400 when wet).
@@ -1241,6 +1246,8 @@ impl MobState {
             cat_posing: false,
             circle: [0.0; 4],
             move_point: None,
+            flee_jitter: 0.0,
+            flee_ticks: 0,
             air: 4800,
             moisture: 2400,
             raid_visited: [0; 15],

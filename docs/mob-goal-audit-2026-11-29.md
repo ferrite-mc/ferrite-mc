@@ -381,6 +381,14 @@ Now matching 26.3:
   direction within 90 degrees of straight away).
 - Raiders remember the last 15 points of interest they walked through.
 
-Known remaining differences: `AvoidEntityGoal` recomputes the straight flee direction every tick
-instead of scattering one path at the start; the dolphin air and moistness values are not saved to
-NBT; the village for the iron golem is approximated by villager positions rather than the POI table.
+### Eighth pass
+
+- `AvoidEntityGoal` (skeleton vs wolf, evoker vs player, wolf vs llama, villager panic) keeps one
+  scattered path: the angle (up to 90 degrees off straight away) is rolled when the flee starts,
+  held for 40 ticks, then re-rolled, and cleared when the threat is out of range.
+- Dolphin air (`Air`) and moistness (`Moistness`) are saved to and loaded from entity NBT.
+- The iron golem's village uses the points of interest villagers have actually claimed (bed,
+  workstation, meeting point) instead of raw villager positions.
+
+Known remaining differences: Ferrite has no world-wide POI table, so a village exists only while a
+villager holds a claimed POI in a loaded chunk; unclaimed beds, workstations and bells do not count.

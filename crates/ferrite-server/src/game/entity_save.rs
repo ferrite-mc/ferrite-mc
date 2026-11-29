@@ -938,6 +938,14 @@ pub(super) fn entity_to_nbt(record: &EntityRecord) -> Option<Compound> {
             );
         }
         c.insert("InLove".into(), Tag::Int(i32::from(mob.love)));
+        if mob.kind == MobKind::Dolphin {
+            // `Entity.airSupply` ("Air") and `Dolphin.MOISTNESS` ("Moistness").
+            c.insert(
+                "Air".into(),
+                Tag::Short(mob.air.clamp(-32768, 32767) as i16),
+            );
+            c.insert("Moistness".into(), Tag::Int(mob.moisture));
+        }
         c.insert("WanderYaw".into(), Tag::Float(mob.wander_yaw));
         c.insert("Moving".into(), Tag::Byte(mob.moving as i8));
         c.insert(
@@ -1258,6 +1266,10 @@ pub fn entity_from_nbt(c: &Compound) -> Option<EntityRecord> {
             ferrite_entity::turtle::sync_metadata(&mut data.metadata, &mob);
         }
         mob.love = int(c, "InLove").unwrap_or(0).clamp(0, i32::from(u16::MAX)) as u16;
+        if mob.kind == MobKind::Dolphin {
+            mob.air = int(c, "Air").unwrap_or(4800);
+            mob.moisture = int(c, "Moistness").unwrap_or(2400);
+        }
         mob.owner = uuid_field(c, "Owner");
         mob.variant = match c.get("variant") {
             Some(Tag::String(name)) => ferrite_entity::variant::index(mob.kind, name),
@@ -3029,6 +3041,24 @@ mod tests {
         let allay_out = loaded.pop().unwrap();
         assert_eq!(allay_out.data.allay, Some(state));
         assert_eq!(cube_out.data.absorbed, vec![tnt]);
+    }
+
+    #[test]
+    fn dolphin_air_and_moistness_round_trip() {
+        let mut record = mob::new_mob(
+            MobKind::Dolphin,
+            Vec3::new(1.5, 63.0, 1.5),
+            &mut Rng::new(3),
+        );
+        {
+            let state = record.data.mob.as_mut().unwrap();
+            state.air = 1234;
+            state.moisture = 77;
+        }
+        let loaded = from_nbt(&to_nbt(&[record]));
+        let state = loaded[0].data.mob.as_ref().unwrap();
+        assert_eq!(state.air, 1234);
+        assert_eq!(state.moisture, 77);
     }
 
     #[test]

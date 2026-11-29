@@ -1563,7 +1563,9 @@ pub fn tick_full_with_scratch(
                 // attack goals (priority 4) and `WaterAvoidingRandomStrollGoal` (priority 5).
                 let skeleton_flee_wolf = kind
                     .is_skeleton_like()
-                    .then(|| flee_entity_direction(start, wolves.as_slice(), WOLF_AVOID_RADIUS))
+                    .then(|| {
+                        flee_scattered(store, key, start, wolves.as_slice(), WOLF_AVOID_RADIUS, rng)
+                    })
                     .flatten();
                 if let Some(away) = skeleton_flee_wolf {
                     directed = true;
@@ -2532,9 +2534,14 @@ pub fn tick_full_with_scratch(
                             if holding {
                                 walking = None;
                                 speed = 0.0;
-                            } else if let Some(away) =
-                                flee_entity_direction(start, player_positions.as_slice(), 8.0)
-                            {
+                            } else if let Some(away) = flee_scattered(
+                                store,
+                                key,
+                                start,
+                                player_positions.as_slice(),
+                                8.0,
+                                rng,
+                            ) {
                                 walking = Some(yaw_towards(away.x, away.z));
                                 speed = if horizontal < 7.0 { 1.0 } else { 0.6 };
                             } else if horizontal > 14.0 {
@@ -3677,7 +3684,7 @@ pub fn tick_full_with_scratch(
                     .filter(|(_, strength)| *strength >= rng.next_int(5))
                     .map(|(p, _)| *p)
                     .collect();
-                flee_entity_direction(start, &scary, WOLF_LLAMA_AVOID_RADIUS)
+                flee_scattered(store, key, start, &scary, WOLF_LLAMA_AVOID_RADIUS, rng)
             })
             .flatten();
             if let Some(away) = wolf_flee_llama {
@@ -4005,8 +4012,14 @@ pub fn tick_full_with_scratch(
                     .or_else(|| Some(yaw_towards(parent.x - start.x, parent.z - start.z)));
                 speed = follow_parent_speed(kind);
             } else if kind == MobKind::Villager
-                && let Some(away) =
-                    flee_entity_direction(start, villager_threats.as_slice(), VILLAGER_PANIC_RADIUS)
+                && let Some(away) = flee_scattered(
+                    store,
+                    key,
+                    start,
+                    villager_threats.as_slice(),
+                    VILLAGER_PANIC_RADIUS,
+                    rng,
+                )
             {
                 // `VillagerPanicTrigger`: a hostile in range switches the brain to panic.
                 directed = true;
@@ -5296,6 +5309,43 @@ fn flee_entity_direction(pos: Vec3, threats: &[Vec3], radius: f64) -> Option<Vec
         .min_by(|a, b| a.0.total_cmp(&b.0))?;
     let away = nearest.1;
     (away.length_sqr() > 1e-6).then(|| away.normalize())
+}
+
+/// `flee_entity_direction` turned by the mob's scattered path angle. Vanilla `AvoidEntityGoal`
+/// asks `DefaultRandomPos.getPosAway(mob, 16, 7, threat)` for a path once, which lands within
+/// 90 degrees of the straight line away; the mob keeps that path until it ends, so the angle is
+/// rolled when a flee starts and re-rolled every [`FLEE_REPATH`] ticks, and cleared once the
+/// threat is out of range.
+const FLEE_REPATH: u16 = 40;
+
+fn flee_scattered(
+    store: &mut EntityStore,
+    key: EntityKey,
+    pos: Vec3,
+    threats: &[Vec3],
+    radius: f64,
+    rng: &mut Rng,
+) -> Option<Vec3> {
+    let Some(away) = flee_entity_direction(pos, threats, radius) else {
+        if let Some(state) = mob::state_mut(store, key) {
+            state.flee_ticks = 0;
+            state.flee_jitter = 0.0;
+        }
+        return None;
+    };
+    let state = mob::state_mut(store, key)?;
+    if state.flee_ticks == 0 || state.flee_ticks >= FLEE_REPATH {
+        let half_pi = std::f32::consts::FRAC_PI_2;
+        state.flee_jitter = (2.0 * rng.next_f32() - 1.0) * half_pi;
+        state.flee_ticks = 0;
+    }
+    state.flee_ticks += 1;
+    let (sin, cos) = f64::from(state.flee_jitter).sin_cos();
+    Some(Vec3::new(
+        away.x * cos - away.z * sin,
+        0.0,
+        away.x * sin + away.z * cos,
+    ))
 }
 
 /// Nearest player within [`TEMPT_RANGE`] holding an item that tempts `kind` in main or off hand.
@@ -7883,10 +7933,12 @@ mod tests {
         for _ in 0..30 {
             tick_with(&mut wolf_store, &flat, &distant, &mut rng);
         }
+        // The flee path is scattered up to 90 degrees off the straight line, so only the
+        // distance from the wolf is guaranteed to grow.
+        let fled = wolf_store.pos(skel).unwrap();
         assert!(
-            wolf_store.pos(skel).unwrap().x > 5.0,
-            "skeleton fled from nearby wolf: {:?}",
-            wolf_store.pos(skel)
+            fled.distance_to_sqr(Vec3::new(1.5, 64.0, 0.5)) > 9.0,
+            "skeleton fled from nearby wolf: {fled:?}"
         );
 
         struct WallWorld;
@@ -10715,6 +10767,14 @@ mod tests {
             &mut rng,
         ));
         mob::state_mut(&mut store, villager).unwrap().no_ai = true;
+        // Only claimed points of interest make a village: the villager owns a bed here.
+        store
+            .data_mut(villager)
+            .unwrap()
+            .villager
+            .as_mut()
+            .unwrap()
+            .bed = Some([50, 64, 0]);
         for _ in 0..1500 {
             tick_full(
                 &mut store,
@@ -10728,6 +10788,53 @@ mod tests {
         }
         let x = store.pos(golem).unwrap().x;
         assert!(x > 20.0, "the golem heads for the village, x = {x}");
+    }
+
+    #[test]
+    fn a_flee_path_keeps_its_scattered_angle_until_the_threat_is_gone() {
+        let mut store = EntityStore::default();
+        let mut rng = Rng::new(5);
+        let key = store.insert(new_mob(
+            MobKind::Evoker,
+            Vec3::new(0.5, 64.0, 0.5),
+            &mut rng,
+        ));
+        let threat = [Vec3::new(-2.0, 64.0, 0.5)];
+        let first = flee_scattered(
+            &mut store,
+            key,
+            Vec3::new(0.5, 64.0, 0.5),
+            &threat,
+            8.0,
+            &mut rng,
+        )
+        .unwrap();
+        let second = flee_scattered(
+            &mut store,
+            key,
+            Vec3::new(0.5, 64.0, 0.5),
+            &threat,
+            8.0,
+            &mut rng,
+        )
+        .unwrap();
+        assert!((first.x - second.x).abs() < 1e-9 && (first.z - second.z).abs() < 1e-9);
+        assert!(first.x > -1e-6 || first.z.abs() > 0.0);
+        let jitter = mob::state(&store, key).unwrap().flee_jitter;
+        assert!(jitter.abs() <= std::f32::consts::FRAC_PI_2);
+        // Out of range: the path is dropped so the next flee rolls again.
+        assert!(
+            flee_scattered(
+                &mut store,
+                key,
+                Vec3::new(50.0, 64.0, 0.5),
+                &threat,
+                8.0,
+                &mut rng
+            )
+            .is_none()
+        );
+        assert_eq!(mob::state(&store, key).unwrap().flee_ticks, 0);
     }
 
     #[test]
