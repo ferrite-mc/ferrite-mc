@@ -197,6 +197,44 @@ impl VarLong {
 impl Encode for VarLong {
     #[inline]
     fn encode(&self, out: &mut Vec<u8>) {
+        // Compile-time BMI2 fast path (active under `-C target-cpu=x86-64-v3` / `native`;
+        // portable builds fall back automatically without SIGILL risk).
+        #[cfg(all(target_arch = "x86_64", target_feature = "bmi2"))]
+        {
+            const CONT_MASK: [u64; 9] = [
+                0,
+                0,
+                0x0000_0000_0000_0080,
+                0x0000_0000_0000_8080,
+                0x0000_0000_0080_8080,
+                0x0000_0000_8080_8080,
+                0x0000_0080_8080_8080,
+                0x0000_8080_8080_8080,
+                0x0080_8080_8080_8080,
+            ];
+            let v = self.0 as u64;
+            let len = (*self).len();
+            // SAFETY: `target_feature = "bmi2"` is enabled at compile time.
+            let scattered = unsafe { core::arch::x86_64::_pdep_u64(v, 0x7f7f_7f7f_7f7f_7f7f) };
+            if len <= 8 {
+                let packed = (scattered | CONT_MASK[len]).to_le_bytes();
+                out.extend_from_slice(&packed[..len]);
+            } else {
+                let low = (scattered | 0x8080_8080_8080_8080).to_le_bytes();
+                let hi = (v >> 56) as u8;
+                let mut buf = [0u8; 10];
+                buf[..8].copy_from_slice(&low);
+                if len == 9 {
+                    buf[8] = hi;
+                } else {
+                    buf[8] = (hi & 0x7f) | 0x80;
+                    buf[9] = hi >> 7;
+                }
+                out.extend_from_slice(&buf[..len]);
+            }
+            return;
+        }
+        #[allow(unreachable_code)]
         let mut v = self.0 as u64;
         if v < 0x80 {
             out.push(v as u8);
@@ -591,6 +629,46 @@ mod tests {
             assert_eq!(VarLong(v).len(), bytes.len());
             let mut slice = bytes.as_slice();
             assert_eq!(VarLong::decode(&mut slice).unwrap(), VarLong(v));
+        }
+    }
+}
+
+#[cfg(test)]
+mod varlong_fast_path_tests {
+    use super::*;
+
+    fn reference(value: i64) -> Vec<u8> {
+        let mut v = value as u64;
+        let mut out = Vec::new();
+        loop {
+            if v < 0x80 {
+                out.push(v as u8);
+                return out;
+            }
+            out.push((v as u8 & 0x7f) | 0x80);
+            v >>= 7;
+        }
+    }
+
+    #[test]
+    fn varlong_encoding_matches_the_scalar_reference_at_every_length_boundary() {
+        let mut values = vec![0i64, 1, -1, i64::MIN, i64::MAX];
+        for bits in 0..64 {
+            let base = 1i64 << bits;
+            values.extend([
+                base.wrapping_sub(1),
+                base,
+                base.wrapping_add(1),
+                base.wrapping_neg(),
+            ]);
+        }
+        for value in values {
+            let mut out = Vec::new();
+            VarLong(value).encode(&mut out);
+            assert_eq!(out, reference(value), "value {value}");
+            let mut slice = out.as_slice();
+            let decoded = VarLong::decode(&mut slice).unwrap();
+            assert_eq!((decoded.0, slice.len()), (value, 0), "value {value}");
         }
     }
 }

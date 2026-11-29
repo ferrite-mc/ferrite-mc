@@ -204,7 +204,8 @@ impl FworldColdStore {
         path: impl AsRef<Path>,
         target_compression: BlobCompression,
     ) -> Result<Self, BlobError> {
-        let mut reader = std::io::BufReader::new(std::fs::File::open(path.as_ref())?);
+        let mut reader =
+            std::io::BufReader::with_capacity(256 * 1024, std::fs::File::open(path.as_ref())?);
         let mut hdr = [0u8; HEADER_LEN_V3];
         let mut n = 0usize;
         while n < HEADER_LEN_V3 {

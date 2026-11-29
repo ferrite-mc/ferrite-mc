@@ -151,29 +151,24 @@ fn lerp(t: f64, a: f64, b: f64) -> f64 {
     a + t * (b - a)
 }
 
-const GRADS: [[f64; 3]; 16] = [
-    [1.0, 1.0, 0.0],
-    [-1.0, 1.0, 0.0],
-    [1.0, -1.0, 0.0],
-    [-1.0, -1.0, 0.0],
-    [1.0, 0.0, 1.0],
-    [-1.0, 0.0, 1.0],
-    [1.0, 0.0, -1.0],
-    [-1.0, 0.0, -1.0],
-    [0.0, 1.0, 1.0],
-    [0.0, -1.0, 1.0],
-    [0.0, 1.0, -1.0],
-    [0.0, -1.0, -1.0],
-    [1.0, 1.0, 0.0],
-    [0.0, -1.0, 1.0],
-    [-1.0, 1.0, 0.0],
-    [0.0, -1.0, -1.0],
-];
-
+/// Multiply-free Perlin 12-direction gradient dot product (identical to vanilla `SimplexNoise.GRADIENT`).
+/// Eliminates the 384-byte `GRADS` LUT load and 3 `f64` multiplications per corner (24 muls/sample).
 #[inline(always)]
 fn grad_dot(hash: u8, x: f64, y: f64, z: f64) -> f64 {
-    let g = GRADS[(hash & 15) as usize];
-    g[0] * x + g[1] * y + g[2] * z
+    match hash & 15 {
+        0 | 12 => x + y,
+        1 | 14 => -x + y,
+        2 => x - y,
+        3 => -x - y,
+        4 => x + z,
+        5 => -x + z,
+        6 => x - z,
+        7 => -x - z,
+        8 => y + z,
+        9 | 13 => -y + z,
+        10 => y - z,
+        _ => -y - z, // 11 | 15
+    }
 }
 
 impl ImprovedNoise {
@@ -367,15 +362,7 @@ impl ImprovedNoise {
         let y01 = grad_dot(self.p(ab + zi + 1), dx, dy_grad - 1.0, dz - 1.0);
         let y11 = grad_dot(self.p(bb + zi + 1), dx - 1.0, dy_grad - 1.0, dz - 1.0);
 
-        let l0 = lerp(u, x00, x10);
-        let l1 = lerp(u, x01, x11);
-        let l2 = lerp(u, y00, y10);
-        let l3 = lerp(u, y01, y11);
-
-        let m0 = lerp(v, l0, l1);
-        let m1 = lerp(v, l2, l3);
-
-        lerp(w, m0, m1)
+        trilerp(u, v, w, x00, x10, x01, x11, y00, y10, y01, y11)
     }
 }
 
@@ -920,6 +907,43 @@ mod tests {
             let v2 = n2.get_value(i as f64 * 13.5, 64.0, i as f64 * -7.25);
             assert_eq!(v1, v2);
             assert!(v1.abs() < 2.5, "unexpectedly large noise value: {v1}");
+        }
+    }
+}
+
+#[cfg(test)]
+mod grad_dot_tests {
+    use super::*;
+
+    const TABLE: [[f64; 3]; 16] = [
+        [1.0, 1.0, 0.0],
+        [-1.0, 1.0, 0.0],
+        [1.0, -1.0, 0.0],
+        [-1.0, -1.0, 0.0],
+        [1.0, 0.0, 1.0],
+        [-1.0, 0.0, 1.0],
+        [1.0, 0.0, -1.0],
+        [-1.0, 0.0, -1.0],
+        [0.0, 1.0, 1.0],
+        [0.0, -1.0, 1.0],
+        [0.0, 1.0, -1.0],
+        [0.0, -1.0, -1.0],
+        [1.0, 1.0, 0.0],
+        [0.0, -1.0, 1.0],
+        [-1.0, 1.0, 0.0],
+        [0.0, -1.0, -1.0],
+    ];
+
+    #[test]
+    fn multiply_free_gradient_matches_the_lookup_table() {
+        for hash in 0..=255u8 {
+            let g = TABLE[(hash & 15) as usize];
+            let (x, y, z) = (0.37, -1.25, 0.8125);
+            assert_eq!(
+                grad_dot(hash, x, y, z),
+                g[0] * x + g[1] * y + g[2] * z,
+                "hash {hash}"
+            );
         }
     }
 }

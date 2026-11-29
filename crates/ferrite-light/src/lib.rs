@@ -90,6 +90,34 @@ impl std::fmt::Debug for NibbleArray {
         }
     }
 }
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+unsafe fn is_uniform_2048_avx2(data: &[u8; 2048], target: u8) -> bool {
+    use core::arch::x86_64::*;
+    let needle = _mm256_set1_epi8(target as i8);
+    let ptr = data.as_ptr();
+    for i in 0..64 {
+        let v = unsafe { _mm256_loadu_si256(ptr.add(i * 32).cast::<__m256i>()) };
+        let eq = _mm256_cmpeq_epi8(v, needle);
+        if _mm256_movemask_epi8(eq) != -1i32 {
+            return false;
+        }
+    }
+    true
+}
+
+#[inline]
+fn is_uniform_2048(data: &[u8; 2048], target: u8) -> bool {
+    #[cfg(target_arch = "x86_64")]
+    if std::arch::is_x86_feature_detected!("avx2") {
+        // SAFETY: AVX2 support verified at runtime above.
+        return unsafe { is_uniform_2048_avx2(data, target) };
+    }
+    let fill = u64::from_ne_bytes([target; 8]);
+    let (chunks, _) = data.as_chunks::<8>();
+    chunks.iter().all(|c| u64::from_ne_bytes(*c) == fill)
+}
+
 impl NibbleArray {
     pub fn get(&self, index: usize) -> Option<u8> {
         assert!(index < 4096);
@@ -116,12 +144,16 @@ impl NibbleArray {
         }
     }
     /// Compact uniform arrays after a lighting pass.
+    /// Uses O(1) first-byte rejection + runtime-detected AVX2 (`is_x86_feature_detected!`,
+    /// safe on all x86-64 CPUs without SIGILL) with a 64-bit word fallback.
     pub fn compact(&mut self) {
         if let Self::Data(data) = self {
-            if data.iter().all(|b| *b == 0) {
-                *self = Self::Zero;
-            } else if data.iter().all(|b| *b == 255) {
-                *self = Self::Full;
+            let first = data[0];
+            if first != 0 && first != 255 {
+                return;
+            }
+            if is_uniform_2048(data, first) {
+                *self = if first == 0 { Self::Zero } else { Self::Full };
             }
         }
     }
