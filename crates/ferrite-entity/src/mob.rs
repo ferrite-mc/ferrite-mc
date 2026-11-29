@@ -980,6 +980,8 @@ pub struct MobState {
     pub last_killer: Option<uuid::Uuid>,
     /// Ticks until the next melee attack (`Mob.attackStrengthTicker`-like cooldown).
     pub attack_cooldown: u16,
+    /// Spear charge/retreat state (vanilla `SpearUseGoal`).
+    pub spear: crate::spear::SpearUse,
     /// Ticks of panic left after being hurt (vanilla `PanicGoal`).
     pub panic: u16,
     /// Where the panic flee goal runs from.
@@ -1201,6 +1203,7 @@ impl MobState {
             target: None,
             last_killer: None,
             attack_cooldown: 0,
+            spear: crate::spear::SpearUse::default(),
             panic: 0,
             panic_from: None,
             swell: 0,

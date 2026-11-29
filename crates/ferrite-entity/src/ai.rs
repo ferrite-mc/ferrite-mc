@@ -2526,7 +2526,72 @@ pub fn tick_full_with_scratch(
                                         }
                                     }
                                 }
-                                if in_melee_reach(kind, start, target.pos, horizontal) {
+                                let spear_action = if matches!(
+                                    kind,
+                                    MobKind::Zombie
+                                        | MobKind::Husk
+                                        | MobKind::Drowned
+                                        | MobKind::ZombieVillager
+                                        | MobKind::ZombifiedPiglin
+                                ) {
+                                    let holds_spear = mob::equipment_stack(
+                                        store,
+                                        key,
+                                        crate::EquipmentSlot::MainHand,
+                                    )
+                                    .is_some_and(|stack| crate::combat::is_spear(&stack));
+                                    if holds_spear {
+                                        let d2 = start.distance_to_sqr(target.pos);
+                                        mob::state_mut(store, key).map(|state| {
+                                            state.spear.tick(
+                                                start,
+                                                target.pos,
+                                                d2,
+                                                f64::from(kind.attack_damage()),
+                                                rng,
+                                            )
+                                        })
+                                    } else {
+                                        if let Some(state) = mob::state_mut(store, key) {
+                                            state.spear.reset();
+                                        }
+                                        None
+                                    }
+                                } else {
+                                    None
+                                };
+                                if let Some(action) = spear_action
+                                    .clone()
+                                    .filter(|a| *a != crate::spear::SpearAction::Approach)
+                                {
+                                    match action {
+                                        crate::spear::SpearAction::Stab { damage } => {
+                                            events.push(MobEvent::Melee {
+                                                player: target.uuid,
+                                                damage,
+                                                from: start,
+                                                attacker: key,
+                                            });
+                                            if let Some(state) = mob::state_mut(store, key) {
+                                                state.attack_cooldown =
+                                                    crate::combat::SPEAR_KINETIC_WEAPON
+                                                        .contact_cooldown_ticks
+                                                        as u16;
+                                            }
+                                        }
+                                        crate::spear::SpearAction::Retreat { to } => {
+                                            walking = follow_path_with(
+                                                store, key, blocks, start, to, &path_opts,
+                                            );
+                                        }
+                                        _ => {
+                                            walking = follow_path_with(
+                                                store, key, blocks, start, target.pos, &path_opts,
+                                            );
+                                        }
+                                    }
+                                    speed = chase_speed(store, key);
+                                } else if in_melee_reach(kind, start, target.pos, horizontal) {
                                     let ready = mob::state(store, key)
                                         .is_some_and(|state| state.attack_cooldown == 0);
                                     if ready {

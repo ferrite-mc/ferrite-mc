@@ -1,0 +1,195 @@
+//! Spear use for Zombie-family mobs and Zombified Piglin (the vanilla `SpearUseGoal`).
+//!
+//! The goal is a three-phase state machine: walk toward the target until within the approach
+//! radius, charge (the spear is "in use" for [`combat::SPEAR_USE_DURATION`] ticks) and stab on
+//! contact once the 12-tick kinetic delay has passed, then back off to a point 9..=11 blocks
+//! away before engaging again. Constants come from the 26.3 jar (`SpearUseGoal(mob, 1.0, 1.0,
+//! 10.0, 2.0)`); the pure functions here are driven from `ai.rs`.
+
+use ferrite_math::Vec3;
+
+use crate::combat;
+use crate::rng::Rng;
+
+/// Squared approach distance (`10.0` in the constructor).
+pub const APPROACH_DISTANCE_SQR: f64 = 10.0 * 10.0;
+/// Horizontal reach of a stab (`2.0` in the constructor).
+pub const STAB_RANGE: f64 = 2.0;
+/// Ticks the mob runs away after a stab or an expired charge.
+pub const MAX_FLEEING_TICKS: i32 = 100;
+/// Back-off distance after a stab (vanilla cooldown distance 9..=11).
+pub const COOLDOWN_DISTANCE_MIN: i32 = 9;
+pub const COOLDOWN_DISTANCE_MAX: i32 = 11;
+
+/// Per-mob spear state (`SpearUseState`: `engageTime`, `fleeingTime`, `awayPos`).
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct SpearUse {
+    /// Ticks of charge left; 0 when not charging.
+    pub engage: i32,
+    /// Ticks of retreat left; 0 when not retreating.
+    pub fleeing: i32,
+    /// Where the mob retreats to.
+    pub away: Option<Vec3>,
+    /// Position on the previous tick, to measure the charge speed.
+    pub last_pos: Option<Vec3>,
+}
+
+/// What the mob should do this tick.
+#[derive(Debug, Clone, PartialEq)]
+pub enum SpearAction {
+    /// Too far away: chase the target normally.
+    Approach,
+    /// Charging: run at the target; no stab yet.
+    Charge,
+    /// Stab the target for `damage`.
+    Stab { damage: f32 },
+    /// Run to `to`.
+    Retreat { to: Vec3 },
+}
+
+impl SpearUse {
+    /// Advances one tick. `dist_sqr` is the squared distance to the target.
+    pub fn tick(
+        &mut self,
+        pos: Vec3,
+        target: Vec3,
+        dist_sqr: f64,
+        attack_damage: f64,
+        rng: &mut Rng,
+    ) -> SpearAction {
+        // Blocks per second over the last tick (relative speed against a standing target).
+        let speed = self.last_pos.map_or(0.0, |prev| {
+            let moved = pos - prev;
+            (moved.x * moved.x + moved.z * moved.z).sqrt() * 20.0
+        });
+        self.last_pos = Some(pos);
+
+        if self.fleeing > 0 {
+            self.fleeing -= 1;
+            let away = *self
+                .away
+                .get_or_insert_with(|| away_point(pos, target, rng));
+            let dx = away.x - pos.x;
+            let dz = away.z - pos.z;
+            if self.fleeing == 0 || dx * dx + dz * dz < 2.25 {
+                self.fleeing = 0;
+                self.away = None;
+            }
+            return SpearAction::Retreat { to: away };
+        }
+        if self.engage == 0 {
+            if dist_sqr > APPROACH_DISTANCE_SQR {
+                return SpearAction::Approach;
+            }
+            self.engage = combat::SPEAR_USE_DURATION;
+        }
+        self.engage -= 1;
+        let elapsed = combat::SPEAR_USE_DURATION - self.engage;
+        let delay = combat::SPEAR_KINETIC_WEAPON.delay_ticks;
+        let dx = target.x - pos.x;
+        let dz = target.z - pos.z;
+        let in_reach = dx * dx + dz * dz <= STAB_RANGE * STAB_RANGE + 1.0;
+        if elapsed > delay
+            && in_reach
+            && combat::SPEAR_KINETIC_WEAPON
+                .damage
+                .test(elapsed - delay, speed, speed, 1.0)
+        {
+            self.begin_retreat();
+            return SpearAction::Stab {
+                damage: combat::kinetic_damage(attack_damage, speed),
+            };
+        }
+        if self.engage <= 0 {
+            self.begin_retreat();
+        }
+        SpearAction::Charge
+    }
+
+    fn begin_retreat(&mut self) {
+        self.engage = 0;
+        self.fleeing = MAX_FLEEING_TICKS;
+        self.away = None;
+    }
+
+    /// Clears the state (target lost or the spear was dropped).
+    pub fn reset(&mut self) {
+        *self = Self::default();
+    }
+}
+
+/// A point 9..=11 blocks from `target`, on the far side of `pos`.
+fn away_point(pos: Vec3, target: Vec3, rng: &mut Rng) -> Vec3 {
+    let dx = pos.x - target.x;
+    let dz = pos.z - target.z;
+    let len = (dx * dx + dz * dz).sqrt();
+    let (ux, uz) = if len > 1e-6 {
+        (dx / len, dz / len)
+    } else {
+        (1.0, 0.0)
+    };
+    let span = COOLDOWN_DISTANCE_MAX - COOLDOWN_DISTANCE_MIN + 1;
+    let dist = f64::from(COOLDOWN_DISTANCE_MIN + rng.next_int(span));
+    Vec3::new(target.x + ux * dist, pos.y, target.z + uz * dist)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn v(x: f64) -> Vec3 {
+        Vec3::new(x, 64.0, 0.0)
+    }
+
+    #[test]
+    fn far_targets_are_approached_not_charged() {
+        let mut s = SpearUse::default();
+        let mut rng = Rng::new(1);
+        let a = s.tick(v(0.0), v(30.0), 900.0, 2.0, &mut rng);
+        assert_eq!(a, SpearAction::Approach);
+        assert_eq!(s.engage, 0);
+    }
+
+    #[test]
+    fn charge_stabs_after_the_delay_then_retreats_9_to_11_blocks() {
+        let mut s = SpearUse::default();
+        let mut rng = Rng::new(7);
+        let target = v(30.0);
+        let mut pos = v(21.0);
+        let mut stab = None;
+        for _ in 0..200 {
+            let dist_sqr = (target.x - pos.x).powi(2);
+            match s.tick(pos, target, dist_sqr, 2.0, &mut rng) {
+                SpearAction::Stab { damage } => {
+                    stab = Some(damage);
+                    break;
+                }
+                _ => pos = v(pos.x + 0.3),
+            }
+        }
+        let damage = stab.expect("charge ends in a stab");
+        // 0.3 blocks/tick = 6 blocks/s; floor(6 * 0.95) = 5 on top of the base damage.
+        assert_eq!(damage, 7.0);
+        assert_eq!(s.fleeing, MAX_FLEEING_TICKS);
+        let SpearAction::Retreat { to } = s.tick(pos, target, 0.0, 2.0, &mut rng) else {
+            panic!("retreats after the stab");
+        };
+        let d = (to.x - target.x).hypot(to.z - target.z);
+        assert!((9.0..=11.0).contains(&d), "retreat distance {d}");
+        assert!(to.x < target.x, "away from the target");
+    }
+
+    #[test]
+    fn expired_charge_without_contact_retreats() {
+        let mut s = SpearUse::default();
+        let mut rng = Rng::new(3);
+        let (pos, target) = (v(0.0), v(9.0));
+        for _ in 0..combat::SPEAR_USE_DURATION {
+            assert!(matches!(
+                s.tick(pos, target, 81.0, 2.0, &mut rng),
+                SpearAction::Charge
+            ));
+        }
+        assert!(s.fleeing > 0 && s.engage == 0);
+    }
+}

@@ -13,7 +13,7 @@ timings match; those were not compared. Only the items marked **gap** were check
 
 | Priority | Vanilla goal | Ferrite |
 |---:|---|---|
-| 2 | `SpearUseGoal` (speeds, approach/in-range radii from the constructor) | **gap**: no charge/reposition/cooldown AI |
+| 2 | `SpearUseGoal` (speeds, approach/in-range radii from the constructor) | present, simplified (`spear.rs`): approach, 237-tick charge, kinetic stab, 9..=11 block retreat |
 | 3 | `ZombieAttackGoal` | present |
 | 4 | `ZombieAttackTurtleEggGoal` | present (`turtle.rs`, `region.rs` trampling) |
 | 6 | `MoveThroughVillageGoal` | approximated: walks to the empty block beside a bell (`ai.rs`) |
@@ -149,3 +149,12 @@ Ferrite has kinetic-weapon logic for players only (`combat.rs`), and the mob sid
   `getEffectiveDifficulty` (it omits the difficulty-id factor and applies the moon term only on
   Hard). Patrol and phantom group sizing use it, so audit those against the jar before relying on
   the numbers.
+
+### Spear AI: implemented (simplified)
+
+`spear.rs` ports the goal as an approach / charge / stab / retreat state machine with the
+constructor constants above, driven from the zombie-family chase arm in `ai.rs` for Zombie, Husk,
+Drowned, ZombieVillager and ZombifiedPiglin holding a spear. Stab damage uses
+`combat::kinetic_damage` with the measured horizontal speed. **Not ported:** the exact
+reposition (6..=7) path logic and the vanilla navigation details, so timings are approximate.
+Still missing: the three Piglin Brain spear behaviors and the villager behaviors listed above.
