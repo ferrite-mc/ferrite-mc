@@ -273,6 +273,7 @@ pub fn load_dimension_generator(
             surface_level: resolve(&json["surface_level"])?,
             random: factory.from_hash_of("minecraft:aquifer").fork_positional(),
             sea_level,
+            id: AquiferConfig::next_id(),
         })),
         None => None,
     };

@@ -36,6 +36,24 @@ pub struct AquiferConfig {
     pub surface_level: DensityFunction,
     pub random: PositionalRandomFactory,
     pub sea_level: i32,
+    /// Distinguishes configs (worlds) in the shared surface-level cache.
+    pub id: u64,
+}
+
+static NEXT_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
+thread_local! {
+    /// Preliminary surface levels by `(config id, quantized x, quantized z)`; they only depend on
+    /// the world, so neighbouring chunks generated on the same thread share them.
+    static SURFACE_LEVELS: std::cell::RefCell<HashMap<(u64, i32, i32), i32>> =
+        std::cell::RefCell::new(HashMap::new());
+}
+
+impl AquiferConfig {
+    /// A fresh cache id for a new config.
+    pub fn next_id() -> u64 {
+        NEXT_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+    }
 }
 
 impl AquiferConfig {
@@ -139,7 +157,6 @@ pub struct Aquifer<'a> {
     grid_size_z: i32,
     status_cache: Vec<Option<Status>>,
     location_cache: Vec<Option<[i32; 3]>>,
-    surface_cache: HashMap<(i32, i32), i32>,
 }
 
 impl<'a> Aquifer<'a> {
@@ -181,7 +198,6 @@ impl<'a> Aquifer<'a> {
             grid_size_z,
             status_cache: vec![None; total],
             location_cache: vec![None; total],
-            surface_cache: HashMap::new(),
         };
         let max_surface = aquifer.max_surface_level(
             from_grid_x(min_grid_x, 0),
@@ -229,11 +245,18 @@ impl<'a> Aquifer<'a> {
     fn surface_level(&mut self, block_x: i32, block_z: i32) -> i32 {
         let qx = (block_x >> 2) << 2;
         let qz = (block_z >> 2) << 2;
-        if let Some(&level) = self.surface_cache.get(&(qx, qz)) {
+        let key = (self.config.id, qx, qz);
+        if let Some(level) = SURFACE_LEVELS.with(|c| c.borrow().get(&key).copied()) {
             return level;
         }
         let level = f64::from(self.sample(Which::Surface, qx, 0, qz)).floor() as i32;
-        self.surface_cache.insert((qx, qz), level);
+        SURFACE_LEVELS.with(|c| {
+            let mut map = c.borrow_mut();
+            if map.len() > 1 << 20 {
+                map.clear();
+            }
+            map.insert(key, level);
+        });
         level
     }
 

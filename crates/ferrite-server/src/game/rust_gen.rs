@@ -2681,6 +2681,30 @@ mod tests {
     /// The nether structure starts (including nether fossils and ruined portals) of the 64x64 chunk
     /// area around the origin equal what a real 26.3 server generated for seed 777. The checksum
     /// covers every `(structure, chunk, piece boxes)` of the server run (83 starts).
+    /// Manual timing: `cargo test --release -p ferrite-server --lib chunk_generation_speed -- --ignored --nocapture`.
+    #[test]
+    #[ignore = "benchmark"]
+    fn chunk_generation_speed() {
+        let base = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../vanilla/26.3/generated");
+        let registry = Arc::new(RuntimeRegistry::load(&base).unwrap());
+        let g = RustGenerator::with_vanilla_data(777, registry, &base);
+        let generator = g.generator_for(Dimension::Overworld);
+        let mut raw = Vec::new();
+        let start = std::time::Instant::now();
+        let mut count = 0;
+        for cz in -8..8 {
+            for cx in -8..8 {
+                generator.generate_chunk_into_u16(cx, cz, &mut raw);
+                count += 1;
+            }
+        }
+        let elapsed = start.elapsed();
+        println!(
+            "{count} chunks in {elapsed:?} = {:?}/chunk",
+            elapsed / count
+        );
+    }
+
     #[test]
     fn overworld_structure_starts_match_the_26_3_server() {
         let base = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../vanilla/26.3/generated");
