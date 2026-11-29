@@ -4125,6 +4125,8 @@ pub fn tick_full_with_scratch(
 /// hot one) burns every entity its box touches, not only the player it is chasing. Mobs are hurt
 /// here; players are reported so the region can apply fire damage without knockback. The
 /// victim's own ten-tick hurt cooldown paces the damage, as in vanilla.
+#[cold]
+#[inline(never)]
 fn tick_sulfur_contact(
     store: &mut EntityStore,
     players: &[Target],
@@ -4235,6 +4237,8 @@ fn mob_path_range(state: &mob::MobState) -> i32 {
     }
 }
 
+#[cold]
+#[inline(never)]
 fn tick_mob_doors(
     store: &mut EntityStore,
     key: crate::EntityKey,
@@ -4607,6 +4611,8 @@ fn reset_blaze_goal(store: &mut EntityStore, key: crate::EntityKey) {
 
 /// Vanilla `Blaze.customServerAiStep`: refresh `allowedHeightOffset` every 100 ticks and rise
 /// toward `target.eyeY > blaze.eyeY + allowedHeightOffset`.
+#[cold]
+#[inline(never)]
 fn tick_blaze_hover(
     store: &mut EntityStore,
     key: crate::EntityKey,
@@ -4631,6 +4637,8 @@ fn tick_blaze_hover(
 
 /// Vanilla `Blaze.BlazeAttackGoal`: melee inside 2 blocks (when visible), else 3-fireball volley
 /// after a 60-tick charge with 6 ticks between shots and a 100-tick cooldown.
+#[cold]
+#[inline(never)]
 #[allow(clippy::too_many_arguments)]
 fn tick_blaze_goal(
     store: &mut EntityStore,
@@ -4749,6 +4757,8 @@ fn tick_blaze_goal(
 }
 
 /// Vanilla `Witch.aiStep` potion drinking state machine (without a synthetic inventory).
+#[cold]
+#[inline(never)]
 fn tick_witch_drinking(
     store: &mut EntityStore,
     key: crate::EntityKey,
@@ -4834,6 +4844,8 @@ fn tick_witch_drinking(
 }
 
 /// Vanilla `RangedAttackGoal` + `Witch.performRangedAttack`.
+#[cold]
+#[inline(never)]
 #[allow(clippy::too_many_arguments)]
 fn tick_witch_goal(
     store: &mut EntityStore,
@@ -4994,6 +5006,8 @@ fn tick_spear(
 
 /// Vanilla `Piglin` `CrossbowAttack` + `BackUpIfTooClose(5, 0.75f)`. Returns `false` if not
 /// an adult holding a crossbow so the caller runs shared melee.
+#[cold]
+#[inline(never)]
 #[allow(clippy::too_many_arguments)]
 fn tick_piglin_crossbow(
     store: &mut EntityStore,

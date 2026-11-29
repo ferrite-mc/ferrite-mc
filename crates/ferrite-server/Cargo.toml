@@ -8,6 +8,7 @@ license.workspace = true
 ferrite-net.workspace = true
 ferrite-protocol.workspace = true
 tokio.workspace = true
+parking_lot.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
 anyhow.workspace = true

@@ -213,6 +213,114 @@ impl ImprovedNoise {
         }
     }
 
+    /// Bit-exact 4-wide X-lane 2D noise evaluation at a shared `z`.
+    /// Uses runtime-detected AVX2 (`__m256d`, IEEE-754 mul/add without FMA) on x86-64
+    /// so it is safe on all CPUs (zero SIGILL risk) and bit-identical to 4 scalar calls.
+    #[inline]
+    pub fn sample_2d_xz_4x(&self, xs: [f64; 4], z: f64) -> [f64; 4] {
+        #[cfg(target_arch = "x86_64")]
+        if std::arch::is_x86_feature_detected!("avx2") {
+            // SAFETY: AVX2 support verified at runtime above.
+            return unsafe { self.sample_2d_xz_4x_avx2(xs, z) };
+        }
+        [
+            self.sample_2d_xz(xs[0], z),
+            self.sample_2d_xz(xs[1], z),
+            self.sample_2d_xz(xs[2], z),
+            self.sample_2d_xz(xs[3], z),
+        ]
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    #[target_feature(enable = "avx2")]
+    unsafe fn sample_2d_xz_4x_avx2(&self, xs: [f64; 4], z: f64) -> [f64; 4] {
+        use core::arch::x86_64::*;
+        let zr = z + self.zo;
+        let (zi, dz) = floor_split(zr);
+        let dy_grad = self.yo_dy;
+        let yi = self.yo_i;
+        let v_s = _mm256_set1_pd(self.yo_v);
+        let w_s = _mm256_set1_pd(smoothstep(dz));
+
+        let xv = unsafe { _mm256_loadu_pd(xs.as_ptr()) };
+        let xr = _mm256_add_pd(xv, _mm256_set1_pd(self.xo));
+        let xf = _mm256_floor_pd(xr);
+        let dx_v = _mm256_sub_pd(xr, xf);
+
+        // Bit-exact quintic smoothstep: t*t*t*(t*(t*6 - 15) + 10) without FMA
+        let c6 = _mm256_set1_pd(6.0);
+        let c15 = _mm256_set1_pd(15.0);
+        let c10 = _mm256_set1_pd(10.0);
+        let u_v = _mm256_mul_pd(
+            _mm256_mul_pd(_mm256_mul_pd(dx_v, dx_v), dx_v),
+            _mm256_add_pd(
+                _mm256_mul_pd(dx_v, _mm256_sub_pd(_mm256_mul_pd(dx_v, c6), c15)),
+                c10,
+            ),
+        );
+
+        let mut xf_arr = [0.0f64; 4];
+        let mut dx_arr = [0.0f64; 4];
+        unsafe {
+            _mm256_storeu_pd(xf_arr.as_mut_ptr(), xf);
+            _mm256_storeu_pd(dx_arr.as_mut_ptr(), dx_v);
+        }
+
+        let mut x00 = [0.0f64; 4];
+        let mut x10 = [0.0f64; 4];
+        let mut x01 = [0.0f64; 4];
+        let mut x11 = [0.0f64; 4];
+        let mut y00 = [0.0f64; 4];
+        let mut y10 = [0.0f64; 4];
+        let mut y01 = [0.0f64; 4];
+        let mut y11 = [0.0f64; 4];
+
+        for lane in 0..4 {
+            let xi = xf_arr[lane] as i32;
+            let dx = dx_arr[lane];
+            let a = self.p(xi) as i32;
+            let aa = self.p(a + yi) as i32;
+            let ab = self.p(a + yi + 1) as i32;
+            let b = self.p(xi + 1) as i32;
+            let ba = self.p(b + yi) as i32;
+            let bb = self.p(b + yi + 1) as i32;
+
+            x00[lane] = grad_dot(self.p(aa + zi), dx, dy_grad, dz);
+            x10[lane] = grad_dot(self.p(ba + zi), dx - 1.0, dy_grad, dz);
+            x01[lane] = grad_dot(self.p(ab + zi), dx, dy_grad - 1.0, dz);
+            x11[lane] = grad_dot(self.p(bb + zi), dx - 1.0, dy_grad - 1.0, dz);
+
+            y00[lane] = grad_dot(self.p(aa + zi + 1), dx, dy_grad, dz - 1.0);
+            y10[lane] = grad_dot(self.p(ba + zi + 1), dx - 1.0, dy_grad, dz - 1.0);
+            y01[lane] = grad_dot(self.p(ab + zi + 1), dx, dy_grad - 1.0, dz - 1.0);
+            y11[lane] = grad_dot(self.p(bb + zi + 1), dx - 1.0, dy_grad - 1.0, dz - 1.0);
+        }
+
+        let lerp4 = |t: __m256d, a: __m256d, b: __m256d| {
+            _mm256_add_pd(a, _mm256_mul_pd(t, _mm256_sub_pd(b, a)))
+        };
+        let l0 = lerp4(u_v, unsafe { _mm256_loadu_pd(x00.as_ptr()) }, unsafe {
+            _mm256_loadu_pd(x10.as_ptr())
+        });
+        let l1 = lerp4(u_v, unsafe { _mm256_loadu_pd(x01.as_ptr()) }, unsafe {
+            _mm256_loadu_pd(x11.as_ptr())
+        });
+        let l2 = lerp4(u_v, unsafe { _mm256_loadu_pd(y00.as_ptr()) }, unsafe {
+            _mm256_loadu_pd(y10.as_ptr())
+        });
+        let l3 = lerp4(u_v, unsafe { _mm256_loadu_pd(y01.as_ptr()) }, unsafe {
+            _mm256_loadu_pd(y11.as_ptr())
+        });
+
+        let m0 = lerp4(v_s, l0, l1);
+        let m1 = lerp4(v_s, l2, l3);
+        let res = lerp4(w_s, m0, m1);
+
+        let mut out = [0.0f64; 4];
+        unsafe { _mm256_storeu_pd(out.as_mut_ptr(), res) };
+        out
+    }
+
     #[inline(always)]
     pub fn sample_2d_xz(&self, x: f64, z: f64) -> f64 {
         let xr = x + self.xo;
@@ -485,6 +593,25 @@ impl PerlinNoise {
             }
         }
         value
+    }
+
+    /// Evaluates 4 X-coordinates at `y = 0.0` and shared `z` simultaneously using AVX2 when available.
+    pub fn get_value_2d_4x(&self, xs: [f64; 4], z: f64) -> [f64; 4] {
+        let mut acc = [0.0f64; 4];
+        for (noise, input_factor, scale) in &self.active {
+            let nxs = [
+                wrap(xs[0] * input_factor),
+                wrap(xs[1] * input_factor),
+                wrap(xs[2] * input_factor),
+                wrap(xs[3] * input_factor),
+            ];
+            let nz = wrap(z * input_factor);
+            let samples = noise.sample_2d_xz_4x(nxs, nz);
+            for i in 0..4 {
+                acc[i] += samples[i] * scale;
+            }
+        }
+        acc
     }
 }
 
@@ -944,6 +1071,29 @@ mod grad_dot_tests {
                 g[0] * x + g[1] * y + g[2] * z,
                 "hash {hash}"
             );
+        }
+    }
+}
+
+#[cfg(test)]
+mod wide_sample_tests {
+    use super::*;
+
+    #[test]
+    fn four_wide_2d_sampling_is_bit_identical_to_scalar_calls() {
+        let noise = ImprovedNoise::new(&mut crate::random::XoroshiroRandom::from_seed(0xFE55));
+        for step in 0..200 {
+            let base = f64::from(step) * 7.31 - 700.0;
+            let xs = [base, base + 0.37, base - 12.9, base + 1.0e4];
+            let z = f64::from(step) * 3.17 - 100.0;
+            let wide = noise.sample_2d_xz_4x(xs, z);
+            for lane in 0..4 {
+                assert_eq!(
+                    wide[lane].to_bits(),
+                    noise.sample_2d_xz(xs[lane], z).to_bits(),
+                    "step {step} lane {lane}"
+                );
+            }
         }
     }
 }

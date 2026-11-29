@@ -5,7 +5,7 @@ mod biome_spawns;
 mod chunk_level;
 pub mod core_types;
 mod enchant_table;
-mod fx;
+pub(crate) mod fx;
 mod offload;
 pub mod plugin_types;
 mod recipe_packets;

@@ -9,7 +9,10 @@ use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 
+use parking_lot::{Mutex as PlMutex, RwLock as PlRwLock};
+
 use crate::game::entity_index::EntityIndex;
+use crate::game::fx::{FxMap, FxSet};
 use crate::game::{AnvilChunkSource, Dimension, DimensionRegistry, ride};
 use base64::Engine as _;
 use ferrite_plugin_host::{
@@ -128,19 +131,20 @@ pub struct LiveEntityState {
 pub struct WorldStateProvider {
     dimensions: Arc<DimensionRegistry>,
     inventories: PlayerInventoryRegistry,
-    players: RwLock<HashMap<Uuid, LivePlayerState>>,
-    ops: RwLock<std::collections::HashSet<Uuid>>,
-    entities: RwLock<HashMap<Uuid, LiveEntityState>>,
-    entity_index: Mutex<Option<Arc<Mutex<EntityIndex>>>>,
-    on_inventory_applied: Mutex<Option<InventorySyncFn>>,
-    on_entity_equipment_applied: Mutex<Option<EntityEquipmentSyncFn>>,
-    on_entity_drop_chance_applied: Mutex<Option<EntityDropChanceSyncFn>>,
-    command_tx:
-        Mutex<Option<tokio::sync::mpsc::UnboundedSender<crate::game::plugin_types::PlayerCommand>>>,
-    pending: Mutex<VecDeque<QueuedWrite>>,
-    pending_inventory: Mutex<VecDeque<QueuedInventoryWrite>>,
-    pending_equipment: Mutex<VecDeque<QueuedEntityEquipmentWrite>>,
-    pending_drop_chances: Mutex<VecDeque<QueuedEntityDropChanceWrite>>,
+    players: PlRwLock<FxMap<Uuid, LivePlayerState>>,
+    ops: PlRwLock<FxSet<Uuid>>,
+    entities: PlRwLock<FxMap<Uuid, LiveEntityState>>,
+    entity_index: PlMutex<Option<Arc<Mutex<EntityIndex>>>>,
+    on_inventory_applied: PlMutex<Option<InventorySyncFn>>,
+    on_entity_equipment_applied: PlMutex<Option<EntityEquipmentSyncFn>>,
+    on_entity_drop_chance_applied: PlMutex<Option<EntityDropChanceSyncFn>>,
+    command_tx: PlRwLock<
+        Option<tokio::sync::mpsc::UnboundedSender<crate::game::plugin_types::PlayerCommand>>,
+    >,
+    pending: PlMutex<VecDeque<QueuedWrite>>,
+    pending_inventory: PlMutex<VecDeque<QueuedInventoryWrite>>,
+    pending_equipment: PlMutex<VecDeque<QueuedEntityEquipmentWrite>>,
+    pending_drop_chances: PlMutex<VecDeque<QueuedEntityDropChanceWrite>>,
     next_request: AtomicU64,
 }
 
@@ -158,28 +162,25 @@ impl WorldStateProvider {
         Self {
             dimensions,
             inventories,
-            players: RwLock::new(HashMap::new()),
-            ops: RwLock::new(std::collections::HashSet::new()),
-            entities: RwLock::new(HashMap::new()),
-            entity_index: Mutex::new(None),
-            on_inventory_applied: Mutex::new(None),
-            on_entity_equipment_applied: Mutex::new(None),
-            on_entity_drop_chance_applied: Mutex::new(None),
-            command_tx: Mutex::new(None),
-            pending: Mutex::new(VecDeque::new()),
-            pending_inventory: Mutex::new(VecDeque::new()),
-            pending_equipment: Mutex::new(VecDeque::new()),
-            pending_drop_chances: Mutex::new(VecDeque::new()),
+            players: PlRwLock::new(FxMap::default()),
+            ops: PlRwLock::new(FxSet::default()),
+            entities: PlRwLock::new(FxMap::default()),
+            entity_index: PlMutex::new(None),
+            on_inventory_applied: PlMutex::new(None),
+            on_entity_equipment_applied: PlMutex::new(None),
+            on_entity_drop_chance_applied: PlMutex::new(None),
+            command_tx: PlRwLock::new(None),
+            pending: PlMutex::new(VecDeque::new()),
+            pending_inventory: PlMutex::new(VecDeque::new()),
+            pending_equipment: PlMutex::new(VecDeque::new()),
+            pending_drop_chances: PlMutex::new(VecDeque::new()),
             next_request: AtomicU64::new(0),
         }
     }
 
     /// Attaches the region-published entity snapshot index for `entity.state_get`.
     pub fn set_entity_index(&self, index: Arc<Mutex<EntityIndex>>) {
-        *self
-            .entity_index
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(index);
+        *self.entity_index.lock() = Some(index);
     }
 
     /// Attaches the game-loop `PlayerCommand` sender for outbound plugin packets.
@@ -187,18 +188,12 @@ impl WorldStateProvider {
         &self,
         sender: tokio::sync::mpsc::UnboundedSender<crate::game::plugin_types::PlayerCommand>,
     ) {
-        *self
-            .command_tx
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(sender);
+        *self.command_tx.write() = Some(sender);
     }
 
     /// Updates whether an online player is a server operator.
     pub fn set_player_op(&self, uuid: Uuid, op: bool) {
-        let mut ops = self
-            .ops
-            .write()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut ops = self.ops.write();
         if op {
             ops.insert(uuid);
         } else {
@@ -242,18 +237,12 @@ impl WorldStateProvider {
 
     /// Registers or replaces an online player's live snapshot.
     pub fn register_player_state(&self, state: LivePlayerState) {
-        self.players
-            .write()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .insert(state.uuid, state);
+        self.players.write().insert(state.uuid, state);
     }
 
     /// Removes a player's live snapshot when they disconnect.
     pub fn remove_player_state(&self, uuid: Uuid) {
-        self.players
-            .write()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .remove(&uuid);
+        self.players.write().remove(&uuid);
     }
 
     /// Updates a player's cached position, rotation, and optional world key.
@@ -265,10 +254,7 @@ impl WorldStateProvider {
         yaw: f32,
         pitch: f32,
     ) {
-        let mut players = self
-            .players
-            .write()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut players = self.players.write();
         if let Some(player) = players.get_mut(&uuid) {
             if let Some(world_key) = world {
                 player.world = world_key.to_owned();
@@ -283,10 +269,7 @@ impl WorldStateProvider {
 
     /// Updates a player's cached game mode.
     pub fn update_player_game_mode(&self, uuid: Uuid, game_mode: &str) {
-        let mut players = self
-            .players
-            .write()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut players = self.players.write();
         if let Some(player) = players.get_mut(&uuid) {
             player.game_mode = game_mode.to_owned();
         }
@@ -294,10 +277,7 @@ impl WorldStateProvider {
 
     /// Updates a player's cached health.
     pub fn update_player_health(&self, uuid: Uuid, health: f32) {
-        let mut players = self
-            .players
-            .write()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut players = self.players.write();
         if let Some(player) = players.get_mut(&uuid) {
             player.health = health;
         }
@@ -305,10 +285,7 @@ impl WorldStateProvider {
 
     /// Updates a player's cached food level.
     pub fn update_player_food(&self, uuid: Uuid, food_level: i32) {
-        let mut players = self
-            .players
-            .write()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut players = self.players.write();
         if let Some(player) = players.get_mut(&uuid) {
             player.food_level = food_level;
         }
@@ -316,42 +293,27 @@ impl WorldStateProvider {
 
     /// Registers or replaces a non-player entity snapshot (for tests or direct injection).
     pub fn register_entity_state(&self, state: LiveEntityState) {
-        self.entities
-            .write()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .insert(state.uuid, state);
+        self.entities.write().insert(state.uuid, state);
     }
 
     /// Removes a directly registered non-player entity snapshot.
     pub fn remove_entity_state(&self, uuid: Uuid) {
-        self.entities
-            .write()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .remove(&uuid);
+        self.entities.write().remove(&uuid);
     }
 
     /// Installs a region-routing callback invoked whenever `drain` applies a queued inventory write.
     pub fn set_inventory_sync(&self, sync: InventorySyncFn) {
-        *self
-            .on_inventory_applied
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(sync);
+        *self.on_inventory_applied.lock() = Some(sync);
     }
 
     /// Installs a region-routing callback invoked whenever `drain` routes a queued entity equipment write.
     pub fn set_entity_equipment_sync(&self, sync: EntityEquipmentSyncFn) {
-        *self
-            .on_entity_equipment_applied
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(sync);
+        *self.on_entity_equipment_applied.lock() = Some(sync);
     }
 
     /// Installs a region-routing callback invoked whenever `drain` routes a queued entity drop-chance write.
     pub fn set_entity_drop_chance_sync(&self, sync: EntityDropChanceSyncFn) {
-        *self
-            .on_entity_drop_chance_applied
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(sync);
+        *self.on_entity_drop_chance_applied.lock() = Some(sync);
     }
 
     /// Removes a player's inventory when they disconnect.
@@ -418,10 +380,7 @@ impl WorldStateProvider {
     /// tick loop. A failed write is not silently retried.
     pub fn drain(&self) {
         let writes: Vec<QueuedWrite> = {
-            let mut pending = self
-                .pending
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            let mut pending = self.pending.lock();
             pending.drain(..).collect()
         };
         for write in writes {
@@ -450,10 +409,7 @@ impl WorldStateProvider {
             }
         }
         let inv_writes: Vec<QueuedInventoryWrite> = {
-            let mut pending = self
-                .pending_inventory
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            let mut pending = self.pending_inventory.lock();
             pending.drain(..).collect()
         };
         if !inv_writes.is_empty() {
@@ -478,11 +434,7 @@ impl WorldStateProvider {
                 }
             }
             if !applied.is_empty()
-                && let Some(sync) = self
-                    .on_inventory_applied
-                    .lock()
-                    .unwrap_or_else(|poisoned| poisoned.into_inner())
-                    .clone()
+                && let Some(sync) = self.on_inventory_applied.lock().clone()
             {
                 for (uuid, inv) in applied {
                     sync(uuid, inv);
@@ -490,36 +442,22 @@ impl WorldStateProvider {
             }
         }
         let equip_writes: Vec<QueuedEntityEquipmentWrite> = {
-            let mut pending = self
-                .pending_equipment
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            let mut pending = self.pending_equipment.lock();
             pending.drain(..).collect()
         };
         if !equip_writes.is_empty()
-            && let Some(sync) = self
-                .on_entity_equipment_applied
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner())
-                .clone()
+            && let Some(sync) = self.on_entity_equipment_applied.lock().clone()
         {
             for write in equip_writes {
                 sync(write.uuid, write.slot, write.item);
             }
         }
         let drop_chance_writes: Vec<QueuedEntityDropChanceWrite> = {
-            let mut pending = self
-                .pending_drop_chances
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            let mut pending = self.pending_drop_chances.lock();
             pending.drain(..).collect()
         };
         if !drop_chance_writes.is_empty()
-            && let Some(sync) = self
-                .on_entity_drop_chance_applied
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner())
-                .clone()
+            && let Some(sync) = self.on_entity_drop_chance_applied.lock().clone()
         {
             for write in drop_chance_writes {
                 sync(write.uuid, write.slot, write.chance);
@@ -626,10 +564,7 @@ impl HostStateProvider for WorldStateProvider {
                 source.block(request.x, request.y, request.z).unwrap_or(0),
             ));
         }
-        let mut pending = self
-            .pending
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut pending = self.pending.lock();
         if pending.len() >= MAX_PENDING_BLOCK_WRITES {
             return Err(StateError::queue_full());
         }
@@ -714,10 +649,7 @@ impl HostStateProvider for WorldStateProvider {
             };
             decoded_slots.push((slot, stack));
         }
-        let mut pending = self
-            .pending_inventory
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut pending = self.pending_inventory.lock();
         if pending.len() >= MAX_PENDING_INVENTORY_WRITES {
             return Err(StateError::queue_full());
         }
@@ -736,10 +668,7 @@ impl HostStateProvider for WorldStateProvider {
         let parsed = Uuid::parse_str(uuid)
             .map_err(|_| StateError::invalid(format!("invalid player uuid: {uuid}")))?;
         let snapshot = {
-            let players = self
-                .players
-                .read()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            let players = self.players.read();
             players
                 .get(&parsed)
                 .cloned()
@@ -750,11 +679,7 @@ impl HostStateProvider for WorldStateProvider {
             .into_iter()
             .map(|id| id.to_string())
             .collect();
-        let op = self
-            .ops
-            .read()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .contains(&parsed);
+        let op = self.ops.read().contains(&parsed);
         Ok(json!({
             "uuid": snapshot.uuid.to_string(),
             "type": "minecraft:player",
@@ -782,10 +707,7 @@ impl HostStateProvider for WorldStateProvider {
         let parsed = Uuid::parse_str(uuid)
             .map_err(|_| StateError::invalid(format!("invalid entity uuid: {uuid}")))?;
         let (index_entry, index_equipment) = {
-            let guard = self
-                .entity_index
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            let guard = self.entity_index.lock();
             guard
                 .as_ref()
                 .and_then(|index| {
@@ -840,12 +762,7 @@ impl HostStateProvider for WorldStateProvider {
                 "drop_chances": Value::Object(drop_chances_map),
             }));
         }
-        let direct_entry = self
-            .entities
-            .read()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .get(&parsed)
-            .cloned();
+        let direct_entry = self.entities.read().get(&parsed).cloned();
         if let Some(entity) = direct_entry {
             let vehicle = entity
                 .vehicle
@@ -905,18 +822,13 @@ impl HostStateProvider for WorldStateProvider {
         let loaded = source.chunk_resident(x, z);
         let generated = loaded || source.chunk_saved(x, z);
         let in_use = loaded
-            && self
-                .players
-                .read()
-                .unwrap_or_else(|poisoned| poisoned.into_inner())
-                .values()
-                .any(|p| {
-                    p.world == world && {
-                        let pcx = (p.x.floor() as i32).div_euclid(16);
-                        let pcz = (p.z.floor() as i32).div_euclid(16);
-                        (pcx - x).abs().max((pcz - z).abs()) <= DEFAULT_CHUNK_VIEW_DISTANCE
-                    }
-                });
+            && self.players.read().values().any(|p| {
+                p.world == world && {
+                    let pcx = (p.x.floor() as i32).div_euclid(16);
+                    let pcz = (p.z.floor() as i32).div_euclid(16);
+                    (pcx - x).abs().max((pcz - z).abs()) <= DEFAULT_CHUNK_VIEW_DISTANCE
+                }
+            });
         Ok(ChunkStatusSnapshot {
             world: world.to_owned(),
             x,
@@ -968,10 +880,7 @@ impl HostStateProvider for WorldStateProvider {
             .min(MAX_ENTITIES_SNAPSHOT);
         let mut by_uuid: BTreeMap<Uuid, WorldEntitySnapshotEntry> = BTreeMap::new();
         {
-            let players = self
-                .players
-                .read()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            let players = self.players.read();
             for player in players.values() {
                 if player.world == world {
                     by_uuid.insert(
@@ -998,10 +907,7 @@ impl HostStateProvider for WorldStateProvider {
             }
         }
         {
-            let index_guard = self
-                .entity_index
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            let index_guard = self.entity_index.lock();
             if let Some(index) = index_guard.as_ref()
                 && let Ok(idx) = index.lock()
             {
@@ -1031,10 +937,7 @@ impl HostStateProvider for WorldStateProvider {
             }
         }
         {
-            let entities = self
-                .entities
-                .read()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            let entities = self.entities.read();
             for entity in entities.values() {
                 if entity.world == world {
                     by_uuid
@@ -1105,35 +1008,21 @@ impl HostStateProvider for WorldStateProvider {
             None => None,
         };
         let in_index = {
-            let guard = self
-                .entity_index
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            let guard = self.entity_index.lock();
             guard
                 .as_ref()
                 .and_then(|idx| idx.lock().ok().map(|i| i.get(parsed).is_some()))
                 .unwrap_or(false)
         };
-        let in_direct = self
-            .entities
-            .read()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .contains_key(&parsed);
-        let in_players = self
-            .players
-            .read()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .contains_key(&parsed);
+        let in_direct = self.entities.read().contains_key(&parsed);
+        let in_players = self.players.read().contains_key(&parsed);
         if !in_index && !in_direct && !in_players {
             return Err(StateError::new(
                 "entity_not_found",
                 format!("unknown entity '{}'", request.uuid),
             ));
         }
-        let mut pending = self
-            .pending_equipment
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut pending = self.pending_equipment.lock();
         if pending.len() >= MAX_PENDING_EQUIPMENT_WRITES {
             return Err(StateError::queue_full());
         }
@@ -1164,35 +1053,21 @@ impl HostStateProvider for WorldStateProvider {
             )));
         }
         let in_index = {
-            let guard = self
-                .entity_index
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            let guard = self.entity_index.lock();
             guard
                 .as_ref()
                 .and_then(|idx| idx.lock().ok().map(|i| i.get(parsed).is_some()))
                 .unwrap_or(false)
         };
-        let in_direct = self
-            .entities
-            .read()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .contains_key(&parsed);
-        let in_players = self
-            .players
-            .read()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .contains_key(&parsed);
+        let in_direct = self.entities.read().contains_key(&parsed);
+        let in_players = self.players.read().contains_key(&parsed);
         if !in_index && !in_direct && !in_players {
             return Err(StateError::new(
                 "entity_not_found",
                 format!("unknown entity '{}'", request.uuid),
             ));
         }
-        let mut pending = self
-            .pending_drop_chances
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut pending = self.pending_drop_chances.lock();
         if pending.len() >= MAX_PENDING_EQUIPMENT_WRITES {
             return Err(StateError::queue_full());
         }
@@ -1215,8 +1090,7 @@ impl HostStateProvider for WorldStateProvider {
     ) -> Result<(), StateError> {
         let tx = self
             .command_tx
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .read()
             .clone()
             .ok_or_else(StateError::unavailable)?;
         let packet = crate::game::plugin_types::PluginPacket::PluginMessage {
@@ -1226,11 +1100,7 @@ impl HostStateProvider for WorldStateProvider {
         if let Some(uuid_str) = player {
             let uuid = Uuid::parse_str(uuid_str)
                 .map_err(|_| StateError::invalid(format!("invalid player uuid: {uuid_str}")))?;
-            let known = self
-                .players
-                .read()
-                .unwrap_or_else(|poisoned| poisoned.into_inner())
-                .contains_key(&uuid);
+            let known = self.players.read().contains_key(&uuid);
             if !known {
                 return Err(StateError::player_not_found(uuid_str));
             }
@@ -1240,13 +1110,7 @@ impl HostStateProvider for WorldStateProvider {
             })
             .map_err(|_| StateError::unavailable())?;
         } else {
-            let uuids: Vec<Uuid> = self
-                .players
-                .read()
-                .unwrap_or_else(|poisoned| poisoned.into_inner())
-                .keys()
-                .copied()
-                .collect();
+            let uuids: Vec<Uuid> = self.players.read().keys().copied().collect();
             for uuid in uuids {
                 let _ = tx.send(crate::game::plugin_types::PlayerCommand::Packet {
                     player: uuid,
@@ -1270,8 +1134,7 @@ impl HostStateProvider for WorldStateProvider {
     ) -> Result<(), StateError> {
         let tx = self
             .command_tx
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .read()
             .clone()
             .ok_or_else(StateError::unavailable)?;
         let uuid = Uuid::parse_str(player_uuid)
@@ -1297,8 +1160,7 @@ impl HostStateProvider for WorldStateProvider {
     fn send_player_action_bar(&self, player_uuid: &str, text: &str) -> Result<(), StateError> {
         let tx = self
             .command_tx
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .read()
             .clone()
             .ok_or_else(StateError::unavailable)?;
         let uuid = Uuid::parse_str(player_uuid)
@@ -1324,8 +1186,7 @@ impl HostStateProvider for WorldStateProvider {
     ) -> Result<(), StateError> {
         let tx = self
             .command_tx
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .read()
             .clone()
             .ok_or_else(StateError::unavailable)?;
         let uuid = Uuid::parse_str(player_uuid)
@@ -1374,8 +1235,7 @@ impl HostStateProvider for WorldStateProvider {
     ) -> Result<(), StateError> {
         let tx = self
             .command_tx
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .read()
             .clone()
             .ok_or_else(StateError::unavailable)?;
         let uuid = Uuid::parse_str(player_uuid)
@@ -1419,8 +1279,7 @@ impl HostStateProvider for WorldStateProvider {
         use crate::game::plugin_types::BossBarChange;
         let tx = self
             .command_tx
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .read()
             .clone()
             .ok_or_else(StateError::unavailable)?;
         let player = Uuid::parse_str(player_uuid)
@@ -1475,17 +1334,10 @@ impl HostStateProvider for WorldStateProvider {
     ) -> Result<(), StateError> {
         let tx = self
             .command_tx
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .read()
             .clone()
             .ok_or_else(StateError::unavailable)?;
-        let uuids: Vec<Uuid> = self
-            .players
-            .read()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .keys()
-            .copied()
-            .collect();
+        let uuids: Vec<Uuid> = self.players.read().keys().copied().collect();
         let packet = crate::game::plugin_types::PluginPacket::WorldBorder {
             x,
             z,
@@ -1519,8 +1371,7 @@ impl HostStateProvider for WorldStateProvider {
         use crate::game::plugin_types::ScoreboardStep;
         let tx = self
             .command_tx
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .read()
             .clone()
             .ok_or_else(StateError::unavailable)?;
         let player = Uuid::parse_str(player_uuid)
@@ -1575,8 +1426,7 @@ impl HostStateProvider for WorldStateProvider {
     ) -> Result<(), StateError> {
         let tx = self
             .command_tx
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .read()
             .clone()
             .ok_or_else(StateError::unavailable)?;
         let player = Uuid::parse_str(player_uuid)
@@ -1600,8 +1450,7 @@ impl HostStateProvider for WorldStateProvider {
     ) -> Result<(), StateError> {
         let tx = self
             .command_tx
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .read()
             .clone()
             .ok_or_else(StateError::unavailable)?;
         let player = Uuid::parse_str(player_uuid)
@@ -1623,8 +1472,7 @@ impl HostStateProvider for WorldStateProvider {
     ) -> Result<(), StateError> {
         let tx = self
             .command_tx
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .read()
             .clone()
             .ok_or_else(StateError::unavailable)?;
         let player = Uuid::parse_str(player_uuid)
@@ -1650,8 +1498,7 @@ impl HostStateProvider for WorldStateProvider {
     ) -> Result<(), StateError> {
         let tx = self
             .command_tx
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .read()
             .clone()
             .ok_or_else(StateError::unavailable)?;
         let player = Uuid::parse_str(player_uuid)
@@ -1677,8 +1524,7 @@ impl HostStateProvider for WorldStateProvider {
     fn set_player_health(&self, player_uuid: &str, health: f64) -> Result<(), StateError> {
         let tx = self
             .command_tx
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .read()
             .clone()
             .ok_or_else(StateError::unavailable)?;
         let player = Uuid::parse_str(player_uuid)
@@ -1693,8 +1539,7 @@ impl HostStateProvider for WorldStateProvider {
     fn set_player_food(&self, player_uuid: &str, food: u8) -> Result<(), StateError> {
         let tx = self
             .command_tx
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .read()
             .clone()
             .ok_or_else(StateError::unavailable)?;
         let player = Uuid::parse_str(player_uuid)
@@ -1710,8 +1555,7 @@ impl HostStateProvider for WorldStateProvider {
         use crate::game::plugin_types::GameMode;
         let tx = self
             .command_tx
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .read()
             .clone()
             .ok_or_else(StateError::unavailable)?;
         let player = Uuid::parse_str(player_uuid)
@@ -1735,8 +1579,7 @@ impl HostStateProvider for WorldStateProvider {
     fn kick_player(&self, player_uuid: &str, reason: Option<String>) -> Result<(), StateError> {
         let tx = self
             .command_tx
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .read()
             .clone()
             .ok_or_else(StateError::unavailable)?;
         let player = Uuid::parse_str(player_uuid)
@@ -1752,8 +1595,7 @@ impl HostStateProvider for WorldStateProvider {
     fn send_player_message(&self, player_uuid: &str, message: &str) -> Result<(), StateError> {
         let tx = self
             .command_tx
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .read()
             .clone()
             .ok_or_else(StateError::unavailable)?;
         let player = Uuid::parse_str(player_uuid)
@@ -1774,8 +1616,7 @@ impl HostStateProvider for WorldStateProvider {
     ) -> Result<(), StateError> {
         let tx = self
             .command_tx
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .read()
             .clone()
             .ok_or_else(StateError::unavailable)?;
         let player = Uuid::parse_str(player_uuid)
@@ -1795,8 +1636,7 @@ impl HostStateProvider for WorldStateProvider {
     ) -> Result<(), StateError> {
         let tx = self
             .command_tx
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .read()
             .clone()
             .ok_or_else(StateError::unavailable)?;
         let viewer = Uuid::parse_str(viewer_uuid)
@@ -1820,8 +1660,7 @@ impl HostStateProvider for WorldStateProvider {
     ) -> Result<(), StateError> {
         let tx = self
             .command_tx
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .read()
             .clone()
             .ok_or_else(StateError::unavailable)?;
         let player = Uuid::parse_str(player_uuid)
@@ -1844,8 +1683,7 @@ impl HostStateProvider for WorldStateProvider {
     ) -> Result<(), StateError> {
         let tx = self
             .command_tx
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .read()
             .clone()
             .ok_or_else(StateError::unavailable)?;
         let player = Uuid::parse_str(player_uuid)
@@ -1861,7 +1699,6 @@ impl HostStateProvider for WorldStateProvider {
         let entity_id = self
             .players
             .read()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
             .get(&player)
             .map(|p| p.network_id)
             .unwrap_or(0);
@@ -1886,8 +1723,7 @@ impl HostStateProvider for WorldStateProvider {
     fn strike_lightning(&self, _world: &str, x: f64, y: f64, z: f64) -> Result<(), StateError> {
         let tx = self
             .command_tx
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .read()
             .clone()
             .ok_or_else(StateError::unavailable)?;
         tx.send(crate::game::plugin_types::PlayerCommand::Lightning { center: [x, y, z] })
@@ -1906,8 +1742,7 @@ impl HostStateProvider for WorldStateProvider {
     ) -> Result<(), StateError> {
         let tx = self
             .command_tx
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .read()
             .clone()
             .ok_or_else(StateError::unavailable)?;
         let world_uuid = Dimension::from_key(world)
@@ -1934,8 +1769,7 @@ impl HostStateProvider for WorldStateProvider {
     ) -> Result<(), StateError> {
         let tx = self
             .command_tx
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .read()
             .clone()
             .ok_or_else(StateError::unavailable)?;
         let player = Uuid::parse_str(player_uuid)
@@ -1962,8 +1796,7 @@ impl HostStateProvider for WorldStateProvider {
     fn close_player_inventory(&self, player_uuid: &str) -> Result<(), StateError> {
         let tx = self
             .command_tx
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .read()
             .clone()
             .ok_or_else(StateError::unavailable)?;
         let player = Uuid::parse_str(player_uuid)
@@ -1975,8 +1808,7 @@ impl HostStateProvider for WorldStateProvider {
     fn damage_player(&self, player_uuid: &str, amount: f32) -> Result<(), StateError> {
         let tx = self
             .command_tx
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .read()
             .clone()
             .ok_or_else(StateError::unavailable)?;
         let player = Uuid::parse_str(player_uuid)
@@ -1991,8 +1823,7 @@ impl HostStateProvider for WorldStateProvider {
     fn respawn_player(&self, player_uuid: &str) -> Result<(), StateError> {
         let tx = self
             .command_tx
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .read()
             .clone()
             .ok_or_else(StateError::unavailable)?;
         let player = Uuid::parse_str(player_uuid)
@@ -2008,8 +1839,7 @@ impl HostStateProvider for WorldStateProvider {
     ) -> Result<(), StateError> {
         let tx = self
             .command_tx
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .read()
             .clone()
             .ok_or_else(StateError::unavailable)?;
         let player = Uuid::parse_str(player_uuid)
@@ -2029,8 +1859,7 @@ impl HostStateProvider for WorldStateProvider {
     ) -> Result<(), StateError> {
         let tx = self
             .command_tx
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .read()
             .clone()
             .ok_or_else(StateError::unavailable)?;
         let player = Uuid::parse_str(player_uuid)
@@ -2046,8 +1875,7 @@ impl HostStateProvider for WorldStateProvider {
     fn transfer_player(&self, player_uuid: &str, host: &str, port: u16) -> Result<(), StateError> {
         let tx = self
             .command_tx
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .read()
             .clone()
             .ok_or_else(StateError::unavailable)?;
         let player = Uuid::parse_str(player_uuid)
@@ -2072,8 +1900,7 @@ impl HostStateProvider for WorldStateProvider {
     ) -> Result<(), StateError> {
         let tx = self
             .command_tx
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .read()
             .clone()
             .ok_or_else(StateError::unavailable)?;
         let player = Uuid::parse_str(player_uuid)
@@ -2105,8 +1932,7 @@ impl HostStateProvider for WorldStateProvider {
     ) -> Result<(), StateError> {
         let tx = self
             .command_tx
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .read()
             .clone()
             .ok_or_else(StateError::unavailable)?;
         let entity_uuid = Uuid::parse_str(uuid)
@@ -2145,8 +1971,7 @@ impl HostStateProvider for WorldStateProvider {
     ) -> Result<(), StateError> {
         let tx = self
             .command_tx
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .read()
             .clone()
             .ok_or_else(StateError::unavailable)?;
         let item_uuid = Uuid::parse_str(uuid)
@@ -2169,8 +1994,7 @@ impl HostStateProvider for WorldStateProvider {
     fn set_world_time(&self, _world: &str, time: i64) -> Result<(), StateError> {
         let tx = self
             .command_tx
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .read()
             .clone()
             .ok_or_else(StateError::unavailable)?;
         tx.send(crate::game::plugin_types::PlayerCommand::SetWorldTime { time })
@@ -2186,8 +2010,7 @@ impl HostStateProvider for WorldStateProvider {
     ) -> Result<(), StateError> {
         let tx = self
             .command_tx
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .read()
             .clone()
             .ok_or_else(StateError::unavailable)?;
         tx.send(crate::game::plugin_types::PlayerCommand::SetWorldWeather {
@@ -2201,8 +2024,7 @@ impl HostStateProvider for WorldStateProvider {
     fn broadcast_message(&self, message: &str) -> Result<(), StateError> {
         let tx = self
             .command_tx
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .read()
             .clone()
             .ok_or_else(StateError::unavailable)?;
         tx.send(crate::game::plugin_types::PlayerCommand::Broadcast {
@@ -2216,8 +2038,7 @@ impl HostStateProvider for WorldStateProvider {
             .map_err(|_| StateError::invalid(format!("invalid player uuid: {player_uuid}")))?;
         let tx = self
             .command_tx
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .read()
             .clone()
             .ok_or_else(StateError::unavailable)?;
         let cleaned = command.trim().trim_start_matches('/').to_owned();
@@ -2280,22 +2101,10 @@ impl HostStateProvider for WorldStateProvider {
     }
 
     fn shutdown(&self) {
-        self.pending
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .clear();
-        self.pending_inventory
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .clear();
-        self.pending_equipment
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .clear();
-        self.pending_drop_chances
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .clear();
+        self.pending.lock().clear();
+        self.pending_inventory.lock().clear();
+        self.pending_equipment.lock().clear();
+        self.pending_drop_chances.lock().clear();
     }
 }
 
