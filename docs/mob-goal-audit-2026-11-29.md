@@ -96,8 +96,11 @@ Behaviors the jar uses: `Swim`, `MoveToTargetSink`, `LookAtTargetSink`, `WorkAtP
 `LookAndFollowTradingPlayerSink`.
 
 Found in Ferrite: job sites, sleeping in a bed, farm harvesting and bone meal, food sharing and
-gossip, raid celebration. **Not found by search (confirm first):** villager breeding
-(`VillagerMakeLove`), `WorkAtComposter`, `GiveGiftToHero`, `JumpOnBed`, `VillagerPanicTrigger`.
+gossip, raid celebration. **Confirmed missing** (checked in `villager.rs`, `region.rs`, `ai.rs`):
+villager breeding (`VillagerMakeLove`; `villager.rs` says "breeding and gossip decay are not
+modelled"), `WorkAtComposter` (the composter only maps to the farmer profession), `GiveGiftToHero`
+(Hero of the Village only changes trade prices), `JumpOnBed` and `VillagerPanicTrigger` (no
+fleeing from zombies).
 
 ### Piglin and Hoglin (Brain)
 
@@ -109,7 +112,7 @@ behaviors (Ferrite only equips `golden_spear`), the same gap as the Zombie-famil
 ### Open items from this slice
 
 1. Spear AI for Zombie-family, Zombified Piglin and Piglin (plus the iron-spear equipment roll).
-2. Confirm and, if absent, implement the villager behaviors listed under "Not found".
+2. Implement the confirmed-missing villager behaviors (breeding, composter work, hero gifts, bed jumping, panic).
 3. Priority/timing parity of the goals that exist is still unaudited for every mob.
 
 ### Spear AI: what is known so far (not implemented)
