@@ -1099,6 +1099,8 @@ pub struct MobState {
     pub circle: [f32; 4],
     /// The point a phantom is flying to (`Phantom.moveTargetPoint`).
     pub move_point: Option<Vec3>,
+    /// Ticks until the mob may jump again (`LivingEntity.noJumpDelay`, 10 after a jump).
+    pub jump_delay: u8,
     /// Nearest village point of interest found by the iron golem's last block scan.
     pub poi_cache: Option<Vec3>,
     /// Ticks until the golem scans for village points of interest again.
@@ -1250,6 +1252,7 @@ impl MobState {
             cat_posing: false,
             circle: [0.0; 4],
             move_point: None,
+            jump_delay: 0,
             poi_cache: None,
             poi_scan: 0,
             flee_jitter: 0.0,

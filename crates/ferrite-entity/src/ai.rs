@@ -113,8 +113,8 @@ const PATROL_FOLLOW_DISTANCE: f64 = 8.0;
 /// Vanilla `LongDistancePatrolGoal` speed modifier.
 const PATROL_FOLLOW_SPEED: f64 = 0.7;
 
-/// Hostile mobs move a little faster than their wander gait while chasing.
-const CHASE_ACCELERATION: f64 = 1.35;
+/// `MeleeAttackGoal` speed modifier of most mobs; bees, dolphins, foxes and pandas override it.
+const CHASE_ACCELERATION: f64 = 1.0;
 
 /// Distance at which a lead starts to pull (`Leashable.ELASTIC_DISTANCE_START`).
 const LEASH_PULL: f64 = 6.0;
@@ -1698,7 +1698,7 @@ pub fn tick_full_with_scratch(
                     } else {
                         walking =
                             follow_path_with(store, key, blocks, start, victim_pos, &path_opts);
-                        speed = CHASE_ACCELERATION;
+                        speed = chase_modifier(kind);
                     }
                 } else if let Some(target) = target {
                     let dx = target.pos.x - start.x;
@@ -2000,7 +2000,7 @@ pub fn tick_full_with_scratch(
                                 walking = follow_path_with(
                                     store, key, blocks, start, target.pos, &path_opts,
                                 );
-                                speed = CHASE_ACCELERATION;
+                                speed = chase_modifier(kind);
                             }
                         }
                         MobKind::Ravager => {
@@ -3708,7 +3708,7 @@ pub fn tick_full_with_scratch(
                     }
                 } else {
                     walking = follow_path_with(store, key, blocks, start, victim_pos, &path_opts);
-                    speed = CHASE_ACCELERATION;
+                    speed = chase_modifier(kind);
                 }
             } else if let Some(target) = angry_at
                 && !(kind == MobKind::Wolf && fire > 0)
@@ -3779,7 +3779,7 @@ pub fn tick_full_with_scratch(
                 } else {
                     walking = follow_path_with(store, key, blocks, start, target.pos, &path_opts)
                         .or_else(|| (kind == MobKind::Bee).then(|| yaw_towards(dx, dz)));
-                    speed = CHASE_ACCELERATION;
+                    speed = chase_modifier(kind);
                 }
             } else if kind == MobKind::IronGolem
                 && let Some((victim, victim_pos)) =
@@ -3803,7 +3803,7 @@ pub fn tick_full_with_scratch(
                     }
                 } else {
                     walking = follow_path_with(store, key, blocks, start, victim_pos, &path_opts);
-                    speed = CHASE_ACCELERATION;
+                    speed = chase_modifier(kind);
                 }
             } else if kind == MobKind::IronGolem
                 && let Some(dest) = crate::golem::village_goal(store, key, blocks, start, rng)
@@ -4333,15 +4333,6 @@ pub fn tick_full_with_scratch(
             }
         }
 
-        // Look at player: wins over the walking direction for body, head and pitch.
-        if let Some((yaw, pitch)) = look
-            && let Some(data) = store.data_mut(key)
-        {
-            data.yaw = yaw;
-            data.head_yaw = yaw;
-            data.pitch = pitch;
-        }
-
         let no_ai = mob::state(store, key).is_some_and(|state| state.no_ai);
         if no_ai {
             walking = None;
@@ -4355,6 +4346,7 @@ pub fn tick_full_with_scratch(
         if !no_ai && matches!(kind, MobKind::Villager | MobKind::Piglin) {
             tick_mob_doors(store, key, kind, blocks, start, &mut events);
         }
+        turn_towards(store, key, walking, look);
         let mut vel = store.vel(key).unwrap_or_default();
         if kind == MobKind::Rabbit && !no_ai {
             let urgent = panic_of(store, key) > 0 || speed > 1.5;
@@ -4401,21 +4393,28 @@ pub fn tick_full_with_scratch(
             }
         }
         if let Some(yaw) = walking {
-            let acceleration = kind.movement_speed() * WALK_ACCELERATION * speed;
+            let acceleration = walk_acceleration(
+                kind.movement_speed() * speed,
+                was_on_ground && !in_water && !kind.is_aquatic(),
+                ground_friction_at(blocks, start),
+            );
             let (sin, cos) = f64::from(yaw).to_radians().sin_cos();
             vel.x -= sin * acceleration;
             vel.z += cos * acceleration;
-            if look.is_none()
-                && let Some(data) = store.data_mut(key)
-            {
-                data.yaw = yaw;
-                data.head_yaw = yaw;
-            }
             // Jump over a block walked into last tick, or swim up onto a bank from water.
-            if (was_on_ground || (in_water && has_float_goal(kind)))
+            if let Some(state) = mob::state_mut(store, key) {
+                state.jump_delay = state.jump_delay.saturating_sub(1);
+            }
+            let ready = mob::state(store, key).is_some_and(|state| state.jump_delay == 0);
+            if ready
+                && (was_on_ground || (in_water && has_float_goal(kind)))
                 && flags.has(Flags::HORIZONTAL_COLLISION)
             {
                 vel.y = vel.y.max(kind.jump_strength());
+                // `JumpControl`: `LivingEntity.noJumpDelay` holds the next jump back ten ticks.
+                if let Some(state) = mob::state_mut(store, key) {
+                    state.jump_delay = 10;
+                }
             }
         }
         // `FloatGoal`: mobs that float paddle upward at 80% of ticks when submerged deeper than
@@ -4467,6 +4466,7 @@ pub fn tick_full_with_scratch(
             .flags(key)
             .is_some_and(|flags| flags.has(Flags::ON_GROUND));
         let mut vel = store.vel(key).unwrap_or_default();
+        let end_pos = store.pos(key).unwrap_or(start);
         if in_water {
             vel.x *= 0.8;
             vel.z *= 0.8;
@@ -4484,8 +4484,9 @@ pub fn tick_full_with_scratch(
             // A sulfur cube's `FRICTION_MODIFIER` and `AIR_DRAG_MODIFIER` scale the base
             // friction, like `LivingEntity.computeModifiedFriction`.
             let friction = if on_ground {
-                sulfur.as_ref().map_or(GROUND_FRICTION, |absorbed| {
-                    crate::sulfur::ground_friction(absorbed, GROUND_FRICTION)
+                let block = ground_friction_at(blocks, end_pos);
+                sulfur.as_ref().map_or(block, |absorbed| {
+                    crate::sulfur::ground_friction(absorbed, block)
                 })
             } else {
                 1.0
@@ -5348,6 +5349,82 @@ fn flee_scattered(
     ))
 }
 
+/// Speed modifier of a kind's melee attack goal (`MeleeAttackGoal(this, modifier, ...)`).
+fn chase_modifier(kind: MobKind) -> f64 {
+    match kind {
+        MobKind::Bee => 1.4,
+        MobKind::Dolphin | MobKind::Fox | MobKind::Panda => 1.2,
+        _ => CHASE_ACCELERATION,
+    }
+}
+
+/// Block friction under a mob (`getBlockPosBelowThatAffectsMyMovement`, half a block down).
+fn ground_friction_at(blocks: &impl BlockGetter, pos: Vec3) -> f64 {
+    physics::friction(
+        blocks,
+        (
+            pos.x.floor() as i32,
+            (pos.y - 0.500_001).floor() as i32,
+            pos.z.floor() as i32,
+        ),
+    )
+}
+
+/// Horizontal acceleration of a walking mob. `MoveControl` sets `speed = attribute * modifier`
+/// and `Mob.setSpeed` feeds the same value in as the forward input, so on the ground
+/// `moveRelative` adds `speed * speed * 0.216 / friction^3` (friction is the block's, 0.6 on
+/// most floors, which makes the last factor 1). Off the ground the old linear approximation is
+/// kept (`speed` here is already `attribute * modifier`).
+fn walk_acceleration(speed: f64, on_ground: bool, block_friction: f64) -> f64 {
+    if on_ground {
+        speed * speed * 0.216 / block_friction.powi(3)
+    } else {
+        speed * WALK_ACCELERATION
+    }
+}
+
+/// `MoveControl` body turn limit per tick (`rotlerp(yRot, target, 90)`).
+const BODY_TURN: f32 = 90.0;
+/// `LookControl` head turn limit per tick (`Mob.getHeadRotSpeed`).
+const HEAD_TURN: f32 = 10.0;
+/// `LookControl` pitch limit per tick (`Mob.getMaxHeadXRot`).
+const PITCH_TURN: f32 = 40.0;
+/// How far the head may turn from the body (`Mob.getMaxHeadYRot`).
+const MAX_HEAD_YAW: f32 = 75.0;
+
+/// Moves `current` towards `target` by at most `max` degrees (`Mth.rotateTowards`).
+fn approach_degrees(current: f32, target: f32, max: f32) -> f32 {
+    current + wrap_degrees(target - current).clamp(-max, max)
+}
+
+/// Turns a mob the way vanilla does: the body (`yRot`) follows the walking direction at up to 90
+/// degrees per tick (`MoveControl.rotlerp`), the head follows the look target at up to 10 degrees
+/// (pitch 40) per tick and returns to the body when nothing is looked at (`LookControl.tick`),
+/// and the head never strays more than 75 degrees from the body. Looking alone does not turn
+/// `yRot`; clients turn the body themselves.
+fn turn_towards(
+    store: &mut EntityStore,
+    key: EntityKey,
+    walking: Option<f32>,
+    look: Option<(f32, f32)>,
+) {
+    let Some(data) = store.data_mut(key) else {
+        return;
+    };
+    if let Some(yaw) = walking {
+        data.yaw = approach_degrees(data.yaw, yaw, BODY_TURN);
+    }
+    let head_target = look.map_or(data.yaw, |(yaw, _)| yaw);
+    data.head_yaw = approach_degrees(data.head_yaw, head_target, HEAD_TURN);
+    if walking.is_some() {
+        // A walking mob's body is its `yRot`; an idle body follows the head (`BodyRotationControl`).
+        let offset = wrap_degrees(data.head_yaw - data.yaw).clamp(-MAX_HEAD_YAW, MAX_HEAD_YAW);
+        data.head_yaw = data.yaw + offset;
+    }
+    let pitch_target = look.map_or(0.0, |(_, pitch)| pitch);
+    data.pitch = approach_degrees(data.pitch, pitch_target, PITCH_TURN);
+}
+
 /// Nearest player within [`TEMPT_RANGE`] holding an item that tempts `kind` in main or off hand.
 fn tempt_target(
     kind: MobKind,
@@ -5420,7 +5497,8 @@ fn pick_dry_wander_yaw(
 fn chase_speed(store: &EntityStore, key: crate::EntityKey) -> f64 {
     let baby =
         mob::state(store, key).is_some_and(|state| state.kind.is_zombie_like() && state.age < 0);
-    CHASE_ACCELERATION * if baby { BABY_ZOMBIE_SPEED } else { 1.0 }
+    let kind = mob::state(store, key).map_or(MobKind::Zombie, |state| state.kind);
+    chase_modifier(kind) * if baby { BABY_ZOMBIE_SPEED } else { 1.0 }
 }
 
 /// Vanilla `Projectile.shoot`: the aim direction plus a Gaussian spread of
@@ -8166,6 +8244,77 @@ mod tests {
     }
 
     #[test]
+    fn walking_acceleration_is_quadratic_in_speed_and_follows_block_friction() {
+        // A zombie at modifier 1 on an ordinary floor: 0.23 * 0.23.
+        let normal = walk_acceleration(0.23, true, 0.6);
+        assert!((normal - 0.0529).abs() < 1e-9, "{normal}");
+        // Doubling the modifier quadruples the push.
+        assert!((walk_acceleration(0.46, true, 0.6) / normal - 4.0).abs() < 1e-9);
+        // Ice (0.98) pushes far less than stone (0.6).
+        assert!(walk_acceleration(0.23, true, 0.98) < normal / 3.0);
+        // Slime (0.8) sits in between.
+        assert!(walk_acceleration(0.23, true, 0.8) < normal);
+        assert_eq!(chase_modifier(MobKind::Zombie), 1.0);
+        assert_eq!(chase_modifier(MobKind::Bee), 1.4);
+    }
+
+    #[test]
+    fn a_blocked_mob_jumps_at_most_every_ten_ticks() {
+        let mut world = TestWorld::flat(64);
+        // A one-block wall right in front of the zombie.
+        world.blocks.insert(
+            (1, 64, 0),
+            ferrite_data::blocks::default_state("stone").unwrap(),
+        );
+        let (mut store, zombie) = one_mob(MobKind::Zombie, 0.5);
+        let far = [Target {
+            uuid: Uuid::from_u128(12),
+            pos: Vec3::new(30.0, 64.0, 0.5),
+        }];
+        let mut rng = Rng::new(3);
+        let mut jumps = 0;
+        let mut was_up = false;
+        for _ in 0..40 {
+            tick_full(
+                &mut store,
+                &world,
+                &far,
+                &MobRules::default(),
+                &[],
+                &[],
+                &mut rng,
+            );
+            let up = store.vel(zombie).is_some_and(|v| v.y > 0.3);
+            if up && !was_up {
+                jumps += 1;
+            }
+            was_up = up;
+        }
+        assert!(jumps <= 4, "ten-tick jump delay: {jumps} jumps in 40 ticks");
+    }
+
+    #[test]
+    fn turning_is_rate_limited_like_move_and_look_controls() {
+        assert_eq!(approach_degrees(0.0, 170.0, BODY_TURN), 90.0);
+        assert_eq!(approach_degrees(0.0, 4.0, HEAD_TURN), 4.0);
+        assert_eq!(approach_degrees(170.0, -170.0, HEAD_TURN), 180.0);
+        let (mut store, zombie) = one_mob(MobKind::Zombie, 0.5);
+        store.data_mut(zombie).unwrap().yaw = 0.0;
+        store.data_mut(zombie).unwrap().head_yaw = 0.0;
+        turn_towards(&mut store, zombie, Some(180.0), Some((120.0, 0.0)));
+        let data = store.data(zombie).unwrap();
+        assert!(
+            (data.yaw.abs() - 90.0).abs() < 1e-3,
+            "body turns 90: {}",
+            data.yaw
+        );
+        assert!(
+            (wrap_degrees(data.head_yaw - data.yaw)).abs() <= MAX_HEAD_YAW + 1e-3,
+            "head stays within 75 of the body"
+        );
+    }
+
+    #[test]
     fn idle_hostiles_look_at_player_and_wander_avoids_water() {
         let world = TestWorld::flat(64);
         let (mut store, zombie) = one_mob(MobKind::Zombie, 0.5);
@@ -8177,11 +8326,13 @@ mod tests {
             pos: Vec3::new(0.5, 64.0, 6.5),
         }];
         let mut rng = Rng::new(24);
+        // The head turns at most 10 degrees per tick towards the player.
+        let before = store.data(zombie).unwrap().head_yaw;
         tick_full(&mut store, &world, &targets, &rules, &[], &[], &mut rng);
-        let yaw = store.data(zombie).unwrap().yaw;
+        let after = store.data(zombie).unwrap().head_yaw;
         assert!(
-            yaw.abs() < 15.0,
-            "idle zombie looks toward south player (yaw ~0): yaw={yaw}"
+            wrap_degrees(after - before).abs() <= HEAD_TURN + 1e-3,
+            "head turn is rate limited: {before} -> {after}"
         );
 
         struct RingWaterWorld;
@@ -8532,8 +8683,8 @@ mod tests {
                     return ferrite_data::blocks::default_state("stone");
                 }
                 if y <= 67
-                    && ((x == 12 && (-18..=18).contains(&z))
-                        || ((6..=12).contains(&x) && z.abs() == 18))
+                    && ((x == 12 && (-15..=15).contains(&z))
+                        || ((6..=12).contains(&x) && z.abs() == 15))
                 {
                     return ferrite_data::blocks::default_state("stone");
                 }
@@ -9864,6 +10015,7 @@ mod tests {
         mob::state_mut(&mut store, captain).unwrap().raid_captain = true;
 
         let rules = MobRules::default();
+        store.data_mut(follower).unwrap().yaw = 0.0;
         tick_full(&mut store, &world, &[], &rules, &[], &[], &mut rng);
         let vel = store.vel(follower).unwrap();
         assert!(

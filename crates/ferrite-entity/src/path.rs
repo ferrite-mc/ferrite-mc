@@ -75,9 +75,10 @@ pub const DEFAULT_WATER_COST: u32 = 80;
 /// Vanilla `GroundPathNavigation.getSurfaceY` upward water scan limit.
 const MAX_SURFACE_SCAN: i32 = 16;
 
-/// Expansion budget for a search with `max_range` blocks, bounded to keep region ticks predictable.
+/// Expansion budget for a search with `max_range` blocks: vanilla `PathNavigation` visits at most
+/// `followRange * 16` nodes (`maxVisitedNodes`), capped to keep region ticks predictable.
 pub fn node_budget(max_range: i32) -> usize {
-    (max_range.max(1) as usize * 96).clamp(1024, MAX_NODES)
+    (max_range.max(1) as usize * 16).clamp(64, MAX_NODES)
 }
 
 /// Per-mob navigation capabilities and cost modifiers for [`find_path_with`].
@@ -296,10 +297,133 @@ fn is_door_passable(state: u16, can_open_doors: bool) -> bool {
     can_open_doors && is_closed_openable_door(state)
 }
 
-/// A block a mob can stand on: solid collision, not a fluid.
+/// A block a mob can stand on: solid collision, not a fluid, and no higher than one block
+/// (fences, walls and closed gates are 1.5 high, so a walker cannot step onto them).
 fn walkable_ground(state: u16) -> bool {
     let props = block_props::get(state);
-    !props.is_air && props.fluid.is_none() && !block_props::collision_shape(state).is_empty()
+    if props.is_air || props.fluid.is_some() {
+        return false;
+    }
+    let shape = block_props::collision_shape(state);
+    !shape.is_empty() && shape.iter().all(|b| b[4] <= 1.0 + 1e-6)
+}
+
+/// What a block means to the walk node evaluator (`WalkNodeEvaluator.getPathTypeFromState`),
+/// reduced to the classes that change a path.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Hazard {
+    /// Nothing special.
+    None,
+    /// `PathType.DAMAGING` (cactus, sweet berry bush): blocked.
+    Damaging,
+    /// `PathType.POWDER_SNOW`: blocked.
+    PowderSnow,
+    /// `PathType.LAVA`: blocked.
+    Lava,
+    /// `PathType.FIRE` (fire, magma, lit campfire, lava cauldron): malus 16.
+    Fire,
+    /// `PathType.STICKY_HONEY`: malus 8.
+    Honey,
+}
+
+/// Malus of `PathType.FIRE`, in tenths of a block.
+const FIRE_COST: u32 = 160;
+/// Malus of the 8-valued types (honey, and the `*_IN_NEIGHBOR` / `WATER_BORDER` types).
+const NEIGHBOR_COST: u32 = 80;
+
+fn hazard(state: u16) -> Hazard {
+    let Some((name, props)) = blocks::state(state) else {
+        return Hazard::None;
+    };
+    let name = name.strip_prefix("minecraft:").unwrap_or(name);
+    match name {
+        "powder_snow" => Hazard::PowderSnow,
+        "cactus" | "sweet_berry_bush" => Hazard::Damaging,
+        "honey_block" => Hazard::Honey,
+        "lava" => Hazard::Lava,
+        "magma_block" | "lava_cauldron" => Hazard::Fire,
+        "campfire" | "soul_campfire" => {
+            if props.iter().any(|(k, v)| *k == "lit" && *v == "true") {
+                Hazard::Fire
+            } else {
+                Hazard::None
+            }
+        }
+        _ if ferrite_data::tags::contains("block", "fire", name) => Hazard::Fire,
+        _ if is_lava(state) => Hazard::Lava,
+        _ => Hazard::None,
+    }
+}
+
+/// `PathType.FENCE`: fences, walls and closed fence gates are never entered.
+fn is_fence_like(state: u16) -> bool {
+    let Some((name, props)) = blocks::state(state) else {
+        return false;
+    };
+    let name = name.strip_prefix("minecraft:").unwrap_or(name);
+    ferrite_data::tags::contains("block", "fences", name)
+        || ferrite_data::tags::contains("block", "walls", name)
+        || (name.ends_with("_fence_gate")
+            && !props.iter().any(|(k, v)| *k == "open" && *v == "true"))
+}
+
+/// Extra cost of occupying `(x, y, z)` with a body whose feet block is `feet`, or `None` when
+/// the node is blocked (`PathType` malus below zero). `grounded` nodes also pay the
+/// `checkNeighbourBlocks` malus of danger or water in the eight surrounding columns.
+fn hazard_cost(
+    blocks_: &impl BlockGetter,
+    at: [i32; 3],
+    column: [u16; 3],
+    options: &PathOptions,
+    grounded: bool,
+) -> Option<u32> {
+    let [x, y, z] = at;
+    let [feet, head, below] = column;
+    let mut cost = 0;
+    for occupied in [feet, head] {
+        match hazard(occupied) {
+            Hazard::None => {}
+            Hazard::Damaging | Hazard::PowderSnow | Hazard::Lava => return None,
+            Hazard::Fire => cost += FIRE_COST,
+            Hazard::Honey => cost += NEIGHBOR_COST,
+        }
+        if is_fence_like(occupied) {
+            return None;
+        }
+    }
+    match hazard(below) {
+        Hazard::Damaging => return None,
+        Hazard::Fire => cost += FIRE_COST,
+        Hazard::Honey => cost += NEIGHBOR_COST,
+        _ => {}
+    }
+    if grounded && !options.can_climb {
+        let water_border = !options.can_swim && !options.can_float;
+        'scan: for dx in -1..=1 {
+            for dz in -1..=1 {
+                if dx == 0 && dz == 0 {
+                    continue;
+                }
+                for dy in -1..=1 {
+                    let Some(near) = state(blocks_, x + dx, y + dy, z + dz) else {
+                        continue;
+                    };
+                    match hazard(near) {
+                        Hazard::Damaging | Hazard::Fire | Hazard::Lava => {
+                            cost += NEIGHBOR_COST;
+                            break 'scan;
+                        }
+                        _ => {}
+                    }
+                    if water_border && is_water(near) {
+                        cost += NEIGHBOR_COST;
+                        break 'scan;
+                    }
+                }
+            }
+        }
+    }
+    Some(cost)
 }
 
 /// A block a mob can occupy: air, collisionless non-fluid, open door, closed hand-openable door
@@ -397,6 +521,8 @@ fn eval_cell(
     if walkable_ground(below) {
         let in_water = feet_water || (!options.can_climb && is_water(head));
         let extra_cost = if in_water { options.water_cost? } else { 0 };
+        let extra_cost =
+            extra_cost + hazard_cost(blocks, [x, y, z], [feet, head, below], options, true)?;
         let adjacent_wall = options.can_climb && !feet_water && has_adjacent_wall(blocks, x, y, z);
         return Some(NodeEval {
             extra_cost,
@@ -1156,7 +1282,7 @@ mod tests {
         // floating on deep water.
         let mut shallow = World::flat(64);
         for x in 3..=4 {
-            for z in -40..=40 {
+            for z in -30..=30 {
                 shallow.blocks.insert([x, 63, z], "water");
             }
         }
@@ -1165,7 +1291,7 @@ mod tests {
             can_float: false,
             ..Default::default()
         };
-        let walk_bottom = find_path_with(&shallow, [0, 64, 0], [7, 64, 0], 32, &sinker);
+        let walk_bottom = find_path_with(&shallow, [0, 64, 0], [7, 64, 0], 64, &sinker);
         assert!(
             walk_bottom
                 .iter()
@@ -1174,6 +1300,46 @@ mod tests {
         );
         // A sinker cannot step out of a 2-block-deep pit, whereas a floater swims across.
         assert!(find_path_with(&world, [0, 64, 0], [7, 64, 0], 32, &sinker).is_empty());
+    }
+
+    #[test]
+    fn fences_cactus_and_fire_steer_paths_like_vanilla_path_types() {
+        // A fence top is 1.5 high: nothing may walk onto it, so the only route is around.
+        let mut world = World::flat(64);
+        world.blocks.insert([3, 64, 0], "oak_fence");
+        let path = find_path(&world, [0, 64, 0], [6, 64, 0], 16);
+        assert!(!path.is_empty());
+        assert!(
+            path.iter().all(|p| *p != [3, 65, 0] && *p != [3, 64, 0]),
+            "never steps on or through the fence: {path:?}"
+        );
+        // Cactus blocks outright; a cactus wall with one gap sends the path through the gap.
+        let mut world = World::flat(64);
+        for z in -8..=8 {
+            if z != 6 {
+                world.blocks.insert([3, 64, z], "cactus");
+            }
+        }
+        let path = find_path(&world, [0, 64, 0], [6, 64, 0], 32);
+        assert!(!path.is_empty());
+        // Cells beside a cactus cost 8, so the path may go round the end instead of the gap;
+        // it never enters a cactus cell.
+        assert!(
+            path.iter()
+                .all(|p| p[0] != 3 || p[2] == 6 || p[2].abs() > 8),
+            "{path:?}"
+        );
+        // Fire (malus 16) is walkable but a short detour is cheaper.
+        let mut world = World::flat(64);
+        for z in -1..=1 {
+            world.blocks.insert([3, 64, z], "fire");
+        }
+        let path = find_path(&world, [0, 64, 0], [6, 64, 0], 16);
+        assert!(!path.is_empty());
+        assert!(
+            path.iter().all(|p| p[0] != 3 || p[2].abs() > 1),
+            "walks around the fire: {path:?}"
+        );
     }
 
     #[test]
@@ -1229,12 +1395,12 @@ mod tests {
     fn long_detour_exceeds_old_32_node_cap_without_failing() {
         let mut world = World::flat(64);
         // Deep U-trap requiring >50 waypoints to escape and loop around to [20, 64, 0].
-        for z in -22..=22 {
+        for z in -15..=15 {
             world.wall(12, z, 64, 5);
         }
         for x in 5..=12 {
-            world.wall(x, -22, 64, 5);
-            world.wall(x, 22, 64, 5);
+            world.wall(x, -15, 64, 5);
+            world.wall(x, 15, 64, 5);
         }
         let detour = find_path(&world, [8, 64, 0], [20, 64, 0], 48);
         assert!(
