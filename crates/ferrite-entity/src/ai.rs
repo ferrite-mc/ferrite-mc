@@ -1898,39 +1898,41 @@ pub fn tick_full_with_scratch(
                             directed = true;
                             walking = None;
                             speed = 0.0;
-                            let in_range = horizontal <= 64.0
+                            // `GhastShootFireballGoal`: 3D distance < 64 and line of sight;
+                            // chargeTime 10 warns, 20 fires and resets to -40, and it decays
+                            // by one per tick while the target is out of range or sight.
+                            let dy = target.pos.y - start.y;
+                            let in_range = horizontal * horizontal + dy * dy < 4096.0
                                 && has_line_of_sight(
                                     blocks,
                                     start,
                                     f64::from(kind.props().eye_height),
                                     target.pos,
                                 );
-                            let (warn, shoot, charging) = if in_range {
+                            let (warn, shoot, charging) =
                                 if let Some(state) = mob::state_mut(store, key) {
-                                    if state.special_cooldown > 0 {
-                                        state.special_cooldown -= 1;
-                                        state.special_timer = 0;
-                                        (false, false, false)
-                                    } else {
-                                        state.special_timer += 1;
-                                        let w = state.special_timer == 20;
-                                        if state.special_timer >= 40 {
-                                            state.special_timer = 0;
-                                            state.special_cooldown = 60;
-                                            (false, true, false)
+                                    if in_range {
+                                        if state.special_cooldown > 0 {
+                                            state.special_cooldown -= 1;
+                                            (false, false, false)
                                         } else {
-                                            (w, false, state.special_timer >= 20)
+                                            state.special_timer += 1;
+                                            let w = state.special_timer == 10;
+                                            if state.special_timer >= 20 {
+                                                state.special_timer = 0;
+                                                state.special_cooldown = 40;
+                                                (false, true, false)
+                                            } else {
+                                                (w, false, state.special_timer > 10)
+                                            }
                                         }
+                                    } else {
+                                        state.special_timer = state.special_timer.saturating_sub(1);
+                                        (false, false, state.special_timer > 10)
                                     }
                                 } else {
                                     (false, false, false)
-                                }
-                            } else {
-                                if let Some(state) = mob::state_mut(store, key) {
-                                    state.special_timer = 0;
-                                }
-                                (false, false, false)
-                            };
+                                };
                             if let Some(data) = store.data_mut(key) {
                                 data.metadata.set(
                                     crate::metadata::ghast::IS_CHARGING,
@@ -1946,10 +1948,24 @@ pub fn tick_full_with_scratch(
                                 });
                             }
                             if shoot {
-                                let from = Vec3::new(start.x, start.y + 2.0, start.z);
+                                // Vanilla spawns the fireball 4 blocks along the view vector
+                                // at mid-body height + 0.5 (the ghast is 4 tall).
+                                let face = {
+                                    let hx = target.pos.x - start.x;
+                                    let hz = target.pos.z - start.z;
+                                    let l = (hx * hx + hz * hz).sqrt();
+                                    if l > 1e-6 {
+                                        (hx / l, hz / l)
+                                    } else {
+                                        (0.0, 1.0)
+                                    }
+                                };
+                                let mid = start.y + 2.0 + 0.5;
+                                let from =
+                                    Vec3::new(start.x + face.0 * 4.0, mid, start.z + face.1 * 4.0);
                                 let aim = Vec3::new(
                                     target.pos.x - from.x,
-                                    (target.pos.y + 1.0) - from.y,
+                                    (target.pos.y + 0.9) - mid,
                                     target.pos.z - from.z,
                                 );
                                 let dir = if aim.length_sqr() > 1e-6 {
@@ -2152,22 +2168,27 @@ pub fn tick_full_with_scratch(
                             }
                         }
                         MobKind::Shulker => {
-                            // Shulkers are stationary turrets that launch shulker bullets every 60 ticks.
+                            // `ShulkerAttackGoal`: the first shot comes 20 ticks after the
+                            // target is acquired, then every 20 + 10 * nextInt(10) ticks, and
+                            // only within 20 blocks (3D).
                             directed = true;
                             walking = None;
                             speed = 0.0;
+                            let dy = target.pos.y - start.y;
+                            let in_range = horizontal * horizontal + dy * dy < 400.0;
+                            let next_gap = 20 + 10 * rng.next_int(10) as u16;
                             let should_shoot = if let Some(state) = mob::state_mut(store, key) {
-                                if state.special_cooldown > 0 {
-                                    state.special_cooldown -= 1;
-                                    false
-                                } else {
-                                    state.special_cooldown = 60;
+                                state.special_cooldown = state.special_cooldown.saturating_sub(1);
+                                if state.special_cooldown == 0 && in_range {
+                                    state.special_cooldown = next_gap;
                                     true
+                                } else {
+                                    false
                                 }
                             } else {
                                 false
                             };
-                            if should_shoot && horizontal <= 16.0 {
+                            if should_shoot {
                                 let from = Vec3::new(start.x, start.y + 0.5, start.z);
                                 let aim = Vec3::new(
                                     target.pos.x - from.x,
@@ -2210,7 +2231,10 @@ pub fn tick_full_with_scratch(
                                 let (fire_beam, fire_curse) =
                                     if let Some(state) = mob::state_mut(store, key) {
                                         state.special_timer += 1;
-                                        let beam = if state.special_timer >= 80 {
+                                        // `GuardianAttackGoal`: attackTime starts at -10 and the beam
+                                        // lands at `getAttackDuration` (80, elder 60).
+                                        let beam_at = if is_elder { 70 } else { 90 };
+                                        let beam = if state.special_timer >= beam_at {
                                             state.special_timer = 0;
                                             true
                                         } else {
@@ -2232,8 +2256,12 @@ pub fn tick_full_with_scratch(
                                         (false, false)
                                     };
                                 if fire_beam {
-                                    let (phys, magic) =
-                                        if is_elder { (8.0, 2.0) } else { (6.0, 2.0) };
+                                    // Attack damage attribute plus the indirect-magic hit
+                                    // `1 + 2 (Hard) + 2 (elder)`.
+                                    let magic = 1.0
+                                        + if *hard { 2.0 } else { 0.0 }
+                                        + if is_elder { 2.0 } else { 0.0 };
+                                    let phys = if is_elder { 8.0 } else { 6.0 };
                                     events.push(MobEvent::GuardianBeam {
                                         player: target.uuid,
                                         from: start,
@@ -9383,28 +9411,35 @@ mod tests {
             pos: Vec3::new(8.5, 64.0, 0.5),
         }];
 
-        // 1. Shulker stays stationary and shoots a ShulkerBullet.
+        // 1. Shulker stays stationary and shoots a ShulkerBullet 20 ticks after acquiring a target.
         let shulker = store.insert(new_mob(
             MobKind::Shulker,
             Vec3::new(0.5, 64.0, 0.5),
             &mut rng,
         ));
-        let evs = tick_full(
-            &mut store,
-            &world,
-            &targets,
-            &MobRules::default(),
-            &[],
-            &[],
-            &mut rng,
-        );
-        assert!(
-            evs.iter()
+        let mut first_shot = None;
+        for tick in 1..=30 {
+            let evs = tick_full(
+                &mut store,
+                &world,
+                &targets,
+                &MobRules::default(),
+                &[],
+                &[],
+                &mut rng,
+            );
+            if evs
+                .iter()
                 .any(|e| matches!(e, MobEvent::ShulkerBullet { .. }))
-        );
+            {
+                first_shot = Some(tick);
+                break;
+            }
+        }
+        assert_eq!(first_shot, Some(20));
         store.remove(shulker);
 
-        // 2. Elder Guardian inflicts curse immediately and fires laser beam at tick 80.
+        // 2. Elder Guardian inflicts curse immediately and fires its beam after -10 + 60 ticks.
         let elder = store.insert(new_mob(
             MobKind::ElderGuardian,
             Vec3::new(0.5, 64.0, 0.5),
@@ -9438,7 +9473,7 @@ mod tests {
         assert!(got_curse, "elder guardian must emit ElderGuardianCurse");
         assert!(
             got_beam,
-            "elder guardian must fire GuardianBeam at 80 ticks"
+            "elder guardian must fire GuardianBeam after 70 ticks"
         );
         store.remove(elder);
 
@@ -9463,6 +9498,39 @@ mod tests {
             "evoker must cast EvokerFangs"
         );
         store.remove(evoker);
+    }
+
+    #[test]
+    fn ghast_fire_cycle_matches_the_26_3_goal_timings() {
+        let mut store = EntityStore::default();
+        let mut rng = Rng::new(31);
+        let world = TestWorld::flat(64);
+        let target = [Target {
+            uuid: Uuid::from_u128(0xABCE),
+            pos: Vec3::new(12.0, 64.0, 0.5),
+        }];
+        store.insert(new_mob(MobKind::Ghast, Vec3::new(0.5, 64.0, 0.5), &mut rng));
+        let mut shots = Vec::new();
+        for tick in 1..=130 {
+            let evs = tick_full(
+                &mut store,
+                &world,
+                &target,
+                &MobRules::default(),
+                &[],
+                &[],
+                &mut rng,
+            );
+            if evs
+                .iter()
+                .any(|e| matches!(e, MobEvent::GhastFireball { .. }))
+            {
+                shots.push(tick);
+            }
+        }
+        // chargeTime 20 fires, then -40 → 60 ticks between fireballs.
+        assert!(shots.len() >= 2, "{shots:?}");
+        assert_eq!(shots[1] - shots[0], 60, "{shots:?}");
     }
 
     #[test]

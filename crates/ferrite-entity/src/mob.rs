@@ -1487,6 +1487,12 @@ pub fn new_mob_with_difficulty(
         mob.special_cooldown = crate::goat::ram_cooldown(mob.screaming, rng);
         mob.long_jump_cooldown = 600 + rng.next_int(600) as u16;
     }
+    if kind == MobKind::Shulker
+        && let Some(mob) = data.mob.as_mut()
+    {
+        // `ShulkerAttackGoal.start` arms a 20 tick delay before the first shot.
+        mob.special_cooldown = 20;
+    }
     if matches!(kind, MobKind::Slime | MobKind::MagmaCube)
         && let Some(mob) = data.mob.as_mut()
     {
