@@ -1346,6 +1346,10 @@ fn queue_body(bodies: &mut Vec<QueuedBody>, msg: game::Outbound, close: &mut Opt
             bodies.extend(packets.into_iter().map(QueuedBody::Raw));
         }
         game::Outbound::SharedFrame(shared) => bodies.push(QueuedBody::Shared(shared)),
+        // [PATCH NOTE] Unpack batched SharedFrames straight into writer QueuedBody list (zero-copy).
+        game::Outbound::SharedBatch(frames) => {
+            bodies.extend(frames.into_iter().map(QueuedBody::Shared));
+        }
         game::Outbound::Disconnect(reason) => *close = Some(reason),
     }
 }

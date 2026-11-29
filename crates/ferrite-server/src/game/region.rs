@@ -25512,6 +25512,7 @@ mod tests {
                 Outbound::Packet(bytes) => vec![bytes.to_vec()],
                 Outbound::Batch(packets) => packets.iter().map(|bytes| bytes.to_vec()).collect(),
                 Outbound::SharedFrame(sf) => vec![sf.raw.to_vec()],
+                Outbound::SharedBatch(frames) => frames.iter().map(|f| f.raw.to_vec()).collect(),
                 Outbound::Disconnect(reason) => panic!("unexpected disconnect: {reason}"),
             })
             .collect()
@@ -25673,6 +25674,7 @@ mod tests {
             Outbound::Packet(bytes) => bytes.to_vec(),
             Outbound::Batch(_) => panic!("unexpected packet batch"),
             Outbound::SharedFrame(sf) => sf.raw.to_vec(),
+            Outbound::SharedBatch(_) => panic!("unexpected shared batch"),
             Outbound::Disconnect(reason) => panic!("unexpected disconnect: {reason}"),
         }
     }

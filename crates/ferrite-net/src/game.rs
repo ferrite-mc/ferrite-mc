@@ -183,6 +183,10 @@ pub enum Outbound {
     /// Wire-framed & compressed once for broadcast fan-out; connections matching `(threshold,
     /// level, skip_incompressible)` write `framed` directly without re-running `libdeflate`.
     SharedFrame(Arc<SharedFrame>),
+    /// Multiple pre-compressed [`SharedFrame`]s queued as one channel message.
+    /// [PATCH NOTE] Eliminates per-target `Budget` atomic `fetch_add` and `mpsc` heap-node pushes
+    /// during crowded fan-out (e.g. 800-bot `GlobalRegion::tick` drops ~400k sends/tick to 800/tick).
+    SharedBatch(Vec<Arc<SharedFrame>>),
     Disconnect(String),
 }
 impl Outbound {
@@ -193,6 +197,7 @@ impl Outbound {
             Self::Packet(body) => Some(body),
             Self::Batch(_) => None,
             Self::SharedFrame(shared) => Some(&shared.raw),
+            Self::SharedBatch(_) => None,
             Self::Disconnect(_) => None,
         }
     }
@@ -317,6 +322,7 @@ impl OutboundSender {
             Outbound::Packet(body) => body.len(),
             Outbound::Batch(packets) => packets.iter().map(|body| body.len()).sum(),
             Outbound::SharedFrame(shared) => shared.raw.len(),
+            Outbound::SharedBatch(frames) => frames.iter().map(|f| f.raw.len()).sum(),
             Outbound::Disconnect(_) => 0,
         };
         let previous = self.budget.bytes.fetch_add(size, Ordering::AcqRel);
@@ -361,6 +367,10 @@ impl OutboundReceiver {
                     .release(packets.iter().map(|body| body.len()).sum());
             }
             Outbound::SharedFrame(shared) => self.budget.release(shared.raw.len()),
+            Outbound::SharedBatch(frames) => {
+                self.budget
+                    .release(frames.iter().map(|f| f.raw.len()).sum());
+            }
             Outbound::Disconnect(_) => {}
         }
     }
@@ -583,6 +593,32 @@ mod queue_tests {
         assert_eq!(&*packets[0], &[1, 2, 3]);
         assert_eq!(&*packets[1], &[4, 5]);
         // The whole batch's five bytes were refunded when the writer took it.
+        tx.send(Outbound::Packet(Arc::from([6u8; 5].as_slice())))
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_shared_batch_is_one_message_and_releases_its_full_byte_budget() {
+        let frame = |raw: &[u8]| {
+            Arc::new(SharedFrame {
+                raw: Arc::from(raw),
+                framed: Arc::from(raw),
+                threshold: None,
+                level: 0,
+                skip_incompressible: false,
+            })
+        };
+        let (tx, mut rx) = OutboundSender::channel(10);
+        tx.send(Outbound::SharedBatch(vec![
+            frame(&[1, 2, 3]),
+            frame(&[4, 5]),
+        ]))
+        .unwrap();
+        let Outbound::SharedBatch(frames) = rx.recv().await.unwrap() else {
+            panic!("expected a shared batch");
+        };
+        assert_eq!(frames.len(), 2);
+        assert_eq!(&*frames[1].raw, &[4, 5]);
         tx.send(Outbound::Packet(Arc::from([6u8; 5].as_slice())))
             .unwrap();
     }
