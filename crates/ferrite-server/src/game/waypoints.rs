@@ -291,20 +291,22 @@ impl Locator {
                 (receiver.pos[0].floor() as i32) >> 4,
                 (receiver.pos[2].floor() as i32) >> 4,
             ];
+            // Per receiver, not per pair: this loop is O(players²).
+            let receiver_spectator = spectators.contains(rid);
+            let receive_range = self
+                .ranges
+                .get(rid)
+                .map_or(f64::INFINITY, |(_, receive)| *receive);
             for source in &self.sources_buf {
                 if *rid == source.uuid {
                     continue;
                 }
                 // `WaypointTransmitter.doesSourceIgnoreReceiver`: a spectator receiver is never
                 // ignored, whatever the ranges say.
-                let range = if spectators.contains(rid) {
+                let range = if receiver_spectator {
                     f64::INFINITY
                 } else {
-                    let receive = self.ranges.get(rid).map(|(_, receive)| *receive);
-                    source
-                        .transmit
-                        .unwrap_or(f64::INFINITY)
-                        .min(receive.unwrap_or(f64::INFINITY))
+                    source.transmit.unwrap_or(f64::INFINITY).min(receive_range)
                 };
                 let Some(data) = desired(receiver, receiver_home, source, range) else {
                     continue;
@@ -316,9 +318,11 @@ impl Locator {
                     epoch,
                 };
                 let mut unchanged = false;
-                let op = match self.sent.get(&(*rid, source.uuid)) {
+                // One lookup per pair: an unchanged entry only needs its epoch refreshed.
+                let op = match self.sent.get_mut(&(*rid, source.uuid)) {
                     None => 0,
                     Some(old) if old == &now => {
+                        old.epoch = epoch;
                         unchanged = true;
                         0
                     }
@@ -328,6 +332,7 @@ impl Locator {
                                 && old.style == now.style
                                 && old.color == now.color =>
                         {
+                            old.epoch = epoch;
                             unchanged = true;
                             0
                         }
@@ -348,9 +353,6 @@ impl Locator {
                     },
                 };
                 if unchanged {
-                    if let Some(old) = self.sent.get_mut(&(*rid, source.uuid)) {
-                        old.epoch = epoch;
-                    }
                     continue;
                 }
                 out.push((
