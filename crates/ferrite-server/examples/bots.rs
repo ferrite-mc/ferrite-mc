@@ -1,3 +1,8 @@
+// Match the real server (`main.rs` uses mimalloc) so bot benchmarks measure what ships. Numbers
+// recorded before 2026-11-29 used glibc malloc and read about 12% higher; do not compare across.
+#[global_allocator]
+static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
 use ferrite_net::{ServerConfig, serve};
 use ferrite_protocol::{
     Decode, FrameDecoder, FrameEncoder, Packet, VarInt, encode_packet,

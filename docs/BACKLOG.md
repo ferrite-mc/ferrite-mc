@@ -372,7 +372,10 @@ Real-client plugin UI checks remain manual.
   `docs/handoff/2026-11-29-current-state.md` §2.4): `target-cpu=x86-64-v3`/`native` made no
   measurable difference, so the release stays portable. `examples/bots` measures with glibc malloc
   while the server uses mimalloc; with mimalloc the harness averages ~12% lower MSPT and ~58% lower
-  superflat p99 (RSS +40%), so bot numbers in these docs are conservative. Locator bar pair loop:
+  superflat p99 (RSS +40%), so bot numbers in these docs are conservative; `examples/bots` now
+  uses mimalloc too, and the new reference is 400 bots 2.721 / 2.897 ms and 800 bots
+  4.848 / 4.893 ms (superflat / fixture, 800/800 joined). Do not compare with pre-2026-11-29 bot
+  numbers. Locator bar pair loop:
   per-receiver lookups hoisted and one `sent` probe per pair, `ferrite-locator` ~22% -> ~18% of
   samples (no MSPT change, it is off the coordinator). Still the largest serial item:
   `global-tick/entity-tracking` ~2.15 ms/tick at 400 clustered bots.
