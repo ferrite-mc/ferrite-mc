@@ -54,46 +54,57 @@ pub struct CubicSpline {
 impl CubicSpline {
     pub fn evaluate(&self, ctx: FunctionContext, noises: &NoiseMap) -> f64 {
         let coord = self.coordinate.compute(ctx, noises);
-        if self.points.is_empty() {
+        self.sample_f32(coord, &mut |value| value.eval(ctx, noises))
+    }
+
+    /// `CubicSpline.Multipoint.sample`: vanilla evaluates splines in `float`.
+    fn sample_f32(&self, coord: f64, value_of: &mut dyn FnMut(&SplineValue) -> f64) -> f64 {
+        let n = self.points.len();
+        if n == 0 {
             return 0.0;
         }
-        if self.points.len() == 1 {
-            return self.points[0].value.eval(ctx, noises);
-        }
-        let first = &self.points[0];
-        if coord <= first.location {
-            let v0 = first.value.eval(ctx, noises);
-            return v0 + first.derivative * (coord - first.location);
-        }
-        let last = &self.points[self.points.len() - 1];
-        if coord >= last.location {
-            let vn = last.value.eval(ctx, noises);
-            return vn + last.derivative * (coord - last.location);
-        }
-        let idx = if self.points.len() <= 8 {
-            let mut found = 0usize;
-            while found + 1 < self.points.len() && self.points[found + 1].location <= coord {
-                found += 1;
+        let input = coord as f32;
+        let loc = |i: usize| self.points[i].location as f32;
+        let der = |i: usize| self.points[i].derivative as f32;
+        // `findIntervalStart`: the last point whose location is not above the input.
+        let start = if n <= 8 {
+            let mut count = 0usize;
+            while count < n && !(input < loc(count)) {
+                count += 1;
             }
-            found
+            count as isize - 1
         } else {
-            self.points
-                .partition_point(|p| p.location <= coord)
-                .saturating_sub(1)
+            self.points.partition_point(|p| !(input < p.location as f32)) as isize - 1
         };
-        let p0 = &self.points[idx];
-        let p1 = &self.points[idx + 1];
-        let dx = p1.location - p0.location;
-        if dx == 0.0 || coord == p0.location {
-            return p0.value.eval(ctx, noises);
+        let last = n - 1;
+        let extend = |value: f32, index: usize| {
+            let derivative = der(index);
+            if derivative == 0.0 {
+                value
+            } else {
+                value + derivative * (input - loc(index))
+            }
+        };
+        if start < 0 {
+            let v = value_of(&self.points[0].value) as f32;
+            return f64::from(extend(v, 0));
         }
-        let t = (coord - p0.location) / dx;
-        let v0 = p0.value.eval(ctx, noises);
-        let v1 = p1.value.eval(ctx, noises);
-        let a = p0.derivative * dx - (v1 - v0);
-        let b = -p1.derivative * dx + (v1 - v0);
-        let one_minus_t = 1.0 - t;
-        one_minus_t * v0 + t * v1 + t * one_minus_t * (a * one_minus_t + b * t)
+        let start = start as usize;
+        if start == last {
+            let v = value_of(&self.points[last].value) as f32;
+            return f64::from(extend(v, last));
+        }
+        let x1 = loc(start);
+        let x2 = loc(start + 1);
+        let t = (input - x1) / (x2 - x1);
+        let d1 = der(start);
+        let d2 = der(start + 1);
+        let y1 = value_of(&self.points[start].value) as f32;
+        let y2 = value_of(&self.points[start + 1].value) as f32;
+        let a = d1 * (x2 - x1) - (y2 - y1);
+        let b = -d2 * (x2 - x1) + (y2 - y1);
+        let lerp = |t: f32, a: f32, b: f32| a + t * (b - a);
+        f64::from(lerp(t, y1, y2) + t * (1.0 - t) * lerp(t, a, b))
     }
 }
 
@@ -295,46 +306,7 @@ impl CubicSpline {
         cache: &mut EvalCache,
     ) -> f64 {
         let coord = self.coordinate.compute_cached(ctx, noises, cache);
-        if self.points.is_empty() {
-            return 0.0;
-        }
-        if self.points.len() == 1 {
-            return self.points[0].value.eval_cached(ctx, noises, cache);
-        }
-        let first = &self.points[0];
-        if coord <= first.location {
-            let v0 = first.value.eval_cached(ctx, noises, cache);
-            return v0 + first.derivative * (coord - first.location);
-        }
-        let last = &self.points[self.points.len() - 1];
-        if coord >= last.location {
-            let vn = last.value.eval_cached(ctx, noises, cache);
-            return vn + last.derivative * (coord - last.location);
-        }
-        let idx = if self.points.len() <= 8 {
-            let mut found = 0usize;
-            while found + 1 < self.points.len() && self.points[found + 1].location <= coord {
-                found += 1;
-            }
-            found
-        } else {
-            self.points
-                .partition_point(|p| p.location <= coord)
-                .saturating_sub(1)
-        };
-        let p0 = &self.points[idx];
-        let p1 = &self.points[idx + 1];
-        let dx = p1.location - p0.location;
-        if dx == 0.0 || coord == p0.location {
-            return p0.value.eval_cached(ctx, noises, cache);
-        }
-        let t = (coord - p0.location) / dx;
-        let v0 = p0.value.eval_cached(ctx, noises, cache);
-        let v1 = p1.value.eval_cached(ctx, noises, cache);
-        let a = p0.derivative * dx - (v1 - v0);
-        let b = -p1.derivative * dx + (v1 - v0);
-        let one_minus_t = 1.0 - t;
-        one_minus_t * v0 + t * v1 + t * one_minus_t * (a * one_minus_t + b * t)
+        self.sample_f32(coord, &mut |value| value.eval_cached(ctx, noises, cache))
     }
 }
 
