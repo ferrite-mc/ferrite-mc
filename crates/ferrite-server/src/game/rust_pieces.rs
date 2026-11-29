@@ -272,6 +272,230 @@ impl RustGenerator {
                 .ruined_portal(dimension, short, cx, cz)
                 .map(|(_, b)| vec![b]);
         }
-        None
+        if dimension != Dimension::Overworld {
+            return None;
+        }
+        match short {
+            "buried_treasure" => Some(vec![[
+                cx * 16 + 9,
+                90,
+                cz * 16 + 9,
+                cx * 16 + 9,
+                90,
+                cz * 16 + 9,
+            ]]),
+            "shipwreck" | "shipwreck_beached" => self
+                .shipwreck(short == "shipwreck_beached", cx, cz)
+                .map(|b| vec![b]),
+            "mineshaft" | "mineshaft_mesa" => {
+                Some(self.mineshaft(short == "mineshaft_mesa", cx, cz))
+            }
+            "ocean_ruin_cold" | "ocean_ruin_warm" => {
+                self.ocean_ruins(short == "ocean_ruin_cold", cx, cz)
+            }
+            "swamp_hut" | "desert_pyramid" | "jungle_pyramid" => {
+                Some(vec![self.scattered_feature(short, cx, cz)])
+            }
+            _ => None,
+        }
+    }
+
+    /// `OceanRuinStructure.generatePieces` / `OceanRuinPieces.addPieces`: the main ruin (three
+    /// stacked brick/cracked/mossy variants when cold) and the optional cluster of small ruins.
+    fn ocean_ruins(&self, cold: bool, cx: i32, cz: i32) -> Option<Vec<[i32; 6]>> {
+        let mut random = Legacy::large_feature_seed(self.seed as i64, cx, cz);
+        let rotation = random.next_int(4) as u8;
+        let (large_probability, cluster_probability) = (0.3_f32, 0.9_f32);
+        let is_large = random.next_float() <= large_probability;
+        let mut boxes = Vec::new();
+        let position = [cx * 16, 90, cz * 16];
+        self.ocean_ruin_piece(cold, is_large, position, rotation, &mut random, &mut boxes)?;
+        if is_large && random.next_float() <= cluster_probability {
+            let corner = transform([15, 0, 15], false, rotation, [0, 0]);
+            let corner = [
+                corner[0] + position[0],
+                corner[1] + position[1],
+                corner[2] + position[2],
+            ];
+            let parent = [
+                position[0].min(corner[0]),
+                position[2].min(corner[2]),
+                position[0].max(corner[0]),
+                position[2].max(corner[2]),
+            ];
+            let origin = [
+                position[0].min(corner[0]),
+                position[1],
+                position[2].min(corner[2]),
+            ];
+            let between = |random: &mut Legacy, lo: i32, hi: i32| {
+                if lo >= hi {
+                    lo
+                } else {
+                    random.next_int(hi - lo + 1) + lo
+                }
+            };
+            let mut positions = Vec::with_capacity(8);
+            let mut push = |dx: i32, dz: i32| {
+                positions.push([origin[0] + dx, origin[1], origin[2] + dz]);
+            };
+            push(
+                -16 + between(&mut random, 1, 8),
+                16 + between(&mut random, 1, 7),
+            );
+            push(-16 + between(&mut random, 1, 8), between(&mut random, 1, 7));
+            push(
+                -16 + between(&mut random, 1, 8),
+                -16 + between(&mut random, 4, 8),
+            );
+            push(between(&mut random, 1, 7), 16 + between(&mut random, 1, 7));
+            push(between(&mut random, 1, 7), -16 + between(&mut random, 4, 6));
+            push(
+                16 + between(&mut random, 1, 7),
+                16 + between(&mut random, 3, 8),
+            );
+            push(16 + between(&mut random, 1, 7), between(&mut random, 1, 7));
+            push(
+                16 + between(&mut random, 1, 7),
+                -16 + between(&mut random, 4, 8),
+            );
+            let ruins = between(&mut random, 4, 8);
+            for _ in 0..ruins {
+                if positions.is_empty() {
+                    continue;
+                }
+                let index = random.next_int(positions.len() as i32) as usize;
+                let at = positions.remove(index);
+                let next_rotation = random.next_int(4) as u8;
+                let next = transform([5, 0, 6], false, next_rotation, [0, 0]);
+                let next = [next[0] + at[0], next[2] + at[2]];
+                let (lo_x, hi_x) = (at[0].min(next[0]), at[0].max(next[0]));
+                let (lo_z, hi_z) = (at[2].min(next[1]), at[2].max(next[1]));
+                let intersects = lo_x <= parent[2]
+                    && hi_x >= parent[0]
+                    && lo_z <= parent[3]
+                    && hi_z >= parent[1];
+                if !intersects {
+                    self.ocean_ruin_piece(cold, false, at, next_rotation, &mut random, &mut boxes)?;
+                }
+            }
+        }
+        Some(boxes)
+    }
+
+    /// `OceanRuinPieces.addPiece`: one warm template or the three cold variants of one index.
+    fn ocean_ruin_piece(
+        &self,
+        cold: bool,
+        large: bool,
+        position: [i32; 3],
+        rotation: u8,
+        random: &mut Legacy,
+        boxes: &mut Vec<[i32; 6]>,
+    ) -> Option<()> {
+        let names: Vec<String> = if cold {
+            let (len, prefixes): (i32, [&str; 3]) = if large {
+                (4, ["big_brick", "big_cracked", "big_mossy"])
+            } else {
+                (8, ["brick", "cracked", "mossy"])
+            };
+            let index = random.next_int(len);
+            // The big variants are numbered 1, 2, 3 and 8.
+            let number = if large && index == 3 { 8 } else { index + 1 };
+            prefixes
+                .iter()
+                .map(|prefix| format!("underwater_ruin/{prefix}_{number}"))
+                .collect()
+        } else if large {
+            let index = random.next_int(4);
+            vec![format!("underwater_ruin/big_warm_{}", index + 4)]
+        } else {
+            let index = random.next_int(8);
+            vec![format!("underwater_ruin/warm_{}", index + 1)]
+        };
+        for name in names {
+            let size = self.assembly.template_size(&name)?;
+            boxes.push(template_box(size, position, rotation, false, [0, 0]));
+        }
+        Some(())
+    }
+
+    /// `ShipwreckStructure.generatePieces`: a random rotation, then a random template, placed
+    /// around the pivot `(4, 0, 15)` at the chunk corner and `y = 90` (its placement moves it).
+    fn shipwreck(&self, beached: bool, cx: i32, cz: i32) -> Option<[i32; 6]> {
+        const BEACHED: [&str; 11] = [
+            "with_mast",
+            "sideways_full",
+            "sideways_fronthalf",
+            "sideways_backhalf",
+            "rightsideup_full",
+            "rightsideup_fronthalf",
+            "rightsideup_backhalf",
+            "with_mast_degraded",
+            "rightsideup_full_degraded",
+            "rightsideup_fronthalf_degraded",
+            "rightsideup_backhalf_degraded",
+        ];
+        const OCEAN: [&str; 20] = [
+            "with_mast",
+            "upsidedown_full",
+            "upsidedown_fronthalf",
+            "upsidedown_backhalf",
+            "sideways_full",
+            "sideways_fronthalf",
+            "sideways_backhalf",
+            "rightsideup_full",
+            "rightsideup_fronthalf",
+            "rightsideup_backhalf",
+            "with_mast_degraded",
+            "upsidedown_full_degraded",
+            "upsidedown_fronthalf_degraded",
+            "upsidedown_backhalf_degraded",
+            "sideways_full_degraded",
+            "sideways_fronthalf_degraded",
+            "sideways_backhalf_degraded",
+            "rightsideup_full_degraded",
+            "rightsideup_fronthalf_degraded",
+            "rightsideup_backhalf_degraded",
+        ];
+        let mut random = Legacy::large_feature_seed(self.seed as i64, cx, cz);
+        let rotation = random.next_int(4) as u8;
+        let names: &[&str] = if beached { &BEACHED } else { &OCEAN };
+        let name = names[random.next_int(names.len() as i32) as usize];
+        let size = self.assembly.template_size(&format!("shipwreck/{name}"))?;
+        Some(template_box(
+            size,
+            [cx * 16, 90, cz * 16],
+            rotation,
+            false,
+            [4, 15],
+        ))
+    }
+
+    /// `ScatteredFeaturePiece` (`SinglePieceStructure`): a fixed-size box at the chunk corner whose
+    /// x/z extents swap with the random horizontal orientation. `y` is the pre-placement floor 64.
+    fn scattered_feature(&self, short: &str, cx: i32, cz: i32) -> [i32; 6] {
+        let (width, height, depth) = match short {
+            "swamp_hut" => (7, 7, 9),
+            "desert_pyramid" => (21, 15, 21),
+            _ => (12, 10, 15),
+        };
+        let mut random = Legacy::large_feature_seed(self.seed as i64, cx, cz);
+        // `Direction.Plane.HORIZONTAL`: north, east, south, west.
+        let along_z = random.next_int(4) % 2 == 0;
+        let (sx, sz) = if along_z {
+            (width, depth)
+        } else {
+            (depth, width)
+        };
+        let (west, north) = (cx * 16, cz * 16);
+        [
+            west,
+            64,
+            north,
+            west + sx - 1,
+            64 + height - 1,
+            north + sz - 1,
+        ]
     }
 }

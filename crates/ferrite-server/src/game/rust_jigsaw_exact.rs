@@ -838,8 +838,17 @@ fn parse_template(root: &Tag) -> Option<Template> {
         Some(Tag::List(List::Int(v))) if v.len() == 3 => [v[0], v[1], v[2]],
         _ => return None,
     };
-    let Some(Tag::List(List::Compound(palette))) = root.get("palette") else {
-        return None;
+    // Multi-variant templates (shipwrecks) store `palettes`; the first one is the default.
+    let first_of_palettes = match root.get("palettes") {
+        Some(Tag::List(List::List(all))) => match all.first() {
+            Some(List::Compound(first)) => Some(first),
+            _ => None,
+        },
+        _ => None,
+    };
+    let palette = match root.get("palette") {
+        Some(Tag::List(List::Compound(palette))) => palette,
+        _ => first_of_palettes?,
     };
     // The palette entries that are jigsaw blocks, with their orientation.
     let mut orientations: BTreeMap<usize, (Dir, Dir)> = BTreeMap::new();

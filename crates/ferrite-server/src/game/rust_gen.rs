@@ -26,6 +26,8 @@ mod decorate;
 mod fortress;
 #[path = "rust_jigsaw.rs"]
 mod jigsaw;
+#[path = "rust_mineshaft.rs"]
+mod mineshaft;
 #[path = "rust_pieces.rs"]
 mod pieces;
 #[path = "rust_placement.rs"]
@@ -2666,6 +2668,79 @@ mod tests {
     /// The nether structure starts (including nether fossils and ruined portals) of the 64x64 chunk
     /// area around the origin equal what a real 26.3 server generated for seed 777. The checksum
     /// covers every `(structure, chunk, piece boxes)` of the server run (83 starts).
+    #[test]
+    fn overworld_structure_starts_match_the_26_3_server() {
+        let base = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../vanilla/26.3/generated");
+        if !base.exists() {
+            return;
+        }
+        let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/overworld_structure_starts.jsonl");
+        let registry = Arc::new(RuntimeRegistry::load(&base).unwrap());
+        let g = RustGenerator::with_vanilla_data(777, Arc::clone(&registry), &base);
+        let mut count = 0;
+        for line in std::fs::read_to_string(fixture).unwrap().lines() {
+            let v: serde_json::Value = serde_json::from_str(line).unwrap();
+            let (cx, cz) = (
+                v["cx"].as_i64().unwrap() as i32,
+                v["cz"].as_i64().unwrap() as i32,
+            );
+            let id = v["id"].as_str().unwrap();
+            let want: Vec<Vec<i64>> = v["children"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|c| {
+                    c[1].as_array()
+                        .unwrap()
+                        .iter()
+                        .map(|n| n.as_i64().unwrap())
+                        .collect()
+                })
+                .collect();
+            let starts = g.structure_starts(Dimension::Overworld, cx, cz).unwrap();
+            assert!(
+                starts.iter().any(|(n, _)| n == id),
+                "missing start {id} {cx} {cz}"
+            );
+            let got: Vec<Vec<i64>> = g
+                .structure_pieces(Dimension::Overworld, id, cx, cz)
+                .unwrap()
+                .iter()
+                .map(|b| b.iter().map(|&n| i64::from(n)).collect())
+                .collect();
+            // Buried treasure, shipwrecks, ocean ruins and scattered features are moved to the
+            // terrain when they are placed (the server dump holds the placed y), so only a uniform
+            // vertical offset is tolerated for them; everything else must be exact.
+            let dy = want[0][1] - got[0][1];
+            assert!(
+                dy == 0
+                    || matches!(
+                        id,
+                        "minecraft:buried_treasure"
+                            | "minecraft:shipwreck"
+                            | "minecraft:shipwreck_beached"
+                            | "minecraft:ocean_ruin_cold"
+                            | "minecraft:ocean_ruin_warm"
+                            | "minecraft:swamp_hut"
+                    ),
+                "{id} {cx} {cz}: unexpected y offset {dy}"
+            );
+            let shifted: Vec<Vec<i64>> = got
+                .iter()
+                .map(|b| {
+                    let mut b = b.clone();
+                    b[1] += dy;
+                    b[4] += dy;
+                    b
+                })
+                .collect();
+            assert_eq!(shifted, want, "{id} {cx} {cz}");
+            count += 1;
+        }
+        assert_eq!(count, 63);
+    }
+
     #[test]
     fn nether_structure_starts_match_the_26_3_server() {
         let base = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../vanilla/26.3/generated");
