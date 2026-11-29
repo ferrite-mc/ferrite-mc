@@ -47,6 +47,7 @@ pub mod lightning;
 pub mod metadata;
 pub mod mob;
 pub mod non_mob;
+pub mod panda;
 pub mod path;
 pub mod physics;
 pub mod pig;

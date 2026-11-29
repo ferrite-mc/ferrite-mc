@@ -260,5 +260,12 @@ on tries one random neighbouring block each tick with probability 1/10 and, on a
 turns it infested and vanishes (`SilverfishMerge`). Breaking an infested block in survival without
 Silk Touch releases a silverfish. Simplified: the wake-up scan takes the first blocks found in a
 fixed order rather than vanilla's incremental per-tick scan, and the merge needs no idle
-navigation check. Still open from the fourth slice: Panda, Dolphin, Fox
+navigation check. Still open from the fourth slice: Dolphin, Fox
 shelter and item search, raider raid pathing.
+
+## Panda pose goals (`panda.rs`)
+
+`PandaRollGoal`, `PandaLieOnBackGoal` and `PandaSitGoal` run from the synched flags byte, with
+random genes drawn at spawn (`Gene.getRandom`). Sitting only happens with an item in the mouth.
+Still open: the ground-item search of the sit goal, `canPerformAction` scared/eating checks, gene
+inheritance from breeding parents, and persisting genes in NBT.

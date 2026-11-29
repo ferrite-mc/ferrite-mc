@@ -1420,6 +1420,19 @@ pub fn new_mob_with_difficulty(
             pos.z.floor() as i32,
         ]);
     }
+    if kind == MobKind::Panda {
+        // `Panda.finalizeSpawn`: both genes are drawn from `Gene.getRandom`.
+        let main = crate::panda::random_gene(rng);
+        let hidden = crate::panda::random_gene(rng);
+        data.metadata.set(
+            crate::metadata::panda::MAIN_GENE,
+            ferrite_protocol::packets::play::MetaValue::Byte(main),
+        );
+        data.metadata.set(
+            crate::metadata::panda::HIDDEN_GENE,
+            ferrite_protocol::packets::play::MetaValue::Byte(hidden),
+        );
+    }
     if kind == MobKind::Chicken
         && let Some(mob) = data.mob.as_mut()
     {

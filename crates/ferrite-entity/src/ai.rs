@@ -3220,12 +3220,19 @@ pub fn tick_full_with_scratch(
                     }
                 }
                 MobKind::Panda => {
-                    // Vanilla `Panda`: calm bamboo wanderer with periodic sitting pauses.
-                    if let Some(state) = mob::state_mut(store, key) {
-                        state.special_timer = state.special_timer.wrapping_add(1);
-                        if state.special_timer % 200 > 140 {
-                            walking = None;
-                        }
+                    // `PandaRollGoal`, `PandaLieOnBackGoal` and `PandaSitGoal`.
+                    let baby = mob::state(store, key).is_some_and(|s| s.age < 0);
+                    if crate::panda::tick_panda(
+                        store,
+                        key,
+                        was_on_ground,
+                        in_water,
+                        f64::from(store.data(key).map_or(0.0, |d| d.yaw)).to_radians(),
+                        baby,
+                        rng,
+                    ) == crate::panda::PandaStep::Frozen
+                    {
+                        walking = None;
                     }
                 }
                 MobKind::Cod | MobKind::Salmon | MobKind::TropicalFish | MobKind::Tadpole => {
