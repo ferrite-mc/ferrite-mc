@@ -7,8 +7,8 @@
 //! aligned 8x8 chunk tiles (64 chunks per GPU compute pass) for Overworld (0), Nether (1), and
 //! End (2), with zero-overhead CPU fallback when no GPU plugin or adapter is available.
 
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use ferrite_dynamic_plugins::{DynamicPluginManager, GpuChunkCoord};
 use parking_lot::RwLock;
@@ -44,10 +44,13 @@ pub fn telemetry_counters() -> (u64, u64) {
     )
 }
 
+/// `(seed, dimension, chunk x, chunk z)`.
+type TileKey = (u64, u32, i32, i32);
+
 /// Thread-safe batch prefetch cache for multi-dimension GPU-accelerated worldgen & `/ferrite pregen`.
 #[derive(Default)]
 pub struct GpuBatchPrefetcher {
-    cache: RwLock<FxMap<(u64, u32, i32, i32), Arc<[f32]>>>,
+    cache: RwLock<FxMap<TileKey, Arc<[f32]>>>,
 }
 
 impl GpuBatchPrefetcher {
@@ -86,14 +89,7 @@ impl GpuBatchPrefetcher {
             return 0;
         }
         let Some((densities, _classes)) = mgr.gpu_generate_density_batch(
-            seed,
-            dimension,
-            &missing,
-            min_y,
-            cell_w,
-            cell_h,
-            cells_y,
-            sea_level,
+            seed, dimension, &missing, min_y, cell_w, cell_h, cells_y, sea_level,
         ) else {
             return 0;
         };
@@ -163,5 +159,39 @@ impl GpuBatchPrefetcher {
 
     pub fn take(&self, seed: u64, dimension: u32, cx: i32, cz: i32) -> Option<Arc<[f32]>> {
         self.cache.write().remove(&(seed, dimension, cx, cz))
+    }
+}
+
+/// Dispatches >= 16 simultaneous TNT explosions to `ferrite-gpu-worldgen` v0.4.0+ (`1,352` rays
+/// per explosion). Returns `None` below the threshold or when no GPU plugin is loaded.
+pub fn try_gpu_explode_batch(
+    seed: u64,
+    specs: &[ferrite_dynamic_plugins::GpuExplosionSpec],
+) -> Option<Vec<f32>> {
+    if specs.len() < 16 {
+        return None;
+    }
+    let mgr = {
+        let guard = PLUGIN_MANAGER.read();
+        Arc::clone(guard.as_ref()?)
+    };
+    mgr.gpu_explode_batch(seed, specs)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn without_a_plugin_nothing_is_available_and_batches_fall_back() {
+        assert!(!is_available() || PLUGIN_MANAGER.read().is_some());
+        let specs = [ferrite_dynamic_plugins::GpuExplosionSpec {
+            ox: 0.0,
+            oy: 0.0,
+            oz: 0.0,
+            power: 4.0,
+        }; 16];
+        assert!(try_gpu_explode_batch(1, &specs).is_none());
+        assert!(GpuBatchPrefetcher::default().take(1, 0, 0, 0).is_none());
     }
 }

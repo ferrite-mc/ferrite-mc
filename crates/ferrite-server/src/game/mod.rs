@@ -10,6 +10,8 @@ mod chunk_level;
 pub mod core_types;
 mod enchant_table;
 pub(crate) mod fx;
+#[allow(dead_code)] // opt-in bridge: its GPU density is not vanilla-exact, so terrain never uses it
+pub(crate) mod gpu_worldgen;
 mod offload;
 pub mod plugin_types;
 mod recipe_packets;

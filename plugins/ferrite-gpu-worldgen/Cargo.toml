@@ -1,0 +1,23 @@
+[package]
+name = "ferrite-gpu-worldgen"
+version = "0.4.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+description = "Cross-platform wgpu (Vulkan/DX12/Metal) GPU compute worldgen & chunkgen extension plugin for Ferrite"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+wgpu = "24"
+pollster = "0.4"
+bytemuck = { version = "1.21", features = ["derive"] }
+thiserror = "2"
+
+[profile.release]
+lto = "fat"
+codegen-units = 1
+opt-level = 3
+
+# Standalone cdylib: built separately, not a member of the Ferrite workspace.
+[workspace]
