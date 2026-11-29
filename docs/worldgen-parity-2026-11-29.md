@@ -12,7 +12,7 @@ locally with Vineflower; nothing from Mojang is committed.
 | Jigsaw assembly (`rust_jigsaw_exact.rs`) | oracle checksum test (villages, outposts, trails, trials, camps, city) |
 | Nether biomes | legacy float `temperature`/`vegetation` noise, quantised fitness; 23 RTree ties remain |
 | Nether structure starts (fossils, ruined portals, bastions, fortresses, ...) | `nether_structure_starts_match_the_26_3_server`: 83/83 starts, FNV-1a pinned |
-| Overworld structure starts (mineshaft, buried treasure, shipwreck, ocean ruin, swamp hut, jigsaw) | `overworld_structure_starts_match_the_26_3_server`: 193/194 starts vs `tests/fixtures/overworld_structure_starts.jsonl` (three 1024x1024 block areas; one savanna village diverges from piece 74); x/z and piece layout exact, y only up to the placement-time offset |
+| Overworld structure starts (mineshaft, buried treasure, shipwreck, ocean ruin, swamp hut, jigsaw) | `overworld_structure_starts_match_the_26_3_server`: 319/322 starts vs `tests/fixtures/overworld_structure_starts.jsonl` (eight oracle areas; two savanna villages and one desert village differ); x/z and piece layout exact, y only up to the placement-time offset |
 | Overworld surface (fixture) | 99.24 % exact `OCEAN_FLOOR` columns, 100 % biomes |
 
 ## What changed in the density pipeline
