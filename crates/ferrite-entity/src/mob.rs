@@ -888,6 +888,8 @@ pub struct MobState {
     /// Vanilla `Mob.persistenceRequired`: set by picking up an item, taming or breeding; the mob
     /// never despawns and no longer counts towards the natural spawn caps.
     pub persistent: bool,
+    /// `AbstractSchoolingFish.leader`: the fish this one follows. Not saved, like vanilla.
+    pub school_leader: Option<uuid::Uuid>,
     /// Whether the death loot was already rolled and spawned.
     pub loot_dropped: bool,
     /// Vanilla `NoAI`: no goals, so the mob never walks, looks or attacks; gravity still applies.
@@ -1205,6 +1207,7 @@ impl MobState {
             fall_distance: 0.0,
             despawns: kind.despawns_when_far(),
             persistent: false,
+            school_leader: None,
             loot_dropped: false,
             no_ai: false,
             fire: 0,

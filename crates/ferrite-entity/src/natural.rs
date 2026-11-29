@@ -123,6 +123,9 @@ pub struct PassParams<'a> {
     /// The world respawn point, when it is in this dimension (no spawns within 24 blocks).
     pub spawn_point: Option<[f64; 3]>,
     pub min_y: i32,
+    /// Counted mobs per category held by the other regions of the same dimension; vanilla
+    /// counts the whole level, so the global cap sums every region.
+    pub other_counts: [usize; 7],
 }
 
 /// Names and leashes mark a mob persistent, which keeps it out of the cap counts.
@@ -134,6 +137,12 @@ fn counts_towards_cap(store: &EntityStore, key: crate::id::EntityKey) -> bool {
                 .as_ref()
                 .is_some_and(|mob| mob.leash.is_none() && !mob.persistent)
     })
+}
+
+/// The mobs of each category that count towards the global spawn cap in `store`
+/// (`SpawnState.mobCategoryCounts`), for regions to share with their dimension.
+pub fn census(store: &EntityStore) -> [usize; 7] {
+    SpawnState::new(store, &[], [0; 7]).global
 }
 
 /// The entity category of a mob kind, from the vanilla entity data.
@@ -157,9 +166,9 @@ fn player_close(player: &Vec3, cx: i32, cz: i32) -> bool {
 }
 
 impl SpawnState {
-    fn new(store: &EntityStore, players: &[Vec3]) -> Self {
+    fn new(store: &EntityStore, players: &[Vec3], other: [usize; 7]) -> Self {
         let mut state = Self {
-            global: [0; 7],
+            global: other,
             local: vec![[0; 7]; players.len()],
             charges: None,
         };
@@ -298,13 +307,35 @@ fn maybe_baby(record: &mut EntityRecord, group_size: i32, rng: &mut Rng) {
     let Some(kind) = record.data.mob.as_ref().map(|m| m.kind) else {
         return;
     };
-    if removes_when_far_away(kind) || group_size <= 0 || rng.next_f32() > 0.05 {
+    // `AgeableMob` animals and the `AgeableWaterCreature`s (squid, glow squid, dolphin).
+    let ageable = !removes_when_far_away(kind)
+        || matches!(kind, MobKind::Squid | MobKind::GlowSquid | MobKind::Dolphin);
+    if !ageable || group_size <= 0 || rng.next_f32() > 0.05 {
         return;
     }
     if let Some(mob) = record.data.mob.as_mut() {
         mob.age = crate::breed::BABY_AGE;
     }
     mob::sync_state_metadata(&mut record.data);
+}
+
+/// `SchoolSpawnGroupData`: the first fish of a cod, salmon or tropical-fish group leads, and
+/// every later one follows it.
+fn join_school(record: &mut EntityRecord, leader: &mut Option<uuid::Uuid>) {
+    let uuid = record.data.uuid;
+    let Some(mob) = record.data.mob.as_mut() else {
+        return;
+    };
+    if !matches!(
+        mob.kind,
+        MobKind::Cod | MobKind::Salmon | MobKind::TropicalFish
+    ) {
+        return;
+    }
+    match leader {
+        Some(lead) => mob.school_leader = Some(*lead),
+        None => *leader = Some(uuid),
+    }
 }
 
 /// `Mob.removeWhenFarAway` for natural spawns: every mob but the `Animal` subclasses.
@@ -861,6 +892,41 @@ fn box_in_liquid(env: &impl SpawnEnv, kind: MobKind, x: i32, y: i32, z: i32) -> 
     (y..y + height.max(1)).any(|by| get(env, x, by, z).is_some_and(|s| fluid_of(s) != Fluid::None))
 }
 
+/// `Level.noCollision` against entities: only those that `blocksBuilding` (boats, minecarts
+/// and shulkers) stop a mob from spawning inside them.
+fn building_blocked(store: &EntityStore, kind: MobKind, at: [i32; 3]) -> bool {
+    let props = kind.props();
+    let half = f64::from(props.width) / 2.0;
+    let (cx, cz) = (f64::from(at[0]) + 0.5, f64::from(at[2]) + 0.5);
+    let area = ferrite_math::AABB::new(
+        cx - half,
+        f64::from(at[1]),
+        cz - half,
+        cx + half,
+        f64::from(at[1]) + f64::from(props.height),
+        cz + half,
+    );
+    let mut blocked = false;
+    store.query(area, |key| {
+        if blocked
+            || store
+                .flags(key)
+                .is_some_and(|flags| flags.has(Flags::REMOVED))
+        {
+            return;
+        }
+        blocked = store.data(key).is_some_and(|data| {
+            data.boat.is_some()
+                || data.minecart.is_some()
+                || data
+                    .mob
+                    .as_ref()
+                    .is_some_and(|m| m.kind == MobKind::Shulker)
+        });
+    });
+    blocked
+}
+
 /// `NaturalSpawner.getRandomPosWithin`: a random block of the chunk between the world floor
 /// and one above the column's surface.
 fn random_pos(
@@ -903,7 +969,7 @@ pub fn spawn_pass(
         store,
         env,
         params,
-        state: SpawnState::new(store, params.players),
+        state: SpawnState::new(store, params.players, params.other_counts),
         out: Vec::new(),
     };
     let categories: Vec<Category> = Category::ALL
@@ -982,6 +1048,7 @@ impl<E: SpawnEnv> Cycle<'_, E> {
             let mut max = (rng.next_f32() * 4.0).ceil() as i32;
             let mut chosen: Option<SpawnEntry> = None;
             let mut group_size = 0;
+            let mut school_leader: Option<uuid::Uuid> = None;
             let mut i = 0;
             while i < max {
                 i += 1;
@@ -1021,6 +1088,7 @@ impl<E: SpawnEnv> Cycle<'_, E> {
                     mob.despawns = removes_when_far_away(kind);
                 }
                 maybe_baby(&mut record, group_size, rng);
+                join_school(&mut record, &mut school_leader);
                 self.after_spawn(kind, category, [x, y, z]);
                 self.out.push(record);
                 count += 1;
@@ -1091,8 +1159,9 @@ impl<E: SpawnEnv> Cycle<'_, E> {
         if dist_sq > despawn * despawn && removes_when_far_away(kind) {
             return false;
         }
-        placement_of(kind) != Placement::OnGround
-            || !box_in_liquid(self.env, kind, at[0], at[1], at[2])
+        (placement_of(kind) != Placement::OnGround
+            || !box_in_liquid(self.env, kind, at[0], at[1], at[2]))
+            && !building_blocked(self.store, kind, at)
     }
 
     /// `SpawnState.afterSpawn`: count the mob and add its spawn-cost charge.
@@ -1145,6 +1214,7 @@ pub fn chunk_generation_spawns(
         hard,
         spawn_point: None,
         min_y: 0,
+        other_counts: [0; 7],
     };
     let mut out = Vec::new();
     while rng.next_f32() < probability {
@@ -1303,6 +1373,7 @@ mod tests {
             hard: false,
             spawn_point: None,
             min_y: -64,
+            other_counts: [0; 7],
         }
     }
 
@@ -1556,6 +1627,85 @@ mod tests {
     }
 
     #[test]
+    fn mobs_in_other_regions_count_towards_the_global_cap() {
+        let mut rng = Rng::new(3);
+        let mut store = EntityStore::default();
+        store.insert(mob::new_mob(
+            MobKind::Zombie,
+            Vec3::new(0.5, 64.0, 0.5),
+            &mut rng,
+        ));
+        assert_eq!(census(&store)[Category::Monster.index()], 1);
+        let mut other = [0; 7];
+        other[Category::Monster.index()] = 70;
+        let state = SpawnState::new(&store, &[], other);
+        assert_eq!(state.global[Category::Monster.index()], 71);
+        assert!(!state.global_ok(Category::Monster, SPAWN_CHUNK_AREA));
+        assert!(
+            SpawnState::new(&store, &[], [0; 7]).global_ok(Category::Monster, SPAWN_CHUNK_AREA)
+        );
+    }
+
+    #[test]
+    fn a_fish_group_follows_its_first_member() {
+        let mut rng = Rng::new(6);
+        let mut leader = None;
+        let mut fish: Vec<_> = (0..3)
+            .map(|_| mob::new_mob(MobKind::Cod, Vec3::new(0.5, 40.0, 0.5), &mut rng))
+            .collect();
+        for record in &mut fish {
+            join_school(record, &mut leader);
+        }
+        let lead = fish[0].data.uuid;
+        assert_eq!(leader, Some(lead));
+        assert_eq!(fish[0].data.mob.as_ref().unwrap().school_leader, None);
+        assert_eq!(fish[1].data.mob.as_ref().unwrap().school_leader, Some(lead));
+        assert_eq!(fish[2].data.mob.as_ref().unwrap().school_leader, Some(lead));
+        let mut cow = mob::new_mob(MobKind::Cow, Vec3::new(0.5, 64.0, 0.5), &mut rng);
+        let mut none = None;
+        join_school(&mut cow, &mut none);
+        assert_eq!(none, None, "only schooling fish form schools");
+    }
+
+    #[test]
+    fn squid_and_dolphins_can_spawn_as_babies_like_ageable_water_creatures() {
+        let mut rng = Rng::new(9);
+        for kind in [MobKind::Squid, MobKind::Dolphin] {
+            let babies = (0..2000)
+                .filter(|_| {
+                    let mut m = mob::new_mob(kind, Vec3::new(0.5, 40.0, 0.5), &mut rng);
+                    maybe_baby(&mut m, 1, &mut rng);
+                    m.data.mob.as_ref().unwrap().age == crate::breed::BABY_AGE
+                })
+                .count();
+            assert!((60..140).contains(&babies), "{kind:?}: {babies}");
+        }
+    }
+
+    #[test]
+    fn boats_minecarts_and_shulkers_block_a_spawn_but_other_mobs_do_not() {
+        let mut rng = Rng::new(4);
+        let mut store = EntityStore::default();
+        let at = [10, 64, 10];
+        let pos = Vec3::new(10.5, 64.0, 10.5);
+        assert!(!building_blocked(&store, MobKind::Zombie, at));
+        store.insert(mob::new_mob(MobKind::Cow, pos, &mut rng));
+        assert!(
+            !building_blocked(&store, MobKind::Zombie, at),
+            "a cow does not block"
+        );
+        store.insert(crate::vehicle::new_minecart("minecraft:minecart", pos).unwrap());
+        assert!(building_blocked(&store, MobKind::Zombie, at));
+        assert!(!building_blocked(&store, MobKind::Zombie, [40, 64, 10]));
+        let mut boats = EntityStore::default();
+        boats.insert(crate::vehicle::new_boat("minecraft:oak_boat", pos, 0.0).unwrap());
+        assert!(building_blocked(&boats, MobKind::Zombie, at));
+        let mut shulkers = EntityStore::default();
+        shulkers.insert(mob::new_mob(MobKind::Shulker, pos, &mut rng));
+        assert!(building_blocked(&shulkers, MobKind::Zombie, at));
+    }
+
+    #[test]
     fn persistent_named_and_leashed_mobs_do_not_count_towards_the_caps_or_despawn() {
         let mut rng = Rng::new(2);
         let mut store = EntityStore::default();
@@ -1571,7 +1721,7 @@ mod tests {
         named.data.custom_name = Some("Bob".into());
         let named = store.insert(named);
         let players = [Vec3::new(0.5, 64.0, 0.5)];
-        let state = SpawnState::new(&store, &players);
+        let state = SpawnState::new(&store, &players, [0; 7]);
         assert_eq!(
             state.global[Category::Monster.index()],
             1,

@@ -458,16 +458,21 @@ Added after the first report: `Mob.persistenceRequired` (`MobState::persistent`,
 mobs are skipped by `check_despawn` and by the cap counts. `AgeableMob.finalizeSpawn` baby chance
 (5% for every animal after the first of its group) applies to natural and chunk-generation spawns.
 
+Fixed afterwards: entities that block building (boats, minecarts, shulkers) now reject a natural
+spawn inside them; the global cap sums every region of the same world through a per-world census
+(each region publishes its counted mobs and spawnable chunks, neighbours read the last two
+ticks); squid, glow squid and dolphins use the 5% baby chance; cod, salmon and tropical fish
+spawn as a school (first fish leads, the rest follow and swim back once more than 11 blocks away,
+a missing leader frees them).
+
 Still differs (honest list):
-- Structure `bounding_box: piece` overrides use the whole structure's generator bounds, not the
-  single piece (the generator exposes only overall bounds).
-- `Mob.checkSpawnObstruction` is a liquid-free box check for land mobs. Vanilla's
-  `isUnobstructed` only rejects entities that block building (boats, minecarts, shulkers),
-  which are not tested.
-- The caps count the owning region's mobs and chunks, not the whole dimension's (regions are
-  independent scheduling units).
-- Fish school leaders and followers (`AbstractSchoolingFish` group data) and the baby chance of
-  `AgeableWaterCreature` (squid, dolphin) are not modelled.
+- Structure `bounding_box: piece` overrides (nether fortress, trial chambers) use the whole
+  structure's generator bounds. The fortress has no generated pieces at all and the jigsaw
+  assembler is not vanilla-exact, so a piece-accurate test needs a real structure generator.
+- The census is eventually consistent: a region reads its neighbours' counts from the previous
+  tick, and a just-merged or split region can be off by a tick.
+- Fish schooling omits `AbstractSchoolingFish`'s follower-count bookkeeping (`maxSchoolSize`
+  shrink on the 1/200 roll) and the leader-adoption scan of loose fish.
 
 ### Pathfinding (`PathType` malus, 26.3)
 Done: blocked fence/wall/closed gate, lava, powder snow, damaging blocks and leaves as a *feet*

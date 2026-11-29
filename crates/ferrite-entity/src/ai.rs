@@ -3591,6 +3591,30 @@ pub fn tick_full_with_scratch(
                     if !in_water && let Some(vel) = store.vel(key) {
                         store.set_vel(key, Vec3::new(vel.x, vel.y.max(0.18), vel.z));
                     }
+                    // `FollowFlockLeaderGoal`: a follower swims back once it is more than
+                    // 11 blocks (121 squared) from its leader; a leader that is gone frees it.
+                    if let Some(lead) = mob::state(store, key).and_then(|s| s.school_leader) {
+                        match entity_by_uuid(store, lead).and_then(|k| store.pos(k)) {
+                            Some(lead_pos) => {
+                                let (dx, dy, dz) = (
+                                    lead_pos.x - start.x,
+                                    lead_pos.y - start.y,
+                                    lead_pos.z - start.z,
+                                );
+                                if in_water && panic == 0 && dx * dx + dy * dy + dz * dz > 121.0 {
+                                    directed = true;
+                                    walking = Some(yaw_towards(dx, dz));
+                                    speed = 1.0;
+                                    flying_to = Some(lead_pos.y);
+                                }
+                            }
+                            None => {
+                                if let Some(state) = mob::state_mut(store, key) {
+                                    state.school_leader = None;
+                                }
+                            }
+                        }
+                    }
                 }
                 MobKind::Parrot => {
                     // `ParrotWanderGoal` (2) and `FollowMobGoal` (3): wild parrots fly.
@@ -8108,6 +8132,46 @@ mod tests {
         assert!(
             sought_shade,
             "helmetless idle skeleton seeks shade in bright daylight"
+        );
+    }
+
+    #[test]
+    fn a_school_follower_swims_back_to_a_distant_leader_and_loses_a_missing_one() {
+        struct Sea;
+        impl BlockGetter for Sea {
+            fn block_state(&self, _x: i32, y: i32, _z: i32) -> Option<u16> {
+                ferrite_data::blocks::default_state(if y < 40 {
+                    "stone"
+                } else if y < 60 {
+                    "water"
+                } else {
+                    "air"
+                })
+            }
+        }
+        let mut rng = Rng::new(31);
+        let mut store = EntityStore::default();
+        let leader = store.insert(new_mob(MobKind::Cod, Vec3::new(30.5, 50.0, 0.5), &mut rng));
+        let follower = store.insert(new_mob(MobKind::Cod, Vec3::new(0.5, 50.0, 0.5), &mut rng));
+        let lead_uuid = store.data(leader).unwrap().uuid;
+        mob::state_mut(&mut store, follower).unwrap().school_leader = Some(lead_uuid);
+        // Pin the leader so only the follower's pull is measured.
+        mob::state_mut(&mut store, leader).unwrap().no_ai = true;
+        let before = store.pos(follower).unwrap();
+        for _ in 0..60 {
+            tick(&mut store, &Sea, &[], &mut rng);
+        }
+        let after = store.pos(follower).unwrap();
+        assert!(
+            after.x > before.x + 3.0,
+            "follower closes in: {before:?} -> {after:?}"
+        );
+        store.remove(leader);
+        tick(&mut store, &Sea, &[], &mut rng);
+        assert_eq!(
+            mob::state(&store, follower).unwrap().school_leader,
+            None,
+            "a follower whose leader is gone is freed"
         );
     }
 

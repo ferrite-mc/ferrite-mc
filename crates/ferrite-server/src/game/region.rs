@@ -1614,6 +1614,8 @@ struct ProjectileImpact {
 
 #[derive(Default)]
 pub struct Region {
+    /// Key of this region in the per-world spawn census; assigned on its first spawn pass.
+    census_id: u64,
     /// Explosions queued by projectiles during the tick: center, power, whether fire is left
     /// behind and whether blocks break.
     pub queued_explosions: Vec<([f64; 3], f32, bool, bool)>,
@@ -1789,6 +1791,7 @@ impl RegionData for Region {
             .collect();
         let random_ticks = self.random_ticks.split(in_sections);
         let mut result = Self {
+            census_id: 0,
             queued_explosions: Vec::new(),
             potion_clouds,
             gateway_beams,
@@ -9433,13 +9436,23 @@ impl Region {
         // Vanilla `NaturalSpawner.spawnForChunk` for every spawnable chunk and category.
         // `spawn_mobs` off stops every natural spawn, passive animals included; monsters also
         // need a non-Peaceful difficulty and `spawn_monsters`.
+        if self.census_id == 0 {
+            self.census_id = SPAWN_CENSUS_IDS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        }
+        let (other_counts, other_chunks) = spawn_census_others(
+            ctx.world_id,
+            self.census_id,
+            game_time,
+            ferrite_entity::natural::census(&self.entities),
+            spawn_chunks.len(),
+        );
         let natural = ferrite_entity::natural::spawn_pass(
             &self.entities,
             &spawn_env,
             &ferrite_entity::natural::PassParams {
                 players: &positions,
                 chunks: &spawn_chunks,
-                spawnable_chunks: spawn_chunks.len(),
+                spawnable_chunks: spawn_chunks.len() + other_chunks,
                 game_time,
                 friendlies: spawn_rules.spawn_mobs,
                 enemies: !peaceful && spawn_rules.spawn_mobs && spawn_rules.spawn_monsters,
@@ -9447,6 +9460,7 @@ impl Region {
                 hard,
                 spawn_point: (ctx.dimension == super::Dimension::Overworld).then_some(ctx.spawn),
                 min_y: ctx.dimension.min_y(),
+                other_counts,
             },
             &mut self.rng,
         );
@@ -21405,6 +21419,73 @@ fn find_flower(
 /// `SpawnEnv` wrapper that applies vanilla time-of-day and weather sky darkening so hostile
 /// monsters do not spawn under open daytime sky while dark caves remain spawnable, and that
 /// answers the natural spawner's biome, structure, height and world queries.
+static SPAWN_CENSUS_IDS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
+/// One region's last published spawn census: game time, counted mobs per category, chunks.
+type CensusEntry = (i64, [usize; 7], usize);
+
+/// Per-world census of every region's counted mobs and spawnable chunks. A region reads its
+/// neighbours' entries from the last two ticks, so vanilla's level-wide global cap holds
+/// even though each region only owns part of the world.
+fn spawn_census_others(
+    world: super::WorldId,
+    me: u64,
+    game_time: i64,
+    counts: [usize; 7],
+    chunks: usize,
+) -> ([usize; 7], usize) {
+    static CENSUS: std::sync::OnceLock<Mutex<HashMap<(super::WorldId, u64), CensusEntry>>> =
+        std::sync::OnceLock::new();
+    let mut census = CENSUS
+        .get_or_init(Default::default)
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    census.insert((world, me), (game_time, counts, chunks));
+    census.retain(|_, (time, _, _)| (game_time - *time).abs() <= 100);
+    let mut total = [0usize; 7];
+    let mut chunk_total = 0;
+    for ((w, id), (time, other, other_chunks)) in census.iter() {
+        if *w != world || *id == me || (game_time - *time).abs() > 2 {
+            continue;
+        }
+        for (sum, n) in total.iter_mut().zip(other) {
+            *sum += n;
+        }
+        chunk_total += other_chunks;
+    }
+    (total, chunk_total)
+}
+
+#[cfg(test)]
+mod spawn_census_tests {
+    use super::*;
+
+    #[test]
+    fn a_region_sees_only_the_recent_counts_of_its_world_neighbours() {
+        let world = super::super::WorldId::Vanilla(super::super::Dimension::Nether);
+        let other_world = super::super::WorldId::Vanilla(super::super::Dimension::End);
+        let (a, b, c) = (9_000_001, 9_000_002, 9_000_003);
+        let mut one = [0; 7];
+        one[1] = 5;
+        assert_eq!(spawn_census_others(world, a, 1000, one, 10), ([0; 7], 0));
+        let mut two = [0; 7];
+        two[1] = 7;
+        assert_eq!(spawn_census_others(world, b, 1000, two, 4), (one, 10));
+        assert_eq!(
+            spawn_census_others(other_world, c, 1000, two, 4),
+            ([0; 7], 0)
+        );
+        let mut sum = [0; 7];
+        sum[1] = 12;
+        assert_eq!(spawn_census_others(world, c, 1001, [0; 7], 1), (sum, 14));
+        assert_eq!(
+            spawn_census_others(world, c, 1010, [0; 7], 1),
+            ([0; 7], 0),
+            "stale entries from dropped regions are ignored"
+        );
+    }
+}
+
 struct RegionSpawnEnv<'a> {
     blocks: &'a TickBlocks<'a>,
     sky_darken: u8,
