@@ -547,9 +547,16 @@ impl NoiseChunkGenerator {
         corners.clear();
         corners.resize(corner_count, 0.0);
         let idx = |cx: usize, cy: usize, cz: usize| (cy * cells_z + cz) * cells_x + cx;
+        // Vanilla interpolates the `interpolated` input and evaluates the rest per block in f32.
+        let exact_inner = self
+            .settings
+            .final_density
+            .sole_interpolated()
+            .filter(|_| self.settings.final_density.eval_outer_f32(0.0) == 0.0);
 
         if let Some((primary, secondary)) = self.settings.final_density.as_top_level_min()
             && !secondary.has_cached_nodes()
+            && exact_inner.is_none()
         {
             let mut y_has_pos = [false; 128];
             let mut y_has_pos_heap = if cells_y > 128 {
@@ -631,8 +638,9 @@ impl NoiseChunkGenerator {
                     let wx = base_x + (cx * cell_w) as i32;
                     for cy in 0..cells_y {
                         let wy = min_y + (cy * cell_h) as i32;
-                        corners[idx(cx, cy, cz)] =
-                            self.settings.final_density.compute_cached_clamped(
+                        corners[idx(cx, cy, cz)] = exact_inner
+                            .unwrap_or(&self.settings.final_density)
+                            .compute_cached_clamped(
                                 FunctionContext::new(wx, wy, wz),
                                 &self.noises,
                                 &mut eval_cache,
@@ -753,30 +761,52 @@ impl NoiseChunkGenerator {
                         }
                     }
 
-                    let inv_h = 1.0 / cell_h as f64;
-                    let inv_w = 1.0 / cell_w as f64;
-                    let d_y00 = (c010 - c000) * inv_h;
-                    let d_y10 = (c110 - c100) * inv_h;
-                    let d_y01 = (c011 - c001) * inv_h;
-                    let d_y11 = (c111 - c101) * inv_h;
-                    let mut y00 = c000;
-                    let mut y10 = c100;
-                    let mut y01 = c001;
-                    let mut y11 = c101;
+                    // Vanilla's float cell interpolation (`InterpolatedFunction.fillCell`): lerp along z,
+                    // then x, then step the remaining y gradient with `value += valueStep`.
+                    let mut cell_dens = [0.0f32; 512];
+                    {
+                        let lerp = |a: f32, p0: f32, p1: f32| p0 + a * (p1 - p0);
+                        let inv_xz = 1.0f32 / cell_w as f32;
+                        let inv_y = 1.0f32 / cell_h as f32;
+                        let (v000, v100, v010, v110) =
+                            (c000 as f32, c100 as f32, c010 as f32, c110 as f32);
+                        let (v001, v101, v011, v111) =
+                            (c001 as f32, c101 as f32, c011 as f32, c111 as f32);
+                        for dz in 0..cell_w {
+                            let az = dz as f32 * inv_xz;
+                            let v00 = lerp(az, v000, v001);
+                            let v01 = lerp(az, v010, v011);
+                            let v10 = lerp(az, v100, v101);
+                            let v11 = lerp(az, v110, v111);
+                            for dx in 0..cell_w {
+                                let ax = dx as f32 * inv_xz;
+                                let v_0 = lerp(ax, v00, v10);
+                                let v_1 = lerp(ax, v01, v11);
+                                let step = (v_1 - v_0) * inv_y;
+                                let mut value = v_0;
+                                for dy in 0..cell_h {
+                                    cell_dens[(dy * cell_w + dz) * cell_w + dx] = value;
+                                    value += step;
+                                }
+                            }
+                        }
+                    }
                     for dy in 0..cell_h {
                         let wy = cell_wy_base + dy as i32;
                         let y_off = ((wy - min_y) as usize) * 256;
-                        let d_z0 = (y01 - y00) * inv_w;
-                        let d_z1 = (y11 - y10) * inv_w;
-                        let mut z0 = y00;
-                        let mut z1 = y10;
                         for dz in 0..cell_w {
                             let lz = cz * cell_w + dz;
                             let z_off = y_off + lz * 16;
-                            let d_x = (z1 - z0) * inv_w;
-                            let mut density = z0;
                             for dx in 0..cell_w {
                                 let lx = cx * cell_w + dx;
+                                let interpolated = cell_dens[(dy * cell_w + dz) * cell_w + dx];
+                                let density = if exact_inner.is_some() {
+                                    f64::from(
+                                        self.settings.final_density.eval_outer_f32(interpolated),
+                                    )
+                                } else {
+                                    f64::from(interpolated)
+                                };
 
                                 let state = match dim {
                                     DimensionKind::Overworld => {
@@ -809,7 +839,7 @@ impl NoiseChunkGenerator {
                                             pal.bedrock
                                         } else if density > 0.0 {
                                             pal.netherrack
-                                        } else if wy <= sea_level {
+                                        } else if wy < sea_level {
                                             pal.lava
                                         } else {
                                             pal.air
@@ -833,15 +863,8 @@ impl NoiseChunkGenerator {
                                         }
                                     }
                                 }
-                                density += d_x;
                             }
-                            z0 += d_z0;
-                            z1 += d_z1;
                         }
-                        y00 += d_y00;
-                        y10 += d_y10;
-                        y01 += d_y01;
-                        y11 += d_y11;
                     }
                 }
             }

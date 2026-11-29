@@ -16,7 +16,7 @@ use crate::density::{
     Axis, BinaryOp, CubicSpline, DensityFunction, MappedOp, NoiseMap, SplinePoint, SplineValue,
 };
 use crate::noise::{BlendedNoise, NormalNoise, SimplexNoise};
-use crate::random::XoroshiroRandom;
+use crate::random::{NoiseFactory, NoiseRandom, XoroshiroRandom};
 
 #[derive(Debug, thiserror::Error)]
 pub enum LoaderError {
@@ -38,8 +38,21 @@ pub enum LoaderError {
     Schema(String),
 }
 
+/// The random source that seeds `old_blended_noise` (`BlendedNoise.NOISE_SEED`).
+#[derive(Clone)]
+enum BlendedRandom {
+    /// `legacy_random_source: true` dimensions: `LegacyRandomSource(seed)`.
+    Legacy(crate::random::LegacyRandom),
+    /// Everything else: the positional `minecraft:terrain` random.
+    Xoroshiro(XoroshiroRandom),
+}
+
 /// Loads all `worldgen/noise/*.json` and builds a `NoiseMap` seeded from `seed`.
-pub fn load_noises(worldgen_dir: &Path, seed: u64) -> Result<NoiseMap, LoaderError> {
+pub fn load_noises(
+    worldgen_dir: &Path,
+    seed: u64,
+    legacy_random: bool,
+) -> Result<NoiseMap, LoaderError> {
     let noise_dir = worldgen_dir.join("noise");
     let mut files = Vec::new();
     collect_json_files(&noise_dir, &noise_dir, &mut files)?;
@@ -47,6 +60,7 @@ pub fn load_noises(worldgen_dir: &Path, seed: u64) -> Result<NoiseMap, LoaderErr
 
     let mut base_rng = XoroshiroRandom::from_seed(seed);
     let factory = base_rng.fork_positional();
+    let legacy_factory = crate::random::LegacyRandom::new(seed).fork_positional_rng();
     let mut noises = NoiseMap::new();
 
     for (id, path) in files {
@@ -88,16 +102,14 @@ pub fn load_noises(worldgen_dir: &Path, seed: u64) -> Result<NoiseMap, LoaderErr
             );
             continue;
         }
-        let mut n_rng = factory.from_hash_of(&id);
-        noises.insert(
-            id,
-            Arc::new(NormalNoise::with_base_amplitude(
-                &mut n_rng,
-                base_octave,
-                &amps,
-                base_amplitude,
-            )),
-        );
+        let noise = if legacy_random {
+            let mut n_rng = legacy_factory.hash_of(&id);
+            NormalNoise::with_base_amplitude(&mut n_rng, base_octave, &amps, base_amplitude)
+        } else {
+            let mut n_rng = factory.from_hash_of(&id);
+            NormalNoise::with_base_amplitude(&mut n_rng, base_octave, &amps, base_amplitude)
+        };
+        noises.insert(id, Arc::new(noise));
     }
 
     Ok(noises)
@@ -203,15 +215,6 @@ pub fn load_dimension_generator(
         BiomeConfig::MultiNoise(source) => (source, None),
         BiomeConfig::End(source) => (MultiNoiseBiomeSource::new(Vec::new()), Some(source)),
     };
-    let noises = load_noises(worldgen_dir, seed)?;
-    let raw_dfs = load_density_function_map(worldgen_dir)?;
-    let mut resolved = HashMap::new();
-    let mut next_cache_id = 0usize;
-    let mut base_rng = XoroshiroRandom::from_seed(seed);
-    let factory = base_rng.fork_positional();
-    let mut blended_rng = factory.from_hash_of("minecraft:terrain");
-    let end_islands = Arc::new(SimplexNoise::new(&mut XoroshiroRandom::from_seed(seed)));
-
     let ns_path = worldgen_dir.join(format!("noise_settings/{noise_settings_file}.json"));
     let ns_raw = std::fs::read_to_string(&ns_path).map_err(|source| LoaderError::Io {
         path: ns_path.clone(),
@@ -221,6 +224,23 @@ pub fn load_dimension_generator(
         path: ns_path,
         source,
     })?;
+    let legacy_random = ns["legacy_random_source"].as_bool().unwrap_or(false);
+    let noises = load_noises(worldgen_dir, seed, legacy_random)?;
+    let raw_dfs = load_density_function_map(worldgen_dir)?;
+    let mut resolved = HashMap::new();
+    let mut next_cache_id = 0usize;
+    let mut base_rng = XoroshiroRandom::from_seed(seed);
+    let factory = base_rng.fork_positional();
+    let mut blended_rng = if legacy_random {
+        BlendedRandom::Legacy(crate::random::LegacyRandom::new(seed))
+    } else {
+        BlendedRandom::Xoroshiro(factory.from_hash_of("minecraft:terrain"))
+    };
+    let end_islands = {
+        let mut island_rng = crate::random::LegacyRandom::new(seed);
+        island_rng.consume(17292);
+        Arc::new(SimplexNoise::new(&mut island_rng))
+    };
 
     let min_y = ns["noise"]["min_y"].as_i64().unwrap_or(-64) as i32;
     let gen_height = ns["noise"]["height"].as_i64().unwrap_or(384) as i32;
@@ -356,7 +376,7 @@ fn compile_density(
     val: &Value,
     raw_dfs: &HashMap<String, Value>,
     resolved: &mut HashMap<String, DensityFunction>,
-    blended_rng: &mut XoroshiroRandom,
+    blended_rng: &mut BlendedRandom,
     end_islands: &Arc<SimplexNoise>,
     next_cache_id: &mut usize,
 ) -> Result<DensityFunction, LoaderError> {
@@ -548,21 +568,28 @@ fn compile_density(
             noise: None,
         }),
         "minecraft:old_blended_noise" => {
-            let mut rng = blended_rng.clone();
-            let bn = BlendedNoise::new(
-                &mut rng,
-                obj.get("xz_scale").and_then(|v| v.as_f64()).unwrap_or(0.25),
-                obj.get("y_scale").and_then(|v| v.as_f64()).unwrap_or(0.125),
-                obj.get("xz_factor")
-                    .and_then(|v| v.as_f64())
-                    .unwrap_or(80.0),
-                obj.get("y_factor")
-                    .and_then(|v| v.as_f64())
-                    .unwrap_or(160.0),
-                obj.get("smear_scale_multiplier")
-                    .and_then(|v| v.as_f64())
-                    .unwrap_or(8.0),
-            );
+            let xz_scale = obj.get("xz_scale").and_then(|v| v.as_f64()).unwrap_or(0.25);
+            let y_scale = obj.get("y_scale").and_then(|v| v.as_f64()).unwrap_or(0.125);
+            let xz_factor = obj
+                .get("xz_factor")
+                .and_then(|v| v.as_f64())
+                .unwrap_or(80.0);
+            let y_factor = obj
+                .get("y_factor")
+                .and_then(|v| v.as_f64())
+                .unwrap_or(160.0);
+            let smear = obj
+                .get("smear_scale_multiplier")
+                .and_then(|v| v.as_f64())
+                .unwrap_or(8.0);
+            let bn = match blended_rng.clone() {
+                BlendedRandom::Legacy(mut rng) => {
+                    BlendedNoise::new(&mut rng, xz_scale, y_scale, xz_factor, y_factor, smear)
+                }
+                BlendedRandom::Xoroshiro(mut rng) => {
+                    BlendedNoise::new(&mut rng, xz_scale, y_scale, xz_factor, y_factor, smear)
+                }
+            };
             Ok(DensityFunction::OldBlendedNoise {
                 blended: Some(Arc::new(bn)),
             })
@@ -670,9 +697,8 @@ fn compile_density(
             resolved.insert(cache_key, node.clone());
             Ok(node)
         }
-        "minecraft:interpolated" | "minecraft:blend_density" => {
-            Ok(DensityFunction::Wrapper(Box::new(sub("input")?)))
-        }
+        "minecraft:interpolated" => Ok(DensityFunction::Interpolated(Box::new(sub("input")?))),
+        "minecraft:blend_density" => Ok(DensityFunction::Wrapper(Box::new(sub("input")?))),
         "minecraft:blend_alpha" => Ok(DensityFunction::Constant(1.0)),
         "minecraft:blend_offset" | "minecraft:beardifier" => Ok(DensityFunction::Constant(0.0)),
         "minecraft:end_outer_islands" => {
@@ -686,7 +712,7 @@ fn compile_spline(
     val: &Value,
     raw_dfs: &HashMap<String, Value>,
     resolved: &mut HashMap<String, DensityFunction>,
-    blended_rng: &mut XoroshiroRandom,
+    blended_rng: &mut BlendedRandom,
     end_islands: &Arc<SimplexNoise>,
     next_cache_id: &mut usize,
 ) -> Result<CubicSpline, LoaderError> {

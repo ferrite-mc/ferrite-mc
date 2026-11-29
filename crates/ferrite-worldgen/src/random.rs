@@ -130,6 +130,134 @@ impl PositionalRandomFactory {
     }
 }
 
+/// A random source the noise constructors can draw from (`XoroshiroRandomSource` or `LegacyRandomSource`).
+pub trait NoiseRandom {
+    /// Positional factory type produced by [`NoiseRandom::fork_positional`].
+    type Factory: NoiseFactory;
+    /// `RandomSource.nextDouble`.
+    fn next_double(&mut self) -> f64;
+    /// `RandomSource.nextInt(bound)`.
+    fn next_int_bound(&mut self, bound: i32) -> i32;
+    /// `RandomSource.forkPositional`.
+    fn fork_positional_rng(&mut self) -> Self::Factory;
+}
+
+/// A positional factory that can derive a named random (`PositionalRandomFactory.fromHashOf`).
+pub trait NoiseFactory {
+    /// Random type produced by the factory.
+    type Rng: NoiseRandom;
+    /// `PositionalRandomFactory.fromHashOf(name)`.
+    fn hash_of(&self, name: &str) -> Self::Rng;
+}
+
+impl NoiseRandom for XoroshiroRandom {
+    type Factory = PositionalRandomFactory;
+    fn next_double(&mut self) -> f64 {
+        self.next_f64()
+    }
+    fn next_int_bound(&mut self, bound: i32) -> i32 {
+        self.next_i32_bound(bound)
+    }
+    fn fork_positional_rng(&mut self) -> PositionalRandomFactory {
+        self.fork_positional()
+    }
+}
+
+impl NoiseFactory for PositionalRandomFactory {
+    type Rng = XoroshiroRandom;
+    fn hash_of(&self, name: &str) -> XoroshiroRandom {
+        self.from_hash_of(name)
+    }
+}
+
+/// Vanilla's `LegacyRandomSource` (the `java.util.Random` LCG).
+#[derive(Debug, Clone)]
+pub struct LegacyRandom(u64);
+
+impl LegacyRandom {
+    /// `new LegacyRandomSource(seed)`.
+    pub fn new(seed: u64) -> Self {
+        Self((seed ^ 25_214_903_917) & 0xFFFF_FFFF_FFFF)
+    }
+    /// `next(bits)`.
+    pub fn next(&mut self, bits: u32) -> i32 {
+        self.0 = self.0.wrapping_mul(25_214_903_917).wrapping_add(11) & 0xFFFF_FFFF_FFFF;
+        (self.0 >> (48 - bits)) as i64 as i32
+    }
+    /// `nextInt()`.
+    pub fn next_int(&mut self) -> i32 {
+        self.next(32)
+    }
+    /// `nextInt(bound)`.
+    pub fn next_int_bounded(&mut self, bound: i32) -> i32 {
+        if bound & (bound - 1) == 0 {
+            return ((i64::from(bound) * i64::from(self.next(31))) >> 31) as i32;
+        }
+        loop {
+            let bits = self.next(31);
+            let value = bits % bound;
+            if bits.wrapping_sub(value).wrapping_add(bound - 1) >= 0 {
+                return value;
+            }
+        }
+    }
+    /// `nextLong()`.
+    pub fn next_long(&mut self) -> i64 {
+        let hi = i64::from(self.next(32));
+        let lo = i64::from(self.next(32));
+        (hi << 32).wrapping_add(lo)
+    }
+    /// `nextDouble()`.
+    pub fn next_f64(&mut self) -> f64 {
+        let high = i64::from(self.next(26));
+        let low = i64::from(self.next(27));
+        ((high << 27) + low) as f64 * (1.0 / (1u64 << 53) as f64)
+    }
+    /// `consumeCount(n)`.
+    pub fn consume(&mut self, n: usize) {
+        for _ in 0..n {
+            self.next(32);
+        }
+    }
+}
+
+impl NoiseRandom for LegacyRandom {
+    type Factory = LegacyPositionalFactory;
+    fn next_double(&mut self) -> f64 {
+        self.next_f64()
+    }
+    fn next_int_bound(&mut self, bound: i32) -> i32 {
+        self.next_int_bounded(bound)
+    }
+    fn fork_positional_rng(&mut self) -> LegacyPositionalFactory {
+        LegacyPositionalFactory(self.next_long())
+    }
+}
+
+/// Vanilla's `LegacyRandomSource.LegacyPositionalRandomFactory`.
+#[derive(Debug, Clone, Copy)]
+pub struct LegacyPositionalFactory(i64);
+
+impl LegacyPositionalFactory {
+    /// `at(x, y, z)`.
+    pub fn at(&self, x: i32, y: i32, z: i32) -> LegacyRandom {
+        LegacyRandom::new(get_seed(x, y, z) ^ self.0 as u64)
+    }
+}
+
+impl NoiseFactory for LegacyPositionalFactory {
+    type Rng = LegacyRandom;
+    fn hash_of(&self, name: &str) -> LegacyRandom {
+        LegacyRandom::new((java_string_hash(name) as i64 ^ self.0) as u64)
+    }
+}
+
+/// `String.hashCode()`.
+pub fn java_string_hash(s: &str) -> i32 {
+    s.encode_utf16()
+        .fold(0i32, |h, c| h.wrapping_mul(31).wrapping_add(i32::from(c)))
+}
+
 /// Vanilla's `Mth.getSeed(int x, int y, int z)`.
 #[inline]
 pub fn get_seed(x: i32, y: i32, z: i32) -> u64 {
@@ -144,6 +272,32 @@ pub fn get_seed(x: i32, y: i32, z: i32) -> u64 {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn legacy_random_matches_java_util_random() {
+        // `new java.util.Random(42).nextInt()` is -1170105035 and `nextInt(100)` is 30 then 63.
+        assert_eq!(LegacyRandom::new(42).next_int(), -1_170_105_035);
+        let mut r = LegacyRandom::new(42);
+        assert_eq!(r.next_int_bounded(100), 30);
+        assert_eq!(r.next_int_bounded(100), 63);
+        // `new java.util.Random(0).nextLong()`.
+        assert_eq!(LegacyRandom::new(0).next_long(), -4_962_768_465_676_381_896);
+    }
+
+    #[test]
+    fn java_string_hash_matches_string_hash_code() {
+        assert_eq!(java_string_hash("hello"), 99_162_322);
+        assert_eq!(java_string_hash(""), 0);
+    }
+
+    #[test]
+    fn legacy_positional_factory_xors_the_hash_into_the_seed() {
+        let factory = LegacyPositionalFactory(1234);
+        let mut a = factory.hash_of("minecraft:terrain");
+        let mut b =
+            LegacyRandom::new((i64::from(java_string_hash("minecraft:terrain")) ^ 1234) as u64);
+        assert_eq!(a.next_int(), b.next_int());
+    }
+
     use super::*;
 
     #[test]

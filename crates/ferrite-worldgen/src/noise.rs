@@ -1,6 +1,6 @@
 //! Vanilla-compatible Perlin (`ImprovedNoise`) and `NormalNoise` (`DoublePerlinNoise`).
 
-use crate::random::XoroshiroRandom;
+use crate::random::{NoiseFactory, NoiseRandom, XoroshiroRandom};
 
 /// Vanilla's `ImprovedNoise` (3D Perlin noise with permutation table and random origin offset).
 #[derive(Debug, Clone)]
@@ -172,16 +172,16 @@ fn grad_dot(hash: u8, x: f64, y: f64, z: f64) -> f64 {
 }
 
 impl ImprovedNoise {
-    pub fn new(rng: &mut XoroshiroRandom) -> Self {
-        let xo = rng.next_f64() * 256.0;
-        let yo = rng.next_f64() * 256.0;
-        let zo = rng.next_f64() * 256.0;
+    pub fn new<R: NoiseRandom>(rng: &mut R) -> Self {
+        let xo = rng.next_double() * 256.0;
+        let yo = rng.next_double() * 256.0;
+        let zo = rng.next_double() * 256.0;
         let mut p = [0u8; 256];
         for (i, slot) in p.iter_mut().enumerate() {
             *slot = i as u8;
         }
         for i in 0..256 {
-            let j = rng.next_i32_bound((256 - i) as i32) as usize + i;
+            let j = rng.next_int_bound((256 - i) as i32) as usize + i;
             p.swap(i, j);
         }
         let yo_f = yo.floor();
@@ -513,13 +513,13 @@ impl PerlinNoise {
         );
     }
 
-    pub fn new(rng: &mut XoroshiroRandom, first_octave: i32, amplitudes: &[f64]) -> Self {
-        let factory = rng.fork_positional();
+    pub fn new<R: NoiseRandom>(rng: &mut R, first_octave: i32, amplitudes: &[f64]) -> Self {
+        let factory = rng.fork_positional_rng();
         let mut octaves = Vec::with_capacity(amplitudes.len());
         for (i, &amp) in amplitudes.iter().enumerate() {
             if amp != 0.0 {
                 let octave_idx = first_octave + i as i32;
-                let mut oct_rng = factory.from_hash_of(&format!("octave_{octave_idx}"));
+                let mut oct_rng = factory.hash_of(&format!("octave_{octave_idx}"));
                 octaves.push(Some(ImprovedNoise::new(&mut oct_rng)));
             } else {
                 octaves.push(None);
@@ -545,8 +545,8 @@ impl PerlinNoise {
 
     /// Vanilla's legacy `PerlinNoise` initialization used by `BlendedNoise` (`old_blended_noise`),
     /// which samples `ImprovedNoise` octaves sequentially from highest frequency (`0`) down to `first_octave`.
-    pub fn new_legacy_for_blended(
-        rng: &mut XoroshiroRandom,
+    pub fn new_legacy_for_blended<R: NoiseRandom>(
+        rng: &mut R,
         first_octave: i32,
         count: usize,
     ) -> Self {
@@ -637,7 +637,7 @@ pub struct NormalNoise {
 }
 
 impl NormalNoise {
-    pub fn new(rng: &mut XoroshiroRandom, first_octave: i32, amplitudes: &[f64]) -> Self {
+    pub fn new<R: NoiseRandom>(rng: &mut R, first_octave: i32, amplitudes: &[f64]) -> Self {
         let first = PerlinNoise::new(rng, first_octave, amplitudes);
         let second = PerlinNoise::new(rng, first_octave, amplitudes);
 
@@ -689,8 +689,8 @@ impl NormalNoise {
     /// Creates a `NormalNoise` matching Minecraft 26.3's `NormalNoise(Parameters)` formula:
     /// octaves have `amp_i = base_amplitude * (2^(n-1)/(2^n-1)) * 0.5^i * mod_i`, and
     /// `normalizationFactor = (sum_amps / 3) / (sqrt(sum((0.2702247831245211 * |amp_i|)^2)) * sqrt(2))`.
-    pub fn with_base_amplitude(
-        rng: &mut XoroshiroRandom,
+    pub fn with_base_amplitude<R: NoiseRandom>(
+        rng: &mut R,
         first_octave: i32,
         amplitudes: &[f64],
         base_amplitude: f64,
@@ -738,6 +738,7 @@ impl NormalNoise {
 /// Vanilla's `BlendedNoise` (`minecraft:old_blended_noise`).
 #[derive(Debug, Clone)]
 pub struct BlendedNoise {
+    float: std::sync::Arc<FloatBlended>,
     min_octs: Box<[ImprovedNoise; 16]>,
     max_octs: Box<[ImprovedNoise; 16]>,
     main_octs: Box<[ImprovedNoise; 8]>,
@@ -752,14 +753,22 @@ pub struct BlendedNoise {
 }
 
 impl BlendedNoise {
-    pub fn new(
-        rng: &mut XoroshiroRandom,
+    pub fn new<R: NoiseRandom + Clone>(
+        rng: &mut R,
         xz_scale: f64,
         y_scale: f64,
         xz_factor: f64,
         y_factor: f64,
         smear_scale_multiplier: f64,
     ) -> Self {
+        let float = std::sync::Arc::new(FloatBlended::new(
+            &mut rng.clone(),
+            684.412 * xz_scale,
+            684.412 * y_scale,
+            xz_factor,
+            y_factor,
+            smear_scale_multiplier,
+        ));
         let min_limit_noise = PerlinNoise::new_legacy_for_blended(rng, -15, 16);
         let max_limit_noise = PerlinNoise::new_legacy_for_blended(rng, -15, 16);
         let main_noise = PerlinNoise::new_legacy_for_blended(rng, -7, 8);
@@ -787,6 +796,7 @@ impl BlendedNoise {
         let inv_d6 = if d6 != 0.0 { 1.0 / d6 } else { 0.0 };
         let inv_d7 = if d7 != 0.0 { 1.0 / d7 } else { 0.0 };
         Self {
+            float,
             min_octs,
             max_octs,
             main_octs,
@@ -802,6 +812,9 @@ impl BlendedNoise {
     }
 
     pub fn sample(&self, x: i32, y: i32, z: i32) -> f64 {
+        if std::env::var_os("FERRITE_OLD_BLENDED").is_none() {
+            return f64::from(self.float.sample(x, y, z));
+        }
         struct BlendedColCache {
             ptr: usize,
             x: i32,
@@ -931,6 +944,102 @@ impl BlendedNoise {
     }
 }
 
+/// 26.3's float `BlendedNoise` (`old_blended_noise`): three smeared fBm stacks.
+struct FloatBlended {
+    min: Vec<FloatPerlin>,
+    max: Vec<FloatPerlin>,
+    main: Vec<FloatPerlin>,
+    limit_smear: f64,
+    main_smear: f64,
+    xz_mult: f64,
+    y_mult: f64,
+    xz_main: f64,
+    y_main: f64,
+}
+
+impl std::fmt::Debug for FloatBlended {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("FloatBlended")
+    }
+}
+
+impl FloatBlended {
+    fn new<R: NoiseRandom>(
+        rng: &mut R,
+        xz_mult: f64,
+        y_mult: f64,
+        xz_factor: f64,
+        y_factor: f64,
+        smear: f64,
+    ) -> Self {
+        let limit_smear = y_mult * smear;
+        let main_smear = limit_smear / y_factor;
+        let mut build = |octaves: usize| -> Vec<FloatPerlin> {
+            (0..octaves).map(|_| FloatPerlin::new(rng)).collect()
+        };
+        let min = build(16);
+        let max = build(16);
+        let main = build(8);
+        Self {
+            min,
+            max,
+            main,
+            limit_smear,
+            main_smear,
+            xz_mult,
+            y_mult,
+            xz_main: xz_mult / xz_factor,
+            y_main: y_mult / y_factor,
+        }
+    }
+
+    fn stack(layers: &[FloatPerlin], smear: f64, value_factor: f64, x: f64, y: f64, z: f64) -> f32 {
+        let octaves = layers.len();
+        let mut factor = 1.0f64;
+        let mut vf = value_factor / (2.0f64.powi(octaves as i32) - 1.0);
+        let mut value = 0.0f32;
+        for layer in layers {
+            value +=
+                (vf as f32) * layer.get_smeared(x * factor, y * factor, z * factor, smear * factor);
+            factor /= 2.0;
+            vf *= 2.0;
+        }
+        value
+    }
+
+    fn sample(&self, bx: i32, by: i32, bz: i32) -> f32 {
+        let (x, y, z) = (f64::from(bx), f64::from(by), f64::from(bz));
+        let main = Self::stack(
+            &self.main,
+            self.main_smear,
+            12.75,
+            x * self.xz_main,
+            y * self.y_main,
+            z * self.xz_main,
+        );
+        let alpha = (main + 0.5f32).clamp(0.0, 1.0);
+        let limit = |layers: &[FloatPerlin]| {
+            Self::stack(
+                layers,
+                self.limit_smear,
+                f64::from(0.999_984_74_f32),
+                x * self.xz_mult,
+                y * self.y_mult,
+                z * self.xz_mult,
+            )
+        };
+        if alpha == 0.0 {
+            limit(&self.min)
+        } else if alpha == 1.0 {
+            limit(&self.max)
+        } else {
+            let a = limit(&self.min);
+            let b = limit(&self.max);
+            a + alpha * (b - a)
+        }
+    }
+}
+
 /// Vanilla 2D `SimplexNoise` used by End outer island generation (`EndIslandDensityFunction`).
 #[derive(Debug, Clone)]
 pub struct SimplexNoise {
@@ -938,16 +1047,16 @@ pub struct SimplexNoise {
 }
 
 impl SimplexNoise {
-    pub fn new(rng: &mut XoroshiroRandom) -> Self {
-        let _xo = rng.next_f64() * 256.0;
-        let _yo = rng.next_f64() * 256.0;
-        let _zo = rng.next_f64() * 256.0;
+    pub fn new<R: NoiseRandom>(rng: &mut R) -> Self {
+        let _xo = rng.next_double();
+        let _yo = rng.next_double();
+        let _zo = rng.next_double();
         let mut p = [0u8; 256];
         for (i, slot) in p.iter_mut().enumerate() {
             *slot = i as u8;
         }
         for i in 0..256 {
-            let j = rng.next_i32_bound((256 - i) as i32) as usize + i;
+            let j = rng.next_int_bound((256 - i) as i32) as usize + i;
             p.swap(i, j);
         }
         Self { p }
@@ -1126,36 +1235,6 @@ mod wide_sample_tests {
     }
 }
 
-/// `java.util.Random`-style LCG behind vanilla's `LegacyRandomSource`.
-struct JavaRandom(u64);
-
-impl JavaRandom {
-    fn new(seed: u64) -> Self {
-        Self((seed ^ 25_214_903_917) & 0xFFFF_FFFF_FFFF)
-    }
-    fn next(&mut self, bits: u32) -> i32 {
-        self.0 = self.0.wrapping_mul(25_214_903_917).wrapping_add(11) & 0xFFFF_FFFF_FFFF;
-        (self.0 >> (48 - bits)) as i64 as i32
-    }
-    fn next_int(&mut self, bound: i32) -> i32 {
-        if bound & (bound - 1) == 0 {
-            return ((i64::from(bound) * i64::from(self.next(31))) >> 31) as i32;
-        }
-        loop {
-            let bits = self.next(31);
-            let value = bits % bound;
-            if bits.wrapping_sub(value).wrapping_add(bound - 1) >= 0 {
-                return value;
-            }
-        }
-    }
-    fn next_double(&mut self) -> f64 {
-        let high = i64::from(self.next(26));
-        let low = i64::from(self.next(27));
-        ((high << 27) + low) as f64 * (1.0 / (1u64 << 53) as f64)
-    }
-}
-
 const GRADIENTS: [[i32; 3]; 16] = [
     [1, 1, 0],
     [-1, 1, 0],
@@ -1182,7 +1261,7 @@ struct FloatPerlin {
 }
 
 impl FloatPerlin {
-    fn new(random: &mut JavaRandom) -> Self {
+    fn new<R: NoiseRandom>(random: &mut R) -> Self {
         let offset = [
             random.next_double() * 256.0,
             random.next_double() * 256.0,
@@ -1193,7 +1272,7 @@ impl FloatPerlin {
             *slot = i as u8;
         }
         for i in 0..256usize {
-            let at = random.next_int((256 - i) as i32) as usize;
+            let at = random.next_int_bound((256 - i) as i32) as usize;
             perms.swap(i, at + i);
         }
         Self { perms, offset }
@@ -1225,6 +1304,34 @@ impl FloatPerlin {
         let rx = (x - f64::from(fx)) as f32;
         let ry = (y - f64::from(fy)) as f32;
         let rz = (z - f64::from(fz)) as f32;
+        self.sample_and_lerp(fx, fy, fz, rx, ry, rz, ry)
+    }
+
+    /// `SmearedPerlinNoise.get`: the y fraction is snapped down to multiples of `fudge_y_scale`.
+    fn get_smeared(&self, xi: f64, yi: f64, zi: f64, fudge_y_scale: f64) -> f32 {
+        let x = Self::wrap(xi) + self.offset[0];
+        let y = Self::wrap(yi) + self.offset[1];
+        let z = Self::wrap(zi) + self.offset[2];
+        let (fx, fy, fz) = (x.floor() as i32, y.floor() as i32, z.floor() as i32);
+        let rx = (x - f64::from(fx)) as f32;
+        let ry = y - f64::from(fy);
+        let rz = (z - f64::from(fz)) as f32;
+        let limit = if yi >= 0.0 && yi < ry { yi } else { ry };
+        let fudge = (limit / fudge_y_scale + f64::from(1.0e-7f32)).floor() * fudge_y_scale;
+        self.sample_and_lerp(fx, fy, fz, rx, (ry - fudge) as f32, rz, ry as f32)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn sample_and_lerp(
+        &self,
+        fx: i32,
+        fy: i32,
+        fz: i32,
+        rx: f32,
+        ry: f32,
+        rz: f32,
+        orig_ry: f32,
+    ) -> f32 {
         let x0 = self.permute(fx);
         let x1 = self.permute(fx + 1);
         let xy00 = self.permute(x0 + fy);
@@ -1241,7 +1348,7 @@ impl FloatPerlin {
         let d111 = Self::grad_dot(self.permute(xy11 + fz + 1), rx - 1.0, ry - 1.0, rz - 1.0);
         let smooth = |t: f32| t * t * t * (t * (t * 6.0 - 15.0) + 10.0);
         let lerp = |a: f32, p0: f32, p1: f32| p0 + a * (p1 - p0);
-        let (ax, ay, az) = (smooth(rx), smooth(ry), smooth(rz));
+        let (ax, ay, az) = (smooth(rx), smooth(orig_ry), smooth(rz));
         let lerp2 = |p00: f32, p10: f32, p01: f32, p11: f32| {
             lerp(ay, lerp(ax, p00, p10), lerp(ax, p01, p11))
         };
@@ -1303,8 +1410,8 @@ impl LegacyNetherNoise {
         };
         let value_factor = (normalization * base_amplitude) as f32;
 
-        let mut random = JavaRandom::new(seed);
-        let build = |random: &mut JavaRandom| -> Vec<(FloatPerlinBox, f64, f32)> {
+        let mut random = crate::random::LegacyRandom::new(seed);
+        let build = |random: &mut crate::random::LegacyRandom| -> Vec<(FloatPerlinBox, f64, f32)> {
             let octaves = mods.len();
             let zero = -first_octave;
             let mut levels: Vec<Option<FloatPerlin>> = (0..octaves).map(|_| None).collect();

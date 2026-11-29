@@ -265,6 +265,9 @@ pub enum DensityFunction {
         input: Box<DensityFunction>,
     },
     Wrapper(Box<DensityFunction>),
+    /// `minecraft:interpolated`: its input is sampled at cell corners and interpolated; any
+    /// enclosing operations run per block on the interpolated value.
+    Interpolated(Box<DensityFunction>),
 }
 
 impl CubicSpline {
@@ -396,7 +399,8 @@ impl DensityFunction {
             | DensityFunction::Clamp { input, .. }
             | DensityFunction::Slice { input, .. }
             | DensityFunction::Cached { input, .. }
-            | DensityFunction::Wrapper(input) => input.bind_noises(noises),
+            | DensityFunction::Wrapper(input)
+            | DensityFunction::Interpolated(input) => input.bind_noises(noises),
             DensityFunction::Binary { arg1, arg2, .. } => {
                 arg1.bind_noises(noises);
                 arg2.bind_noises(noises);
@@ -457,7 +461,8 @@ impl DensityFunction {
             DensityFunction::Mapped { input, .. }
             | DensityFunction::Clamp { input, .. }
             | DensityFunction::Cached { input, .. }
-            | DensityFunction::Wrapper(input) => input.depends_on_y(),
+            | DensityFunction::Wrapper(input)
+            | DensityFunction::Interpolated(input) => input.depends_on_y(),
             DensityFunction::Binary { arg1, arg2, .. } => {
                 arg1.depends_on_y() || arg2.depends_on_y()
             }
@@ -516,7 +521,8 @@ impl DensityFunction {
             DensityFunction::Mapped { input, .. }
             | DensityFunction::Clamp { input, .. }
             | DensityFunction::Slice { input, .. }
-            | DensityFunction::Wrapper(input) => input.has_cached_nodes(),
+            | DensityFunction::Wrapper(input)
+            | DensityFunction::Interpolated(input) => input.has_cached_nodes(),
             DensityFunction::Binary { arg1, arg2, .. } => {
                 arg1.has_cached_nodes() || arg2.has_cached_nodes()
             }
@@ -571,6 +577,81 @@ impl DensityFunction {
         }
     }
 
+    /// When `self` is a cheap expression (constants, unary maps, `add`/`mul`/`min`/`max`) around
+    /// exactly one `interpolated` node, returns that node's input. Vanilla interpolates that input
+    /// between cell corners and evaluates the surrounding expression per block in `f32`.
+    pub fn sole_interpolated(&self) -> Option<&DensityFunction> {
+        match self {
+            DensityFunction::Interpolated(inner) => Some(inner),
+            DensityFunction::Wrapper(inner) => inner.sole_interpolated(),
+            DensityFunction::Mapped { input, .. } => input.sole_interpolated(),
+            DensityFunction::Binary { op, arg1, arg2 } => {
+                if !matches!(
+                    op,
+                    BinaryOp::Add | BinaryOp::Mul | BinaryOp::Min | BinaryOp::Max
+                ) {
+                    return None;
+                }
+                match (arg1.as_ref(), arg2.as_ref()) {
+                    (a, DensityFunction::Constant(_)) => a.sole_interpolated(),
+                    (DensityFunction::Constant(_), b) => b.sole_interpolated(),
+                    _ => None,
+                }
+            }
+            _ => None,
+        }
+    }
+
+    /// Evaluates the expression validated by [`Self::sole_interpolated`] with the interpolated
+    /// node replaced by `v`, using vanilla's `f32` arithmetic.
+    pub fn eval_outer_f32(&self, v: f32) -> f32 {
+        match self {
+            DensityFunction::Interpolated(_) => v,
+            DensityFunction::Constant(c) => *c as f32,
+            DensityFunction::Wrapper(inner) => inner.eval_outer_f32(v),
+            DensityFunction::Mapped { op, input } => {
+                let x = input.eval_outer_f32(v);
+                match op {
+                    MappedOp::Abs => x.abs(),
+                    MappedOp::Square => x * x,
+                    MappedOp::Cube => x * x * x,
+                    MappedOp::HalfNegative => {
+                        if x > 0.0 {
+                            x
+                        } else {
+                            x * 0.5
+                        }
+                    }
+                    MappedOp::QuarterNegative => {
+                        if x > 0.0 {
+                            x
+                        } else {
+                            x * 0.25
+                        }
+                    }
+                    MappedOp::Squeeze => {
+                        let c = x.clamp(-1.0, 1.0);
+                        c / 2.0 - c * c * c / 24.0
+                    }
+                    MappedOp::Negate => -x,
+                }
+            }
+            DensityFunction::Binary { op, arg1, arg2 } => {
+                let a = arg1.eval_outer_f32(v);
+                let b = arg2.eval_outer_f32(v);
+                match op {
+                    BinaryOp::Add => a + b,
+                    BinaryOp::Mul => a * b,
+                    BinaryOp::Min => a.min(b),
+                    BinaryOp::Max => a.max(b),
+                    BinaryOp::Sub => a - b,
+                    BinaryOp::Div => a / b,
+                }
+            }
+            _ => v,
+        }
+    }
+
     /// Evaluates `self` when the caller only needs the result clamped to `[lo, hi]`, allowing
     /// `Min`, `Max`, `Lerp`, `Squeeze`, and `Clamp` subtrees to short-circuit branches that
     /// cannot affect `result.clamp(lo, hi)`.
@@ -583,7 +664,7 @@ impl DensityFunction {
         hi: f64,
     ) -> f64 {
         match self {
-            DensityFunction::Wrapper(inner) => {
+            DensityFunction::Wrapper(inner) | DensityFunction::Interpolated(inner) => {
                 inner.compute_cached_clamped(ctx, noises, cache, lo, hi)
             }
             DensityFunction::Clamp { input, min, max } => input
@@ -767,7 +848,9 @@ impl DensityFunction {
                     val
                 }
             }
-            DensityFunction::Wrapper(inner) => inner.compute_cached(ctx, noises, cache),
+            DensityFunction::Wrapper(inner) | DensityFunction::Interpolated(inner) => {
+                inner.compute_cached(ctx, noises, cache)
+            }
             DensityFunction::Spline(spline) => spline.evaluate_cached(ctx, noises, cache),
             DensityFunction::Mapped { op, input } => {
                 let v = input.compute_cached(ctx, noises, cache);
@@ -1131,9 +1214,9 @@ impl DensityFunction {
             }
             DensityFunction::Spline(spline) => spline.evaluate(ctx, noises),
             DensityFunction::EndOuterIslands(simplex) => simplex.end_island_density(ctx.x, ctx.z),
-            DensityFunction::Cached { input, .. } | DensityFunction::Wrapper(input) => {
-                input.compute(ctx, noises)
-            }
+            DensityFunction::Cached { input, .. }
+            | DensityFunction::Wrapper(input)
+            | DensityFunction::Interpolated(input) => input.compute(ctx, noises),
         }
     }
 }

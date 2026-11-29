@@ -231,6 +231,16 @@ fn vanilla_nether_and_end_json_load_and_generate() {
     assert_eq!(n_chunk.sections().len(), 16);
     assert_eq!(n_chunk.block(0, 0, 0), Some(pal.bedrock as u32));
     assert_eq!(n_chunk.block(0, 127, 0), Some(pal.bedrock as u32));
+    // Regression: the lava sea fills `y < sea_level` (31 and below), never the sea level itself.
+    let (mut lava_below, mut lava_at_sea) = (0usize, 0usize);
+    for z in 0..16 {
+        for x in 0..16 {
+            lava_below += usize::from(n_chunk.block(x, 31, z) == Some(pal.lava as u32));
+            lava_at_sea += usize::from(n_chunk.block(x, 32, z) == Some(pal.lava as u32));
+        }
+    }
+    assert!(lava_below > 0, "expected a lava sea at y=31");
+    assert_eq!(lava_at_sea, 0, "lava must not reach the sea level y=32");
 
     let end_biomes = EndBiomeSource {
         the_end: reg.biome_id("minecraft:the_end").unwrap_or(0),

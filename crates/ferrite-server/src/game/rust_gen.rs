@@ -26,6 +26,8 @@ mod decorate;
 mod fortress;
 #[path = "rust_jigsaw.rs"]
 mod jigsaw;
+#[path = "rust_pieces.rs"]
+mod pieces;
 #[path = "rust_placement.rs"]
 mod placement;
 
@@ -951,6 +953,7 @@ impl RustGenerator {
         let short = id.strip_prefix("minecraft:").unwrap_or(id);
         self.jigsaw_start(dimension, short, cx, cz)
             .map(|start| start.pieces.iter().map(|p| p.bounds).collect())
+            .or_else(|| self.template_piece_boxes(dimension, short, cx, cz))
     }
 
     /// The vanilla jigsaw assembly of the structure starting in a chunk, memoised.
@@ -1072,43 +1075,11 @@ impl RustGenerator {
             }
             "fortress" => Some((cx * 16, 64, cz * 16)),
             "bastion_remnant" => Some((mid_x, 33, mid_z)),
-            "nether_fossil" => {
-                let mut random = fortress::Legacy::large_feature_seed(self.seed as i64, cx, cz);
-                let x = cx * 16 + random.next_int(16);
-                let z = cz * 16 + random.next_int(16);
-                let settings = &self.generator_for(dimension).settings;
-                let top = settings.min_y + settings.height - 1 - 2;
-                let mut y = 32 + random.next_int(top - 32 + 1);
-                let mut raw = Vec::new();
-                let (chunk, _) = self
-                    .generator_for(dimension)
-                    .generate_chunk_into_u16(cx, cz, &mut raw);
-                let (air, water, lava) = (
-                    self.deco.air as u16,
-                    self.deco.water as u16,
-                    self.deco.lava as u16,
-                );
-                let at = |y: i32| -> u16 {
-                    let index = (y - chunk.min_y()) * 256 + (z - cz * 16) * 16 + (x - cx * 16);
-                    usize::try_from(index)
-                        .ok()
-                        .and_then(|i| raw.get(i).copied())
-                        .unwrap_or(air)
-                };
-                while y > sea {
-                    let current = at(y);
-                    y -= 1;
-                    let below = at(y);
-                    if current == air && below != air && below != water && below != lava {
-                        break;
-                    }
-                }
-                (y > sea).then_some((x, y, z))
-            }
+            "nether_fossil" => self.nether_fossil(cx, cz).map(|(p, _)| (p[0], p[1], p[2])),
             "mineshaft" | "mineshaft_mesa" => Some((cx * 16 + 8, 50, cz * 16)),
-            id if id.starts_with("ruined_portal") => {
-                Some((cx * 16, surface(mid_x, mid_z), cz * 16))
-            }
+            id if id.starts_with("ruined_portal") => self
+                .ruined_portal(dimension, id, cx, cz)
+                .map(|(p, _)| (p[0], p[1], p[2])),
             id if id.starts_with("abandoned_camp") => Some((mid_x, surface(mid_x, mid_z), mid_z)),
             _ => Some((mid_x, 64, mid_z)),
         }
@@ -2257,6 +2228,9 @@ impl ChunkGenerator for RustGenerator {
 mod tests {
     use super::*;
 
+    /// FNV-1a of the nether structure starts a real 26.3 server generated for seed 777.
+    const NETHER_ORACLE_HASH: u64 = 10_983_507_094_488_291_412;
+
     /// Nether biomes the real 26.3 server stored for seed 777 (`(x, y, z, biome)`, biome indexed
     /// into `nether_wastes, crimson_forest, warped_forest, soul_sand_valley, basalt_deltas`).
     /// This pins the legacy float `temperature` / `vegetation` noise of the nether biome source.
@@ -2689,69 +2663,38 @@ mod tests {
         }
     }
 
+    /// The nether structure starts (including nether fossils and ruined portals) of the 64x64 chunk
+    /// area around the origin equal what a real 26.3 server generated for seed 777. The checksum
+    /// covers every `(structure, chunk, piece boxes)` of the server run (83 starts).
     #[test]
-    fn nether_dump() {
-        let Ok(path) = std::env::var("NETHER_ORACLE") else {
-            return;
-        };
+    fn nether_structure_starts_match_the_26_3_server() {
         let base = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../vanilla/26.3/generated");
+        if !base.exists() {
+            return;
+        }
         let registry = Arc::new(RuntimeRegistry::load(&base).unwrap());
         let g = RustGenerator::with_vanilla_data(777, Arc::clone(&registry), &base);
-        let mut want = std::collections::BTreeMap::new();
-        for line in std::fs::read_to_string(path).unwrap().lines() {
-            let v: serde_json::Value = serde_json::from_str(line).unwrap();
-            let (cx, cz) = (
-                v["cx"].as_i64().unwrap() as i32,
-                v["cz"].as_i64().unwrap() as i32,
-            );
-            if !(0..64).contains(&cx) || !(0..64).contains(&cz) {
-                continue;
-            }
-            let id = v["id"].as_str().unwrap().to_owned();
-            let boxes: Vec<Vec<i64>> = v["children"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .map(|c| {
-                    c[1].as_array()
-                        .unwrap()
-                        .iter()
-                        .map(|n| n.as_i64().unwrap())
-                        .collect()
-                })
-                .collect();
-            want.insert((id, cx, cz), boxes);
-        }
         let mut got = std::collections::BTreeMap::new();
         for cz in 0..64 {
             for cx in 0..64 {
-                for (id, b) in g.structure_starts(Dimension::Nether, cx, cz).unwrap() {
+                for (id, _) in g.structure_starts(Dimension::Nether, cx, cz).unwrap() {
                     let pieces = g.structure_pieces(Dimension::Nether, &id, cx, cz).unwrap();
-                    let _ = b;
                     got.insert((id, cx, cz), pieces);
                 }
             }
         }
-        for (k, w) in &want {
-            match got.get(k) {
-                None => eprintln!("MISSING {k:?}"),
-                Some(p) => {
-                    let p: Vec<Vec<i64>> = p
-                        .iter()
-                        .map(|b| b.iter().map(|&n| i64::from(n)).collect())
-                        .collect();
-                    if &p != w {
-                        eprintln!("DIFF {k:?}\n want {w:?}\n got  {p:?}");
-                    }
-                }
+        let mut hash = 0xcbf2_9ce4_8422_2325_u64;
+        for ((id, cx, cz), pieces) in &got {
+            let line = format!("{id}|{cx}|{cz}|{pieces:?}");
+            for byte in line.bytes() {
+                hash = (hash ^ u64::from(byte)).wrapping_mul(0x0000_0100_0000_01b3);
             }
         }
-        for k in got.keys() {
-            if !want.contains_key(k) {
-                eprintln!("EXTRA {k:?}");
-            }
-        }
-        eprintln!("want {} got {}", want.len(), got.len());
+        assert_eq!(got.len(), 83);
+        assert_eq!(
+            hash, NETHER_ORACLE_HASH,
+            "nether structure starts diverge from the server"
+        );
     }
 
     #[test]

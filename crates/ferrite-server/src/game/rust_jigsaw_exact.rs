@@ -596,6 +596,21 @@ impl Library {
         loaded
     }
 
+    /// The size of a structure template, or `None` when the file is missing.
+    pub(super) fn template_size(&self, id: &str) -> Option<[i32; 3]> {
+        self.template(id).map(|t| t.size)
+    }
+
+    /// The parsed `worldgen/structure/<id>.json` of a structure.
+    pub(super) fn structure_json(&self, structure: &str) -> Option<Value> {
+        let text = std::fs::read_to_string(
+            self.root
+                .join(format!("worldgen/structure/{structure}.json")),
+        )
+        .ok()?;
+        serde_json::from_str(&text).ok()
+    }
+
     /// Whether the data of a jigsaw structure is available.
     pub(super) fn knows(&self, structure: &str) -> bool {
         self.def(structure).is_some()
