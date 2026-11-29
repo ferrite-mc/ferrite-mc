@@ -432,3 +432,43 @@ generated vanilla data, so they are not a gap.
 - Movement: `MoveControl`/`LookControl`/`JumpControl` smoothing (rotation limits per tick) is not
   checked against vanilla.
 - Stale text: the villager header comment still says 16 waypoints; the pathfinder keeps 128.
+
+## Tenth pass: comparison against the 26.3 jar (spawning, pathfinding, controls)
+
+Vanilla values read with `javap -c` from `MobCategory`, `PathType`, `NaturalSpawner`,
+`MoveControl`, `LookControl`. Status: **diff** = differs from vanilla, **ok** = matches.
+
+### Spawning
+| Item | Vanilla | Ferrite | Status |
+|---|---|---|---|
+| Category caps | monster 70, creature 10, ambient 15, axolotls 5, underground_water 5, water_creature 5, water_ambient 20 (per 17x17 chunks) | monster 70, creature 10 only | **diff**: five categories missing (bats, squid/cod/dolphin, glow squid, tropical fish, axolotl) |
+| Biome lists | `natural_mob_spawns` per category | creature and monster read from the biome JSON | **diff**: other categories ignored; `spawn_costs` (nether/soul sand valley density) and structure spawns ignored |
+| Attempts | every spawnable chunk, one random column each, 3 clusters, every tick (animals only every 400 ticks plus 10% at chunk generation) | 1 attempt per region per tick for both categories, animals every tick, no generation-time spawn | **diff** |
+| Cluster scatter | each member offset `nextInt(6) - nextInt(6)`, up to 3 clusters per attempt, group capped by `maxSpawnClusterSize` | each member within +-1 block, one cluster | **diff** |
+| Monster light | `getMaxLocalRawBrightness <= uniform(0..7)` re-sampled each time, sky light must not exceed `nextInt(32)` | fixed `<= 7` | **diff**: light 7 spawns always instead of 1 in 8 |
+| Min distance | 24 blocks from players (`576`) | 24 | ok |
+| Slime | slime chunk, y < 40 | same | ok |
+| Attributes | from the entity's `createAttributes` | generated vanilla data | ok |
+
+### Pathfinding (`PathType` malus, 26.3)
+Vanilla: blocked (-1) for fence/wall/closed gate, lava, powder snow, damaging blocks (cactus,
+sweet berry, magma), leaves, closed wooden door (unless openable), iron door, unpassable rail;
+water 8, water border 8, fire-in-neighbour 8, damaging-in-neighbour 8, sticky honey 8, fire 16,
+breach 4, big-mobs-close-to-danger 4, everything else 0.
+- ok: lava blocked, water cost 8 (`DEFAULT_WATER_COST`), door handling, 1.5 heuristic weight,
+  diagonal corner rule, 3-block drop.
+- **diff**: fences, walls and fence gates are walkable ground, so mobs path over them (vanilla
+  treats them as blocked).
+- **diff**: leaves are walkable ground (vanilla blocked).
+- **diff**: fire, cactus, sweet berries, magma, campfires, powder snow, honey and cocoa carry no
+  penalty or block, and neighbour-of-danger and water-border (+8 next to water) are absent.
+- **diff**: step cost is an integer straight/diagonal metric; vanilla uses euclidean distance plus
+  malus. Search is capped at 4096 expansions; vanilla uses `followRange * 16` visited nodes.
+
+### Movement and look controls
+- **diff**: body and head yaw snap instantly (`data.yaw = yaw; data.head_yaw = yaw`). Vanilla
+  `MoveControl` turns the body at most 90 degrees per tick and `LookControl` the head at most
+  10 degrees per tick, pitch 40.
+- Ground acceleration uses a flat 0.21 factor; vanilla `moveRelative` uses
+  `0.21600002 / friction^3`. Small error, ok for flat ground, wrong on ice and soul sand.
+- No `JumpControl`: a mob jumps when it walked into a block last tick.
