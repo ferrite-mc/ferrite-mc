@@ -56,6 +56,7 @@ pub mod raid;
 mod rng;
 pub mod sheep;
 pub mod shoulder;
+pub mod silverfish;
 pub mod spawn;
 pub mod spear;
 pub mod spider;

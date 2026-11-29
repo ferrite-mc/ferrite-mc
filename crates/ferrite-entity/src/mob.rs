@@ -982,6 +982,8 @@ pub struct MobState {
     pub attack_cooldown: u16,
     /// Spear charge/retreat state (vanilla `SpearUseGoal`).
     pub spear: crate::spear::SpearUse,
+    /// Silverfish: ticks until a hurt one wakes the infested blocks around it (0 = idle).
+    pub friend_timer: u8,
     /// Ticks of panic left after being hurt (vanilla `PanicGoal`).
     pub panic: u16,
     /// Where the panic flee goal runs from.
@@ -1204,6 +1206,7 @@ impl MobState {
             last_killer: None,
             attack_cooldown: 0,
             spear: crate::spear::SpearUse::default(),
+            friend_timer: 0,
             panic: 0,
             panic_from: None,
             swell: 0,
@@ -2194,6 +2197,10 @@ pub fn hurt_with(
         let mob = state_mut(store, key)?;
         mob.health = health;
         mob.hurt_time = HURT_COOLDOWN;
+        if mob.kind == MobKind::Silverfish && health > 0.0 {
+            // `SilverfishWakeUpFriendsGoal.notifyHurt`.
+            mob.friend_timer = crate::silverfish::WAKE_DELAY_TICKS;
+        }
     }
     if let Some(source) = source {
         knockback(store, key, source);

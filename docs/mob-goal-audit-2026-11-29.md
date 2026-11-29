@@ -250,3 +250,15 @@ What was **not** done and why: none of the five gaps above was implemented in th
 needs the infested block family plus a region-side block event, Panda and Dolphin need new
 per-mob state and metadata, and the Drowned goals need water-aware pathing; each deserves its own
 slice with the jar read first.
+
+### Silverfish: implemented
+
+`silverfish.rs` holds the host/infested pairs (`InfestedBlock`). A hurt silverfish waits 20 ticks,
+then `MobEvent::SilverfishWake` breaks up to 8 infested blocks within 10x5x10 (each releases a
+silverfish, or reverts to its host with `mob_griefing` off). An idle silverfish with `mob_griefing`
+on tries one random neighbouring block each tick with probability 1/10 and, on a host block,
+turns it infested and vanishes (`SilverfishMerge`). Breaking an infested block in survival without
+Silk Touch releases a silverfish. Simplified: the wake-up scan takes the first blocks found in a
+fixed order rather than vanilla's incremental per-tick scan, and the merge needs no idle
+navigation check. Still open from the fourth slice: Panda, Dolphin, Drowned water goals, Fox
+shelter and item search, raider raid pathing.

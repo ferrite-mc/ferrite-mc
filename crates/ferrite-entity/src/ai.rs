@@ -579,6 +579,10 @@ pub enum MobEvent {
     /// A door-using mob (villager or piglin) opens (`open = true`) or closes (`open = false`) a
     /// hand-openable door at `at` (its lower half), applied only by the owning region.
     SetDoor { at: [i32; 3], open: bool },
+    /// A silverfish wants to hide in the host block at `at` (`SilverfishMergeWithStoneGoal`).
+    SilverfishMerge { key: crate::EntityKey, at: [i32; 3] },
+    /// A hurt silverfish wakes the infested blocks around `center`.
+    SilverfishWake { center: Vec3 },
     /// A creeper's fuse started: the region plays the hiss at `at`
     /// (`crate::creeper::HISS_SOUND`).
     Hiss { at: Vec3 },
@@ -1199,6 +1203,42 @@ pub fn tick_full_with_scratch(
                 state.anger = state.anger.saturating_sub(1);
                 if state.anger == 0 {
                     state.target = None;
+                }
+            }
+        }
+        if kind == MobKind::Silverfish {
+            let (timer, idle) =
+                mob::state(store, key).map_or((0, false), |s| (s.friend_timer, s.target.is_none()));
+            if timer > 0 {
+                if let Some(state) = mob::state_mut(store, key) {
+                    state.friend_timer -= 1;
+                }
+                if timer == 1 {
+                    events.push(MobEvent::SilverfishWake {
+                        center: store.pos(key).unwrap_or_default(),
+                    });
+                }
+            } else if *griefing && idle && rng.next_int(10) == 0 {
+                // `SilverfishMergeWithStoneGoal.canUse`: look at one random neighbouring block.
+                let at = store.pos(key).unwrap_or_default();
+                let (dx, dy, dz) = [
+                    (1, 0, 0),
+                    (-1, 0, 0),
+                    (0, 1, 0),
+                    (0, -1, 0),
+                    (0, 0, 1),
+                    (0, 0, -1),
+                ][rng.next_int(6) as usize];
+                let cell = [
+                    at.x.floor() as i32 + dx,
+                    (at.y + 0.5).floor() as i32 + dy,
+                    at.z.floor() as i32 + dz,
+                ];
+                if blocks
+                    .block_state(cell[0], cell[1], cell[2])
+                    .is_some_and(|s| crate::silverfish::infested_by_host(s).is_some())
+                {
+                    events.push(MobEvent::SilverfishMerge { key, at: cell });
                 }
             }
         }
@@ -8587,6 +8627,44 @@ mod tests {
         assert!(mob::retaliate(&mut store, hurt, player));
         assert_eq!(mob::state(&store, near).unwrap().target, Some(player));
         assert_eq!(mob::state(&store, far).unwrap().target, None);
+    }
+
+    #[test]
+    fn a_hurt_silverfish_wakes_friends_and_an_idle_one_merges_into_stone() {
+        let mut store = EntityStore::default();
+        let mut rng = Rng::new(78);
+        let world = TestWorld::flat(64);
+        let rules = MobRules {
+            griefing: true,
+            ..MobRules::default()
+        };
+        let far_player = [Target {
+            uuid: Uuid::from_u128(0xF4B),
+            pos: Vec3::new(40.5, 64.0, 0.5),
+        }];
+        let fish = store.insert(new_mob(
+            MobKind::Silverfish,
+            Vec3::new(0.5, 64.0, 0.5),
+            &mut rng,
+        ));
+        mob::hurt(&mut store, fish, 1.0, None);
+        let mut woke = false;
+        for _ in 0..25 {
+            for ev in tick_full(&mut store, &world, &far_player, &rules, &[], &[], &mut rng) {
+                woke |= matches!(ev, MobEvent::SilverfishWake { .. });
+            }
+        }
+        assert!(woke, "a hurt silverfish wakes its friends after 20 ticks");
+        let mut merged = false;
+        for _ in 0..400 {
+            for ev in tick_full(&mut store, &world, &far_player, &rules, &[], &[], &mut rng) {
+                merged |= matches!(ev, MobEvent::SilverfishMerge { .. });
+            }
+        }
+        assert!(
+            merged,
+            "an idle silverfish eventually picks a stone neighbour"
+        );
     }
 
     #[test]

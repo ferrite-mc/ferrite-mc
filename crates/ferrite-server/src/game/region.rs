@@ -9114,6 +9114,8 @@ impl Region {
                 } => self.break_door(ctx, at),
                 ai::MobEvent::BreakDoor { .. } => {}
                 ai::MobEvent::SetDoor { at, open } => self.set_door_open(ctx, at, open),
+                ai::MobEvent::SilverfishMerge { key, at } => self.silverfish_merge(ctx, key, at),
+                ai::MobEvent::SilverfishWake { center } => self.silverfish_wake(ctx, center),
                 ai::MobEvent::Hiss { at } => self.play_sound_near(
                     at,
                     ferrite_entity::creeper::HISS_SOUND,
@@ -12124,6 +12126,92 @@ impl Region {
             1.0,
             1.0,
         );
+    }
+
+    /// `SilverfishMergeWithStoneGoal.start`: the silverfish turns the host block into its
+    /// infested form and disappears into it.
+    fn silverfish_merge(
+        &mut self,
+        ctx: &TickContext,
+        key: ferrite_entity::EntityKey,
+        at: [i32; 3],
+    ) {
+        let Some(source) = ctx.source.as_deref() else {
+            return;
+        };
+        let chunk = ChunkPos(at[0].div_euclid(16), at[2].div_euclid(16));
+        if !self.held_chunks.contains_key(&chunk) {
+            return;
+        }
+        let Some(infested) = source
+            .block(at[0], at[1], at[2])
+            .and_then(|s| u16::try_from(s).ok())
+            .and_then(ferrite_entity::silverfish::infested_by_host)
+        else {
+            return;
+        };
+        self.place_blocks(ctx, &[(at, infested)]);
+        if let Some(flags) = self.entities.flags_mut(key) {
+            flags.set(Flags::REMOVED, true);
+        }
+    }
+
+    /// `SilverfishWakeUpFriendsGoal.tick`: the infested blocks around a hurt silverfish break
+    /// (each releases a silverfish, or reverts to its host with `mob_griefing` off).
+    fn silverfish_wake(&mut self, ctx: &TickContext, center: ferrite_math::Vec3) {
+        use ferrite_entity::silverfish as sf;
+        let Some(source) = ctx.source.as_deref() else {
+            return;
+        };
+        let griefing = Self::mob_griefing(ctx);
+        let (cx, cy, cz) = (
+            center.x.floor() as i32,
+            center.y.floor() as i32,
+            center.z.floor() as i32,
+        );
+        let mut found = Vec::new();
+        'scan: for dy in -sf::WAKE_HEIGHT..=sf::WAKE_HEIGHT {
+            for dx in -sf::WAKE_RADIUS..=sf::WAKE_RADIUS {
+                for dz in -sf::WAKE_RADIUS..=sf::WAKE_RADIUS {
+                    let pos = [cx + dx, cy + dy, cz + dz];
+                    let chunk = ChunkPos(pos[0].div_euclid(16), pos[2].div_euclid(16));
+                    if !self.held_chunks.contains_key(&chunk) {
+                        continue;
+                    }
+                    let Some(state) = source
+                        .block(pos[0], pos[1], pos[2])
+                        .and_then(|s| u16::try_from(s).ok())
+                    else {
+                        continue;
+                    };
+                    if sf::is_infested(state) {
+                        found.push((pos, state));
+                        if found.len() >= sf::WAKE_MAX_BLOCKS {
+                            break 'scan;
+                        }
+                    }
+                }
+            }
+        }
+        for (pos, state) in found {
+            if griefing {
+                self.place_blocks(ctx, &[(pos, 0)]);
+                self.spawn_infested_silverfish(pos);
+            } else if let Some(host) = sf::host_by_infested(state) {
+                self.place_blocks(ctx, &[(pos, host)]);
+            }
+        }
+    }
+
+    /// `InfestedBlock.spawnAfterBreak`: a silverfish appears where the block was.
+    fn spawn_infested_silverfish(&mut self, pos: [i32; 3]) {
+        let at = ferrite_math::Vec3::new(
+            f64::from(pos[0]) + 0.5,
+            f64::from(pos[1]),
+            f64::from(pos[2]) + 0.5,
+        );
+        let record = ferrite_entity::mob::new_mob(MobKind::Silverfish, at, &mut self.rng);
+        self.entities.insert(record);
     }
 
     /// `InteractWithDoor`: opens or closes both halves of a hand-openable door owned by this
@@ -16268,6 +16356,15 @@ impl Region {
             };
             let at = [pos.x, pos.y, pos.z];
             let entity = p.menus.broken_entities.remove(&at).unwrap_or_default();
+            // `InfestedBlock.spawnAfterBreak`: breaking an infested block without Silk Touch
+            // releases a silverfish.
+            if block_drops
+                && p.gamemode == 0
+                && ferrite_entity::silverfish::is_infested(state)
+                && ferrite_entity::combat::enchantment_level(held, "minecraft:silk_touch") == 0
+            {
+                self.spawn_infested_silverfish(at);
+            }
             if block_drops {
                 for stack in super::drops::block_drop_stacks(state, held, &mut self.rng, &entity) {
                     let record = item::pop_resource_stack(at, &stack, &mut self.rng);
