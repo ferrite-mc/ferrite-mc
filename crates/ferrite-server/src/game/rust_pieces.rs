@@ -288,6 +288,15 @@ impl RustGenerator {
                 .shipwreck(short == "shipwreck_beached", cx, cz)
                 .map(|b| vec![b]),
             "igloo" => self.igloo(cx, cz),
+            // `OceanMonumentStructure.createTopPiece`: 58x23x58 at (minX - 29, 39, minZ - 29).
+            "monument" => Some(vec![[
+                cx * 16 - 29,
+                39,
+                cz * 16 - 29,
+                cx * 16 - 29 + 57,
+                39 + 22,
+                cz * 16 - 29 + 57,
+            ]]),
             "mineshaft" | "mineshaft_mesa" => {
                 Some(self.mineshaft(short == "mineshaft_mesa", cx, cz))
             }
