@@ -1,11 +1,13 @@
 # Documentation map
 
-Current as of **2026-11-28**.
+Current as of **2026-11-29**.
 
 ## Current references
 
 - [`../README.md`](../README.md) / [`../README.en.md`](../README.en.md) — project status, build,
   verification and roadmap.
+- [`handoff/2026-11-29-current-state.md`](handoff/2026-11-29-current-state.md) — current-state
+  handover: HEAD, the 2026-11-28 benchmark/regression work, verification status and next actions.
 - [`BACKLOG.md`](BACKLOG.md) — the single list of open work.
 - [`COMMANDS-STATUS.md`](COMMANDS-STATUS.md) — command-tree parity and remaining command blockers.
 - Gameplay and world:
@@ -30,7 +32,8 @@ the current work queue. Check the source and `BACKLOG.md` before acting on them.
 - [`coordinator/cleanup-2026-11-11.md`](coordinator/cleanup-2026-11-11.md)
 - [`coordinator/orca-4lane.md`](coordinator/orca-4lane.md)
 - [`handoff-runtime-worlds-2026-11-11.md`](handoff-runtime-worlds-2026-11-11.md)
-- [`handoff/`](handoff/) — per-lane briefs, status notes and handoffs.
+- [`handoff/`](handoff/) — older per-lane briefs, status notes and handoffs (the 2026-11-29
+  current-state handover above is the exception).
 - [`release-notes-v0.1.6.md`](release-notes-v0.1.6.md),
   [`release-notes-v0.2.1.md`](release-notes-v0.2.1.md) — historical release notes.
 

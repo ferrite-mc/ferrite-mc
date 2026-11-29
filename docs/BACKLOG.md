@@ -363,6 +363,14 @@ Real-client plugin UI checks remain manual.
   6.012 / 6.448 ms (superflat / fixture, average; p99 8.686 / 12.525 and 20.399 / 28.555 ms).
   Details, bisect and raw runs: `docs/perf/2026-11-28/800-bots.md`. See also
   `docs/perf/2026-11-19/holder-batching.md`.
+- 2026-11-29 follow-ups (400 bots, still/view10, interleaved A/B; details in
+  `docs/handoff/2026-11-29-current-state.md` §2.4): `target-cpu=x86-64-v3`/`native` made no
+  measurable difference, so the release stays portable. `examples/bots` measures with glibc malloc
+  while the server uses mimalloc; with mimalloc the harness averages ~12% lower MSPT and ~58% lower
+  superflat p99 (RSS +40%), so bot numbers in these docs are conservative. Locator bar pair loop:
+  per-receiver lookups hoisted and one `sent` probe per pair, `ferrite-locator` ~22% -> ~18% of
+  samples (no MSPT change, it is off the coordinator). Still the largest serial item:
+  `global-tick/entity-tracking` ~2.15 ms/tick at 400 clustered bots.
 - `/tick rate 10000` coordinator event-branch starvation is fixed (`events.recv()` now precedes
   `clock.tick()` in `game/mod.rs`, keeping `signals.recv()` first; pinned by
   `unpaced_tick_rate_does_not_starve_console_commands_or_shutdown`). The unpaced holder suites in
