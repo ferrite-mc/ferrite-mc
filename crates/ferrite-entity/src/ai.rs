@@ -1261,6 +1261,9 @@ pub fn tick_full_with_scratch(
         if kind == MobKind::Vex {
             tick_vex_life(store, key);
         }
+        if kind == MobKind::IronGolem {
+            tick_offer_flower(store, key, *monsters_burn, rng, &mut events);
+        }
         if kind == MobKind::Piglin
             && crate::piglin::tick_admiring(store, key) == crate::piglin::Admire::Barter
         {
@@ -2024,9 +2027,88 @@ pub fn tick_full_with_scratch(
                                 flying_to = Some(start.y);
                             }
                         }
+                        MobKind::Phantom => {
+                            directed = true;
+                            // `Phantom` attack strategy: circle an anchor 20-40 blocks above the
+                            // target, then sweep down at it every 8-12 seconds.
+                            const SEA_LEVEL: f64 = 63.0;
+                            let (phase, anchor, sweep_in) = mob::state(store, key)
+                                .map(|s| (s.ram_phase, s.ram_target, s.special_timer))
+                                .unwrap_or((0, None, 0));
+                            let pick_anchor = |rng: &mut Rng| {
+                                Vec3::new(
+                                    target.pos.x.floor() + 0.5,
+                                    (target.pos.y.floor() + f64::from(20 + rng.next_int(20)))
+                                        .max(SEA_LEVEL + 1.0),
+                                    target.pos.z.floor() + 0.5,
+                                )
+                            };
+                            let anchor = match anchor {
+                                Some(a) => a,
+                                None => {
+                                    let a = pick_anchor(rng);
+                                    if let Some(state) = mob::state_mut(store, key) {
+                                        state.ram_target = Some(a);
+                                        state.special_timer = 10;
+                                    }
+                                    a
+                                }
+                            };
+                            let goal;
+                            if phase == 1 {
+                                // `PhantomSweepAttackGoal`: dive at the target's body.
+                                goal = Vec3::new(target.pos.x, target.pos.y + 0.9, target.pos.z);
+                                let hit = horizontal <= 1.0
+                                    && start.y < target.pos.y + PLAYER_HEIGHT
+                                    && start.y + f64::from(kind.props().height) > target.pos.y;
+                                let bumped = flags.has(Flags::HORIZONTAL_COLLISION)
+                                    || mob::state(store, key).is_some_and(|s| s.hurt_time > 0);
+                                if hit {
+                                    events.push(MobEvent::Melee {
+                                        player: target.uuid,
+                                        damage: kind.attack_damage(),
+                                        from: start,
+                                        attacker: key,
+                                    });
+                                }
+                                if (hit || bumped)
+                                    && let Some(state) = mob::state_mut(store, key)
+                                {
+                                    state.ram_phase = 0;
+                                }
+                            } else {
+                                // `PhantomCircleAroundAnchorGoal`: orbit the anchor.
+                                let angle = f64::from(sweep_in) * 0.12;
+                                goal = Vec3::new(
+                                    anchor.x + angle.cos() * 8.0,
+                                    anchor.y,
+                                    anchor.z + angle.sin() * 8.0,
+                                );
+                                let mut begin = false;
+                                if let Some(state) = mob::state_mut(store, key) {
+                                    state.special_timer = state.special_timer.saturating_sub(1);
+                                    if state.special_timer == 0 {
+                                        begin = true;
+                                        state.ram_phase = 1;
+                                        state.special_timer = ((8 + rng.next_int(4)) * 20) as u16;
+                                        state.ram_target = Some(pick_anchor(rng));
+                                    }
+                                }
+                                if begin {
+                                    events.push(MobEvent::Sound {
+                                        at: start,
+                                        sound: "minecraft:entity.phantom.swoop",
+                                        volume: 1.0,
+                                        pitch: 1.0,
+                                    });
+                                }
+                            }
+                            walking = Some(yaw_towards(goal.x - start.x, goal.z - start.z));
+                            speed = 1.0;
+                            flying_to = Some(goal.y);
+                        }
                         MobKind::PiglinBrute
                         | MobKind::Vindicator
-                        | MobKind::Phantom
                         | MobKind::Silverfish
                         | MobKind::Endermite
                         | MobKind::Giant
@@ -4075,7 +4157,20 @@ pub fn tick_full_with_scratch(
         // Vanilla `Slime.SlimeKeepOnJumpingGoal`: slimes and magma cubes hop periodically instead
         // of sliding flat along the ground.
         if matches!(kind, MobKind::Slime | MobKind::MagmaCube) && !no_ai && walking.is_some() {
-            let hop_now = was_on_ground && rng.next_int(14) == 0;
+            // `Slime.SlimeMoveControl`: `jumpDelay` counts down on the ground, then resets to
+            // `nextInt(20) + 10` (a third of that while aggressive).
+            let mut hop_now = false;
+            if was_on_ground && let Some(state) = mob::state_mut(store, key) {
+                state.long_jump_cooldown = state.long_jump_cooldown.saturating_sub(1);
+                if state.long_jump_cooldown == 0 {
+                    let mut delay = (rng.next_int(20) + 10) as u16;
+                    if directed {
+                        delay /= 3;
+                    }
+                    state.long_jump_cooldown = delay.max(1);
+                    hop_now = true;
+                }
+            }
             if hop_now {
                 let cube_size = mob::state(store, key).map_or(1, |s| s.cube_size);
                 let jump = if kind == MobKind::MagmaCube {
@@ -4570,6 +4665,49 @@ fn is_villager_threat(kind: MobKind) -> bool {
                 | MobKind::Ravager
                 | MobKind::Zoglin
         )
+}
+
+/// `OfferFlowerGoal`: in daylight a golem has a 1 in 8000 chance per tick of holding a poppy out
+/// to a villager within 6x2x6 for 400 ticks (entity events 11 and 34 start and stop the pose).
+fn tick_offer_flower(
+    store: &mut EntityStore,
+    key: EntityKey,
+    daylight: bool,
+    rng: &mut Rng,
+    events: &mut Vec<MobEvent>,
+) {
+    let Some(pos) = store.pos(key) else {
+        return;
+    };
+    let offering = mob::state(store, key).is_some_and(|s| s.spell_hold > 0);
+    if offering {
+        let mut stop = false;
+        if let Some(state) = mob::state_mut(store, key) {
+            state.spell_hold -= 1;
+            stop = state.spell_hold == 0;
+        }
+        if stop {
+            events.push(MobEvent::Status { key, status: 34 });
+        }
+        return;
+    }
+    if !daylight || rng.next_int(8000) != 0 {
+        return;
+    }
+    let villager_near = store.keys().iter().any(|&k| {
+        mob::state(store, k).is_some_and(|s| s.kind == MobKind::Villager)
+            && store.pos(k).is_some_and(|p| {
+                (p.x - pos.x).abs() <= 6.0
+                    && (p.y - pos.y).abs() <= 2.0
+                    && (p.z - pos.z).abs() <= 6.0
+            })
+    });
+    if villager_near {
+        if let Some(state) = mob::state_mut(store, key) {
+            state.spell_hold = 400;
+        }
+        events.push(MobEvent::Status { key, status: 11 });
+    }
 }
 
 /// `Vex.tick`: a summoned vex starves one point of health every second once its limited life
@@ -9824,6 +9962,126 @@ mod tests {
             bit |= evs.iter().any(|e| matches!(e, MobEvent::Melee { .. }));
         }
         assert!(charged && bit, "vex charges and bites");
+    }
+
+    #[test]
+    fn iron_golem_offers_a_flower_to_a_nearby_villager_for_400_ticks() {
+        let mut store = EntityStore::default();
+        let mut rng = Rng::new(4);
+        let golem = store.insert(new_mob(
+            MobKind::IronGolem,
+            Vec3::new(0.5, 64.0, 0.5),
+            &mut rng,
+        ));
+        store.insert(new_mob(
+            MobKind::Villager,
+            Vec3::new(3.5, 64.0, 0.5),
+            &mut rng,
+        ));
+        let mut events = Vec::new();
+        let mut start = None;
+        for tick in 0..200_000 {
+            events.clear();
+            tick_offer_flower(&mut store, golem, true, &mut rng, &mut events);
+            if events
+                .iter()
+                .any(|e| matches!(e, MobEvent::Status { status: 11, .. }))
+            {
+                start = Some(tick);
+                break;
+            }
+        }
+        assert!(start.is_some(), "a 1/8000 roll lands within 200k ticks");
+        let mut ticks = 0;
+        loop {
+            events.clear();
+            tick_offer_flower(&mut store, golem, true, &mut rng, &mut events);
+            ticks += 1;
+            if events
+                .iter()
+                .any(|e| matches!(e, MobEvent::Status { status: 34, .. }))
+            {
+                break;
+            }
+            assert!(ticks < 1000);
+        }
+        assert_eq!(ticks, 400);
+    }
+
+    #[test]
+    fn phantom_circles_high_above_then_sweeps_down_to_bite() {
+        let mut store = EntityStore::default();
+        let mut rng = Rng::new(21);
+        let world = TestWorld::flat(64);
+        let target = [Target {
+            uuid: Uuid::from_u128(9),
+            pos: Vec3::new(0.5, 64.0, 0.5),
+        }];
+        let phantom = store.insert(new_mob(
+            MobKind::Phantom,
+            Vec3::new(0.5, 90.0, 6.5),
+            &mut rng,
+        ));
+        let mut bit = false;
+        let mut max_y: f64 = 0.0;
+        let mut swept = false;
+        for _ in 0..1200 {
+            let evs = tick_full(
+                &mut store,
+                &world,
+                &target,
+                &MobRules::default(),
+                &[],
+                &[],
+                &mut rng,
+            );
+            bit |= evs.iter().any(|e| matches!(e, MobEvent::Melee { .. }));
+            swept |= mob::state(&store, phantom).is_some_and(|s| s.ram_phase == 1);
+            max_y = max_y.max(store.pos(phantom).unwrap().y);
+        }
+        assert!(swept, "the phantom starts a sweep");
+        assert!(max_y > 80.0, "it circles well above the target first");
+        assert!(bit, "the sweep ends in a bite");
+    }
+
+    #[test]
+    fn aggressive_slimes_hop_three_times_as_often_as_idle_ones() {
+        let hops = |targets: &[Target]| {
+            let mut store = EntityStore::default();
+            let mut rng = Rng::new(8);
+            let world = TestWorld::flat(64);
+            let slime = store.insert(new_mob(MobKind::Slime, Vec3::new(0.5, 64.0, 0.5), &mut rng));
+            let mut count = 0;
+            let mut airborne = false;
+            for _ in 0..600 {
+                tick_full(
+                    &mut store,
+                    &world,
+                    targets,
+                    &MobRules::default(),
+                    &[],
+                    &[],
+                    &mut rng,
+                );
+                let up = store.vel(slime).is_some_and(|v| v.y > 0.2);
+                if up && !airborne {
+                    count += 1;
+                }
+                airborne = up;
+            }
+            count
+        };
+        let chase = [Target {
+            uuid: Uuid::from_u128(5),
+            pos: Vec3::new(200.0, 64.0, 0.5),
+        }];
+        let near = [Target {
+            uuid: Uuid::from_u128(5),
+            pos: Vec3::new(10.0, 64.0, 0.5),
+        }];
+        let idle = hops(&chase);
+        let aggressive = hops(&near);
+        assert!(aggressive > idle, "{aggressive} vs {idle}");
     }
 
     #[test]

@@ -203,8 +203,11 @@ and vault and trading screens.
   Zombified Piglin and Piglin (simplified), the zombie weapon/armor rolls, villager panic.
   Villager breeding, hero gifts, farmer composter work, bed jumping, food sharing and inventory
   drops are in (simplified), as are Johnny, the raider shout, wolf llama avoidance and spear
-  repositioning. Open:
-  priority/timing parity of the goals of mobs not yet compared one by one.
+  repositioning. The sixth pass (rabbit avoid, strider lava, parrot flight, ocelot trust/avoid,
+  ghast/shulker/guardian timings, evoker spells with real fangs, vex charge and limited life,
+  phantom circle/sweep, slime hop delay, iron golem flower) is in the audit doc. Open: the
+  unmodelled items listed at its end (cat goals, parrot shoulder landing, shulker peek/defense,
+  wololo, `getPosAway` scatter, raid POI list).
 
 - Entity replacement when a player leaves and returns to chunks is pinned by regression tests
   (`two_viewers_one_leaving_first_then_reentry_keeps_one_entity` in `game/mod.rs`,

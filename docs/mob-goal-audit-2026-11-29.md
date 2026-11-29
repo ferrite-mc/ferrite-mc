@@ -319,3 +319,40 @@ pig, sheep, chicken), raider `PathfindToRaid` (3) and `MoveThroughVillage` (4) a
 (equal priority, registered first), and the wolf fix above. Not compared one by one: the other
 mobs in `goals.json` (rabbit, strider, parrot, cat/ocelot, iron golem, evoker spells, guardian,
 phantom, shulker, vex, slime, blaze, ghast), so their relative order is unverified.
+
+## Sixth pass: remaining mobs compared against `extract_goals.py` and `extract_goal_speeds.py`
+
+`tools/extract_goal_speeds.py` now writes the speed modifier and range constants of every goal, so
+the per-mob speeds below come from the jar rather than from memory.
+
+Now matching 26.3:
+
+- Rabbit (`RabbitAvoidEntityGoal`), strider (lava seeking and the shiver/cold flags), parrot
+  (`FlyingMoveControl` climb, follow owner) and ocelot (trust, `OcelotAvoidEntityGoal`).
+- Ghast `ShootFireballGoal`: needs 3D distance < 64 and line of sight; charge warns at 10, fires at
+  20, then rests 40 more (60 ticks between shots); a lost target decays the charge by 1 per tick.
+- Shulker `ShulkerAttackGoal`: first shot after 20 ticks, then `20 + nextInt(10) * 10`, range 20 in 3D.
+- Guardian: beam after 80 ticks (elder 60); magic damage `1 + 2 (Hard) + 2 (elder)` on top of the
+  attribute damage.
+- Evoker spell goals: 20-tick warm-up, summon (hold 100, interval 340, gate `nextInt(8)+1 > nearby
+  vex`) and fangs (hold 40, interval 100); the summon spawns 3 vex at `+-2` offsets with a
+  `20 * (30 + nextInt(90))` tick life. `fangs.rs` is a real entity: bite at warm-up `-8`, gone after
+  22 life ticks, event 4 starts the client animation; a close target gets a 5 + 8 ring, a far one a
+  16-fang line. The evoker flees players inside 8 blocks (0.6, or 1.0 within 7) and stands still
+  while casting. `SPELL_CASTING` carries the active spell.
+- Vex: `VexChargeAttackGoal` (1 in 7 per tick, dash at the eyes, bite on contact, charging flag) and
+  `limitedLifeTicks` starvation (1 damage a second once the life is spent).
+- Phantom: circle 20-40 blocks above the target, sweep every 8-12 s, bite and return to the circle
+  on contact, a bump or a hit.
+- Slime and magma cube: `jumpDelay = nextInt(20) + 10` on the ground, divided by 3 while aggressive.
+- Iron golem: `OfferFlowerGoal` (1 in 8000 in daylight, a villager within 6x2x6, 400 ticks, events
+  11 and 34). Attack, target selection and hostile-mob defence were already in.
+- Blaze: the `BlazeAttackGoal` step cycle, hover and fireball spread were already modelled.
+
+Still unchecked or simplified: parrot `LandOnOwnersShoulderGoal` trigger, strider
+`MoveToBlockGoal` retry details, dolphin air-supply check, `getPosAway` scatter, raid visited POI
+list, ocelot pounce speeds, cat goals (relax on owner, lie on block, sit on block), ghast
+`RandomFloatAroundGoal`, shulker peek and defense goals, guardian line-of-sight target clearing and
+the elder curse cadence, evoker wololo (needs sheep access), vex `CopyOwnerTarget` and random
+move, phantom anchor circle shape (an 8-block orbit, not vanilla's randomised radius and
+direction), and iron golem village goals (`MoveBackToVillage`, `GolemRandomStrollInVillage`).
