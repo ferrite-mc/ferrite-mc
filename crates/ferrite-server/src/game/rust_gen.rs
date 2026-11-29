@@ -1912,7 +1912,37 @@ impl ChunkGenerator for RustGenerator {
                         let d2 = dx * dx + dz * dz;
                         if best.is_none_or(|(b, _)| d2 < b) {
                             let by = (spec.y_min + spec.y_max) / 2;
-                            best = Some((d2, [bx, by, bz]));
+                            // A jigsaw structure is its pieces: report a point inside one of
+                            // them, in the start chunk when a piece reaches it.
+                            let pos = self
+                                .jigsaw_piece_boxes(spec.dimension, spec.id, scx, scz)
+                                .and_then(|boxes| {
+                                    let (lo_x, lo_z) = (scx * 16, scz * 16);
+                                    boxes
+                                        .iter()
+                                        .find_map(|b| {
+                                            let x0 = b[0].max(lo_x);
+                                            let x1 = b[3].min(lo_x + 15);
+                                            let z0 = b[2].max(lo_z);
+                                            let z1 = b[5].min(lo_z + 15);
+                                            (x0 <= x1 && z0 <= z1).then_some([
+                                                (x0 + x1) / 2,
+                                                (b[1] + b[4]) / 2,
+                                                (z0 + z1) / 2,
+                                            ])
+                                        })
+                                        .or_else(|| {
+                                            boxes.first().map(|b| {
+                                                [
+                                                    (b[0] + b[3]) / 2,
+                                                    (b[1] + b[4]) / 2,
+                                                    (b[2] + b[5]) / 2,
+                                                ]
+                                            })
+                                        })
+                                })
+                                .unwrap_or([bx, by, bz]);
+                            best = Some((d2, pos));
                         }
                     }
                 }
