@@ -58,6 +58,7 @@ impl CubicSpline {
     }
 
     /// `CubicSpline.Multipoint.sample`: vanilla evaluates splines in `float`.
+    #[allow(clippy::neg_cmp_op_on_partial_ord)] // NaN must compare like Java's `!(a < b)`.
     fn sample_f32(&self, coord: f64, value_of: &mut dyn FnMut(&SplineValue) -> f64) -> f64 {
         let n = self.points.len();
         if n == 0 {
@@ -74,7 +75,9 @@ impl CubicSpline {
             }
             count as isize - 1
         } else {
-            self.points.partition_point(|p| !(input < p.location as f32)) as isize - 1
+            self.points
+                .partition_point(|p| !(input < p.location as f32)) as isize
+                - 1
         };
         let last = n - 1;
         let extend = |value: f32, index: usize| {

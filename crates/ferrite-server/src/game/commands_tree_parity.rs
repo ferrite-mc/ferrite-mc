@@ -64,6 +64,12 @@ pub(super) const ALLOWED: &[(&str, &str, char, &str)] = &[
         'c',
         "Live non-blocking world backup command (intentional non-vanilla extension)",
     ),
+    (
+        "pregen",
+        "pregen: root only in ferrite",
+        'c',
+        "Parallel chunk pregeneration command (intentional non-vanilla extension)",
+    ),
 ];
 
 /// `*` matches any run of characters.

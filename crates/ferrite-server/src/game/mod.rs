@@ -2389,6 +2389,52 @@ struct Channels {
     signals: mpsc::UnboundedReceiver<Signal>,
 }
 /// What the recipe book worker gets each tick: online players, unlocked recipes, book flags.
+/// Resolves the `/pregen` dimension argument; unknown names fall back to the overworld.
+fn pregen_dimension(name: Option<&str>) -> (Dimension, &'static str) {
+    match name.map(str::to_ascii_lowercase).as_deref() {
+        Some("nether" | "the_nether" | "minecraft:the_nether") => (Dimension::Nether, "nether"),
+        Some("end" | "the_end" | "minecraft:the_end") => (Dimension::End, "end"),
+        _ => (Dimension::Overworld, "overworld"),
+    }
+}
+
+/// Spawns a non-blocking chunk pregeneration job over `(-radius..=radius)^2` and logs throughput.
+fn spawn_pregen_job(
+    source: Option<Arc<anvil::AnvilChunkSource>>,
+    radius: i32,
+    dim_name: Option<String>,
+) -> String {
+    let Some(terrain) = source.as_ref().and_then(|s| s.terrain()) else {
+        return "Pregen unavailable: server has no active terrain generator (flat/memory mode)."
+            .to_owned();
+    };
+    let (dim, label) = pregen_dimension(dim_name.as_deref());
+    let radius = radius.clamp(1, 64);
+    let side = (radius * 2 + 1) as usize;
+    let total = side * side;
+    std::thread::spawn(move || {
+        let t0 = std::time::Instant::now();
+        let mut ok = 0usize;
+        for cz in -radius..=radius {
+            for cx in -radius..=radius {
+                if terrain.generate(dim, cx, cz).is_ok() {
+                    ok += 1;
+                }
+            }
+        }
+        let secs = t0.elapsed().as_secs_f64().max(1e-6);
+        tracing::info!(
+            dimension = label,
+            radius,
+            generated = ok,
+            total,
+            chunks_per_sec = format!("{:.1}", ok as f64 / secs),
+            "chunk pregeneration finished"
+        );
+    });
+    format!("Started {label} pregen: radius={radius} ({total} chunks).")
+}
+
 type RecipeSnapshot = (
     HashMap<Uuid, commands::OnlinePlayer>,
     std::collections::BTreeMap<Uuid, std::collections::BTreeSet<String>>,
@@ -3672,6 +3718,7 @@ async fn run(
                           commands::Action::Stop => stop = true,
                           commands::Action::Tps => for line in profiler.tps_lines_plain() { tracing::info!("{line}"); },
                           commands::Action::Mspt => for line in profiler.mspt_lines_plain() { tracing::info!("{line}"); },
+                          commands::Action::Pregen { radius, dimension } => { let msg = spawn_pregen_job(source.clone(), radius, dimension); tracing::info!("{msg}"); },
                           commands::Action::ProfileStart => if let Err(error) = profiler.start_profile() { tracing::warn!(%error, "profile start failed"); } else { tracing::info!("profiling started; run profile stop to dump the slowest systems"); },
                           commands::Action::ProfileStop => match profiler.stop_profile() {
                               Ok(report) => for line in report.lines() { tracing::info!("{line}"); },
@@ -7283,6 +7330,11 @@ impl CommandRuntime<'_> {
                 for line in lines {
                     self.reply.text(&line);
                 }
+                false
+            }
+            Action::Pregen { radius, dimension } => {
+                let msg = spawn_pregen_job(self.source.clone(), radius, dimension);
+                self.reply.text(&msg);
                 false
             }
             Action::Mspt => {

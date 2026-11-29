@@ -920,6 +920,11 @@ pub enum Action {
     },
     Tps,
     Mspt,
+    /// `/pregen <radius> [dimension]`: generate a square of chunks in the background.
+    Pregen {
+        radius: i32,
+        dimension: Option<String>,
+    },
     /// `/summon`: create a mob at an absolute position.
     Summon {
         kind: MobKind,
@@ -2463,6 +2468,29 @@ pub fn dispatcher() -> CommandDispatcher<Source> {
     );
     tree.register(literal::<Source>("tps").executes(|ctx| send(ctx.source(), Action::Tps)));
     tree.register(literal::<Source>("mspt").executes(|ctx| send(ctx.source(), Action::Mspt)));
+    // `/pregen <radius> [overworld|nether|end]`: ferrite-only chunk pregeneration.
+    tree.register(
+        literal::<Source>("pregen")
+            .requires(|s| s.permission >= 2)
+            .then(
+                argument("radius", ArgumentType::integer_range(1, 64))
+                    .executes(|ctx| {
+                        let radius = ctx.integer("radius").unwrap_or(1);
+                        send(
+                            ctx.source(),
+                            Action::Pregen {
+                                radius,
+                                dimension: None,
+                            },
+                        )
+                    })
+                    .then(argument("dimension", ArgumentType::word()).executes(|ctx| {
+                        let radius = ctx.integer("radius").unwrap_or(1);
+                        let dimension = ctx.string("dimension").map(str::to_owned);
+                        send(ctx.source(), Action::Pregen { radius, dimension })
+                    })),
+            ),
+    );
     // `/backup [label]`: live non-blocking world backup.
     tree.register(
         literal::<Source>("backup")
@@ -4409,6 +4437,14 @@ mod tests {
         assert!(matches!(received.try_recv().unwrap(), Action::Tps));
         tree.execute("mspt", operator.clone()).unwrap();
         assert!(matches!(received.try_recv().unwrap(), Action::Mspt));
+        assert!(tree.execute("pregen 65", operator.clone()).is_err());
+        tree.execute("pregen 3 end", operator.clone()).unwrap();
+        assert!(matches!(
+            received.try_recv().unwrap(),
+            Action::Pregen { radius: 3, dimension: Some(d) } if d == "end"
+        ));
+        let (guest2, _) = player_source(0, Some((ALICE, "Alice")), state_with(&[]));
+        assert!(tree.execute("pregen 3", guest2).is_err());
         tree.execute("profile start", operator.clone()).unwrap();
         assert!(matches!(received.try_recv().unwrap(), Action::ProfileStart));
         tree.execute("profile stop", operator.clone()).unwrap();
