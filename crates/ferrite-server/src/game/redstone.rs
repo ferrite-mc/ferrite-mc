@@ -25,7 +25,9 @@ use super::{
 use ferrite_data::block_props::NoteBlockInstrument;
 use ferrite_data::blocks;
 use ferrite_math::Direction;
-use std::collections::{HashMap, HashSet, VecDeque};
+// [PATCH NOTE] Replaced SipHash HashMap/HashSet with FxMap/FxSet for internal `[i32; 3]`
+// redstone propagation maps (preserving `std::collections::HashMap` on public `set_chest_viewers`).
+use std::collections::VecDeque;
 
 /// Vanilla `Block.UPDATE_LIMIT` scale for one region tick's redstone work.
 const UPDATE_LIMIT: usize = 4096;
@@ -505,13 +507,13 @@ fn frame_key(pos: [i32; 3], facing: Direction) -> [i32; 3] {
 /// Reads power the way `Level`/`SignalGetter` does, over blocks this region may read.
 struct Probe<'a, W: RedstoneWorld> {
     world: &'a W,
-    analog: &'a HashMap<[i32; 3], u8>,
+    analog: &'a FxMap<[i32; 3], u8>,
     /// Whether wires emit (false while a wire network computes its own target).
     wires: bool,
 }
 
 impl<'a, W: RedstoneWorld> Probe<'a, W> {
-    fn new(world: &'a W, analog: &'a HashMap<[i32; 3], u8>) -> Self {
+    fn new(world: &'a W, analog: &'a FxMap<[i32; 3], u8>) -> Self {
         Self {
             world,
             analog,
@@ -657,13 +659,13 @@ fn power_from(
     world: &impl RedstoneWorld,
     pos: [i32; 3],
     direction: Direction,
-    analog: &HashMap<[i32; 3], u8>,
+    analog: &FxMap<[i32; 3], u8>,
 ) -> u8 {
     Probe::new(world, analog).signal(offset(pos, direction), direction)
 }
 
 /// Every direction an adjacent block can power `pos` from (`Level.getBestNeighborSignal`).
-fn input_power(world: &impl RedstoneWorld, pos: [i32; 3], analog: &HashMap<[i32; 3], u8>) -> u8 {
+fn input_power(world: &impl RedstoneWorld, pos: [i32; 3], analog: &FxMap<[i32; 3], u8>) -> u8 {
     Probe::new(world, analog).neighbor_signal(pos)
 }
 
@@ -824,7 +826,7 @@ fn wire_component(world: &impl RedstoneWorld, start: [i32; 3]) -> Vec<[i32; 3]> 
 fn wire_powers(
     world: &impl RedstoneWorld,
     wires: &[[i32; 3]],
-    analog: &HashMap<[i32; 3], u8>,
+    analog: &FxMap<[i32; 3], u8>,
 ) -> FxMap<[i32; 3], u8> {
     let members: FxSet<[i32; 3]> = wires.iter().copied().collect();
     let mut power: FxMap<[i32; 3], u8> = wires.iter().map(|&pos| (pos, 0)).collect();
@@ -956,30 +958,30 @@ pub struct Redstone {
     /// Entities other than players this tick (set by the region before [`Redstone::tick`]).
     occupants: Vec<Occupant>,
     /// When a pressed plate looks again (`getPressedTime` after the last check).
-    plate_due: HashMap<[i32; 3], u64>,
+    plate_due: FxMap<[i32; 3], u64>,
     clock: u64,
-    scheduled: HashMap<([i32; 3], Kind), u64>,
+    scheduled: FxMap<([i32; 3], Kind), u64>,
     /// `TickPriority` of a scheduled tick (absent means normal).
-    priorities: HashMap<([i32; 3], Kind), i8>,
+    priorities: FxMap<([i32; 3], Kind), i8>,
     /// Insertion order of a scheduled tick (`TickNextTickData.subTickOrder`): ticks due at the
     /// same time with the same priority run in the order they were scheduled.
-    sequence: HashMap<([i32; 3], Kind), u64>,
+    sequence: FxMap<([i32; 3], Kind), u64>,
     next_sequence: u64,
     dirty: VecDeque<[i32; 3]>,
-    wires: HashSet<[i32; 3]>,
+    wires: FxSet<[i32; 3]>,
     /// Computed comparator strength per position (the state only carries `powered`).
-    analog: HashMap<[i32; 3], u8>,
+    analog: FxMap<[i32; 3], u8>,
     /// Trapped chests with a non-zero viewer count in `analog`.
-    chests: HashSet<[i32; 3]>,
+    chests: FxSet<[i32; 3]>,
     /// Recent off->on transitions for `RedstoneTorchBlock` burnout.
-    toggles: HashMap<[i32; 3], VecDeque<u64>>,
-    plates: HashSet<[i32; 3]>,
-    daylights: HashSet<[i32; 3]>,
+    toggles: FxMap<[i32; 3], VecDeque<u64>>,
+    plates: FxSet<[i32; 3]>,
+    daylights: FxSet<[i32; 3]>,
     primed: Vec<([i32; 3], i32)>,
     /// Note blocks whose signal turned on this tick, with the state they are played in
     /// (`NoteBlock.neighborChanged` -> `NoteBlock.playNote`).
     notes: Vec<([i32; 3], u16)>,
-    piston_candidates: HashSet<[i32; 3]>,
+    piston_candidates: FxSet<[i32; 3]>,
 }
 
 impl Redstone {
@@ -1770,14 +1772,14 @@ impl Redstone {
     /// `ComparatorBlock.getItemFrame`, which needs exactly one. Blocks whose frame output
     /// changed update their neighbours (`updateNeighbourForOutputSignal`).
     pub fn set_item_frames(&mut self, frames: &[([i32; 3], Direction, u8)]) {
-        let mut counted: HashMap<[i32; 3], (u32, u8)> = HashMap::new();
+        let mut counted: FxMap<[i32; 3], (u32, u8)> = FxMap::default();
         for &(pos, facing, strength) in frames {
             let entry = counted
                 .entry(frame_key(pos, facing))
                 .or_insert((0, strength));
             entry.0 += 1;
         }
-        let next: HashMap<[i32; 3], u8> = counted
+        let next: FxMap<[i32; 3], u8> = counted
             .into_iter()
             .filter_map(|(key, (count, strength))| (count == 1).then_some((key, strength)))
             .collect();
@@ -1793,8 +1795,8 @@ impl Redstone {
 
     /// Replaces the open-viewer counts of trapped chests (`TrappedChestBlock.getSignal`,
     /// clamped to 0..=15 when read). A chest nobody has open is simply absent.
-    pub fn set_chest_viewers(&mut self, viewers: &HashMap<[i32; 3], u8>) {
-        let next: HashMap<[i32; 3], u8> = viewers
+    pub fn set_chest_viewers(&mut self, viewers: &std::collections::HashMap<[i32; 3], u8>) {
+        let next: FxMap<[i32; 3], u8> = viewers
             .iter()
             .filter(|&(_, &count)| count > 0)
             .map(|(&pos, &count)| (pos, count))
@@ -1818,7 +1820,7 @@ impl Redstone {
 
     fn replace_outputs(
         &mut self,
-        next: &HashMap<[i32; 3], u8>,
+        next: &FxMap<[i32; 3], u8>,
         is_member: impl Fn([i32; 3]) -> bool,
         block_of: impl Fn([i32; 3]) -> [i32; 3],
     ) {
@@ -2000,7 +2002,7 @@ fn is_locked(
     world: &impl RedstoneWorld,
     pos: [i32; 3],
     facing: Direction,
-    analog: &HashMap<[i32; 3], u8>,
+    analog: &FxMap<[i32; 3], u8>,
 ) -> bool {
     Probe::new(world, analog).side_input(pos, facing, true) > 0
 }
@@ -2011,7 +2013,7 @@ fn rail_powered(
     world: &impl RedstoneWorld,
     pos: [i32; 3],
     state: u16,
-    analog: &HashMap<[i32; 3], u8>,
+    analog: &FxMap<[i32; 3], u8>,
 ) -> bool {
     input_power(world, pos, analog) > 0
         || rail_chain(world, pos, state, true, 0, analog)
@@ -2026,7 +2028,7 @@ fn rail_chain(
     state: u16,
     forward: bool,
     depth: i32,
-    analog: &HashMap<[i32; 3], u8>,
+    analog: &FxMap<[i32; 3], u8>,
 ) -> bool {
     if depth >= 8 {
         return false;
@@ -2098,7 +2100,7 @@ fn rail_same_with_power(
     forward: bool,
     depth: i32,
     axis_east_west: bool,
-    analog: &HashMap<[i32; 3], u8>,
+    analog: &FxMap<[i32; 3], u8>,
 ) -> bool {
     let Some(state) = world.signal_block(pos) else {
         return false;
@@ -2123,7 +2125,7 @@ fn torch_input(
     world: &impl RedstoneWorld,
     pos: [i32; 3],
     state: u16,
-    analog: &HashMap<[i32; 3], u8>,
+    analog: &FxMap<[i32; 3], u8>,
 ) -> bool {
     let attach = match name(state) {
         Some("redstone_wall_torch") => facing(state)
@@ -2137,6 +2139,7 @@ fn torch_input(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::HashMap;
 
     struct Grid {
         blocks: HashMap<[i32; 3], u16>,
@@ -2460,7 +2463,7 @@ mod tests {
         grid.add([1, 64, 0], comparator("subtract"));
         grid.add([0, 64, 0], make("target", &[("power", "10")]));
         grid.add([1, 64, 1], make("redstone_wire", &[("power", "4")]));
-        let analog = HashMap::new();
+        let analog = FxMap::default();
         let output = |grid: &Grid, mode: &str| {
             Probe::new(grid, &analog).comparator_output([1, 64, 0], comparator(mode))
         };

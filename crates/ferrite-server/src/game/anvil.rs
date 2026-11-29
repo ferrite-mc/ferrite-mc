@@ -241,7 +241,8 @@ pub struct ChunkContent {
 struct FworldStore {
     blob_path: PathBuf,
     compression: BlobCompression,
-    world: Mutex<FworldColdStore>,
+    // [PATCH NOTE] RwLock allows concurrent region threads to read cold chunks in parallel.
+    world: RwLock<FworldColdStore>,
     dirty: AtomicBool,
     has_chunks: AtomicBool,
 }
@@ -380,7 +381,7 @@ impl AnvilChunkSource {
             fworld: Some(Arc::new(FworldStore {
                 blob_path,
                 compression,
-                world: Mutex::new(world),
+                world: RwLock::new(world),
                 dirty: AtomicBool::new(!existed),
                 has_chunks: AtomicBool::new(has_chunks),
             })),
@@ -882,7 +883,7 @@ impl AnvilChunkSource {
     /// reads region files or creates chunks; a pure memory-backed source stores nothing.
     pub fn chunk_saved(&self, x: i32, z: i32) -> bool {
         if let Some(fworld) = &self.fworld {
-            return fworld.world.lock().unwrap().chunks.contains_key(&(x, z));
+            return fworld.world.read().unwrap().chunks.contains_key(&(x, z));
         }
         let Some(path) = &self.path else {
             return false;
@@ -1845,7 +1846,7 @@ impl AnvilChunkSource {
             let bytes =
                 serialize_column_nbt(x, z, &chunk, &light, source.dimension, &source.registry)?;
             if let Some(fworld) = &source.fworld {
-                fworld.world.lock().unwrap().insert_raw(x, z, &bytes)?;
+                fworld.world.write().unwrap().insert_raw(x, z, &bytes)?;
                 fworld.has_chunks.store(true, Ordering::Release);
                 fworld.dirty.store(true, Ordering::Release);
             } else if let Some(path) = &source.path {
@@ -1950,7 +1951,7 @@ impl AnvilChunkSource {
                         let res = tokio::task::spawn_blocking(move || -> anyhow::Result<()> {
                             store
                                 .world
-                                .lock()
+                                .write()
                                 .unwrap()
                                 .write_file_atomic(&store.blob_path)?;
                             Ok(())
@@ -2027,7 +2028,11 @@ impl AnvilChunkSource {
                         }
                         out
                     };
-                    store.world.lock().unwrap().insert_raw_batch(&raw_entries)?;
+                    store
+                        .world
+                        .write()
+                        .unwrap()
+                        .insert_raw_batch(&raw_entries)?;
                     if !raw_entries.is_empty() {
                         store.has_chunks.store(true, Ordering::Release);
                     }
@@ -2814,7 +2819,7 @@ fn load_or_generate_column(
                 if !fworld.has_chunks.load(Ordering::Acquire) {
                     None
                 } else {
-                    let bytes = fworld.world.lock().unwrap().get_raw(x, z)?;
+                    let bytes = fworld.world.read().unwrap().get_raw(x, z)?;
                     match bytes {
                         Some(raw) => {
                             let (_, tag) = binary::read_named(&raw)?;

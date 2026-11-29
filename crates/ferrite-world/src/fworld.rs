@@ -26,8 +26,11 @@ use xxhash_rust::xxh32::xxh32;
 const MAGIC: &[u8; 4] = b"FWRD";
 const VERSION_V2: u16 = 2;
 const VERSION_V3: u16 = 3;
+/// [PATCH NOTE] `.fworld` v4 widens `total_raw_len` from `u32` (4 GiB cap) to `u64` (32-byte header).
+const VERSION_V4: u16 = 4;
 const HEADER_LEN_V2: usize = 16;
 const HEADER_LEN_V3: usize = 28;
+const HEADER_LEN_V4: usize = 32;
 const RECORD_HEADER_LEN_V3: usize = 20;
 const FLAG_CHECKSUM_XXH32: u8 = 0x01;
 const MIN_CHUNK_ENTRY_BYTES: usize = 12;
@@ -443,6 +446,61 @@ impl FworldColdStore {
             let file = std::fs::File::create(&tmp)?;
             let mut writer = std::io::BufWriter::with_capacity(256 * 1024, file);
             self.encode_into_writer(&mut writer)?;
+            writer.flush()?;
+            writer
+                .into_inner()
+                .map_err(|e| e.into_error())?
+                .sync_all()?;
+        }
+        std::fs::rename(&tmp, path)?;
+        Ok(())
+    }
+
+    /// Encodes this store in `FWRD` v4 format (`u64` total uncompressed size, no 4 GiB ceiling).
+    pub fn encode_into_writer_v4(&self, writer: &mut impl std::io::Write) -> Result<(), BlobError> {
+        let mut entries: Vec<(&(i32, i32), &CompressedChunkRecord)> = self.chunks.iter().collect();
+        entries.sort_by_key(|&(&(x, z), _)| (z, x));
+        let mut total_raw = 0u64;
+        for (_, rec) in &entries {
+            total_raw = total_raw.saturating_add(u64::from(rec.raw_len));
+        }
+        let mut hdr = [0u8; HEADER_LEN_V4];
+        hdr[0..4].copy_from_slice(MAGIC);
+        hdr[4..6].copy_from_slice(&VERSION_V4.to_be_bytes());
+        hdr[6] = self.compression as u8;
+        hdr[7] = FLAG_CHECKSUM_XXH32;
+        hdr[8..12].copy_from_slice(&self.spawn[0].to_be_bytes());
+        hdr[12..16].copy_from_slice(&self.spawn[1].to_be_bytes());
+        hdr[16..20].copy_from_slice(&self.spawn[2].to_be_bytes());
+        hdr[20..24].copy_from_slice(&(entries.len() as u32).to_be_bytes());
+        hdr[24..32].copy_from_slice(&total_raw.to_be_bytes());
+        writer.write_all(&hdr)?;
+        for (&(x, z), rec) in entries {
+            let mut rec_hdr = [0u8; RECORD_HEADER_LEN_V3];
+            rec_hdr[0..4].copy_from_slice(&x.to_be_bytes());
+            rec_hdr[4..8].copy_from_slice(&z.to_be_bytes());
+            rec_hdr[8..12].copy_from_slice(&rec.raw_len.to_be_bytes());
+            rec_hdr[12..16].copy_from_slice(&(rec.stored.len() as u32).to_be_bytes());
+            rec_hdr[16..20].copy_from_slice(&rec.checksum.to_be_bytes());
+            writer.write_all(&rec_hdr)?;
+            writer.write_all(&rec.stored)?;
+        }
+        Ok(())
+    }
+
+    /// Atomically writes `FWRD` v4 (`u64` total size) with `BufWriter` streaming + `sync_all()`.
+    pub fn write_file_atomic_v4(&self, path: impl AsRef<Path>) -> Result<(), BlobError> {
+        let path = path.as_ref();
+        if let Some(parent) = path.parent()
+            && !parent.as_os_str().is_empty()
+        {
+            std::fs::create_dir_all(parent)?;
+        }
+        let tmp = path.with_extension("fworld.tmp");
+        {
+            let file = std::fs::File::create(&tmp)?;
+            let mut writer = std::io::BufWriter::with_capacity(256 * 1024, file);
+            self.encode_into_writer_v4(&mut writer)?;
             writer.flush()?;
             writer
                 .into_inner()

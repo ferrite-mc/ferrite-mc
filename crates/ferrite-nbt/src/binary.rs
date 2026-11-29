@@ -565,3 +565,238 @@ fn write_list(out: &mut Vec<u8>, list: &List, depth: usize) -> Result<()> {
     }
     Ok(())
 }
+
+/// [PATCH NOTE: ZERO-COPY-NBT] Borrowed zero-copy NBT view (`simdnbt`-style) that scans Java
+/// binary NBT directly over `&'a [u8]` with zero `String`, `BTreeMap`, or array heap allocations.
+#[derive(Debug, Clone, Copy)]
+pub enum TagRef<'a> {
+    Byte(i8),
+    Short(i16),
+    Int(i32),
+    Long(i64),
+    Float(f32),
+    Double(f64),
+    ByteArray(&'a [u8]),
+    String(&'a str),
+    List {
+        elem_id: u8,
+        len: usize,
+        raw: &'a [u8],
+    },
+    Compound(CompoundRef<'a>),
+    IntArray(&'a [u8]),
+    LongArray(&'a [u8]),
+}
+
+/// Zero-copy borrowed view over the body of a `TAG_Compound` (up to its terminating `TAG_End`).
+#[derive(Debug, Clone, Copy)]
+pub struct CompoundRef<'a> {
+    raw: &'a [u8],
+}
+
+impl<'a> CompoundRef<'a> {
+    /// Looks up `key` by scanning the raw NBT slice without allocating any `String` or `BTreeMap`.
+    pub fn get(&self, key: &str) -> Option<TagRef<'a>> {
+        let mut cur = ZeroCopyReader {
+            bytes: self.raw,
+            pos: 0,
+        };
+        while cur.pos < cur.bytes.len() {
+            let id = cur.u8().ok()?;
+            if id == 0 {
+                break;
+            }
+            let name = cur.str().ok()?;
+            let val = cur.tag_ref(id, 0).ok()?;
+            if name == key {
+                return Some(val);
+            }
+        }
+        None
+    }
+
+    /// Iterates `(name, TagRef)` pairs lazily over the raw compound slice.
+    pub fn iter(&self) -> CompoundRefIter<'a> {
+        CompoundRefIter {
+            cur: ZeroCopyReader {
+                bytes: self.raw,
+                pos: 0,
+            },
+        }
+    }
+}
+
+pub struct CompoundRefIter<'a> {
+    cur: ZeroCopyReader<'a>,
+}
+
+impl<'a> Iterator for CompoundRefIter<'a> {
+    type Item = (&'a str, TagRef<'a>);
+
+    fn next(&mut self) -> Option<Self::Item> {
+        if self.cur.pos >= self.cur.bytes.len() {
+            return None;
+        }
+        let id = self.cur.u8().ok()?;
+        if id == 0 {
+            self.cur.pos = self.cur.bytes.len();
+            return None;
+        }
+        let name = self.cur.str().ok()?;
+        let val = self.cur.tag_ref(id, 0).ok()?;
+        Some((name, val))
+    }
+}
+
+struct ZeroCopyReader<'a> {
+    bytes: &'a [u8],
+    pos: usize,
+}
+
+impl<'a> ZeroCopyReader<'a> {
+    #[inline]
+    fn take(&mut self, n: usize) -> Result<&'a [u8]> {
+        let end = self.pos.checked_add(n).ok_or(Error::Invalid("overflow"))?;
+        if end > self.bytes.len() {
+            return Err(Error::Invalid("unexpected EOF"));
+        }
+        let slice = &self.bytes[self.pos..end];
+        self.pos = end;
+        Ok(slice)
+    }
+    #[inline]
+    fn u8(&mut self) -> Result<u8> {
+        Ok(self.take(1)?[0])
+    }
+    #[inline]
+    fn i16(&mut self) -> Result<i16> {
+        Ok(i16::from_be_bytes(self.take(2)?.try_into().unwrap()))
+    }
+    #[inline]
+    fn i32(&mut self) -> Result<i32> {
+        Ok(i32::from_be_bytes(self.take(4)?.try_into().unwrap()))
+    }
+    #[inline]
+    fn i64(&mut self) -> Result<i64> {
+        Ok(i64::from_be_bytes(self.take(8)?.try_into().unwrap()))
+    }
+    #[inline]
+    fn str(&mut self) -> Result<&'a str> {
+        let len = u16::from_be_bytes(self.take(2)?.try_into().unwrap()) as usize;
+        let raw = self.take(len)?;
+        std::str::from_utf8(raw).map_err(|_| Error::Invalid("invalid UTF-8 string"))
+    }
+    fn skip_tag(&mut self, id: u8, depth: usize) -> Result<()> {
+        if depth > MAX_DEPTH {
+            return Err(Error::Invalid("max depth"));
+        }
+        match id {
+            1 => {
+                self.take(1)?;
+            }
+            2 => {
+                self.take(2)?;
+            }
+            3 | 5 => {
+                self.take(4)?;
+            }
+            4 | 6 => {
+                self.take(8)?;
+            }
+            7 => {
+                let len = usize::try_from(self.i32()?).map_err(|_| Error::Invalid("neg len"))?;
+                self.take(len)?;
+            }
+            8 => {
+                let _ = self.str()?;
+            }
+            9 => {
+                let elem_id = self.u8()?;
+                let len = usize::try_from(self.i32()?).map_err(|_| Error::Invalid("neg len"))?;
+                for _ in 0..len {
+                    self.skip_tag(elem_id, depth + 1)?;
+                }
+            }
+            10 => loop {
+                let cid = self.u8()?;
+                if cid == 0 {
+                    break;
+                }
+                let _ = self.str()?;
+                self.skip_tag(cid, depth + 1)?;
+            },
+            11 => {
+                let len = usize::try_from(self.i32()?).map_err(|_| Error::Invalid("neg len"))?;
+                self.take(len.checked_mul(4).ok_or(Error::Invalid("overflow"))?)?;
+            }
+            12 => {
+                let len = usize::try_from(self.i32()?).map_err(|_| Error::Invalid("neg len"))?;
+                self.take(len.checked_mul(8).ok_or(Error::Invalid("overflow"))?)?;
+            }
+            _ => return Err(Error::Invalid("unknown tag id")),
+        }
+        Ok(())
+    }
+    fn tag_ref(&mut self, id: u8, depth: usize) -> Result<TagRef<'a>> {
+        if depth > MAX_DEPTH {
+            return Err(Error::Invalid("max depth"));
+        }
+        Ok(match id {
+            1 => TagRef::Byte(self.u8()? as i8),
+            2 => TagRef::Short(self.i16()?),
+            3 => TagRef::Int(self.i32()?),
+            4 => TagRef::Long(self.i64()?),
+            5 => TagRef::Float(f32::from_bits(self.i32()? as u32)),
+            6 => TagRef::Double(f64::from_bits(self.i64()? as u64)),
+            7 => {
+                let len = usize::try_from(self.i32()?).map_err(|_| Error::Invalid("neg len"))?;
+                TagRef::ByteArray(self.take(len)?)
+            }
+            8 => TagRef::String(self.str()?),
+            9 => {
+                let elem_id = self.u8()?;
+                let len = usize::try_from(self.i32()?).map_err(|_| Error::Invalid("neg len"))?;
+                let start = self.pos;
+                for _ in 0..len {
+                    self.skip_tag(elem_id, depth + 1)?;
+                }
+                TagRef::List {
+                    elem_id,
+                    len,
+                    raw: &self.bytes[start..self.pos],
+                }
+            }
+            10 => {
+                let start = self.pos;
+                self.skip_tag(10, depth)?;
+                TagRef::Compound(CompoundRef {
+                    raw: &self.bytes[start..self.pos],
+                })
+            }
+            11 => {
+                let len = usize::try_from(self.i32()?).map_err(|_| Error::Invalid("neg len"))?;
+                TagRef::IntArray(self.take(len.checked_mul(4).ok_or(Error::Invalid("overflow"))?)?)
+            }
+            12 => {
+                let len = usize::try_from(self.i32()?).map_err(|_| Error::Invalid("neg len"))?;
+                TagRef::LongArray(self.take(len.checked_mul(8).ok_or(Error::Invalid("overflow"))?)?)
+            }
+            _ => return Err(Error::Invalid("unknown tag id")),
+        })
+    }
+}
+
+/// Zero-copy counterpart to [`read_named`] returning borrowed `&'a str` / [`TagRef<'a>`].
+pub fn read_named_ref(bytes: &[u8]) -> Result<(&str, TagRef<'_>)> {
+    if bytes.len() > MAX_BYTES {
+        return Err(Error::Invalid("size limit"));
+    }
+    let mut r = ZeroCopyReader { bytes, pos: 0 };
+    let id = r.u8()?;
+    let name = r.str()?;
+    let tag = r.tag_ref(id, 0)?;
+    if r.pos != bytes.len() {
+        return Err(Error::Invalid("trailing data"));
+    }
+    Ok((name, tag))
+}
