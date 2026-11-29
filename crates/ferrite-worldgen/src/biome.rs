@@ -432,9 +432,7 @@ pub struct EndBiomeSource {
 impl EndBiomeSource {
     #[inline]
     pub fn find_biome(&self, block_x: i32, block_z: i32, erosion: f32) -> u32 {
-        let qx = i64::from(block_x.div_euclid(4));
-        let qz = i64::from(block_z.div_euclid(4));
-        if qx * qx + qz * qz <= 4096 {
+        if self.is_central_island(block_x, block_z) {
             self.the_end
         } else if erosion > 0.25 {
             self.highlands
@@ -445,6 +443,21 @@ impl EndBiomeSource {
         } else {
             self.barrens
         }
+    }
+
+    /// `TheEndBiomeSource`: chunk coordinates within 64 chunks of the origin are the main island.
+    #[inline]
+    pub fn is_central_island(&self, block_x: i32, block_z: i32) -> bool {
+        let chunk_x = i64::from(block_x >> 4);
+        let chunk_z = i64::from(block_z >> 4);
+        chunk_x * chunk_x + chunk_z * chunk_z <= 4096
+    }
+
+    /// The block position `TheEndBiomeSource` samples the erosion (height) at: the chunk's
+    /// `(chunk * 2 + 1) * 8` weird coordinates.
+    #[inline]
+    pub fn erosion_sample_xz(block_x: i32, block_z: i32) -> (i32, i32) {
+        (((block_x >> 4) * 2 + 1) * 8, ((block_z >> 4) * 2 + 1) * 8)
     }
 }
 
@@ -501,6 +514,28 @@ unsafe fn climate_dist_sq_6d_avx2(target: [f32; 6], mins: [f32; 6], maxs: [f32; 
 
 #[cfg(test)]
 mod tests {
+    /// Regression: the end's main island is 64 *chunks* wide (not 64 quarts), and its height noise
+    /// is sampled at each chunk's `(chunk * 2 + 1) * 8` weird coordinates.
+    #[test]
+    fn end_main_island_spans_64_chunks() {
+        let end = EndBiomeSource {
+            the_end: 1,
+            highlands: 2,
+            midlands: 3,
+            islands: 4,
+            barrens: 5,
+        };
+        assert!(end.is_central_island(1000, 0));
+        assert!(!end.is_central_island(1100, 0));
+        assert!(end.is_central_island(-1008, 0));
+        assert_eq!(end.find_biome(1000, 0, 0.9), 1);
+        assert_eq!(end.find_biome(1100, 0, 0.9), 2);
+        assert_eq!(end.find_biome(1100, 0, 0.0), 3);
+        assert_eq!(end.find_biome(1100, 0, -0.1), 5);
+        assert_eq!(end.find_biome(1100, 0, -0.5), 4);
+        assert_eq!(EndBiomeSource::erosion_sample_xz(-1, 17), (-8, 24));
+    }
+
     use super::*;
 
     #[test]

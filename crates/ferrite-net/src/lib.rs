@@ -1407,6 +1407,32 @@ async fn flush_bodies_with<W: wire::BatchWriter>(
             batch_buf.shrink_to(65_536);
         }
         res
+    } else if !encrypted
+        && bodies.len() > 1
+        && bodies.iter().all(|body| {
+            matches!(body, QueuedBody::Shared(shared)
+                if (shared.threshold, shared.level, shared.skip_incompressible) == enc_cfg)
+        })
+    {
+        // Every body is a pre-framed shared frame in the connection's own format: hand the
+        // frames to `writev` as they are instead of copying them into `batch_buf` first.
+        let slices: Vec<&[u8]> = bodies
+            .iter()
+            .filter_map(|body| match body {
+                QueuedBody::Shared(shared) => Some(&shared.framed[..]),
+                QueuedBody::Raw(_) => None,
+            })
+            .collect();
+        let res = match tokio::time::timeout(write_timeout, writer.write_vectored_slices(&slices))
+            .await
+        {
+            Ok(Ok(())) => Ok(()),
+            Ok(Err(error)) => Err(error.into()),
+            Err(_) => bail!("client timed out while writing"),
+        };
+        drop(slices);
+        bodies.clear();
+        res
     } else {
         batch_buf.clear();
         if batch_buf.capacity() < out_cap {

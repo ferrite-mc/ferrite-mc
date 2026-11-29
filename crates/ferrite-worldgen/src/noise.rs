@@ -1128,55 +1128,55 @@ impl SimplexNoise {
         70.0 * (n0 + n1 + n2)
     }
 
-    /// Vanilla `EndIslandDensityFunction.getHeightValue` returning density in `[-0.84375, 0.5625]`.
+    /// 26.3 `EndIslandFunction`: the outer islands' density in `[-0.84375, 0.5625]`, evaluated in
+    /// `f32` over 8-block sections (`blockX / 8` truncates toward zero, as Java's does).
     pub fn end_island_density(&self, block_x: i32, block_z: i32) -> f64 {
         thread_local! {
             static ISLAND_CACHE: std::cell::RefCell<Vec<(usize, i64, i64, bool)>> =
                 std::cell::RefCell::new(vec![(0, i64::MIN, i64::MIN, false); 4096]);
         }
-        let i = block_x.div_euclid(8);
-        let j = block_z.div_euclid(8);
-        let k = block_x.rem_euclid(8);
-        let l = block_z.rem_euclid(8);
-        let mut f = 100.0_f64 - ((k * k + l * l) as f64).sqrt() * 8.0;
-        if (i as i64) * (i as i64) + (j as i64) * (j as i64) <= 4096 {
-            f = f.clamp(-100.0, 80.0);
-        } else {
-            f = -100.0;
-        }
+        let section_x = block_x / 8;
+        let section_z = block_z / 8;
+        let chunk_x = i64::from(section_x / 2);
+        let chunk_z = i64::from(section_z / 2);
+        let sub_x = section_x % 2;
+        let sub_z = section_z % 2;
+        let mut doffs = -100.0_f32;
         let self_ptr = self as *const Self as usize;
         ISLAND_CACHE.with(|cell| {
             let mut cache = cell.borrow_mut();
-            for dx in -12..=12 {
-                for dz in -12..=12 {
-                    let cx = (i + dx) as i64;
-                    let cz = (j + dz) as i64;
-                    if cx * cx + cz * cz > 4096 {
-                        let slot = (((cx as usize) & 63) << 6) | ((cz as usize) & 63);
-                        let is_island = {
-                            let (p, sx, sz, val) = cache[slot];
-                            if p == self_ptr && sx == cx && sz == cz {
-                                val
-                            } else {
-                                let v = self.sample_2d(cx as f64, cz as f64) < -0.9;
-                                cache[slot] = (self_ptr, cx, cz, v);
-                                v
-                            }
-                        };
-                        if is_island {
-                            let size =
-                                ((cx.abs() * 3439 + cz.abs() * 147).rem_euclid(13) + 9) as f64;
-                            let ddx = (k - dx * 2) as f64;
-                            let ddz = (l - dz * 2) as f64;
-                            let island =
-                                (100.0 - (ddx * ddx + ddz * ddz).sqrt() * size).clamp(-100.0, 80.0);
-                            f = f.max(island);
+            for xo in -12_i64..=12 {
+                for zo in -12_i64..=12 {
+                    let tx = chunk_x + xo;
+                    let tz = chunk_z + zo;
+                    if tx * tx + tz * tz <= 4096 {
+                        continue;
+                    }
+                    let slot = (((tx as usize) & 63) << 6) | ((tz as usize) & 63);
+                    let is_island = {
+                        let (p, sx, sz, val) = cache[slot];
+                        if p == self_ptr && sx == tx && sz == tz {
+                            val
+                        } else {
+                            // `< -0.9F`: the float constant widened to double.
+                            let v = self.sample_2d(tx as f64, tz as f64) < f64::from(-0.9_f32);
+                            cache[slot] = (self_ptr, tx, tz, v);
+                            v
                         }
+                    };
+                    if is_island {
+                        let size =
+                            (tx.abs() as f32 * 3439.0 + tz.abs() as f32 * 147.0) % 13.0 + 9.0;
+                        let xd = (sub_x - (xo as i32) * 2) as f32;
+                        let zd = (sub_z - (zo as i32) * 2) as f32;
+                        let new =
+                            (100.0_f32 - (xd * xd + zd * zd).sqrt() * size).clamp(-100.0, 80.0);
+                        doffs = doffs.max(new);
                     }
                 }
             }
         });
-        (f - 8.0) / 128.0
+        f64::from((doffs - 8.0_f32) / 128.0_f32)
     }
 }
 

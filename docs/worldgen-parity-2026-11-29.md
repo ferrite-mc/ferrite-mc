@@ -27,12 +27,22 @@ locally with Vineflower; nothing from Mojang is committed.
   `min(squeeze(interpolated), other)` interpolates both operands.
 * The lava sea fills `y < sea_level`.
 
+## End
+
+* `TheEndBiomeSource` works in chunk coordinates (main island within 64 chunks) and samples the
+  height noise at the chunk's `(chunk * 2 + 1) * 8` coordinates; both were wrong before.
+* 26.3's `end_outer_islands` is the float, 8-block-section `EndIslandFunction`; the old
+  `EndIslandDensityFunction` port was replaced. Against the server: biomes 100 %, column heights
+  99.9 % near the origin and 96.9 % on the outer islands (the rest are pillars/features).
+* End cities (`EndCityPieces`: house tower, towers, fat towers, bridges, ship) match the server:
+  `end_structure_starts_match_the_26_3_server`, 10 starts / 589 pieces.
+
 ## Known gaps
 
 * Overworld `final_density` interpolates the noodle branch from corners instead of its four own
   `interpolated` nodes.
 * `beardifier` is constant 0 (no terrain adaptation around structures).
-* Igloo pieces are implemented from the decompiled source but not oracle-checked, like desert/jungle pyramid, woodland mansion, ocean monument, end
+* Igloo pieces are implemented from the decompiled source but not oracle-checked; likewise desert/jungle pyramid, woodland mansion, ocean monument, end
   city (the seed-777 oracle area contains none). Fortress piece blocks are not generated.
 * Buried treasure, shipwreck, ocean ruin and swamp hut y is the pre-placement constant; vanilla
   moves them to the terrain at placement time.

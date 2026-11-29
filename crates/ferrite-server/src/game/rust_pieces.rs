@@ -272,6 +272,9 @@ impl RustGenerator {
                 .ruined_portal(dimension, short, cx, cz)
                 .map(|(_, b)| vec![b]);
         }
+        if dimension == Dimension::End && short == "end_city" {
+            return self.end_city(cx, cz);
+        }
         if dimension != Dimension::Overworld {
             return None;
         }

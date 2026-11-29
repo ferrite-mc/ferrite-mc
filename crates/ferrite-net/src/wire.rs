@@ -77,6 +77,22 @@ pub(crate) trait BatchWriter {
         }
     }
 
+    /// Writes pre-framed slices of an unencrypted connection; the default copies them into one
+    /// buffer, [`WireWriter`] sends them with a vectored write instead.
+    fn write_vectored_slices<'a>(
+        &'a mut self,
+        slices: &'a [&'a [u8]],
+    ) -> impl std::future::Future<Output = std::io::Result<()>> + 'a {
+        async move {
+            let total: usize = slices.iter().map(|s| s.len()).sum();
+            let mut copy = Vec::with_capacity(total);
+            for s in slices {
+                copy.extend_from_slice(s);
+            }
+            self.write_batch(&mut copy).await
+        }
+    }
+
     fn has_cipher(&self) -> bool {
         false
     }
@@ -106,6 +122,13 @@ impl BatchWriter for WireWriter {
         WireWriter::write_raw_batch(self, batch)
     }
 
+    fn write_vectored_slices<'a>(
+        &'a mut self,
+        slices: &'a [&'a [u8]],
+    ) -> impl std::future::Future<Output = std::io::Result<()>> + 'a {
+        WireWriter::write_vectored_slices(self, slices)
+    }
+
     fn has_cipher(&self) -> bool {
         self.cipher.is_some()
     }
@@ -123,6 +146,47 @@ impl BatchWriter for WireWriter {
     }
 }
 impl WireWriter {
+    /// Writes pre-framed slices straight to the socket with `write_vectored` (`writev`), without
+    /// copying them into a scratch buffer. Only valid while the connection is not encrypted.
+    pub async fn write_vectored_slices(&mut self, slices: &[&[u8]]) -> std::io::Result<()> {
+        debug_assert!(self.cipher.is_none());
+        let mut index = 0usize;
+        let mut offset = 0usize;
+        while index < slices.len() {
+            let mut io_slices = [std::io::IoSlice::new(&[]); 64];
+            let mut count = 0usize;
+            while index + count < slices.len() && count < io_slices.len() {
+                let slice = if count == 0 {
+                    &slices[index][offset..]
+                } else {
+                    slices[index + count]
+                };
+                io_slices[count] = std::io::IoSlice::new(slice);
+                count += 1;
+            }
+            let written = self.stream.write_vectored(&io_slices[..count]).await?;
+            if written == 0 {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::WriteZero,
+                    "write_vectored wrote 0 bytes",
+                ));
+            }
+            let mut remaining = written;
+            while remaining > 0 && index < slices.len() {
+                let available = slices[index].len() - offset;
+                if remaining >= available {
+                    remaining -= available;
+                    index += 1;
+                    offset = 0;
+                } else {
+                    offset += remaining;
+                    remaining = 0;
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// Encrypt `batch` in place (single CFB8 pass) and write it as one unit.
     pub async fn write_batch(&mut self, batch: &mut [u8]) -> std::io::Result<()> {
         if let Some(cipher) = &mut self.cipher {
@@ -306,5 +370,35 @@ mod tests {
         })
         .await
         .expect("encrypted transfer timed out");
+    }
+
+    /// More frames than one `writev` call carries (and large ones that are written partially)
+    /// arrive in order and unmodified.
+    #[tokio::test]
+    async fn vectored_write_sends_every_slice_in_order() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let mut client = TcpStream::connect(address).await.unwrap();
+        let (server, _) = listener.accept().await.unwrap();
+        let (_, mut writer) = Wire::new(server).into_split();
+        let frames: Vec<Vec<u8>> = (0..150usize)
+            .map(|i| vec![i as u8; if i % 10 == 0 { 70_000 } else { 13 + i }])
+            .collect();
+        let expected: Vec<u8> = frames.iter().flatten().copied().collect();
+        let reader = tokio::spawn(async move {
+            let mut got = vec![0u8; expected.len()];
+            client.read_exact(&mut got).await.unwrap();
+            (got, expected)
+        });
+        let slices: Vec<&[u8]> = frames.iter().map(Vec::as_slice).collect();
+        writer.write_vectored_slices(&slices).await.unwrap();
+        let (got, expected) = tokio::time::timeout(std::time::Duration::from_secs(5), reader)
+            .await
+            .expect("vectored transfer timed out")
+            .unwrap();
+        assert!(
+            got == expected,
+            "vectored write reordered or corrupted bytes"
+        );
     }
 }

@@ -22,6 +22,8 @@ use super::generator::{ChunkGenerator, Generated, Placed, StructureStart, TreeCo
 mod assembly;
 #[path = "rust_decorate.rs"]
 mod decorate;
+#[path = "rust_endcity.rs"]
+mod endcity;
 #[path = "rust_fortress.rs"]
 mod fortress;
 #[path = "rust_jigsaw.rs"]
@@ -750,14 +752,23 @@ impl RustGenerator {
                 .then_some((cx, cz));
         }
         let Some(set) = placement::set_of(short) else {
-            return Some(structure_chunk_in_region(
+            let chunk = structure_chunk_in_region(
                 self.seed,
                 spec.salt,
                 spec.spacing,
                 spec.separation,
                 rx,
                 rz,
-            ));
+            );
+            if short == "end_city" {
+                // `EndCityStructure`: terrain high enough (y >= 60 over the 5x5 box) and the start
+                // in an end highlands or midlands biome.
+                let (x, y, z) = self.generation_point(spec.dimension, short, chunk.0, chunk.1)?;
+                return self
+                    .biome_in_tag(spec.dimension, "minecraft:has_structure/end_city", x, y, z)
+                    .then_some(chunk);
+            }
+            return Some(chunk);
         };
         let (cx, cz) =
             placement::potential_chunk(set, self.seed, rx * set.spacing, rz * set.spacing);
@@ -2768,6 +2779,68 @@ mod tests {
             bad.join("\n")
         );
         assert_eq!(count, 322);
+    }
+
+    #[test]
+    fn end_structure_starts_match_the_26_3_server() {
+        let base = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../vanilla/26.3/generated");
+        if !base.exists() {
+            return;
+        }
+        let fixture =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/end_structure_starts.jsonl");
+        let registry = Arc::new(RuntimeRegistry::load(&base).unwrap());
+        let g = RustGenerator::with_vanilla_data(777, Arc::clone(&registry), &base);
+        let mut bad = Vec::new();
+        let mut count = 0;
+        for line in std::fs::read_to_string(fixture).unwrap().lines() {
+            let v: serde_json::Value = serde_json::from_str(line).unwrap();
+            let (cx, cz) = (
+                v["cx"].as_i64().unwrap() as i32,
+                v["cz"].as_i64().unwrap() as i32,
+            );
+            let id = v["id"].as_str().unwrap();
+            let want: Vec<Vec<i64>> = v["children"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|c| {
+                    c[1].as_array()
+                        .unwrap()
+                        .iter()
+                        .map(|n| n.as_i64().unwrap())
+                        .collect()
+                })
+                .collect();
+            count += 1;
+            let starts = g.structure_starts(Dimension::End, cx, cz).unwrap();
+            if !starts.iter().any(|(n, _)| n == id) {
+                bad.push(format!("{id} {cx} {cz}: no start"));
+                continue;
+            }
+            let got: Vec<Vec<i64>> = g
+                .structure_pieces(Dimension::End, id, cx, cz)
+                .unwrap()
+                .iter()
+                .map(|b| b.iter().map(|&n| i64::from(n)).collect())
+                .collect();
+            if got != want {
+                let first = got.iter().zip(&want).position(|(a, b)| a != b);
+                bad.push(format!(
+                    "{id} {cx} {cz}: pieces {} vs {}, first diff {first:?} {:?} vs {:?}",
+                    got.len(),
+                    want.len(),
+                    first.map(|i| &got[i]),
+                    first.map(|i| &want[i])
+                ));
+            }
+        }
+        assert!(
+            bad.is_empty(),
+            "{} of {count} diverge:\n{}",
+            bad.len(),
+            bad.join("\n")
+        );
     }
 
     #[test]

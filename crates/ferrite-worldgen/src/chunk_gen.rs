@@ -416,7 +416,17 @@ impl NoiseChunkGenerator {
     #[inline]
     fn biome_from_sample(&self, wx: i32, wz: i32, target: [f32; 6]) -> u32 {
         if let Some(end_biomes) = &self.settings.end_biomes {
-            end_biomes.find_biome(wx, wz, target[3])
+            // The end samples its height noise once per chunk, at the chunk's weird coordinates.
+            let (sx, sz) = EndBiomeSource::erosion_sample_xz(wx, wz);
+            let erosion = if end_biomes.is_central_island(wx, wz) {
+                target[3]
+            } else {
+                self.settings
+                    .climate
+                    .erosion
+                    .compute(FunctionContext::new(sx, 0, sz), &self.noises) as f32
+            };
+            end_biomes.find_biome(wx, wz, erosion)
         } else {
             self.settings.biome_source.find_biome(target)
         }
