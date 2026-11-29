@@ -84,7 +84,7 @@ impl Legacy {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum Dir {
+pub(super) enum Dir {
     North,
     East,
     South,
@@ -92,7 +92,7 @@ enum Dir {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum Kind {
+pub(super) enum Kind {
     BridgeStraight,
     BridgeCrossing,
     RoomCrossing,
@@ -163,6 +163,10 @@ struct Piece {
     dir: Dir,
     depth: i32,
     bounds: Bounds,
+    /// `BridgeEndFiller.selfSeed`.
+    seed: i32,
+    /// `isNeedingChest` of the corridor turns.
+    chest: bool,
 }
 
 /// `(offset, size)` of a piece kind's `createPiece` box.
@@ -259,13 +263,10 @@ impl Builder {
         if bounds[1] <= 10 || self.collides(&bounds) {
             return None;
         }
+        let (mut seed, mut chest) = (0, false);
         match kind {
-            Kind::BridgeEnd => {
-                random.next(32);
-            }
-            Kind::CorridorLeft | Kind::CorridorRight => {
-                random.next_int(3);
-            }
+            Kind::BridgeEnd => seed = random.next(32),
+            Kind::CorridorLeft | Kind::CorridorRight => chest = random.next_int(3) == 0,
             _ => {}
         }
         Some(Piece {
@@ -273,6 +274,8 @@ impl Builder {
             dir,
             depth,
             bounds,
+            seed,
+            chest,
         })
     }
 
@@ -442,6 +445,24 @@ fn add_children(b: &mut Builder, r: &mut Legacy, p: &Piece) {
 /// The piece boxes (`[min_x, min_y, min_z, max_x, max_y, max_z]`) of the fortress that starts in
 /// chunk `(chunk_x, chunk_z)`: `NetherFortressStructure.generatePieces`.
 pub(super) fn layout(seed: u64, chunk_x: i32, chunk_z: i32) -> Vec<Bounds> {
+    pieces(seed, chunk_x, chunk_z)
+        .into_iter()
+        .map(|p| p.bounds)
+        .collect()
+}
+
+/// A fortress piece with everything its blocks depend on.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct PlacedPiece {
+    pub kind: Kind,
+    pub dir: Dir,
+    pub bounds: Bounds,
+    pub seed: i32,
+    pub chest: bool,
+}
+
+/// The pieces of the fortress that starts in chunk `(chunk_x, chunk_z)`.
+pub(super) fn pieces(seed: u64, chunk_x: i32, chunk_z: i32) -> Vec<PlacedPiece> {
     let mut random = Legacy::large_feature_seed(seed as i64, chunk_x, chunk_z);
     // `StartPiece`: a random horizontal direction, at (blockX(2), 64, blockZ(2)).
     let dir = [Dir::North, Dir::East, Dir::South, Dir::West][random.next_int(4) as usize];
@@ -451,6 +472,8 @@ pub(super) fn layout(seed: u64, chunk_x: i32, chunk_z: i32) -> Vec<Bounds> {
         dir,
         depth: 0,
         bounds: [west, 64, north, west + 18, 73, north + 18],
+        seed: 0,
+        chest: false,
     };
     let mut builder = Builder {
         pieces: vec![start],
@@ -491,7 +514,13 @@ pub(super) fn layout(seed: u64, chunk_x: i32, chunk_z: i32) -> Vec<Bounds> {
         .into_iter()
         .map(|p| {
             let b = p.bounds;
-            [b[0], b[1] + dy, b[2], b[3], b[4] + dy, b[5]]
+            PlacedPiece {
+                kind: p.kind,
+                dir: p.dir,
+                bounds: [b[0], b[1] + dy, b[2], b[3], b[4] + dy, b[5]],
+                seed: p.seed,
+                chest: p.chest,
+            }
         })
         .collect()
 }

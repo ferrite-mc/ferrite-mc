@@ -26,6 +26,8 @@ mod decorate;
 mod endcity;
 #[path = "rust_fortress.rs"]
 mod fortress;
+#[path = "rust_fortress_blocks.rs"]
+mod fortress_blocks;
 #[path = "rust_jigsaw.rs"]
 mod jigsaw;
 #[path = "rust_mansion.rs"]
@@ -1118,6 +1120,42 @@ impl RustGenerator {
             .clone()
     }
 
+    /// Every fortress piece, with its blocks' inputs, that can touch chunk `(x, z)`.
+    fn fortress_pieces_near(&self, x: i32, z: i32) -> Vec<fortress::PlacedPiece> {
+        type Placed = std::sync::Mutex<HashMap<(u64, i32, i32), Arc<Vec<fortress::PlacedPiece>>>>;
+        static CACHE: std::sync::OnceLock<Placed> = std::sync::OnceLock::new();
+        let Some(spec) = STRUCTURE_SPECS
+            .iter()
+            .find(|s| s.dimension == Dimension::Nether && s.id == "minecraft:fortress")
+        else {
+            return Vec::new();
+        };
+        let (rx, rz) = (x.div_euclid(spec.spacing), z.div_euclid(spec.spacing));
+        let mut out = Vec::new();
+        for dz in -1..=1 {
+            for dx in -1..=1 {
+                let Some((scx, scz)) = self.spec_start_chunk(spec, rx + dx, rz + dz) else {
+                    continue;
+                };
+                let pieces = {
+                    let mut cache = CACHE
+                        .get_or_init(Default::default)
+                        .lock()
+                        .unwrap_or_else(|error| error.into_inner());
+                    if cache.len() > 1024 {
+                        cache.clear();
+                    }
+                    cache
+                        .entry((self.seed, scx, scz))
+                        .or_insert_with(|| Arc::new(fortress::pieces(self.seed, scx, scz)))
+                        .clone()
+                };
+                out.extend(pieces.iter().copied());
+            }
+        }
+        out
+    }
+
     /// The fortress piece boxes of the start in `(chunk_x, chunk_z)`, when `id` is a fortress.
     fn fortress_pieces(
         &self,
@@ -1731,7 +1769,31 @@ impl ChunkGenerator for RustGenerator {
             .registry
             .biome_name(center_biome_id)
             .unwrap_or("minecraft:plains");
-        let (max_deco_y, deco_block_entities) = decorate::decorate_chunk_u16(
+        // The fortress is built from its pieces, so decorate must not draw its placeholder shape.
+        let mut fortress_entities = Vec::new();
+        let mut fortress_top = min_y - 1;
+        if dimension == Dimension::Nether {
+            let pieces = self.fortress_pieces_near(x, z);
+            if !pieces.is_empty() {
+                let mut writer = fortress_blocks::ChunkWriter {
+                    blocks: &mut raw_blocks[..height_blocks as usize * 256],
+                    min_y,
+                    chunk_x: x,
+                    chunk_z: z,
+                    max_written_y: min_y - 1,
+                    entities: Vec::new(),
+                    world_seed: self.seed,
+                };
+                fortress_blocks::place_chunk(&pieces, &mut writer);
+                fortress_top = writer.max_written_y;
+                fortress_entities = writer.entities;
+            }
+        }
+        let starts: Vec<_> = starts
+            .into_iter()
+            .filter(|(id, _)| id != "minecraft:fortress")
+            .collect();
+        let (max_deco_y, mut deco_block_entities) = decorate::decorate_chunk_u16(
             decorate::DecorateSpec {
                 seed: self.seed,
                 dimension,
@@ -1748,6 +1810,25 @@ impl ChunkGenerator for RustGenerator {
             &mut raw_blocks,
         );
 
+        for (pos, entity) in fortress_entities {
+            deco_block_entities.push((
+                pos,
+                match entity {
+                    fortress_blocks::FortressEntity::Chest { seed } => {
+                        decorate::DecoratedBlockEntity::LootChest {
+                            loot_table: "minecraft:chests/nether_bridge",
+                            seed,
+                        }
+                    }
+                    fortress_blocks::FortressEntity::Spawner => {
+                        decorate::DecoratedBlockEntity::MobSpawner {
+                            entity_id: "minecraft:blaze",
+                        }
+                    }
+                },
+            ));
+        }
+        let max_deco_y = max_deco_y.max(fortress_top);
         let deco_sections = if max_deco_y >= min_y {
             (((max_deco_y - min_y) as usize) / 16 + 1).min(sections)
         } else {
@@ -2919,6 +3000,54 @@ mod tests {
         assert!(
             i64::from(found.0).pow(2) + i64::from(found.2).pow(2)
                 >= i64::from(nearest.0).pow(2) + i64::from(nearest.1).pow(2)
+        );
+    }
+
+    #[test]
+    fn fortress_chunks_hold_the_real_piece_blocks() {
+        let base = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../vanilla/26.3/generated");
+        if !base.exists() {
+            return;
+        }
+        let registry = Arc::new(RuntimeRegistry::load(&base).unwrap());
+        let generator = RustGenerator::with_vanilla_data(77, Arc::clone(&registry), &base);
+        let spec = STRUCTURE_SPECS
+            .iter()
+            .find(|s| s.id == "minecraft:fortress")
+            .unwrap();
+        let (scx, scz) = (-6..6)
+            .flat_map(|rx| (-6..6).map(move |rz| (rx, rz)))
+            .find_map(|(rx, rz)| generator.spec_start_chunk(spec, rx, rz))
+            .expect("a fortress exists within 12x12 grid cells");
+        let pieces = fortress::pieces(77, scx, scz);
+        assert!(!pieces.is_empty());
+        let bricks =
+            crate::game::structure_template::parse_state("minecraft:nether_bricks").unwrap();
+        // The start piece is a bridge crossing: its deck at local y 3..=4 is solid bricks, and the
+        // x 8..=10 lane of the deck's air column at y 5..=7 is cleared.
+        let start = pieces[0];
+        let b = start.bounds;
+        let (cx, cz) = (b[0].div_euclid(16), b[2].div_euclid(16));
+        let generated = generator.generate(Dimension::Nether, cx, cz).unwrap();
+        let again = generator.generate(Dimension::Nether, cx, cz).unwrap();
+        let count = |g: &Generated| {
+            (0..16)
+                .flat_map(|lx| (0..16).map(move |lz| (lx, lz)))
+                .filter(|&(lx, lz)| {
+                    g.chunk
+                        .block(lx as u8, b[1] + 3, lz as u8)
+                        .is_some_and(|s| s == u32::from(bricks))
+                })
+                .count()
+        };
+        assert!(
+            count(&generated) > 0,
+            "the fortress deck is built from nether bricks"
+        );
+        assert_eq!(
+            count(&generated),
+            count(&again),
+            "generation is deterministic"
         );
     }
 
