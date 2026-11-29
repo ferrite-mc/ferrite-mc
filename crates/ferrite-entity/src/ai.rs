@@ -3806,7 +3806,7 @@ pub fn tick_full_with_scratch(
                     speed = CHASE_ACCELERATION;
                 }
             } else if kind == MobKind::IronGolem
-                && let Some(dest) = crate::golem::village_goal(store, key, start, rng)
+                && let Some(dest) = crate::golem::village_goal(store, key, blocks, start, rng)
             {
                 // `MoveBackToVillageGoal` / `GolemRandomStrollInVillageGoal` (speed 0.6).
                 directed = true;
@@ -10788,6 +10788,43 @@ mod tests {
         }
         let x = store.pos(golem).unwrap().x;
         assert!(x > 20.0, "the golem heads for the village, x = {x}");
+    }
+
+    #[test]
+    fn an_unclaimed_bell_counts_as_a_village_point_for_golems() {
+        let mut world = TestWorld::flat(64);
+        let mut store = EntityStore::default();
+        let mut rng = Rng::new(9);
+        let golem = store.insert(new_mob(
+            MobKind::IronGolem,
+            Vec3::new(0.5, 64.0, 0.5),
+            &mut rng,
+        ));
+        assert_eq!(
+            crate::villager::nearest_poi(&world, Vec3::new(0.5, 64.0, 0.5), 32, 6),
+            None
+        );
+        world.blocks.insert(
+            (12, 64, 3),
+            ferrite_data::blocks::default_state("bell").unwrap(),
+        );
+        world.blocks.insert(
+            (-4, 64, 2),
+            ferrite_data::blocks::default_state("stone").unwrap(),
+        );
+        assert_eq!(
+            crate::villager::nearest_poi(&world, Vec3::new(0.5, 64.0, 0.5), 32, 6),
+            Some([12, 64, 3])
+        );
+        let _ = crate::golem::village_goal(
+            &mut store,
+            golem,
+            &world,
+            Vec3::new(0.5, 64.0, 0.5),
+            &mut rng,
+        );
+        let cached = mob::state(&store, golem).unwrap().poi_cache;
+        assert_eq!(cached, Some(Vec3::new(12.5, 64.0, 3.5)));
     }
 
     #[test]

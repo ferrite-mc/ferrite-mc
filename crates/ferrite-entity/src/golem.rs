@@ -219,6 +219,7 @@ fn towards(from: Vec3, to: Vec3, reach: f64, rng: &mut Rng) -> Vec3 {
 pub fn village_goal(
     store: &mut EntityStore,
     key: EntityKey,
+    blocks: &impl crate::physics::BlockGetter,
     start: Vec3,
     rng: &mut Rng,
 ) -> Option<Vec3> {
@@ -234,7 +235,23 @@ pub fn village_goal(
             s.ram_target = None;
         }
     }
-    let points = village_points(store);
+    let mut points = village_points(store);
+    // Unclaimed beds, workstations and bells count too: scan the surroundings every 200 ticks.
+    if let Some(s) = mob::state_mut(store, key) {
+        if s.poi_scan == 0 {
+            s.poi_scan = 200;
+            s.poi_cache = crate::villager::nearest_poi(blocks, start, 32, 6).map(|b| {
+                Vec3::new(
+                    f64::from(b[0]) + 0.5,
+                    f64::from(b[1]),
+                    f64::from(b[2]) + 0.5,
+                )
+            });
+        } else {
+            s.poi_scan -= 1;
+        }
+        points.extend(s.poi_cache);
+    }
     let inside = is_village(&points, start);
     let goal = if !inside && rng.next_int(10) == 0 {
         points

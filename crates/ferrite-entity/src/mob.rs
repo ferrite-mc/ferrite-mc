@@ -1099,6 +1099,10 @@ pub struct MobState {
     pub circle: [f32; 4],
     /// The point a phantom is flying to (`Phantom.moveTargetPoint`).
     pub move_point: Option<Vec3>,
+    /// Nearest village point of interest found by the iron golem's last block scan.
+    pub poi_cache: Option<Vec3>,
+    /// Ticks until the golem scans for village points of interest again.
+    pub poi_scan: u16,
     /// Angle (radians) the current flee path is turned away from the straight line, rolled once
     /// per path like `DefaultRandomPos.getPosAway` and kept until the threat is gone.
     pub flee_jitter: f32,
@@ -1246,6 +1250,8 @@ impl MobState {
             cat_posing: false,
             circle: [0.0; 4],
             move_point: None,
+            poi_cache: None,
+            poi_scan: 0,
             flee_jitter: 0.0,
             flee_ticks: 0,
             air: 4800,

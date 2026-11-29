@@ -390,5 +390,10 @@ Now matching 26.3:
 - The iron golem's village uses the points of interest villagers have actually claimed (bed,
   workstation, meeting point) instead of raw villager positions.
 
-Known remaining differences: Ferrite has no world-wide POI table, so a village exists only while a
-villager holds a claimed POI in a loaded chunk; unclaimed beds, workstations and bells do not count.
+- Iron golems also scan the blocks within 32 horizontally / 6 vertically every 200 ticks for any
+  bed, workstation or bell (claimed or not), so unclaimed POIs count as a village.
+- The Windows-only GUI code (`tauri_gui.rs`) was cross-checked with
+  `cargo check -p ferrite-server --target x86_64-pc-windows-gnu` and compiles.
+
+Known remaining differences: none tracked. The golem scan is local to the golem rather than a
+world-wide POI table, which gives the same answer for the 32-block village test it is used for.

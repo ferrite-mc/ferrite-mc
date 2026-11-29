@@ -712,6 +712,46 @@ fn workstation_matches(
         .is_some_and(|(name, _)| Profession::from_workstation(name) == Some(profession))
 }
 
+/// The nearest village point of interest (bed, workstation or bell, claimed or not) within
+/// `radius` blocks horizontally and `vertical` blocks vertically of `origin`. Stands in for the
+/// vanilla POI table, which Ferrite does not keep.
+pub fn nearest_poi(
+    blocks: &impl BlockGetter,
+    origin: Vec3,
+    radius: i32,
+    vertical: i32,
+) -> Option<[i32; 3]> {
+    let ox = origin.x.floor() as i32;
+    let oy = origin.y.floor() as i32;
+    let oz = origin.z.floor() as i32;
+    let mut best: Option<(i32, [i32; 3])> = None;
+    for dx in -radius..=radius {
+        for dz in -radius..=radius {
+            for dy in -vertical..=vertical {
+                let position = [ox + dx, oy + dy, oz + dz];
+                let Some((name, _)) = blocks
+                    .block_state(position[0], position[1], position[2])
+                    .and_then(ferrite_data::blocks::state)
+                else {
+                    continue;
+                };
+                let short = name.strip_prefix("minecraft:").unwrap_or(name);
+                if !(short.ends_with("_bed")
+                    || short == "bell"
+                    || Profession::from_workstation(name).is_some())
+                {
+                    continue;
+                }
+                let distance = dx * dx + dy * dy + dz * dz;
+                if best.is_none_or(|(same, _)| distance < same) {
+                    best = Some((distance, position));
+                }
+            }
+        }
+    }
+    best.map(|(_, position)| position)
+}
+
 /// The foot position of a bed block, canonicalizing a head half by its facing.
 fn bed_foot(blocks: &impl BlockGetter, position: [i32; 3]) -> Option<[i32; 3]> {
     let (name, props) = blocks
