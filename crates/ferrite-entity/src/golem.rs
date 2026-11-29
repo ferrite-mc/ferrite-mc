@@ -163,6 +163,32 @@ pub fn nearest_hostile_mob(
         .map(|(k, p, _)| (k, p))
 }
 
+/// `Shulker$ShulkerDefenseAttackGoal` target: the nearest hostile mob that is not a shulker.
+pub fn nearest_shulker_enemy(
+    store: &EntityStore,
+    self_key: EntityKey,
+    pos: Vec3,
+    range: f64,
+) -> Option<(EntityKey, Vec3)> {
+    let max_sqr = range * range;
+    store
+        .keys()
+        .iter()
+        .copied()
+        .filter(|&other| other != self_key)
+        .filter_map(|other| {
+            let state = mob::state(store, other)?;
+            if state.is_dead() || !state.kind.is_hostile() || state.kind == MobKind::Shulker {
+                return None;
+            }
+            let p = store.pos(other)?;
+            let d = p.distance_to_sqr(pos);
+            (d <= max_sqr).then_some((other, p, d))
+        })
+        .min_by(|a, b| a.2.total_cmp(&b.2))
+        .map(|(k, p, _)| (k, p))
+}
+
 /// The nearest living mob other than `self_key` within `range` blocks (`NearestAttackableTargetGoal`
 /// over `LivingEntity` with the `attackable` selector, used by Johnny the vindicator).
 pub fn nearest_living_mob(

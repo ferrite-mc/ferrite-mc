@@ -1078,6 +1078,22 @@ pub struct MobState {
     pub spell_hold: u16,
     /// Spell being cast (`IllagerSpell` id: 0 none, 1 summon vex, 2 fangs).
     pub spell_kind: u8,
+    /// The cat goal in progress (`CatRelaxOnOwnerGoal`, `CatLieOnBlockGoal`, `CatSitOnBlockGoal`).
+    pub cat_goal: crate::cat::Goal,
+    /// The block a cat is walking to or resting on.
+    pub cat_block: Option<[i32; 3]>,
+    /// Ticks until a cat looks for a block to rest on again.
+    pub cat_delay: u16,
+    /// Ticks a cat may keep resting on its block.
+    pub cat_stay: u16,
+    /// Ticks the owner has slept while the cat relaxes beside them.
+    pub cat_sleep: u16,
+    /// Cat `IS_LYING` flag.
+    pub cat_lying: bool,
+    /// Cat `RELAX_STATE_ONE` flag.
+    pub cat_relax: bool,
+    /// The cat's sitting pose came from a cat goal, not from a player's order.
+    pub cat_posing: bool,
     /// Cooldown between long jumps (goat and frog `LONG_JUMP_COOLING_DOWN`).
     pub long_jump_cooldown: u16,
     /// Target position locked by a goat's ram preparation/charge.
@@ -1201,6 +1217,14 @@ impl MobState {
             spell_warmup: 0,
             spell_hold: 0,
             spell_kind: 0,
+            cat_goal: crate::cat::Goal::None,
+            cat_block: None,
+            cat_delay: 0,
+            cat_stay: 0,
+            cat_sleep: 0,
+            cat_lying: false,
+            cat_relax: false,
+            cat_posing: false,
             long_jump_cooldown: 0,
             ram_target: None,
             ram_phase: 0,

@@ -562,6 +562,10 @@ pub enum MobEvent {
     },
     /// An adult chicken laid an egg at `at`.
     LayEgg { at: Vec3 },
+    /// A tamed parrot touched its owner: `LandOnOwnersShoulderGoal` asks to sit on a shoulder.
+    ParrotShoulder { key: EntityKey, owner: Uuid },
+    /// A tamed cat leaves `cat_morning_gift` loot for `owner` after they slept.
+    CatGift { at: Vec3, owner: Uuid },
     /// A turtle laid a `minecraft:turtle_egg` cluster at `at` (1..=4 eggs). The region restores
     /// `has_egg` if it cannot place the block.
     LayTurtleEgg {
@@ -975,6 +979,8 @@ pub struct MobRules {
     pub untargetable: std::collections::HashSet<Uuid>,
     /// Per-player health, active witch-relevant effects, velocity, and golden armor presence.
     pub player_info: std::collections::HashMap<Uuid, PlayerSnapshot>,
+    /// Players asleep in a bed (`CatRelaxOnOwnerGoal`).
+    pub sleepers: std::collections::HashSet<Uuid>,
     /// Hard difficulty (skeletons shoot twice as often).
     pub hard: bool,
     /// Peaceful difficulty (`difficulty == 0`): hostile monsters despawn immediately.
@@ -1048,6 +1054,7 @@ pub fn tick_full_with_scratch(
         monsters_burn,
         bright_outside,
         griefing,
+        sleepers,
     } = rules;
     let bow_cooldown = if *hard {
         SKELETON_COOLDOWN_HARD
@@ -1260,6 +1267,18 @@ pub fn tick_full_with_scratch(
         }
         if kind == MobKind::Vex {
             tick_vex_life(store, key);
+        }
+        if kind == MobKind::Shulker {
+            tick_shulker_peek(store, key, rng);
+        }
+        if kind == MobKind::Parrot {
+            tick_land_on_shoulder(
+                store,
+                key,
+                start_pos_of(store, key),
+                owners.as_slice(),
+                &mut events,
+            );
         }
         if kind == MobKind::IronGolem {
             tick_offer_flower(store, key, *monsters_burn, rng, &mut events);
@@ -1538,6 +1557,73 @@ pub fn tick_full_with_scratch(
                         f64::from(kind.props().eye_height),
                         player_positions.as_slice(),
                     );
+                } else if kind == MobKind::Shulker
+                    && target.is_none()
+                    && let Some((_, victim_pos)) =
+                        crate::golem::nearest_shulker_enemy(store, key, start, kind.follow_range())
+                {
+                    // `ShulkerDefenseAttackGoal`: with no player in sight a shulker shoots hostile mobs.
+                    directed = true;
+                    if let Some(state) = mob::state_mut(store, key) {
+                        state.spell_kind = 1;
+                        state.special_cooldown = state.special_cooldown.saturating_sub(1);
+                    }
+                    let ready = mob::state(store, key).is_some_and(|s| s.special_cooldown == 0);
+                    if ready && start.distance_to_sqr(victim_pos) < 400.0 {
+                        let gap = 20 + 10 * rng.next_int(10) as u16;
+                        if let Some(state) = mob::state_mut(store, key) {
+                            state.special_cooldown = gap;
+                        }
+                        let from = Vec3::new(start.x, start.y + 0.5, start.z);
+                        let aim = Vec3::new(
+                            victim_pos.x - from.x,
+                            victim_pos.y + 0.5 - from.y,
+                            victim_pos.z - from.z,
+                        );
+                        if aim.length_sqr() > 1e-6 {
+                            events.push(MobEvent::ShulkerBullet {
+                                from,
+                                velocity: aim.normalize() * 0.45,
+                                owner: store.data(key).map(|d| d.uuid),
+                            });
+                            events.push(MobEvent::Sound {
+                                at: start,
+                                sound: "minecraft:entity.shulker.shoot",
+                                volume: 1.0,
+                                pitch: 1.0,
+                            });
+                        }
+                    }
+                } else if kind == MobKind::Evoker && target.is_none() {
+                    // `SpellcasterIllager.SpellcasterCastingSpellGoal` holds the evoker still
+                    // while it casts; `WololoSpellGoal` turns a blue sheep red.
+                    directed = true;
+                    let sheep = if *griefing {
+                        blue_sheep_near(store, start)
+                    } else {
+                        None
+                    };
+                    let spell = tick_evoker_spell(store, key, 0, false, sheep.is_some(), rng);
+                    match spell {
+                        EvokerSpell::Prepare(sound) => events.push(MobEvent::Sound {
+                            at: start,
+                            sound,
+                            volume: 1.0,
+                            pitch: 1.0,
+                        }),
+                        EvokerSpell::Wololo => {
+                            if let Some(sheep) = blue_sheep_near(store, start) {
+                                crate::sheep::set_color(store, sheep, 14);
+                            }
+                        }
+                        _ => {}
+                    }
+                    if mob::state(store, key).is_some_and(|s| s.spell_hold > 0) {
+                        walking = None;
+                        speed = 0.0;
+                    } else {
+                        directed = false;
+                    }
                 } else if kind == MobKind::Vindicator
                     && target.is_none()
                     && crate::golem::is_johnny(store, key)
@@ -2308,6 +2394,9 @@ pub fn tick_full_with_scratch(
                             // target is acquired, then every 20 + 10 * nextInt(10) ticks, and
                             // only within 20 blocks (3D).
                             directed = true;
+                            if let Some(state) = mob::state_mut(store, key) {
+                                state.spell_kind = 1;
+                            }
                             walking = None;
                             speed = 0.0;
                             let dy = target.pos.y - start.y;
@@ -2424,7 +2513,7 @@ pub fn tick_full_with_scratch(
                         MobKind::Evoker => {
                             directed = true;
                             let vex_near = vex_within(store, start, 16.0);
-                            let spell = tick_evoker_spell(store, key, vex_near, rng);
+                            let spell = tick_evoker_spell(store, key, vex_near, true, false, rng);
                             let holding = mob::state(store, key).is_some_and(|s| s.spell_hold > 0);
                             // `AvoidEntityGoal(Player, 8, 0.6, 1.0)` (priority 2) only runs while
                             // the casting goal (priority 1) is not holding the evoker still.
@@ -2446,7 +2535,7 @@ pub fn tick_full_with_scratch(
                                 speed = 0.0;
                             }
                             match spell {
-                                EvokerSpell::None => {}
+                                EvokerSpell::None | EvokerSpell::Wololo => {}
                                 EvokerSpell::Prepare(sound) => events.push(MobEvent::Sound {
                                     at: start,
                                     sound,
@@ -3798,6 +3887,31 @@ pub fn tick_full_with_scratch(
                     walking = Some(yaw_towards(target.x - start.x, target.z - start.z));
                     speed = multiplier;
                 }
+            } else if kind == MobKind::Cat
+                && let step @ (crate::cat::Step::Walk { .. }
+                | crate::cat::Step::Rest
+                | crate::cat::Step::Gift { .. }) = crate::cat::tick_high(
+                    store,
+                    key,
+                    blocks,
+                    start,
+                    owners.as_slice(),
+                    sleepers,
+                    rng,
+                )
+            {
+                directed = true;
+                match step {
+                    crate::cat::Step::Walk { to, speed: s } => {
+                        walking = follow_path_with(store, key, blocks, start, to, &path_opts)
+                            .or_else(|| Some(yaw_towards(to.x - start.x, to.z - start.z)));
+                        speed = s;
+                    }
+                    crate::cat::Step::Gift { owner } => {
+                        events.push(MobEvent::CatGift { at: start, owner });
+                    }
+                    _ => {}
+                }
             } else if kind.is_tameable()
                 && let Some(owner_pos) =
                     crate::tame::follow_target(store, key, owners.as_slice(), start)
@@ -3806,6 +3920,14 @@ pub fn tick_full_with_scratch(
                 walking = Some(yaw_towards(owner_pos.x - start.x, owner_pos.z - start.z));
             } else if kind.is_tameable() && mob::state(store, key).is_some_and(|s| s.sitting) {
                 directed = true;
+            } else if kind == MobKind::Cat
+                && let crate::cat::Step::Walk { to, speed: s } =
+                    crate::cat::tick_sit(store, key, blocks, start, rng)
+            {
+                directed = true;
+                walking = follow_path_with(store, key, blocks, start, to, &path_opts)
+                    .or_else(|| Some(yaw_towards(to.x - start.x, to.z - start.z)));
+                speed = s;
             } else if let Some((mate, mate_pos)) = crate::breed::mate_for(store, key) {
                 directed = true;
                 walking = follow_path_with(store, key, blocks, start, mate_pos, &path_opts)
@@ -4074,7 +4196,8 @@ pub fn tick_full_with_scratch(
 
         // `WaterAvoidingRandomStrollGoal` picks a new interval now and then when idle (both
         // passive animals and idle hostile monsters).
-        if !directed && panic_of(store, key) == 0 {
+        // Shulkers have no stroll goal: they stay on their block.
+        if !directed && kind != MobKind::Shulker && panic_of(store, key) == 0 {
             let wanting = mob::state(store, key).is_some_and(|state| state.moving);
             let timer = mob::state(store, key).map_or(0, |state| state.wander_timer);
             if timer == 0 {
@@ -4685,6 +4808,69 @@ fn is_villager_threat(kind: MobKind) -> bool {
         )
 }
 
+fn start_pos_of(store: &EntityStore, key: EntityKey) -> Vec3 {
+    store.pos(key).unwrap_or_default()
+}
+
+/// `Shulker$ShulkerPeekGoal` and the shell opening of `ShulkerAttackGoal`: the lid opens fully
+/// (raw peek 100) while a target is held, and otherwise for `20 + 2 * nextInt(20)` ticks after
+/// a one-in-forty roll.
+fn tick_shulker_peek(store: &mut EntityStore, key: EntityKey, rng: &mut Rng) {
+    let Some(state) = mob::state_mut(store, key) else {
+        return;
+    };
+    let has_target = state.spell_kind == 1;
+    state.spell_kind = 0;
+    if has_target {
+        state.spell_hold = 0;
+    } else if state.spell_hold > 0 {
+        state.spell_hold -= 1;
+    } else if rng.next_int(40) == 0 {
+        state.spell_hold = 20 + 2 * rng.next_int(20) as u16;
+    }
+    let raw = if has_target || state.spell_hold > 0 {
+        100
+    } else {
+        0
+    };
+    if let Some(data) = store.data_mut(key) {
+        data.metadata.set(
+            crate::metadata::shulker::PEEK,
+            ferrite_protocol::packets::play::MetaValue::Byte(raw),
+        );
+    }
+}
+
+/// `LandOnOwnersShoulderGoal.tick`: a tamed, standing, unleashed parrot whose box touches its
+/// owner's box asks to move onto a shoulder.
+fn tick_land_on_shoulder(
+    store: &EntityStore,
+    key: EntityKey,
+    pos: Vec3,
+    owners: &[(Uuid, Vec3)],
+    events: &mut Vec<MobEvent>,
+) {
+    let Some(state) = mob::state(store, key) else {
+        return;
+    };
+    let Some(owner) = state.owner else {
+        return;
+    };
+    if state.sitting || state.leash.is_some() {
+        return;
+    }
+    let Some((_, at)) = owners.iter().find(|(u, _)| *u == owner) else {
+        return;
+    };
+    let touching = (pos.x - at.x).abs() <= 0.55
+        && (pos.z - at.z).abs() <= 0.55
+        && pos.y < at.y + PLAYER_HEIGHT
+        && pos.y + 0.9 > at.y;
+    if touching {
+        events.push(MobEvent::ParrotShoulder { key, owner });
+    }
+}
+
 /// `OfferFlowerGoal`: in daylight a golem has a 1 in 8000 chance per tick of holding a poppy out
 /// to a villager within 6x2x6 for 400 ticks (entity events 11 and 34 start and stop the pose).
 fn tick_offer_flower(
@@ -4756,10 +4942,32 @@ fn tick_vex_life(store: &mut EntityStore, key: EntityKey) {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum EvokerSpell {
     None,
+    Wololo,
     /// A cast began: play the prepare sound.
     Prepare(&'static str),
     Fangs,
     Summon,
+}
+
+/// The nearest blue sheep within the `inflate(16, 4, 16)` box `WololoSpellGoal` searches.
+fn blue_sheep_near(store: &EntityStore, pos: Vec3) -> Option<EntityKey> {
+    store
+        .keys()
+        .iter()
+        .copied()
+        .filter(|&k| {
+            mob::state(store, k)
+                .is_some_and(|s| s.kind == MobKind::Sheep && !s.is_dead() && s.wool_color == 11)
+        })
+        .filter_map(|k| {
+            let p = store.pos(k)?;
+            ((p.x - pos.x).abs() <= 16.0
+                && (p.y - pos.y).abs() <= 4.0
+                && (p.z - pos.z).abs() <= 16.0)
+                .then_some((k, p.distance_to_sqr(pos)))
+        })
+        .min_by(|a, b| a.1.total_cmp(&b.1))
+        .map(|(k, _)| k)
 }
 
 /// Live Vex within `radius` blocks of `pos` (`SummonSpellGoal`'s `nearbyVex` count).
@@ -4783,6 +4991,8 @@ fn tick_evoker_spell(
     store: &mut EntityStore,
     key: EntityKey,
     vex_near: usize,
+    has_target: bool,
+    blue_sheep: bool,
     rng: &mut Rng,
 ) -> EvokerSpell {
     let Some(state) = mob::state_mut(store, key) else {
@@ -4799,6 +5009,7 @@ fn tick_evoker_spell(
             if state.spell_warmup == 0 {
                 out = match state.spell_kind {
                     1 => EvokerSpell::Summon,
+                    3 => EvokerSpell::Wololo,
                     _ => EvokerSpell::Fangs,
                 };
             }
@@ -4806,6 +5017,17 @@ fn tick_evoker_spell(
         return out;
     }
     state.spell_kind = 0;
+    if !has_target {
+        // `WololoSpellGoal` (priority 6) only runs while the evoker has no target.
+        if state.spell_next[2] == 0 && blue_sheep {
+            state.spell_kind = 3;
+            state.spell_hold = 60;
+            state.spell_warmup = 40;
+            state.spell_next[2] = 140;
+            out = EvokerSpell::Prepare("minecraft:entity.evoker.prepare_wololo");
+        }
+        return out;
+    }
     if state.spell_next[0] == 0 && (rng.next_int(8) + 1) as usize > vex_near {
         state.spell_kind = 1;
         state.spell_hold = 100;
@@ -10126,6 +10348,175 @@ mod tests {
         }
         assert!(store.pos(ghast).unwrap().distance_to_sqr(first) > 1.0);
         assert!(mob::state(&store, ghast).unwrap().ram_target.is_some());
+    }
+
+    #[test]
+    fn a_tamed_parrot_touching_its_owner_asks_for_a_shoulder_but_a_sitting_one_does_not() {
+        let owner = Uuid::from_u128(77);
+        let world = TestWorld::flat(64);
+        let target = [Target {
+            uuid: owner,
+            pos: Vec3::new(0.6, 64.0, 0.5),
+        }];
+        let run = |sitting: bool| {
+            let mut store = EntityStore::default();
+            let mut rng = Rng::new(2);
+            let parrot = store.insert(new_mob(
+                MobKind::Parrot,
+                Vec3::new(0.5, 64.0, 0.5),
+                &mut rng,
+            ));
+            let state = mob::state_mut(&mut store, parrot).unwrap();
+            state.owner = Some(owner);
+            state.sitting = sitting;
+            tick_full(
+                &mut store,
+                &world,
+                &target,
+                &MobRules::default(),
+                &[],
+                &[],
+                &mut rng,
+            )
+            .iter()
+            .any(|e| matches!(e, MobEvent::ParrotShoulder { owner: o, .. } if *o == owner))
+        };
+        assert!(run(false));
+        assert!(!run(true));
+    }
+
+    #[test]
+    fn shulkers_open_their_shell_for_targets_and_shoot_hostile_mobs_when_no_player_is_near() {
+        use ferrite_protocol::packets::play::MetaValue;
+        let world = TestWorld::flat(64);
+        let far = [Target {
+            uuid: Uuid::from_u128(8),
+            pos: Vec3::new(60.0, 64.0, 0.5),
+        }];
+        let mut store = EntityStore::default();
+        let mut rng = Rng::new(6);
+        let shulker = store.insert(new_mob(
+            MobKind::Shulker,
+            Vec3::new(0.5, 64.0, 0.5),
+            &mut rng,
+        ));
+        store.insert(new_mob(
+            MobKind::Zombie,
+            Vec3::new(6.5, 64.0, 0.5),
+            &mut rng,
+        ));
+        let mut shot = false;
+        let mut opened = false;
+        for _ in 0..120 {
+            let evs = tick_full(
+                &mut store,
+                &world,
+                &far,
+                &MobRules::default(),
+                &[],
+                &[],
+                &mut rng,
+            );
+            shot |= evs
+                .iter()
+                .any(|e| matches!(e, MobEvent::ShulkerBullet { .. }));
+            opened |= matches!(
+                store
+                    .data(shulker)
+                    .and_then(|d| d.metadata.get(crate::metadata::shulker::PEEK)),
+                Some(MetaValue::Byte(100))
+            );
+        }
+        assert!(shot, "defense goal shoots the zombie");
+        assert!(opened, "the shell opens while it has a target");
+
+        let mut store = EntityStore::default();
+        let shulker = store.insert(new_mob(
+            MobKind::Shulker,
+            Vec3::new(0.5, 64.0, 0.5),
+            &mut rng,
+        ));
+        let mut peeked = false;
+        for _ in 0..400 {
+            tick_full(
+                &mut store,
+                &world,
+                &far,
+                &MobRules::default(),
+                &[],
+                &[],
+                &mut rng,
+            );
+            peeked |= matches!(
+                store
+                    .data(shulker)
+                    .and_then(|d| d.metadata.get(crate::metadata::shulker::PEEK)),
+                Some(MetaValue::Byte(100))
+            );
+        }
+        assert!(peeked, "an idle shulker peeks now and then");
+    }
+
+    #[test]
+    fn an_idle_evoker_turns_a_nearby_blue_sheep_red_after_the_wololo_cast() {
+        let mut store = EntityStore::default();
+        let mut rng = Rng::new(12);
+        let world = TestWorld::flat(64);
+        let far = [Target {
+            uuid: Uuid::from_u128(3),
+            pos: Vec3::new(60.0, 64.0, 0.5),
+        }];
+        store.insert(new_mob(
+            MobKind::Evoker,
+            Vec3::new(0.5, 64.0, 0.5),
+            &mut rng,
+        ));
+        let sheep = store.insert(new_mob(MobKind::Sheep, Vec3::new(5.5, 64.0, 0.5), &mut rng));
+        let other = store.insert(new_mob(MobKind::Sheep, Vec3::new(6.5, 64.0, 2.5), &mut rng));
+        mob::state_mut(&mut store, sheep).unwrap().wool_color = 11;
+        mob::state_mut(&mut store, other).unwrap().wool_color = 3;
+        let rules = MobRules {
+            griefing: true,
+            ..MobRules::default()
+        };
+        let mut cast_start = None;
+        for tick in 1..=100 {
+            let evs = tick_full(&mut store, &world, &far, &rules, &[], &[], &mut rng);
+            if cast_start.is_none()
+                && evs.iter().any(|e| matches!(e, MobEvent::Sound { sound, .. } if sound.ends_with("prepare_wololo")))
+            {
+                cast_start = Some(tick);
+            }
+        }
+        assert!(cast_start.is_some());
+        assert_eq!(mob::state(&store, sheep).unwrap().wool_color, 14);
+        assert_eq!(
+            mob::state(&store, other).unwrap().wool_color,
+            3,
+            "only blue sheep change"
+        );
+
+        // Without mobGriefing the spell never starts.
+        let mut quiet = EntityStore::default();
+        quiet.insert(new_mob(
+            MobKind::Evoker,
+            Vec3::new(0.5, 64.0, 0.5),
+            &mut rng,
+        ));
+        let s2 = quiet.insert(new_mob(MobKind::Sheep, Vec3::new(5.5, 64.0, 0.5), &mut rng));
+        mob::state_mut(&mut quiet, s2).unwrap().wool_color = 11;
+        for _ in 0..100 {
+            tick_full(
+                &mut quiet,
+                &world,
+                &far,
+                &MobRules::default(),
+                &[],
+                &[],
+                &mut rng,
+            );
+        }
+        assert_eq!(mob::state(&quiet, s2).unwrap().wool_color, 11);
     }
 
     #[test]

@@ -102,6 +102,7 @@ pub(crate) fn write_metadata(metadata: &mut Metadata, state: &MobState) {
         MobKind::Cat => {
             let variant = state.variant.map_or(DEFAULT_CAT_VARIANT, i32::from);
             metadata.set(CAT_VARIANT_INDEX, MetaValue::CatVariant(variant));
+            crate::cat::write_metadata(metadata, state);
         }
         MobKind::Parrot => {
             metadata.set(

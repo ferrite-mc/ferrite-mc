@@ -8558,6 +8558,12 @@ impl Region {
             // Daylight only exists in the overworld during daytime ticks.
             monsters_burn: bright_outside,
             bright_outside: Some(bright_outside),
+            sleepers: self
+                .players
+                .iter()
+                .filter(|(_, p)| p.sleeping.is_some())
+                .map(|(&id, _)| id)
+                .collect(),
             griefing: ctx
                 .rules
                 .lock()
@@ -9033,6 +9039,37 @@ impl Region {
                     if let Some(uuid) = self.entities.data(key).map(|data| data.uuid) {
                         self.pending_mob_effects
                             .push((uuid, MobEffectNotice::Added(instance)));
+                    }
+                }
+                ai::MobEvent::ParrotShoulder { key, owner } => {
+                    // `LandOnOwnersShoulderGoal.canUse`: not for spectators or flying players.
+                    let ok = self
+                        .players
+                        .get(&owner)
+                        .is_some_and(|p| p.gamemode != 3 && !p.flying && !p.survival.dead);
+                    if ok {
+                        self.capture_shoulder(owner, key);
+                    }
+                }
+                ai::MobEvent::CatGift { at, owner } => {
+                    // `Cat$CatRelaxOnOwnerGoal.giveMorningGift`: the loot flies towards the owner.
+                    let toward = self.players.get(&owner).map_or(at, |p| {
+                        ferrite_math::Vec3::new(p.pos[0], p.pos[1], p.pos[2])
+                    });
+                    let stacks =
+                        super::drops::villager_gift(ferrite_entity::cat::GIFT_TABLE, &mut self.rng);
+                    for stack in stacks {
+                        let dx = toward.x - at.x;
+                        let dz = toward.z - at.z;
+                        let len = (dx * dx + dz * dz).sqrt().max(1e-6);
+                        let vel = ferrite_math::Vec3::new(dx / len * 0.3, 0.2, dz / len * 0.3);
+                        let origin = ferrite_math::Vec3::new(at.x, at.y + 1.0, at.z);
+                        self.entities.insert(item::new_item_stack(
+                            origin,
+                            vel,
+                            &stack,
+                            &mut self.rng,
+                        ));
                     }
                 }
                 ai::MobEvent::LayEgg { at } => {
