@@ -36,6 +36,10 @@ pub const TEMPT_RANGE: f64 = 10.0;
 const TEMPT_STOP_DISTANCE_SQR: f64 = 2.5 * 2.5;
 /// Vanilla `AvoidEntityGoal(Wolf, 6.0f, 1.0, 1.2)` radius for skeletons.
 const WOLF_AVOID_RADIUS: f64 = 6.0;
+/// Horizontal range of `VillagerHostilesSensor` for most hostiles.
+const VILLAGER_PANIC_RADIUS: f64 = 8.0;
+/// Flee speed of a panicking villager.
+const VILLAGER_PANIC_SPEED: f64 = 1.5;
 /// Player bounding-box height used for vertical melee reach checks.
 const PLAYER_HEIGHT: f64 = 1.8;
 /// Eye height of a player, added to the player's feet.
@@ -969,6 +973,8 @@ pub struct AiScratch {
     hostile_targets: Vec<Target>,
     cats: Vec<Vec3>,
     wolves: Vec<Vec3>,
+    /// Hostiles a villager flees from (`VillagerHostilesSensor`).
+    villager_threats: Vec<Vec3>,
     stare_candidates: Vec<crate::enderman::Candidate>,
     piglin_candidates: Vec<Target>,
 }
@@ -1040,6 +1046,7 @@ pub fn tick_full_with_scratch(
         hostile_targets: hostile_scratch,
         cats,
         wolves,
+        villager_threats,
         stare_candidates,
         piglin_candidates,
     } = scratch;
@@ -1051,6 +1058,7 @@ pub fn tick_full_with_scratch(
     owners.extend(players.iter().map(|target| (target.uuid, target.pos)));
     cats.clear();
     wolves.clear();
+    villager_threats.clear();
     let mut events = Vec::new();
     let hostile_targets: &[Target] = if untargetable.is_empty() {
         players
@@ -1076,6 +1084,10 @@ pub fn tick_full_with_scratch(
                 && let Some(p) = store.pos(k)
             {
                 wolves.push(p);
+            } else if is_villager_threat(s.kind)
+                && let Some(p) = store.pos(k)
+            {
+                villager_threats.push(p);
             }
         }
     }
@@ -3456,6 +3468,14 @@ pub fn tick_full_with_scratch(
                     .or_else(|| Some(yaw_towards(parent.x - start.x, parent.z - start.z)));
                 speed = follow_parent_speed(kind);
             } else if kind == MobKind::Villager
+                && let Some(away) =
+                    flee_entity_direction(start, villager_threats.as_slice(), VILLAGER_PANIC_RADIUS)
+            {
+                // `VillagerPanicTrigger`: a hostile in range switches the brain to panic.
+                directed = true;
+                walking = Some(yaw_towards(away.x, away.z));
+                speed = VILLAGER_PANIC_SPEED;
+            } else if kind == MobKind::Villager
                 && let Some((activity, destination)) = store.data(key).and_then(|data| {
                     let villager = data.villager.as_ref()?;
                     Some((villager.activity, villager.destination?))
@@ -4193,6 +4213,21 @@ pub(crate) fn has_line_of_sight(
             ferrite_math::AABB::new(at.x, at.y, at.z, at.x + 1e-3, at.y + 1e-3, at.z + 1e-3),
         )
     })
+}
+
+/// Mobs a villager panics around (`VillagerHostilesSensor`).
+fn is_villager_threat(kind: MobKind) -> bool {
+    kind.is_zombie_like()
+        || matches!(
+            kind,
+            MobKind::Pillager
+                | MobKind::Vindicator
+                | MobKind::Evoker
+                | MobKind::Vex
+                | MobKind::Illusioner
+                | MobKind::Ravager
+                | MobKind::Zoglin
+        )
 }
 
 /// Direction away from the nearest threat within `radius` blocks (`AvoidEntityGoal`).
@@ -8406,6 +8441,34 @@ mod tests {
                     .any(|e| matches!(e, MobEvent::PiglinBarter { .. }))
             );
         }
+    }
+
+    #[test]
+    fn villager_flees_from_a_nearby_zombie() {
+        let mut store = EntityStore::default();
+        let mut rng = Rng::new(74);
+        let world = TestWorld::flat(64);
+        let rules = MobRules::default();
+        let villager = store.insert(new_mob(
+            MobKind::Villager,
+            Vec3::new(10.5, 64.0, 0.5),
+            &mut rng,
+        ));
+        let zombie = store.insert(new_mob(
+            MobKind::Zombie,
+            Vec3::new(7.5, 64.0, 0.5),
+            &mut rng,
+        ));
+        mob::state_mut(&mut store, zombie).unwrap().moving = false;
+        let before = store.pos(villager).unwrap().x;
+        for _ in 0..20 {
+            tick_full(&mut store, &world, &[], &rules, &[], &[], &mut rng);
+        }
+        let after = store.pos(villager).unwrap().x;
+        assert!(
+            after > before + 1.0,
+            "villager ran away: {before} -> {after}"
+        );
     }
 
     #[test]
