@@ -1491,3 +1491,27 @@ impl LegacyNetherNoise {
         value
     }
 }
+
+/// Reports the CPU SIMD path the worldgen noise uses (runtime-dispatched, scalar fallback).
+pub fn simd_capability_summary() -> &'static str {
+    #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+    {
+        if std::arch::is_x86_feature_detected!("avx2") {
+            "x86_64 AVX2 (runtime-dispatched SIMD active)"
+        } else {
+            "x86_64 scalar fallback (AVX2 not detected)"
+        }
+    }
+    #[cfg(not(any(target_arch = "x86", target_arch = "x86_64")))]
+    {
+        "portable scalar"
+    }
+}
+
+#[cfg(test)]
+mod simd_summary_tests {
+    #[test]
+    fn simd_summary_names_a_path() {
+        assert!(!super::simd_capability_summary().is_empty());
+    }
+}

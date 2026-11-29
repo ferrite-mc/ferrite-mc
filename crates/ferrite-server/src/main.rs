@@ -1055,7 +1055,11 @@ async fn run_server(
                     .expect("shared registry loaded for rust worldgen"),
             );
             let seed = config.worldgen.seed.trim().parse::<u64>().unwrap_or(0);
-            tracing::info!(seed, "using pure-Rust parallel world generator");
+            tracing::info!(
+                seed,
+                simd = ferrite_worldgen::noise::simd_capability_summary(),
+                "using pure-Rust parallel world generator"
+            );
             Some(std::sync::Arc::new(game::RustGenerator::with_vanilla_data(
                 seed,
                 registry,
