@@ -275,6 +275,8 @@ pub struct AnvilChunkSource {
     shared_encoder: RwLock<Arc<FrameEncoder>>,
     /// Set once for a runtime world, so code holding only the source resolves the right world.
     runtime_id: std::sync::OnceLock<uuid::Uuid>,
+    /// Chunks whose chunk-generation animal spawn already ran (`claim_generation_spawn`).
+    gen_spawned: Mutex<FxSet<(i32, i32)>>,
 }
 impl AnvilChunkSource {
     #[inline]
@@ -341,6 +343,7 @@ impl AnvilChunkSource {
             light_pool: Mutex::new(None),
             shared_encoder: RwLock::new(Arc::new(FrameEncoder::new_compressed(Some(256), 6, true))),
             runtime_id: Default::default(),
+            gen_spawned: Mutex::new(FxSet::default()),
         })
     }
 
@@ -386,6 +389,7 @@ impl AnvilChunkSource {
             light_pool: Mutex::new(None),
             shared_encoder: RwLock::new(Arc::new(FrameEncoder::new_compressed(Some(256), 6, true))),
             runtime_id: Default::default(),
+            gen_spawned: Mutex::new(FxSet::default()),
         }))
     }
     pub fn new_memory() -> Arc<Self> {
@@ -431,6 +435,7 @@ impl AnvilChunkSource {
             light_pool: Mutex::new(None),
             shared_encoder: RwLock::new(Arc::new(FrameEncoder::new_compressed(Some(256), 6, true))),
             runtime_id: Default::default(),
+            gen_spawned: Mutex::new(FxSet::default()),
         })
     }
     pub fn dimension(&self) -> Dimension {
@@ -1008,6 +1013,23 @@ impl AnvilChunkSource {
             }
             std::thread::sleep(std::time::Duration::from_millis(2));
         }
+    }
+    /// Claims the chunk-generation animal spawn (`NaturalSpawner.spawnMobsForChunkGeneration`)
+    /// of a chunk. `None` while the chunk is not cached yet; `Some(true)` exactly once for a
+    /// chunk this server generated (rather than read from disk), `Some(false)` otherwise.
+    pub fn claim_generation_spawn(&self, cx: i32, cz: i32) -> Option<bool> {
+        let generated = {
+            let shard = self.shard(cx, cz).read().unwrap();
+            match shard.ready_column(cx, cz) {
+                Some(column) => column.generated,
+                None if shard.dirty.contains_key(&(cx, cz)) => false,
+                None => return None,
+            }
+        };
+        if !generated {
+            return Some(false);
+        }
+        Some(self.gen_spawned.lock().unwrap().insert((cx, cz)))
     }
     /// Y of the highest block a vanilla heightmap counts in a loaded column, from the chunk's
     /// stored heightmap. An uncounted column answers `min_y - 1`, like Paper.

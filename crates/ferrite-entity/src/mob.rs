@@ -2876,16 +2876,22 @@ pub fn check_despawn(
     if !mob.despawns {
         return false;
     }
+    // `Entity.distanceToSqr` is three-dimensional, and the instant-despawn distance is the
+    // category's (`MobCategory.getDespawnDistance`: 64 for water ambient, else 128).
+    let at = store.pos(key).unwrap_or_default();
     let nearest = players
         .iter()
         .map(|player| {
-            let dx = player.x - store.pos(key).unwrap_or_default().x;
-            let dz = player.z - store.pos(key).unwrap_or_default().z;
-            dx * dx + dz * dz
+            let dx = player.x - at.x;
+            let dy = player.y - at.y;
+            let dz = player.z - at.z;
+            dx * dx + dy * dy + dz * dz
         })
         .fold(f64::INFINITY, f64::min);
     let no_despawn = NO_DESPAWN_DISTANCE * NO_DESPAWN_DISTANCE;
-    if nearest > DESPAWN_DISTANCE * DESPAWN_DISTANCE {
+    let despawn = crate::natural::category_of(mob.kind)
+        .map_or(DESPAWN_DISTANCE, crate::natural::Category::despawn_distance);
+    if nearest > despawn * despawn {
         return remove(store, key);
     }
     if mob.no_action_time > NO_ACTION_TICKS && nearest > no_despawn && rng.next_int(800) == 0 {

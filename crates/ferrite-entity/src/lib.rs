@@ -49,6 +49,7 @@ pub mod item;
 pub mod lightning;
 pub mod metadata;
 pub mod mob;
+pub mod natural;
 pub mod non_mob;
 pub mod ocelot;
 pub mod panda;

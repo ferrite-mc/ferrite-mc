@@ -436,39 +436,42 @@ generated vanilla data, so they are not a gap.
 ## Tenth pass: comparison against the 26.3 jar (spawning, pathfinding, controls)
 
 Vanilla values read with `javap -c` from `MobCategory`, `PathType`, `NaturalSpawner`,
-`MoveControl`, `LookControl`. Status: **diff** = differs from vanilla, **ok** = matches.
+`SpawnPlacements`, the per-entity `check*SpawnRules` methods, `MoveControl`, `LookControl`.
+Everything below was fixed in the commits following this pass; the "still differs" list at
+the end of each part is what remains.
 
-### Spawning
-| Item | Vanilla | Ferrite | Status |
-|---|---|---|---|
-| Category caps | monster 70, creature 10, ambient 15, axolotls 5, underground_water 5, water_creature 5, water_ambient 20 (per 17x17 chunks) | monster 70, creature 10 only | **diff**: five categories missing (bats, squid/cod/dolphin, glow squid, tropical fish, axolotl) |
-| Biome lists | `natural_mob_spawns` per category | creature and monster read from the biome JSON | **diff**: other categories ignored; `spawn_costs` (nether/soul sand valley density) and structure spawns ignored |
-| Attempts | every spawnable chunk, one random column each, 3 clusters, every tick (animals only every 400 ticks plus 10% at chunk generation) | 1 attempt per region per tick for both categories, animals every tick, no generation-time spawn | **diff** |
-| Cluster scatter | each member offset `nextInt(6) - nextInt(6)`, up to 3 clusters per attempt, group capped by `maxSpawnClusterSize` | each member within +-1 block, one cluster | **diff** |
-| Monster light | `getMaxLocalRawBrightness <= uniform(0..7)` re-sampled each time, sky light must not exceed `nextInt(32)` | fixed `<= 7` | **diff**: light 7 spawns always instead of 1 in 8 |
-| Min distance | 24 blocks from players (`576`) | 24 | ok |
-| Slime | slime chunk, y < 40 | same | ok |
-| Attributes | from the entity's `createAttributes` | generated vanilla data | ok |
+### Spawning (`natural.rs`, `biome_spawns.rs`, `region.rs`)
+| Item | Vanilla | Ferrite now |
+|---|---|---|
+| Categories and caps | monster 70, creature 10, ambient 15, axolotls 5, underground_water 5, water_creature 5, water_ambient 20 (per 17x17 chunks) | all seven, global cap per spawnable chunk count plus the local per-player cap (128 blocks) |
+| Biome lists | `natural_mob_spawns` for every category, `spawn_costs` | all seven categories parsed; spawn cost potential field (`PotentialCalculator`) |
+| Structures | `spawn_overrides` (swamp hut, fortress, monument, outpost, ancient city, trial chambers) | replace the biome list inside the structure's generator bounds |
+| Attempts | every spawnable chunk, one random block per category and tick; creatures only on `gameTime % 400 == 0` | same |
+| Cluster scatter | 3 clusters, `ceil(nextFloat*4)` steps, `nextInt(6)-nextInt(6)` offsets, group size from the entry, `maxSpawnClusterSize` | same (cluster size overrides: horses 6, fish 8, wolf 8, salmon 5, ghast/pillager 1) |
+| Monster light | sky light vs `nextInt(32)`, block light limit, light <= `uniform(0,7)`, thunder darken 10, per dimension | same |
+| Position checks | 24-block distance, 24 from world spawn, `isValidEmptySpawnBlock`, ON_GROUND / IN_WATER / IN_LAVA / NO_RESTRICTIONS, per-kind `checkSpawnRules`, spawn box free, no liquid for land mobs | same, 60 kinds' predicates ported (tags `*_spawnable_on`, sea level windows, slime chunks, surface slimes by moon phase, bat, drowned, guardian, strider, turtle, polar bear ...) |
+| Despawn | category despawn distance (water ambient 64, else 128), 3-D distance, `removeWhenFarAway` false for animals | same |
+| Chunk generation | `spawnMobsForChunkGeneration` with `creature_world_gen_spawn_probability` | `chunk_generation_spawns`, once per freshly generated chunk |
+
+Still differs (honest list):
+- Structure `bounding_box: piece` overrides use the whole structure's generator bounds, not
+  the single piece (the generator exposes only overall bounds).
+- Persistent mobs are recognised by name tag and leash only (Ferrite has no `persistenceRequired`
+  flag), so a mob made persistent another way still counts towards the cap.
+- `Mob.checkSpawnObstruction` is approximated as "no entity-free-box check, no liquid in the box
+  for land mobs"; entity obstruction is not tested.
+- The global cap counts mobs of the owning region, not of the whole dimension.
+- `finalizeSpawn` group data (school leaders for fish, baby chances per species) follows the
+  existing `new_mob` only.
 
 ### Pathfinding (`PathType` malus, 26.3)
-Vanilla: blocked (-1) for fence/wall/closed gate, lava, powder snow, damaging blocks (cactus,
-sweet berry, magma), leaves, closed wooden door (unless openable), iron door, unpassable rail;
-water 8, water border 8, fire-in-neighbour 8, damaging-in-neighbour 8, sticky honey 8, fire 16,
-breach 4, big-mobs-close-to-danger 4, everything else 0.
-- ok: lava blocked, water cost 8 (`DEFAULT_WATER_COST`), door handling, 1.5 heuristic weight,
-  diagonal corner rule, 3-block drop.
-- **diff**: fences, walls and fence gates are walkable ground, so mobs path over them (vanilla
-  treats them as blocked).
-- **diff**: leaves are walkable ground (vanilla blocked).
-- **diff**: fire, cactus, sweet berries, magma, campfires, powder snow, honey and cocoa carry no
-  penalty or block, and neighbour-of-danger and water-border (+8 next to water) are absent.
-- **diff**: step cost is an integer straight/diagonal metric; vanilla uses euclidean distance plus
-  malus. Search is capped at 4096 expansions; vanilla uses `followRange * 16` visited nodes.
+Done: blocked fence/wall/closed gate, lava, powder snow, damaging blocks and leaves as a *feet*
+block (leaves as ground were already walkable in vanilla, so that earlier "diff" was wrong);
+fire 16, water 8, water border 8, honey 8, fire and damaging neighbours 8; euclidean step cost
+plus malus; vanilla `followRange * 16` node budget.
+Still differs: `BIG_MOBS_CLOSE_TO_DANGER` and rail path types are not modelled.
 
 ### Movement and look controls
-- **diff**: body and head yaw snap instantly (`data.yaw = yaw; data.head_yaw = yaw`). Vanilla
-  `MoveControl` turns the body at most 90 degrees per tick and `LookControl` the head at most
-  10 degrees per tick, pitch 40.
-- Ground acceleration uses a flat 0.21 factor; vanilla `moveRelative` uses
-  `0.21600002 / friction^3`. Small error, ok for flat ground, wrong on ice and soul sand.
-- No `JumpControl`: a mob jumps when it walked into a block last tick.
+Done: `MoveControl` body turn limited to 90 degrees per tick, `LookControl` head 10 degrees per
+tick and pitch 40, head clamped to 75 degrees from the body when moving, vanilla ground
+acceleration `0.216 / friction^3` and the 10-tick jump delay.

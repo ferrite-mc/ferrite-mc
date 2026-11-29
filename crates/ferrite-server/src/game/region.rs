@@ -1387,15 +1387,6 @@ impl super::wandering_trader::SpawnWorld for TickBlocks<'_> {
     }
 }
 impl SpawnEnv for TickBlocks<'_> {
-    // shortcut: the biome is read at y = 64 for the whole column, so cave biomes do not count.
-    fn creature_table(&self, x: i32, z: i32) -> Option<&[ferrite_entity::spawn::SpawnEntry]> {
-        super::biome_spawns::creature(&self.source?.biome_name(x, 64, z)?)
-    }
-
-    fn monster_table(&self, x: i32, z: i32) -> Option<&[ferrite_entity::spawn::SpawnEntry]> {
-        super::biome_spawns::monster(&self.source?.biome_name(x, 64, z)?)
-    }
-
     fn light(&self, x: i32, y: i32, z: i32) -> u8 {
         if let Some(source) = self.source
             && let Some(level) = source.brightness(x, y, z)
@@ -1681,6 +1672,8 @@ pub struct Region {
     /// when a chunk becomes readable, so fluid and support rules that stopped at the chunk edge
     /// resume instead of staying frozen.
     pending_chunk_loads: Vec<ChunkPos>,
+    /// Held chunks whose chunk-generation animal spawn was already checked.
+    gen_checked: HashSet<ChunkPos>,
     /// Tick monitor slot, assigned by the game loop on this region's first tick.
     pub profile_slot: Option<u32>,
     /// Scope tree attached by the game loop; `None` until the first tick.
@@ -1853,6 +1846,7 @@ impl RegionData for Region {
             held_chunks: HashMap::new(),
             inhabited: HashMap::new(),
             pending_chunk_loads: Vec::new(),
+            gen_checked: HashSet::new(),
             profile_slot: None,
             timings: self.timings.clone(),
             published_entities: HashSet::new(),
@@ -9395,25 +9389,51 @@ impl Region {
             &positions,
             &ctx.trader_spawner,
         );
+        let (thundering, seed) = {
+            let state = ctx.state.lock().unwrap_or_else(|error| error.into_inner());
+            (
+                ctx.dimension == super::Dimension::Overworld
+                    && state.weather == super::commands::Weather::Thunder,
+                state.seed,
+            )
+        };
+        let spawn_chunks: Vec<(i32, i32)> = self
+            .held_chunks
+            .keys()
+            .map(|chunk| (chunk.0, chunk.1))
+            .collect();
+        let held: HashSet<ChunkPos> = self.held_chunks.keys().copied().collect();
         let spawn_env = RegionSpawnEnv {
             blocks,
             sky_darken: sky_darken(ctx.dimension, clock_time, ctx.raining),
+            dimension: ctx.dimension,
+            thundering,
+            seed,
+            slime_chance: surface_slime_chance(clock_time),
+            held: &held,
         };
         let spawn_hooks = ctx.hooks.as_deref().and_then(SharedPluginHooks::load);
-        // `spawn_mobs` off stops every natural spawn, passive animals included.
-        let passive = if spawn_rules.spawn_mobs {
-            spawn::natural_spawn_in_chunks(
-                &self.entities,
-                &spawn_env,
-                &positions,
-                &mut self.rng,
-                1,
-                self.held_chunks.len(),
-            )
-        } else {
-            Vec::new()
-        };
-        for mut record in passive {
+        // Vanilla `NaturalSpawner.spawnForChunk` for every spawnable chunk and category.
+        // `spawn_mobs` off stops every natural spawn, passive animals included; monsters also
+        // need a non-Peaceful difficulty and `spawn_monsters`.
+        let natural = ferrite_entity::natural::spawn_pass(
+            &self.entities,
+            &spawn_env,
+            &ferrite_entity::natural::PassParams {
+                players: &positions,
+                chunks: &spawn_chunks,
+                spawnable_chunks: spawn_chunks.len(),
+                game_time,
+                friendlies: spawn_rules.spawn_mobs,
+                enemies: !peaceful && spawn_rules.spawn_mobs && spawn_rules.spawn_monsters,
+                peaceful,
+                hard,
+                spawn_point: (ctx.dimension == super::Dimension::Overworld).then_some(ctx.spawn),
+                min_y: ctx.dimension.min_y(),
+            },
+            &mut self.rng,
+        );
+        for mut record in natural {
             if let Some((hooks, _)) = &spawn_hooks
                 && !hooks
                     .mob_spawn_allowed(
@@ -9426,11 +9446,8 @@ impl Region {
             {
                 continue;
             }
-            if record
-                .data
-                .mob
-                .as_ref()
-                .is_some_and(|s| s.kind == MobKind::Sheep)
+            let kind = record.data.mob.as_ref().map(|s| s.kind);
+            if kind == Some(MobKind::Sheep)
                 && let Some(source) = ctx.source.as_ref()
             {
                 let biome = source.biome_name(
@@ -9448,74 +9465,81 @@ impl Region {
                     record.data.metadata.clear_dirty();
                 }
             }
+            let is_monster = kind.and_then(ferrite_entity::natural::category_of)
+                == Some(ferrite_entity::natural::Category::Monster);
+            if !is_monster {
+                self.entities.insert(record);
+                continue;
+            }
+            // `Mob.populateDefaultEquipmentSlots`: the armor roll scales with the local
+            // difficulty at the spawn position (world age, chunk inhabited time, moon).
+            let special = spawn::special_multiplier(
+                difficulty,
+                game_time,
+                self.inhabited
+                    .get(&ChunkPos(
+                        record.pos.x.floor() as i32 >> 4,
+                        record.pos.z.floor() as i32 >> 4,
+                    ))
+                    .copied()
+                    .unwrap_or(0),
+                moon as f32,
+            );
+            mob::apply_default_armor(&mut record.data, &mut self.rng, hard, special);
+            if kind == Some(MobKind::Spider)
+                && let Some(effect) =
+                    ferrite_entity::spider::random_spawn_effect(&mut self.rng, rules.hard)
+            {
+                record
+                    .data
+                    .effects
+                    .add(ferrite_entity::effect::MobEffectInstance::new(
+                        effect.id(),
+                        -1,
+                        0,
+                    ));
+            }
+            // Rides live in a process-wide table that the `ride` tests assert on in full, so a
+            // jockey rolled by an unrelated region test must not leak into it; `spider_jockey`
+            // has its own test.
+            let jockey = if cfg!(test) {
+                None
+            } else {
+                self.spider_jockey(&mut record)
+            };
             self.entities.insert(record);
+            if let Some(rider) = jockey {
+                self.entities.insert(rider);
+            }
         }
-        if !peaceful && spawn_rules.spawn_mobs && spawn_rules.spawn_monsters {
-            for record in spawn::natural_spawn_monsters_in_chunks(
-                &self.entities,
-                &spawn_env,
-                &positions,
-                &mut self.rng,
-                1,
-                self.held_chunks.len(),
-                hard,
-            ) {
-                if let Some((hooks, _)) = &spawn_hooks
-                    && !hooks
-                        .mob_spawn_allowed(
-                            ctx.dimension.key(),
-                            record.pos.x.floor() as i32,
-                            record.pos.y.floor() as i32,
-                            record.pos.z.floor() as i32,
-                        )
-                        .unwrap_or(true)
-                {
+        // `NaturalSpawner.spawnMobsForChunkGeneration`: animals of a freshly generated chunk.
+        // A few held chunks are checked per tick; `claim_generation_spawn` answers `Some(true)`
+        // once per chunk this server generated.
+        self.gen_checked.retain(|chunk| held.contains(chunk));
+        if spawn_rules.spawn_mobs
+            && let Some(source) = ctx.source.as_ref()
+        {
+            let unchecked: Vec<ChunkPos> = held
+                .iter()
+                .filter(|chunk| !self.gen_checked.contains(chunk))
+                .take(4)
+                .copied()
+                .collect();
+            for chunk in unchecked {
+                let Some(claimed) = source.claim_generation_spawn(chunk.0, chunk.1) else {
+                    continue;
+                };
+                self.gen_checked.insert(chunk);
+                if !claimed {
                     continue;
                 }
-                let mut record = record;
-                // `Mob.populateDefaultEquipmentSlots`: the armor roll scales with the local
-                // difficulty at the spawn position (world age, chunk inhabited time, moon).
-                let special = spawn::special_multiplier(
-                    difficulty,
-                    game_time,
-                    self.inhabited
-                        .get(&ChunkPos(
-                            record.pos.x.floor() as i32 >> 4,
-                            record.pos.z.floor() as i32 >> 4,
-                        ))
-                        .copied()
-                        .unwrap_or(0),
-                    moon as f32,
-                );
-                mob::apply_default_armor(&mut record.data, &mut self.rng, hard, special);
-                if record
-                    .data
-                    .mob
-                    .as_ref()
-                    .is_some_and(|s| s.kind == MobKind::Spider)
-                    && let Some(effect) =
-                        ferrite_entity::spider::random_spawn_effect(&mut self.rng, rules.hard)
-                {
-                    record
-                        .data
-                        .effects
-                        .add(ferrite_entity::effect::MobEffectInstance::new(
-                            effect.id(),
-                            -1,
-                            0,
-                        ));
-                }
-                // Rides live in a process-wide table that the `ride` tests assert on in full, so a
-                // jockey rolled by an unrelated region test must not leak into it; `spider_jockey`
-                // has its own test.
-                let jockey = if cfg!(test) {
-                    None
-                } else {
-                    self.spider_jockey(&mut record)
-                };
-                self.entities.insert(record);
-                if let Some(rider) = jockey {
-                    self.entities.insert(rider);
+                for record in ferrite_entity::natural::chunk_generation_spawns(
+                    &spawn_env,
+                    (chunk.0, chunk.1),
+                    &mut self.rng,
+                    hard,
+                ) {
+                    self.entities.insert(record);
                 }
             }
         }
@@ -21356,10 +21380,17 @@ fn find_flower(
 }
 
 /// `SpawnEnv` wrapper that applies vanilla time-of-day and weather sky darkening so hostile
-/// monsters do not spawn under open daytime sky while dark caves remain spawnable.
+/// monsters do not spawn under open daytime sky while dark caves remain spawnable, and that
+/// answers the natural spawner's biome, structure, height and world queries.
 struct RegionSpawnEnv<'a> {
     blocks: &'a TickBlocks<'a>,
     sky_darken: u8,
+    dimension: super::Dimension,
+    thundering: bool,
+    seed: i64,
+    /// `surface_slime_spawn_chance` of the current moon phase.
+    slime_chance: f32,
+    held: &'a HashSet<ChunkPos>,
 }
 
 impl BlockGetter for RegionSpawnEnv<'_> {
@@ -21373,12 +21404,105 @@ impl BlockGetter for RegionSpawnEnv<'_> {
 }
 
 impl SpawnEnv for RegionSpawnEnv<'_> {
-    fn creature_table(&self, x: i32, z: i32) -> Option<&[ferrite_entity::spawn::SpawnEntry]> {
-        self.blocks.creature_table(x, z)
+    fn biome(&self, x: i32, y: i32, z: i32) -> Option<String> {
+        self.blocks.source?.biome_name(x, y, z)
     }
 
-    fn monster_table(&self, x: i32, z: i32) -> Option<&[ferrite_entity::spawn::SpawnEntry]> {
-        self.blocks.monster_table(x, z)
+    fn biome_spawns(
+        &self,
+        category: ferrite_entity::natural::Category,
+        x: i32,
+        y: i32,
+        z: i32,
+    ) -> Option<&[ferrite_entity::spawn::SpawnEntry]> {
+        super::biome_spawns::spawns(&self.blocks.source?.biome_name(x, y, z)?, category)
+    }
+
+    fn structure_spawns(
+        &self,
+        category: ferrite_entity::natural::Category,
+        x: i32,
+        y: i32,
+        z: i32,
+    ) -> Option<&[ferrite_entity::spawn::SpawnEntry]> {
+        let source = self.blocks.source?;
+        super::biome_spawns::structure_ids().find_map(|id| {
+            let list = super::biome_spawns::structure(id, category)?;
+            matches!(source.structure_at(id, x, y, z), Some(Ok(true))).then_some(list)
+        })
+    }
+
+    fn spawn_cost(
+        &self,
+        kind: MobKind,
+        x: i32,
+        y: i32,
+        z: i32,
+    ) -> Option<ferrite_entity::natural::SpawnCost> {
+        super::biome_spawns::cost(&self.blocks.source?.biome_name(x, y, z)?, kind)
+    }
+
+    fn sky_light(&self, x: i32, y: i32, z: i32) -> u8 {
+        match self.blocks.source.and_then(|s| s.sky_and_block(x, y, z)) {
+            Some((sky, _)) => sky.saturating_sub(self.sky_darken),
+            None => SpawnEnv::light(self, x, y, z),
+        }
+    }
+
+    fn light_thundering(&self, x: i32, y: i32, z: i32) -> u8 {
+        match self.blocks.source.and_then(|s| s.sky_and_block(x, y, z)) {
+            Some((sky, block)) => sky.saturating_sub(10).max(block),
+            None => SpawnEnv::light(self, x, y, z),
+        }
+    }
+
+    fn thundering(&self) -> bool {
+        self.thundering
+    }
+
+    /// `DimensionType.monsterSpawnLightTest` and `monsterSpawnBlockLightLimit`.
+    fn monster_light_test(&self) -> (i32, i32, i32) {
+        match self.dimension {
+            super::Dimension::Overworld => (0, 7, 0),
+            super::Dimension::Nether => (7, 7, 15),
+            _ => (15, 15, 0),
+        }
+    }
+
+    fn height(&self, x: i32, z: i32) -> Option<i32> {
+        self.blocks
+            .source?
+            .heightmap_y(x, z, ferrite_world::HeightmapKind::WorldSurface)
+            .map(|y| y + 1)
+            .or_else(|| spawn::surface(self, x, z))
+    }
+
+    fn height_no_leaves(&self, x: i32, z: i32) -> Option<i32> {
+        self.blocks
+            .source?
+            .heightmap_y(x, z, ferrite_world::HeightmapKind::MotionBlockingNoLeaves)
+            .map(|y| y + 1)
+            .or_else(|| spawn::surface(self, x, z))
+    }
+
+    fn creature_world_gen_probability(&self, x: i32, y: i32, z: i32) -> f32 {
+        self.blocks
+            .source
+            .and_then(|s| s.biome_name(x, y, z))
+            .and_then(|biome| super::biome_spawns::world_gen_probability(&biome))
+            .unwrap_or(0.1)
+    }
+
+    fn world_seed(&self) -> i64 {
+        self.seed
+    }
+
+    fn surface_slime_chance(&self) -> f32 {
+        self.slime_chance
+    }
+
+    fn can_spawn_in_chunk(&self, cx: i32, cz: i32) -> bool {
+        self.held.contains(&ChunkPos(cx, cz))
     }
 
     fn light(&self, x: i32, y: i32, z: i32) -> u8 {
@@ -21450,6 +21574,14 @@ fn sky_darken(dimension: super::Dimension, day_time: i64, raining: bool) -> u8 {
         (((23_800 - t) * 11) / (23_800 - 22_812)) as u8
     };
     (base + if raining { 2 } else { 0 }).min(11)
+}
+
+/// `minecraft:gameplay/surface_slime_spawn_chance` (the `moon` timeline): the moon phase's
+/// chance, 0.5 at full moon down to 0 at new moon, stepping every 24000 ticks of the 192000-tick
+/// period.
+fn surface_slime_chance(clock_time: i64) -> f32 {
+    const PHASES: [f32; 8] = [0.5, 0.375, 0.25, 0.125, 0.0, 0.125, 0.25, 0.375];
+    PHASES[(clock_time.rem_euclid(192_000) / 24_000) as usize]
 }
 
 /// Vanilla `Level.isBrightOutside`: true during overworld daytime (`[0..12542)` or `[23460..24000)`).
