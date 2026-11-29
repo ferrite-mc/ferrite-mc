@@ -18,6 +18,8 @@ use ferrite_worldgen::vanilla_loader::{
 use super::Dimension;
 use super::generator::{ChunkGenerator, Generated, Placed, StructureStart, TreeContext};
 
+#[path = "rust_jigsaw_exact.rs"]
+mod assembly;
 #[path = "rust_decorate.rs"]
 mod decorate;
 #[path = "rust_fortress.rs"]
@@ -669,6 +671,45 @@ fn structure_bounds(spec: &StructureSpec, chunk_x: i32, chunk_z: i32) -> [i32; 6
     ]
 }
 
+/// The terrain a jigsaw structure is assembled on.
+struct StructureTerrain<'a> {
+    generator: &'a RustGenerator,
+    dimension: Dimension,
+    tag: &'a str,
+}
+
+impl assembly::Terrain for StructureTerrain<'_> {
+    fn base_height(&self, x: i32, z: i32) -> i32 {
+        self.generator.base_height(self.dimension, x, z, false)
+    }
+
+    fn could_exist_in_column(&self, x: i32, z: i32) -> bool {
+        let settings = &self.generator.generator_for(self.dimension).settings;
+        let allowed = self
+            .generator
+            .resolve_biome_targets(&format!("#{}", self.tag));
+        let generator = self.generator.generator_for(self.dimension);
+        let mut quart_y = (settings.min_y - 1) >> 2;
+        while quart_y <= (settings.min_y + settings.height) >> 2 {
+            let id = generator.biome_id_at((x >> 2) << 2, quart_y << 2, (z >> 2) << 2);
+            if allowed.contains(&id) {
+                return true;
+            }
+            quart_y += 1;
+        }
+        false
+    }
+
+    fn min_y(&self) -> i32 {
+        self.generator.generator_for(self.dimension).settings.min_y
+    }
+
+    fn max_y(&self) -> i32 {
+        let settings = &self.generator.generator_for(self.dimension).settings;
+        settings.min_y + settings.height - 1
+    }
+}
+
 /// Pure-Rust world generator safe for concurrent multi-region chunk generation.
 pub struct RustGenerator {
     seed: u64,
@@ -679,6 +720,7 @@ pub struct RustGenerator {
     biome_tags: HashMap<String, Vec<u32>>,
     deco: decorate::DecorationPalette,
     jigsaw: jigsaw::JigsawLibrary,
+    assembly: assembly::Library,
 }
 
 impl RustGenerator {
@@ -788,15 +830,9 @@ impl RustGenerator {
         picked
     }
 
-    /// `WORLD_SURFACE_WG` / `OCEAN_FLOOR_WG` first occupied height of a column: the y of the
+    /// `ChunkGenerator.getBaseHeight` for `WORLD_SURFACE_WG` / `OCEAN_FLOOR_WG`: the y of the
     /// first free block above the terrain.
-    fn first_occupied_height(
-        &self,
-        dimension: Dimension,
-        x: i32,
-        z: i32,
-        ocean_floor: bool,
-    ) -> i32 {
+    fn base_height(&self, dimension: Dimension, x: i32, z: i32, ocean_floor: bool) -> i32 {
         type Tops = std::sync::Mutex<HashMap<(u64, u8, i32, i32), Arc<(i32, Vec<[i16; 2]>)>>>;
         static CACHE: std::sync::OnceLock<Tops> = std::sync::OnceLock::new();
         let (cx, cz) = (x.div_euclid(16), z.div_euclid(16));
@@ -904,6 +940,65 @@ impl RustGenerator {
         true
     }
 
+    /// The piece boxes of a jigsaw structure starting in a chunk, when `id` is one.
+    fn jigsaw_piece_boxes(
+        &self,
+        dimension: Dimension,
+        id: &str,
+        cx: i32,
+        cz: i32,
+    ) -> Option<Vec<[i32; 6]>> {
+        let short = id.strip_prefix("minecraft:").unwrap_or(id);
+        self.jigsaw_start(dimension, short, cx, cz)
+            .map(|start| start.pieces.iter().map(|p| p.bounds).collect())
+    }
+
+    /// The vanilla jigsaw assembly of the structure starting in a chunk, memoised.
+    fn jigsaw_start(
+        &self,
+        dimension: Dimension,
+        id: &str,
+        cx: i32,
+        cz: i32,
+    ) -> Option<Arc<assembly::Start>> {
+        type Starts =
+            std::sync::Mutex<HashMap<(u64, u8, String, i32, i32), Option<Arc<assembly::Start>>>>;
+        static CACHE: std::sync::OnceLock<Starts> = std::sync::OnceLock::new();
+        if !self.assembly.knows(id) {
+            return None;
+        }
+        let key = (self.seed, dimension as u8, id.to_owned(), cx, cz);
+        if let Some(hit) = CACHE
+            .get_or_init(Default::default)
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .get(&key)
+        {
+            return hit.clone();
+        }
+        let tag = placement::set_of(id)
+            .and_then(|set| set.members.iter().find(|m| m.id == id))
+            .map_or("minecraft:has_structure/village_plains", |m| m.biomes);
+        let terrain = StructureTerrain {
+            generator: self,
+            dimension,
+            tag,
+        };
+        let start = self
+            .assembly
+            .assemble(id, self.seed, cx, cz, &terrain)
+            .map(Arc::new);
+        let mut cache = CACHE
+            .get_or_init(Default::default)
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        if cache.len() > 2048 {
+            cache.clear();
+        }
+        cache.insert(key, start.clone());
+        start
+    }
+
     /// `Structure.findGenerationPoint`: where a structure starts in its placement chunk, or none
     /// when its terrain conditions fail. The jigsaw structures start at the middle of their first
     /// piece, which is taken as the chunk's middle here.
@@ -914,10 +1009,18 @@ impl RustGenerator {
         cx: i32,
         cz: i32,
     ) -> Option<(i32, i32, i32)> {
+        if let Some(start) = self.jigsaw_start(dimension, id, cx, cz) {
+            return Some((start.position[0], start.position[1], start.position[2]));
+        }
+        if self.assembly.knows(id) {
+            // A jigsaw structure whose assembly failed (no valid start) does not generate.
+            return None;
+        }
         let sea = self.generator_for(dimension).settings.sea_level;
         let (mid_x, mid_z) = (cx * 16 + 8, cz * 16 + 8);
-        let surface = |x: i32, z: i32| self.first_occupied_height(dimension, x, z, false);
-        let floor = |x: i32, z: i32| self.first_occupied_height(dimension, x, z, true);
+        // `getFirstOccupiedHeight` is the base height minus one: the y of the top block.
+        let surface = |x: i32, z: i32| self.base_height(dimension, x, z, false) - 1;
+        let floor = |x: i32, z: i32| self.base_height(dimension, x, z, true) - 1;
         // `Structure.getLowestY`: the lowest of four corner heights of a box from the chunk corner.
         let lowest = |min_x: i32, min_z: i32, size_x: i32, size_z: i32| {
             [
@@ -1189,6 +1292,7 @@ impl RustGenerator {
 
         let deco = decorate::DecorationPalette::from_registry(&registry);
         let jigsaw = jigsaw::JigsawLibrary::new(vanilla_data, Arc::clone(&registry));
+        let assembly = assembly::Library::new(vanilla_data);
 
         Self {
             seed,
@@ -1199,6 +1303,7 @@ impl RustGenerator {
             biome_tags,
             deco,
             jigsaw,
+            assembly,
         }
     }
 
@@ -1864,7 +1969,23 @@ impl ChunkGenerator for RustGenerator {
                 continue;
             };
             if (scx, scz) == (chunk_x, chunk_z) {
-                let bounds = if spec.id == "minecraft:fortress" {
+                let jigsaw_bounds = self
+                    .jigsaw_piece_boxes(spec.dimension, spec.id, scx, scz)
+                    .and_then(|boxes| {
+                        boxes.into_iter().reduce(|a, b| {
+                            [
+                                a[0].min(b[0]),
+                                a[1].min(b[1]),
+                                a[2].min(b[2]),
+                                a[3].max(b[3]),
+                                a[4].max(b[4]),
+                                a[5].max(b[5]),
+                            ]
+                        })
+                    });
+                let bounds = if let Some(bounds) = jigsaw_bounds {
+                    bounds
+                } else if spec.id == "minecraft:fortress" {
                     // The fortress's real extent: the box around every piece.
                     self.fortress_layout(scx, scz)
                         .into_iter()
@@ -1897,6 +2018,20 @@ impl ChunkGenerator for RustGenerator {
     ) -> anyhow::Result<Vec<[i32; 6]>> {
         if let Some(boxes) = self.fortress_pieces(dimension, id, chunk_x, chunk_z) {
             return Ok(boxes);
+        }
+        if let Some(spec) = STRUCTURE_SPECS
+            .iter()
+            .find(|s| s.dimension == dimension && structure_matches(s, id))
+        {
+            let (rx, rz) = (
+                chunk_x.div_euclid(spec.spacing),
+                chunk_z.div_euclid(spec.spacing),
+            );
+            if self.spec_start_chunk(spec, rx, rz) == Some((chunk_x, chunk_z))
+                && let Some(boxes) = self.jigsaw_piece_boxes(dimension, spec.id, chunk_x, chunk_z)
+            {
+                return Ok(boxes);
+            }
         }
         let starts = self.structure_starts(dimension, chunk_x, chunk_z)?;
         Ok(starts
@@ -1947,6 +2082,17 @@ impl ChunkGenerator for RustGenerator {
             let Some((scx, scz)) = self.spec_start_chunk(spec, rx, rz) else {
                 continue;
             };
+            if let Some(boxes) = self.jigsaw_piece_boxes(dimension, spec.id, scx, scz) {
+                // A jigsaw structure is its pieces, not their encapsulating box.
+                if boxes.iter().any(|b| {
+                    (b[0]..=b[3]).contains(&x)
+                        && (b[1]..=b[4]).contains(&y)
+                        && (b[2]..=b[5]).contains(&z)
+                }) {
+                    return Ok(true);
+                }
+                continue;
+            }
             let [min_x, min_y, min_z, max_x, max_y, max_z] = structure_bounds(spec, scx, scz);
             if (min_x..=max_x).contains(&x)
                 && (min_y..=max_y).contains(&y)

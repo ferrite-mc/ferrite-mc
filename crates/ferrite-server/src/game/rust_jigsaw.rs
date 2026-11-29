@@ -503,7 +503,11 @@ fn parse_structure_nbt(tag: &Tag, registry: &RuntimeRegistry) -> Option<Structur
 
     let mut palette = Vec::with_capacity(raw_palette.len());
     for entry in raw_palette {
-        let raw_name = match entry.get("name").or_else(|| entry.get("Name")) {
+        let raw_name = match entry
+            .get("id")
+            .or_else(|| entry.get("name"))
+            .or_else(|| entry.get("Name"))
+        {
             Some(Tag::String(s)) => s.clone(),
             _ => "minecraft:air".to_owned(),
         };
