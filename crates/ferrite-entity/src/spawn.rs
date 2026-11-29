@@ -332,6 +332,25 @@ pub fn special_multiplier(
     inhabited_time: i64,
     moon_brightness: f32,
 ) -> f32 {
+    let effective = effective_difficulty(base, total_time, inhabited_time, moon_brightness);
+    if effective < 2.0 {
+        0.0
+    } else if effective > 4.0 {
+        1.0
+    } else {
+        (effective - 2.0) / 2.0
+    }
+}
+
+/// Vanilla `DifficultyInstance.calculateDifficulty` (`getEffectiveDifficulty`): the difficulty id
+/// times `0.75 + g + h`, with `g` the world-age term and `h` the inhabited-chunk and moon terms.
+/// Peaceful is 0 and the result is 0.75, 1.5 or 2.25 for a fresh Easy, Normal or Hard world.
+pub fn effective_difficulty(
+    base: i32,
+    total_time: i64,
+    inhabited_time: i64,
+    moon_brightness: f32,
+) -> f32 {
     let base = base.clamp(0, 3);
     if base == 0 {
         return 0.0;
@@ -344,14 +363,7 @@ pub fn special_multiplier(
     if base == 1 {
         h *= 0.5;
     }
-    let effective = base as f32 * (0.75 + g + h);
-    if effective < 2.0 {
-        0.0
-    } else if effective > 4.0 {
-        1.0
-    } else {
-        (effective - 2.0) / 2.0
-    }
+    base as f32 * (0.75 + g + h)
 }
 
 /// Whether a block can carry a monster: a solid floor, two passable blocks above and a light
@@ -438,31 +450,18 @@ impl LocalDifficulty {
     /// The vanilla `DifficultyInstance` effective difficulty for one position.
     pub fn new(base: i32, total_time: i64, inhabited_time: i64, moon_brightness: f64) -> Self {
         let base = base.clamp(0, 3);
-        if base == 0 {
-            return Self { base, value: 0.0 };
-        }
-        let hard = base == 3;
-        let world_age = (((total_time - 72_000) as f64) / 1_440_000.0).clamp(0.0, 1.0);
-        let regional = (inhabited_time.max(0) as f64 / 3_600_000.0).clamp(0.0, 1.0);
-        let mut value = 0.75 + world_age * 0.25 + regional * if hard { 1.0 } else { 0.75 };
-        if hard {
-            value += moon_brightness.clamp(0.0, 1.0) * 0.2;
-        }
+        let value = f64::from(effective_difficulty(
+            base,
+            total_time,
+            inhabited_time,
+            moon_brightness as f32,
+        ));
         Self { base, value }
     }
 
-    /// The local difficulty a caller without chunk data can use: the old world-difficulty-only
-    /// behaviour, kept for the compatibility wrappers and their tests.
+    /// The local difficulty a caller without chunk data can use: a fresh world and chunk.
     pub fn from_world_difficulty(base: i32) -> Self {
-        let base = base.clamp(0, 3);
-        Self {
-            base,
-            value: if base == 0 {
-                0.0
-            } else {
-                0.75 + f64::from(base - 2).max(0.0) * 0.25
-            },
-        }
+        Self::new(base, 0, 0, 0.0)
     }
 
     /// Vanilla `DifficultyInstance#getEffectiveDifficulty`.
@@ -470,14 +469,19 @@ impl LocalDifficulty {
         self.value
     }
 
+    /// Vanilla `DifficultyInstance#isHarderThan`.
+    pub fn is_harder_than(self, threshold: f64) -> bool {
+        self.value > threshold
+    }
+
     /// The base difficulty, used where vanilla sizes a group from `Difficulty` itself.
     pub fn difficulty(self) -> i32 {
         self.base
     }
 
-    /// Whole extra patrol members the regional portion above the 0.75 baseline has earned.
-    pub fn extra_patrol_members(self) -> i32 {
-        (((self.value - 0.75) * 4.0).floor() as i32).clamp(0, 3)
+    /// Vanilla `PatrolSpawner` group size: `ceil(effective difficulty) + 1` members.
+    pub fn patrol_group_size(self) -> i32 {
+        self.value.ceil() as i32 + 1
     }
 }
 
@@ -539,9 +543,9 @@ pub fn spawn_patrol_with_local_difficulty(
         return Vec::new();
     }
     let index = rng.next_int(players.len() as i32) as usize;
-    let extra = players[index].local_difficulty.extra_patrol_members();
+    let size = players[index].local_difficulty.patrol_group_size();
     let positions: Vec<_> = players.iter().map(|p| p.pos).collect();
-    spawn_patrol_group(env, &positions, index, extra, 1.0, rng)
+    spawn_patrol_group(env, &positions, index, Some(size), 0, 0.0, rng)
 }
 
 /// [`spawn_patrol`] with local-difficulty group sizing: above Easy, one extra pillager joins
@@ -563,6 +567,7 @@ pub fn spawn_patrol_with_difficulty(
         env,
         players,
         index,
+        None,
         extra,
         f64::from(difficulty.clamp(0, 3)) / 3.0,
         rng,
@@ -573,6 +578,7 @@ fn spawn_patrol_group(
     env: &impl SpawnEnv,
     players: &[Vec3],
     player_index: usize,
+    fixed_size: Option<i32>,
     extra: i32,
     extra_chance: f64,
     rng: &mut Rng,
@@ -590,13 +596,17 @@ fn spawn_patrol_group(
     if !can_spawn_patrol(env, x, y, z) || !far_enough(players, x, z) {
         return Vec::new();
     }
-    let mut count = PATROL_GROUP_MIN + rng.next_int(PATROL_GROUP_MAX - PATROL_GROUP_MIN + 1);
-    for _ in 0..extra {
-        if rng.next_f64() < extra_chance {
-            count += 1;
+    let count = if let Some(size) = fixed_size {
+        size
+    } else {
+        let mut count = PATROL_GROUP_MIN + rng.next_int(PATROL_GROUP_MAX - PATROL_GROUP_MIN + 1);
+        for _ in 0..extra {
+            if rng.next_f64() < extra_chance {
+                count += 1;
+            }
         }
-    }
-    count = count.min(PATROL_GROUP_MAX_LOCAL);
+        count.min(PATROL_GROUP_MAX_LOCAL)
+    };
     let mut out = Vec::new();
     let mut captain = None;
     let mut previous = (x, z);
@@ -728,6 +738,10 @@ pub fn spawn_phantoms_with_local_difficulty(
 ) -> Vec<EntityRecord> {
     let mut out = Vec::new();
     for (player, local) in players {
+        // `PhantomSpawner`: `isHarderThan(random.nextFloat() * 3.0)` gates each player.
+        if !local.is_harder_than(f64::from(rng.next_f32() * 3.0)) {
+            continue;
+        }
         let max = local.difficulty().clamp(1, PHANTOM_GROUP_MAX);
         spawn_phantom_group(env, player, max, rng, &mut out);
     }
@@ -1265,11 +1279,12 @@ mod tests {
     #[test]
     fn local_difficulty_grows_patrols_with_world_age_and_inhabited_time() {
         let fresh = LocalDifficulty::new(2, 0, 0, 0.0);
-        assert!((fresh.value() - 0.75).abs() < 1e-9);
-        assert_eq!(fresh.extra_patrol_members(), 0);
+        assert!((fresh.value() - 1.5).abs() < 1e-6);
+        assert_eq!(fresh.patrol_group_size(), 3);
         let aged = LocalDifficulty::new(2, 1_512_000, 3_600_000, 0.0);
-        assert!((aged.value() - 1.75).abs() < 1e-9);
-        assert_eq!(aged.extra_patrol_members(), 3);
+        // 2 * (0.75 + 0.25 + 0.75) = 3.5 -> ceil 4 + 1 members.
+        assert!((aged.value() - 3.5).abs() < 1e-6);
+        assert_eq!(aged.patrol_group_size(), 5);
         // Peaceful never scales, and the moon only matters on Hard.
         assert_eq!(
             LocalDifficulty::new(0, 9_999_999, 9_999_999, 1.0).value(),
@@ -1291,7 +1306,7 @@ mod tests {
                     &env,
                     &[PatrolPlayer {
                         pos: player,
-                        local_difficulty: aged,
+                        local_difficulty: LocalDifficulty::new(3, 1_512_000, 3_600_000, 0.0),
                     }],
                     &mut rng,
                 );

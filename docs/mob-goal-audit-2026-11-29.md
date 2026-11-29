@@ -145,10 +145,10 @@ Ferrite has kinetic-weapon logic for players only (`combat.rs`), and the mob sid
   Hard, so every difficulty rolled the Hard-only 5% zombie weapon (and door breaking). The world
   difficulty now reaches `new_mob_with_difficulty`
   (`natural_monster_spawns_honor_the_hard_flag`).
-- **Discrepancy, not fixed:** `spawn::LocalDifficulty::value()` is not vanilla's
-  `getEffectiveDifficulty` (it omits the difficulty-id factor and applies the moon term only on
-  Hard). Patrol and phantom group sizing use it, so audit those against the jar before relying on
-  the numbers.
+- **Fixed:** `spawn::LocalDifficulty` now holds vanilla's effective difficulty
+  (`spawn::effective_difficulty`, shared with `special_multiplier`). Following the jar, a patrol
+  has `ceil(effective) + 1` members (`PatrolSpawner`) and each phantom candidate player must pass
+  `isHarderThan(nextFloat * 3)` (`PhantomSpawner`); the phantom group size formula already matched.
 
 ### Spear AI: implemented (simplified)
 
