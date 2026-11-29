@@ -103,6 +103,23 @@ pub struct PathOptions {
     pub avoid_sun: bool,
     /// Mobs taller than 2.0 blocks (`y + 2` must also be passable, e.g. endermen, iron golems).
     pub tall: bool,
+    /// Mobs at least one block wide (`WalkNodeEvaluator.entityWidth > 1`): their box also covers
+    /// the neighbouring column, and danger there costs at most `BIG_MOBS_CLOSE_TO_DANGER`.
+    pub big: bool,
+    /// Set by the search: the mob starts on or above a rail. Other mobs treat rails as blocked
+    /// (`PathType.UNPASSABLE_RAIL`).
+    pub on_rail: bool,
+}
+
+/// `PathType.BIG_MOBS_CLOSE_TO_DANGER` malus (4.0 blocks).
+const BIG_MOB_COST: u32 = 40;
+
+fn is_rail(state: u16) -> bool {
+    name_of_state(state).is_some_and(|name| ferrite_data::tags::contains("block", "rails", name))
+}
+
+fn name_of_state(state: u16) -> Option<&'static str> {
+    blocks::state(state).map(|(name, _)| name)
 }
 
 fn state(blocks: &impl BlockGetter, x: i32, y: i32, z: i32) -> Option<u16> {
@@ -390,6 +407,31 @@ fn hazard_cost(
         if is_fence_like(occupied) {
             return None;
         }
+        if !options.on_rail && is_rail(occupied) {
+            return None;
+        }
+    }
+    if options.big {
+        // The wide box also occupies the +x/+z neighbours; the worst hazard there counts, capped
+        // at the big-mob malus unless it is blocking.
+        let mut worst = 0;
+        for (dx, dz) in [(1, 0), (0, 1), (1, 1)] {
+            for dy in [0, 1] {
+                let Some(cell) = state(blocks_, x + dx, y + dy, z + dz) else {
+                    continue;
+                };
+                if is_fence_like(cell) || (!options.on_rail && is_rail(cell)) {
+                    return None;
+                }
+                match hazard(cell) {
+                    Hazard::Damaging | Hazard::PowderSnow | Hazard::Lava => return None,
+                    Hazard::Fire => worst = worst.max(FIRE_COST),
+                    Hazard::Honey => worst = worst.max(NEIGHBOR_COST),
+                    Hazard::None => {}
+                }
+            }
+        }
+        cost += worst.min(BIG_MOB_COST);
     }
     match hazard(below) {
         Hazard::Damaging => return None,
@@ -696,6 +738,13 @@ pub fn find_path_with(
     max_range: i32,
     options: &PathOptions,
 ) -> Vec<[i32; 3]> {
+    let on_rail = [0, -1]
+        .iter()
+        .any(|dy| state(blocks, start[0], start[1] + dy, start[2]).is_some_and(is_rail));
+    let options = &PathOptions {
+        on_rail,
+        ..*options
+    };
     let Some(start) = start_node_with(blocks, start, options) else {
         return Vec::new();
     };
@@ -1300,6 +1349,42 @@ mod tests {
         );
         // A sinker cannot step out of a 2-block-deep pit, whereas a floater swims across.
         assert!(find_path_with(&world, [0, 64, 0], [7, 64, 0], 32, &sinker).is_empty());
+    }
+
+    #[test]
+    fn rails_block_mobs_that_start_off_the_rails_and_wide_mobs_clear_their_whole_box() {
+        // `UNPASSABLE_RAIL`: a mob that is not on a rail never steps onto one.
+        let mut world = World::flat(64);
+        for z in -8..=8 {
+            world.blocks.insert([3, 64, z], "rail");
+        }
+        let path = find_path(&world, [0, 64, 0], [6, 64, 0], 32);
+        assert!(
+            path.is_empty() || path.iter().all(|p| p[0] != 3 || p[2].abs() > 8),
+            "never crosses the rail line: {path:?}"
+        );
+        // Starting on a rail, rails are fine.
+        let mut world = World::flat(64);
+        for x in 0..=6 {
+            world.blocks.insert([x, 64, 0], "rail");
+        }
+        let rails = find_path(&world, [0, 64, 0], [6, 64, 0], 16);
+        assert!(!rails.is_empty());
+        // A one-block-wide mob (`entityWidth > 1`) cannot squeeze next to a fence column.
+        let mut world = World::flat(64);
+        for z in -8..=8 {
+            world.blocks.insert([4, 64, z], "oak_fence");
+        }
+        world.blocks.remove(&[4, 64, 6]);
+        let big = PathOptions {
+            big: true,
+            ..Default::default()
+        };
+        let path = find_path_with(&world, [0, 64, 0], [8, 64, 6], 32, &big);
+        assert!(
+            path.iter().all(|p| p[0] != 3 || p[2] != 5),
+            "a wide mob needs the +x neighbour column free too: {path:?}"
+        );
     }
 
     #[test]

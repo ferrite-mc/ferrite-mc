@@ -286,6 +286,8 @@ pub fn approach(
     });
     if let Some(state) = baby.data.mob.as_mut() {
         state.age = BABY_AGE;
+        // `Animal.spawnChildFromBreeding` makes the baby persistent.
+        state.persistent = true;
         match kind {
             MobKind::Goat => {
                 // `Goat.getBreedOffspring`: inherit screaming from one parent or roll 2%; horns

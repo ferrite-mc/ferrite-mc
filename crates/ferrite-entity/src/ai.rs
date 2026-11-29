@@ -4818,6 +4818,8 @@ fn mob_path_options(
         can_swim,
         avoid_sun: state.kind.is_bow_skeleton() && bright_now && state.equipment[5] == 0,
         tall: state.kind.props().height > 2.0,
+        big: state.kind.props().width >= 1.0,
+        on_rail: false,
     }
 }
 

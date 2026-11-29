@@ -218,6 +218,7 @@ pub fn use_on(
         None if tames => {
             if rng.next_int(3) == 0 {
                 state.owner = Some(player);
+                state.persistent = true;
                 state.sitting = true;
                 state.health = state.health.max(tame_health);
                 Used::Tamed

@@ -885,6 +885,9 @@ pub struct MobState {
     pub fall_distance: f32,
     /// Vanilla `removeWhenFarAway`; animals keep this false.
     pub despawns: bool,
+    /// Vanilla `Mob.persistenceRequired`: set by picking up an item, taming or breeding; the mob
+    /// never despawns and no longer counts towards the natural spawn caps.
+    pub persistent: bool,
     /// Whether the death loot was already rolled and spawned.
     pub loot_dropped: bool,
     /// Vanilla `NoAI`: no goals, so the mob never walks, looks or attacks; gravity still applies.
@@ -1201,6 +1204,7 @@ impl MobState {
             no_action_time: 0,
             fall_distance: 0.0,
             despawns: kind.despawns_when_far(),
+            persistent: false,
             loot_dropped: false,
             no_ai: false,
             fire: 0,
@@ -2873,7 +2877,11 @@ pub fn check_despawn(
         // `Mob.shouldDespawnInPeaceful` is overridden only by monsters.
         return mob.kind.is_hostile() && remove(store, key);
     }
-    if !mob.despawns {
+    // `Mob.checkDespawn` stops at `isPersistenceRequired`: name tags, leashes and the flag.
+    let named_or_leashed = store
+        .data(key)
+        .is_some_and(|data| data.custom_name.is_some() || mob.leash.is_some());
+    if !mob.despawns || mob.persistent || named_or_leashed {
         return false;
     }
     // `Entity.distanceToSqr` is three-dimensional, and the instant-despawn distance is the

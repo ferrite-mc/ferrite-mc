@@ -709,6 +709,10 @@ pub(super) fn entity_to_nbt(record: &EntityRecord) -> Option<Compound> {
         c.insert("NoActionTime".into(), Tag::Int(mob.no_action_time as i32));
         c.insert("FallDistance".into(), Tag::Float(mob.fall_distance));
         c.insert("Despawns".into(), Tag::Byte(mob.despawns as i8));
+        c.insert(
+            "PersistenceRequired".into(),
+            Tag::Byte(mob.persistent as i8),
+        );
         c.insert("LootDropped".into(), Tag::Byte(mob.loot_dropped as i8));
         c.insert("NoAI".into(), Tag::Byte(mob.no_ai as i8));
         c.insert("WanderTimer".into(), Tag::Int(mob.wander_timer as i32));
@@ -1196,6 +1200,7 @@ pub fn entity_from_nbt(c: &Compound) -> Option<EntityRecord> {
         mob.no_action_time = int(c, "NoActionTime").unwrap_or(0).max(0) as u32;
         mob.fall_distance = float(c, "FallDistance").unwrap_or(0.0);
         mob.despawns = boolean(c, "Despawns");
+        mob.persistent = boolean(c, "PersistenceRequired");
         mob.loot_dropped = boolean(c, "LootDropped");
         mob.no_ai = boolean(c, "NoAI");
         mob.wander_timer = int(c, "WanderTimer").unwrap_or(0).max(0) as u32;

@@ -128,7 +128,11 @@ pub struct PassParams<'a> {
 /// Names and leashes mark a mob persistent, which keeps it out of the cap counts.
 fn counts_towards_cap(store: &EntityStore, key: crate::id::EntityKey) -> bool {
     store.data(key).is_some_and(|data| {
-        data.custom_name.is_none() && data.mob.as_ref().is_some_and(|mob| mob.leash.is_none())
+        data.custom_name.is_none()
+            && data
+                .mob
+                .as_ref()
+                .is_some_and(|mob| mob.leash.is_none() && !mob.persistent)
     })
 }
 
@@ -286,6 +290,21 @@ fn max_cluster_size(kind: MobKind) -> i32 {
         MobKind::Ghast | MobKind::HappyGhast | MobKind::Pillager => 1,
         _ => 4,
     }
+}
+
+/// `AgeableMob.finalizeSpawn`: every animal after the first of its group has a 5% chance to
+/// spawn as a baby (`AgeableMobGroupData`, `babySpawnChance` 0.05).
+fn maybe_baby(record: &mut EntityRecord, group_size: i32, rng: &mut Rng) {
+    let Some(kind) = record.data.mob.as_ref().map(|m| m.kind) else {
+        return;
+    };
+    if removes_when_far_away(kind) || group_size <= 0 || rng.next_f32() > 0.05 {
+        return;
+    }
+    if let Some(mob) = record.data.mob.as_mut() {
+        mob.age = crate::breed::BABY_AGE;
+    }
+    mob::sync_state_metadata(&mut record.data);
 }
 
 /// `Mob.removeWhenFarAway` for natural spawns: every mob but the `Animal` subclasses.
@@ -1001,6 +1020,7 @@ impl<E: SpawnEnv> Cycle<'_, E> {
                 if let Some(mob) = record.data.mob.as_mut() {
                     mob.despawns = removes_when_far_away(kind);
                 }
+                maybe_baby(&mut record, group_size, rng);
                 self.after_spawn(kind, category, [x, y, z]);
                 self.out.push(record);
                 count += 1;
@@ -1136,6 +1156,7 @@ pub fn chunk_generation_spawns(
         let (mut x, mut z) = (start_x, start_z);
         let kind = entry.kind;
         let width = f64::from(kind.props().width);
+        let mut group_len = 0;
         for _ in 0..count {
             let mut placed = false;
             for _ in 0..4 {
@@ -1166,6 +1187,8 @@ pub fn chunk_generation_spawns(
                         if let Some(mob) = record.data.mob.as_mut() {
                             mob.despawns = removes_when_far_away(kind);
                         }
+                        maybe_baby(&mut record, group_len, rng);
+                        group_len += 1;
                         out.push(record);
                         placed = true;
                     }
@@ -1505,5 +1528,62 @@ mod tests {
         assert!(total > 0, "a 10% roll over 200 chunks places animals");
         let stone = Flat::new("minecraft:stone");
         assert!(chunk_generation_spawns(&stone, (0, 0), &mut rng, false).is_empty());
+    }
+
+    #[test]
+    fn later_group_members_may_spawn_as_babies_and_the_first_never_does() {
+        let mut rng = Rng::new(5);
+        let mut first = mob::new_mob(MobKind::Cow, Vec3::new(0.5, 64.0, 0.5), &mut rng);
+        for _ in 0..200 {
+            maybe_baby(&mut first, 0, &mut rng);
+        }
+        assert_eq!(first.data.mob.as_ref().unwrap().age, 0);
+        let babies = (0..2000)
+            .filter(|_| {
+                let mut cow = mob::new_mob(MobKind::Cow, Vec3::new(0.5, 64.0, 0.5), &mut rng);
+                maybe_baby(&mut cow, 1, &mut rng);
+                cow.data.mob.as_ref().unwrap().age == crate::breed::BABY_AGE
+            })
+            .count();
+        assert!((60..140).contains(&babies), "about 5% of 2000: {babies}");
+        let mut zombie = mob::new_mob(MobKind::Zombie, Vec3::new(0.5, 64.0, 0.5), &mut rng);
+        maybe_baby(&mut zombie, 3, &mut rng);
+        assert_eq!(
+            zombie.data.mob.as_ref().unwrap().age,
+            0,
+            "only animals use it"
+        );
+    }
+
+    #[test]
+    fn persistent_named_and_leashed_mobs_do_not_count_towards_the_caps_or_despawn() {
+        let mut rng = Rng::new(2);
+        let mut store = EntityStore::default();
+        let plain = store.insert(mob::new_mob(
+            MobKind::Zombie,
+            Vec3::new(200.5, 64.0, 0.5),
+            &mut rng,
+        ));
+        let mut persistent = mob::new_mob(MobKind::Zombie, Vec3::new(200.5, 64.0, 0.5), &mut rng);
+        persistent.data.mob.as_mut().unwrap().persistent = true;
+        let persistent = store.insert(persistent);
+        let mut named = mob::new_mob(MobKind::Zombie, Vec3::new(200.5, 64.0, 0.5), &mut rng);
+        named.data.custom_name = Some("Bob".into());
+        let named = store.insert(named);
+        let players = [Vec3::new(0.5, 64.0, 0.5)];
+        let state = SpawnState::new(&store, &players);
+        assert_eq!(
+            state.global[Category::Monster.index()],
+            1,
+            "only the plain zombie counts"
+        );
+        let far = [Vec3::new(0.5, 64.0, 0.5)];
+        assert!(mob::check_despawn(&mut store, plain, &far, false, &mut rng));
+        assert!(!mob::check_despawn(
+            &mut store, persistent, &far, false, &mut rng
+        ));
+        assert!(!mob::check_despawn(
+            &mut store, named, &far, false, &mut rng
+        ));
     }
 }

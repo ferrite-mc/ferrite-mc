@@ -453,23 +453,30 @@ the end of each part is what remains.
 | Despawn | category despawn distance (water ambient 64, else 128), 3-D distance, `removeWhenFarAway` false for animals | same |
 | Chunk generation | `spawnMobsForChunkGeneration` with `creature_world_gen_spawn_probability` | `chunk_generation_spawns`, once per freshly generated chunk |
 
+Added after the first report: `Mob.persistenceRequired` (`MobState::persistent`, saved as
+`PersistenceRequired`) is set by item pickup, taming and breeding; persistent, named and leashed
+mobs are skipped by `check_despawn` and by the cap counts. `AgeableMob.finalizeSpawn` baby chance
+(5% for every animal after the first of its group) applies to natural and chunk-generation spawns.
+
 Still differs (honest list):
-- Structure `bounding_box: piece` overrides use the whole structure's generator bounds, not
-  the single piece (the generator exposes only overall bounds).
-- Persistent mobs are recognised by name tag and leash only (Ferrite has no `persistenceRequired`
-  flag), so a mob made persistent another way still counts towards the cap.
-- `Mob.checkSpawnObstruction` is approximated as "no entity-free-box check, no liquid in the box
-  for land mobs"; entity obstruction is not tested.
-- The global cap counts mobs of the owning region, not of the whole dimension.
-- `finalizeSpawn` group data (school leaders for fish, baby chances per species) follows the
-  existing `new_mob` only.
+- Structure `bounding_box: piece` overrides use the whole structure's generator bounds, not the
+  single piece (the generator exposes only overall bounds).
+- `Mob.checkSpawnObstruction` is a liquid-free box check for land mobs. Vanilla's
+  `isUnobstructed` only rejects entities that block building (boats, minecarts, shulkers),
+  which are not tested.
+- The caps count the owning region's mobs and chunks, not the whole dimension's (regions are
+  independent scheduling units).
+- Fish school leaders and followers (`AbstractSchoolingFish` group data) and the baby chance of
+  `AgeableWaterCreature` (squid, dolphin) are not modelled.
 
 ### Pathfinding (`PathType` malus, 26.3)
 Done: blocked fence/wall/closed gate, lava, powder snow, damaging blocks and leaves as a *feet*
 block (leaves as ground were already walkable in vanilla, so that earlier "diff" was wrong);
 fire 16, water 8, water border 8, honey 8, fire and damaging neighbours 8; euclidean step cost
 plus malus; vanilla `followRange * 16` node budget.
-Still differs: `BIG_MOBS_CLOSE_TO_DANGER` and rail path types are not modelled.
+`UNPASSABLE_RAIL` (mobs that do not start on a rail never enter one) and
+`BIG_MOBS_CLOSE_TO_DANGER` (mobs one block wide or more check the +x/+z neighbour columns, danger
+there costs at most 4) are modelled with a one-column-wider box approximation.
 
 ### Movement and look controls
 Done: `MoveControl` body turn limited to 90 degrees per tick, `LookControl` head 10 degrees per

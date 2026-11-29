@@ -17033,6 +17033,10 @@ impl Region {
                 }
                 _ => continue,
             };
+            if let Some(mob) = mob::state_mut(&mut self.entities, key) {
+                // `Mob.pickUpItem` marks the mob persistent.
+                mob.persistent = true;
+            }
             if rest.is_empty() {
                 self.entities
                     .flags_mut(item_key)
