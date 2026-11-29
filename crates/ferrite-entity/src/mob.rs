@@ -1093,6 +1093,8 @@ pub struct MobState {
     /// This raider leads a raid wave; killing it gives the player Bad Omen. Transient, like a
     /// patrol leader's banner.
     pub raid_captain: bool,
+    /// The centre of the raid this raider belongs to (`PathfindToRaidGoal`). Transient.
+    pub raid_home: Option<[i32; 3]>,
     /// UUID of the banner captain this pillager follows while it has no target. Vanilla keeps
     /// the patrol leader's identity out of the save (`PatrollingMonster` runtime goal state).
     pub patrol_leader: Option<uuid::Uuid>,
@@ -1261,6 +1263,7 @@ impl MobState {
             using_item: false,
             celebrating: false,
             raid_captain: false,
+            raid_home: None,
             patrol_leader: None,
             drink_timer: 0,
             drink_potion: None,

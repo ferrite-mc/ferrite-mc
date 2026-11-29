@@ -439,6 +439,7 @@ fn spawn_wave(raid: &mut Raid, store: &mut EntityStore, rng: &mut Rng, blocks: &
         if let Some(state) = record.data.mob.as_mut() {
             // The first raider of the first wave carries the raid's Bad Omen.
             state.raid_captain = raid.wave == 0 && index == 0;
+            state.raid_home = Some(raid.center);
         }
         let weapon = match kind {
             MobKind::Pillager => Some("minecraft:crossbow"),

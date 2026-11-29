@@ -96,3 +96,79 @@ mod tests {
         assert_eq!(RAID_DIMENSION, "overworld");
     }
 }
+
+/// `PathfindToRaidGoal` leaves the goal once the raider is inside the village; the village check
+/// is approximated by this horizontal distance from the raid centre.
+pub const VILLAGE_RADIUS: f64 = 24.0;
+/// `PathfindToRaidGoal` picks a point up to 15 blocks toward the raid centre.
+pub const STEP_DISTANCE: f64 = 15.0;
+
+/// The next point a raider heads for, or `None` when it has no raid, a target, or is already
+/// inside the village.
+pub fn pathfind_to_raid(
+    store: &crate::store::EntityStore,
+    key: crate::EntityKey,
+    start: ferrite_math::Vec3,
+    rng: &mut crate::rng::Rng,
+) -> Option<ferrite_math::Vec3> {
+    let state = crate::mob::state(store, key)?;
+    let home = state.raid_home?;
+    if !state.kind.is_raider() || state.target.is_some() || state.is_dead() || state.has_rider {
+        return None;
+    }
+    let dx = f64::from(home[0]) + 0.5 - start.x;
+    let dz = f64::from(home[2]) + 0.5 - start.z;
+    let distance = dx.hypot(dz);
+    if distance <= VILLAGE_RADIUS {
+        return None;
+    }
+    // Within a quarter turn of the straight line, like `getPosTowards(.., π / 2)`.
+    let angle = dz.atan2(dx) + (f64::from(rng.next_f32()) - 0.5) * std::f64::consts::FRAC_PI_2;
+    let step = STEP_DISTANCE.min(distance);
+    Some(ferrite_math::Vec3::new(
+        start.x + angle.cos() * step,
+        start.y,
+        start.z + angle.sin() * step,
+    ))
+}
+
+#[cfg(test)]
+mod pathing_tests {
+    use super::*;
+    use crate::mob::{MobKind, new_mob};
+    use crate::rng::Rng;
+    use crate::store::EntityStore;
+    use ferrite_math::Vec3;
+
+    #[test]
+    fn far_raider_heads_toward_the_raid_centre_and_stops_inside() {
+        let mut store = EntityStore::default();
+        let mut rng = Rng::new(1);
+        let key = store.insert(new_mob(
+            MobKind::Pillager,
+            Vec3::new(100.5, 64.0, 0.5),
+            &mut rng,
+        ));
+        assert!(pathfind_to_raid(&store, key, Vec3::new(100.5, 64.0, 0.5), &mut rng).is_none());
+        crate::mob::state_mut(&mut store, key).unwrap().raid_home = Some([0, 64, 0]);
+        let t = pathfind_to_raid(&store, key, Vec3::new(100.5, 64.0, 0.5), &mut rng).unwrap();
+        assert!(t.x < 100.5, "moves west toward the centre");
+        assert!(t.x > 100.5 - 15.1);
+        assert!(pathfind_to_raid(&store, key, Vec3::new(10.5, 64.0, 0.5), &mut rng).is_none());
+    }
+
+    #[test]
+    fn a_targeting_raider_keeps_fighting() {
+        let mut store = EntityStore::default();
+        let mut rng = Rng::new(1);
+        let key = store.insert(new_mob(
+            MobKind::Vindicator,
+            Vec3::new(100.5, 64.0, 0.5),
+            &mut rng,
+        ));
+        let st = crate::mob::state_mut(&mut store, key).unwrap();
+        st.raid_home = Some([0, 64, 0]);
+        st.target = Some(uuid::Uuid::nil());
+        assert!(pathfind_to_raid(&store, key, Vec3::new(100.5, 64.0, 0.5), &mut rng).is_none());
+    }
+}
