@@ -200,3 +200,19 @@ started; breeding in particular depends on it (willingness is food-based in vani
   stroll, `BegGoal`, look, owner-hurt targets, non-tame random targets (two), universal anger reset.
 - Gaps found by keyword search (confirm before implementing): Johnny the vindicator, the raider
   `HoldGroundAttackGoal`, and the wolf's avoid goal for the mobs it flees from.
+
+### Closed after the third slice
+
+- `VindicatorJohnnyAttackGoal`: a vindicator named "Johnny" with no player target attacks the
+  nearest living mob (`golem::nearest_living_mob`, `is_johnny`).
+- `Raider$HoldGroundAttackGoal`: a hurt illager shouts and raiders within 8 blocks take the
+  attacker (`mob::shout_to_raiders`). Vanilla also requires a raid; Ferrite does not store raid
+  membership on the mob, so patrol members shout too.
+- `WolfAvoidEntityGoal(Llama, 24, 1.5, 1.5)`: a wild wolf flees llamas, each one scaring it with
+  probability `strength / 5`.
+- Spear repositioning: the jar's `SpearUseGoal.tick` backs off to a point 6..=7 blocks away when
+  the mob reaches the target while the spear is not ready; `SpearUse::reposition` does this.
+- Villager death drops (the inventory) and `TradeWithVillager` food sharing (`share_food`, direct
+  hand-over instead of a thrown stack).
+- Still open: `foodLevel` and the hunger eating of villagers, farmland harvesting into the
+  inventory, vanilla's exact spear pathing, and priority/timing parity of the existing goals.

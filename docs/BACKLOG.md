@@ -201,10 +201,10 @@ and vault and trading screens.
 - Goal-by-goal audit against the 26.3 jar: `docs/mob-goal-audit-2026-11-29.md` (zombie, skeleton,
   creeper, witch, enderman, villager, piglin/hoglin). Done: spear AI for the zombie family,
   Zombified Piglin and Piglin (simplified), the zombie weapon/armor rolls, villager panic.
-  Villager breeding, hero gifts, farmer composter work and bed jumping are in (simplified).
-  Open: villager inventory death drops and food sharing, exact reposition/navigation timing of the
-  spear goal, `VindicatorJohnnyAttackGoal`, raider `HoldGroundAttackGoal`, the wolf avoid goal, and
-  priority/timing parity of existing goals for every mob.
+  Villager breeding, hero gifts, farmer composter work, bed jumping, food sharing and inventory
+  drops are in (simplified), as are Johnny, the raider shout, wolf llama avoidance and spear
+  repositioning. Open: villager `foodLevel`/eating and farmland harvesting, exact spear pathing,
+  and priority/timing parity of existing goals for every mob.
 
 - Entity replacement when a player leaves and returns to chunks is pinned by regression tests
   (`two_viewers_one_leaving_first_then_reentry_keeps_one_entity` in `game/mod.rs`,

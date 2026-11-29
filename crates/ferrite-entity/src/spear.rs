@@ -20,6 +20,9 @@ pub const MAX_FLEEING_TICKS: i32 = 100;
 /// Back-off distance after a stab (vanilla cooldown distance 9..=11).
 pub const COOLDOWN_DISTANCE_MIN: i32 = 9;
 pub const COOLDOWN_DISTANCE_MAX: i32 = 11;
+/// Run-up distance when repositioning (vanilla reposition distance 6..=7).
+pub const REPOSITION_DISTANCE_MIN: i32 = 6;
+pub const REPOSITION_DISTANCE_MAX: i32 = 7;
 
 /// Per-mob spear state (`SpearUseState`: `engageTime`, `fleeingTime`, `awayPos`).
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
@@ -32,6 +35,9 @@ pub struct SpearUse {
     pub away: Option<Vec3>,
     /// Position on the previous tick, to measure the charge speed.
     pub last_pos: Option<Vec3>,
+    /// A run-up point 6..=7 blocks from the target the mob backs off to when it reached the
+    /// target before the kinetic delay elapsed (`SpearUseGoal` repositioning).
+    pub reposition: Option<Vec3>,
 }
 
 /// What the mob should do this tick.
@@ -45,6 +51,8 @@ pub enum SpearAction {
     Stab { damage: f32 },
     /// Run to `to`.
     Retreat { to: Vec3 },
+    /// Back off to `to` for a longer run-up, then charge again.
+    Reposition { to: Vec3 },
 }
 
 impl SpearUse {
@@ -84,6 +92,14 @@ impl SpearUse {
             self.engage = combat::SPEAR_USE_DURATION;
         }
         self.engage -= 1;
+        if let Some(to) = self.reposition {
+            let near = (to.x - pos.x).powi(2) + (to.z - pos.z).powi(2) < 2.25;
+            if near || self.engage <= 0 {
+                self.reposition = None;
+            } else {
+                return SpearAction::Reposition { to };
+            }
+        }
         let elapsed = combat::SPEAR_USE_DURATION - self.engage;
         let delay = combat::SPEAR_KINETIC_WEAPON.delay_ticks;
         let dx = target.x - pos.x;
@@ -103,6 +119,19 @@ impl SpearUse {
         }
         if self.engage <= 0 {
             self.begin_retreat();
+            return SpearAction::Charge;
+        }
+        if in_reach && elapsed <= delay {
+            // Reached the target before the spear can hit: back off for a run-up.
+            let to = away_point_between(
+                pos,
+                target,
+                REPOSITION_DISTANCE_MIN,
+                REPOSITION_DISTANCE_MAX,
+                rng,
+            );
+            self.reposition = Some(to);
+            return SpearAction::Reposition { to };
         }
         SpearAction::Charge
     }
@@ -121,6 +150,17 @@ impl SpearUse {
 
 /// A point 9..=11 blocks from `target`, on the far side of `pos`.
 fn away_point(pos: Vec3, target: Vec3, rng: &mut Rng) -> Vec3 {
+    away_point_between(
+        pos,
+        target,
+        COOLDOWN_DISTANCE_MIN,
+        COOLDOWN_DISTANCE_MAX,
+        rng,
+    )
+}
+
+/// A point `min..=max` blocks from `target`, on the far side of `pos`.
+fn away_point_between(pos: Vec3, target: Vec3, min: i32, max: i32, rng: &mut Rng) -> Vec3 {
     let dx = pos.x - target.x;
     let dz = pos.z - target.z;
     let len = (dx * dx + dz * dz).sqrt();
@@ -129,8 +169,7 @@ fn away_point(pos: Vec3, target: Vec3, rng: &mut Rng) -> Vec3 {
     } else {
         (1.0, 0.0)
     };
-    let span = COOLDOWN_DISTANCE_MAX - COOLDOWN_DISTANCE_MIN + 1;
-    let dist = f64::from(COOLDOWN_DISTANCE_MIN + rng.next_int(span));
+    let dist = f64::from(min + rng.next_int(max - min + 1));
     Vec3::new(target.x + ux * dist, pos.y, target.z + uz * dist)
 }
 
@@ -192,5 +231,24 @@ mod tests {
             ));
         }
         assert!(s.fleeing > 0 && s.engage == 0);
+    }
+
+    #[test]
+    fn reaching_the_target_before_the_delay_backs_off_for_a_run_up() {
+        let mut s = SpearUse::default();
+        let mut rng = Rng::new(4);
+        let target = v(5.0);
+        let SpearAction::Reposition { to } = s.tick(v(4.0), target, 1.0, 2.0, &mut rng) else {
+            panic!("repositions when in reach before the delay");
+        };
+        let d = (to.x - target.x).abs();
+        assert!((6.0..=7.0).contains(&d), "run-up distance {d}");
+        // Still repositioning on the way, charging again once there.
+        assert!(matches!(
+            s.tick(v(3.0), target, 4.0, 2.0, &mut rng),
+            SpearAction::Reposition { .. }
+        ));
+        assert_eq!(s.tick(to, target, 49.0, 2.0, &mut rng), SpearAction::Charge);
+        assert!(s.reposition.is_none());
     }
 }

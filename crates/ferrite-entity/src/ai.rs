@@ -2638,7 +2638,8 @@ pub fn tick_full_with_scratch(
                                                         as u16;
                                             }
                                         }
-                                        crate::spear::SpearAction::Retreat { to } => {
+                                        crate::spear::SpearAction::Retreat { to }
+                                        | crate::spear::SpearAction::Reposition { to } => {
                                             walking = follow_path_with(
                                                 store, key, blocks, start, to, &path_opts,
                                             );
@@ -4856,7 +4857,8 @@ fn tick_spear(
                 crate::combat::SPEAR_KINETIC_WEAPON.contact_cooldown_ticks as u16;
             target.pos
         }
-        crate::spear::SpearAction::Retreat { to } => to,
+        crate::spear::SpearAction::Retreat { to }
+        | crate::spear::SpearAction::Reposition { to } => to,
         crate::spear::SpearAction::Charge => target.pos,
     };
     *walking = follow_path_with(store, key, blocks, start, goal, path_opts);
@@ -8545,7 +8547,7 @@ mod tests {
         for _ in 0..120 {
             tick_full(&mut store, &world, &far_player, &rules, &[], &[], &mut rng);
         }
-        assert!(mob::state(&store, cow).map_or(true, |s| s.health < before));
+        assert!(mob::state(&store, cow).is_none_or(|s| s.health < before));
         let _ = johnny;
         // A vindicator with another name leaves the cow alone.
         let mut store = EntityStore::default();

@@ -1149,6 +1149,82 @@ fn can_breed(store: &EntityStore, key: EntityKey) -> bool {
         && inventory_food_points(inventory) >= BREED_FOOD_POINTS
 }
 
+/// `TradeWithVillager`, simplified: a villager within `sqrt(5)` blocks of one that wants more
+/// food (under 12 food points) hands over half of each food stack it carries (at most 24, and
+/// never less than one item), moving the items directly instead of throwing them. Returns how
+/// many items changed hands.
+pub fn share_food(store: &mut EntityStore) -> i32 {
+    let keys: Vec<EntityKey> = store
+        .keys()
+        .iter()
+        .copied()
+        .filter(|&key| {
+            store.data(key).is_some_and(|d| {
+                d.villager.is_some()
+                    && d.piglin_inventory.is_some()
+                    && d.mob
+                        .as_ref()
+                        .is_some_and(|m| m.kind == MobKind::Villager && m.health > 0.0)
+            })
+        })
+        .collect();
+    let mut moved = 0;
+    for &giver in &keys {
+        let Some(giver_pos) = store.pos(giver) else {
+            continue;
+        };
+        let receiver = keys.iter().copied().find(|&other| {
+            other != giver
+                && store.pos(other).is_some_and(|p| {
+                    (p.x - giver_pos.x).powi(2)
+                        + (p.y - giver_pos.y).powi(2)
+                        + (p.z - giver_pos.z).powi(2)
+                        <= 5.0
+                })
+                && store
+                    .data(other)
+                    .and_then(|d| d.piglin_inventory.as_ref())
+                    .is_some_and(|inv| inventory_food_points(inv) < BREED_FOOD_POINTS)
+        });
+        let Some(receiver) = receiver else {
+            continue;
+        };
+        for slot in 0..crate::piglin::INVENTORY_SLOTS {
+            let Some(stack) = store
+                .data(giver)
+                .and_then(|d| d.piglin_inventory.as_ref())
+                .and_then(|inv| inv.get(slot).cloned())
+            else {
+                continue;
+            };
+            if stack.is_empty() || stack.name().map_or(0, food_points) == 0 {
+                continue;
+            }
+            let give = ((stack.count + 1) / 2).clamp(1, 24).min(stack.count);
+            let gift = stack.copy_with_count(give);
+            let Some(inv) = store
+                .data_mut(receiver)
+                .and_then(|d| d.piglin_inventory.as_mut())
+            else {
+                continue;
+            };
+            let rest = inv.add_item(&gift);
+            let taken = give - rest.count.max(0);
+            if taken <= 0 {
+                continue;
+            }
+            if let Some(inv) = store
+                .data_mut(giver)
+                .and_then(|d| d.piglin_inventory.as_mut())
+            {
+                inv.set(slot, stack.copy_with_count(stack.count - taken));
+            }
+            moved += taken;
+        }
+    }
+    moved
+}
+
 /// `VillagerMakeLove`, simplified: two willing adults within five blocks of each other, with a
 /// vacant bed nearby, eat 12 food points each, take the 6000-tick breeding cooldown and produce
 /// a baby villager. Returns how many babies were born.
@@ -1616,6 +1692,29 @@ mod tests {
         let state = state(&store, key).unwrap();
         assert_eq!(state.activity, Activity::Play);
         assert_eq!(state.destination, Some([3, 64, 0]));
+    }
+
+    #[test]
+    fn a_villager_hands_half_its_food_to_a_hungry_neighbour() {
+        let (mut store, giver, _) = villager();
+        let (receiver, _) = villager_at(&mut store, 1.5, 0.5);
+        let bread = ferrite_item::ItemStack::from_name("minecraft:bread").unwrap();
+        store
+            .data_mut(giver)
+            .unwrap()
+            .piglin_inventory
+            .get_or_insert_with(Default::default)
+            .add_item(&bread.copy_with_count(10));
+        store
+            .data_mut(receiver)
+            .unwrap()
+            .piglin_inventory
+            .get_or_insert_with(Default::default);
+        assert_eq!(share_food(&mut store), 5);
+        let points = |key| {
+            inventory_food_points(store.data(key).unwrap().piglin_inventory.as_ref().unwrap())
+        };
+        assert_eq!(points(giver) + points(receiver), 40);
     }
 
     #[test]

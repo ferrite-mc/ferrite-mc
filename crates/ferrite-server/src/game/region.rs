@@ -8456,6 +8456,7 @@ impl Region {
         // Breeding checks are cheap but pairwise, so run them on a slow cadence.
         if game_time % 20 == 0 {
             ferrite_entity::villager::tick_breeding(&mut self.entities, blocks, &mut self.rng);
+            ferrite_entity::villager::share_food(&mut self.entities);
             self.tick_hero_gifts();
             self.tick_farmer_composters(ctx, game_time);
         }
@@ -9686,7 +9687,8 @@ impl Region {
             if let Some(data) = self.entities.data(key) {
                 super::equine_chest::clear(data.uuid);
             }
-            let piglin_drops = if kind == MobKind::Piglin {
+            // `Villager.dropCustomDeathLoot` drops the inventory like a piglin does.
+            let piglin_drops = if matches!(kind, MobKind::Piglin | MobKind::Villager) {
                 ferrite_entity::piglin::take_inventory(&mut self.entities, key)
             } else {
                 Vec::new()
