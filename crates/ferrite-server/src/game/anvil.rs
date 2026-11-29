@@ -192,6 +192,9 @@ struct CacheShard {
     dirty: FxMap<(i32, i32), Dirty>,
     /// Chunks queued for batched relight when `lighting_pool` is active.
     pending_relight: FxSet<(i32, i32)>,
+    /// Counts every block or block-entity write to a chunk of this shard (see
+    /// [`AnvilChunkSource::mutation_epoch`]).
+    mutations: u64,
 }
 impl CacheShard {
     fn new() -> Self {
@@ -199,6 +202,7 @@ impl CacheShard {
             entries: FxMap::default(),
             dirty: FxMap::default(),
             pending_relight: FxSet::default(),
+            mutations: 0,
         }
     }
     /// The loaded column of chunk `(x, z)` in O(1) time.
@@ -274,6 +278,12 @@ pub struct AnvilChunkSource {
 }
 impl AnvilChunkSource {
     #[inline]
+    /// A counter that grows whenever a block or block entity in the cache shard holding chunk
+    /// `(cx, cz)` is written. Equal values at two moments prove nothing in those chunks changed
+    /// in between, which lets idle hoppers skip their container scans.
+    pub fn mutation_epoch(&self, cx: i32, cz: i32) -> u64 {
+        self.shard(cx, cz).read().unwrap().mutations
+    }
     fn shard(&self, x: i32, z: i32) -> &RwLock<CacheShard> {
         &self.shards[shard_index(x, z)]
     }
@@ -1323,6 +1333,7 @@ impl AnvilChunkSource {
             state,
             &*self.registry,
         )?;
+        shard.mutations += 1;
         let version = self.clock.fetch_add(1, Ordering::Relaxed) + 1;
         shard.dirty.insert(
             key,
@@ -2900,6 +2911,7 @@ fn encode_column_packet(
 }
 /// Drop any cached packet for chunk `(x, z)` in O(1) after a block or light change.
 fn invalidate(shard: &mut CacheShard, pending: &AtomicUsize, stats: &Stats, x: i32, z: i32) {
+    shard.mutations += 1;
     let removed = shard.entries.remove(&(x, z));
     if matches!(removed, Some(Entry::Pending { .. })) {
         pending.fetch_sub(1, Ordering::Release);

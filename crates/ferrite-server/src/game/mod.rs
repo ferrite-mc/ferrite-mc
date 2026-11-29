@@ -1801,6 +1801,7 @@ impl World {
         let (stop_tx, stop) = tokio::sync::watch::channel(false);
         let tick_samples = Arc::new(Mutex::new(Vec::new()));
         let profiler = Arc::new(profile::Profiler::new());
+        crate::metrics::publish(&profiler);
         let rules = source.load_game_rules().unwrap_or_default();
         ferrite_command::limits::set_from_rules(&rules);
         let random_tick_speed = Arc::new(AtomicU32::new(

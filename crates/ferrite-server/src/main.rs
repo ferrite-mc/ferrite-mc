@@ -16,6 +16,8 @@ static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 #[serde(default, rename_all = "kebab-case")]
 struct Config {
     bind_address: String,
+    /// Address of the Prometheus `/metrics` endpoint; unset (the default) disables it.
+    metrics_bind: Option<String>,
     online_mode: bool,
     enforce_secure_profile: bool,
     motd: String,
@@ -334,6 +336,7 @@ impl Default for Config {
     fn default() -> Self {
         Self {
             bind_address: "0.0.0.0:25565".into(),
+            metrics_bind: None,
             online_mode: true,
             enforce_secure_profile: true,
             motd: "A Ferrite server".into(),
@@ -369,6 +372,9 @@ const DEFAULT_CONFIG: &str = r#"# Ferrite server configuration.
 # working directory. Start the server from this folder to keep them next to the executable.
 
 bind-address = "0.0.0.0:25565"
+# Prometheus metrics (TPS, MSPT) at http://<address>/metrics. Off unless set; bind it to
+# 127.0.0.1 unless a firewall protects the port.
+# metrics-bind = "127.0.0.1:9100"
 online-mode = true
 enforce-secure-profile = true
 motd = "A Ferrite server"
@@ -926,6 +932,16 @@ async fn run_server(
     let listener = tokio::net::TcpListener::bind(&config.bind_address)
         .await
         .context("binding server listener")?;
+    let metrics_task = match config.metrics_bind.as_deref() {
+        Some(addr) => {
+            let metrics = tokio::net::TcpListener::bind(addr)
+                .await
+                .context("binding metrics listener")?;
+            tracing::info!(address = %metrics.local_addr()?, "Prometheus metrics endpoint started");
+            Some(ferrite_server::metrics::serve(metrics))
+        }
+        None => None,
+    };
     tracing::info!(
         address = %listener.local_addr()?,
         online_mode = config.online_mode,
@@ -1315,6 +1331,9 @@ async fn run_server(
     // observe a live server. A failure here never stops the world save/shutdown below.
     if let Some(handle) = dynamic_watcher {
         handle.abort();
+    }
+    if let Some(task) = metrics_task {
+        task.abort();
     }
     running_host.shutdown();
     if let Some(dynamic) = &dynamic_hooks {

@@ -25,48 +25,6 @@ pub const SIZE: usize = 5;
 /// Vanilla `HopperBlockEntity.MOVE_ITEM_SPEED`: the transfer cooldown after a move.
 pub const COOLDOWN: i32 = 8;
 
-/// Lithium-style container change-generation tracker so idle hoppers skip full slot scans
-/// when neither the hopper nor its adjacent container has changed since the last failed scan.
-// Not wired into the hopper tick yet: that needs a `bump` on every container change.
-#[allow(dead_code)]
-#[derive(Debug, Default)]
-pub struct HopperGenerationCache {
-    container_gen: HashMap<[i32; 3], u64>,
-    last_checked: HashMap<([i32; 3], [i32; 3]), (u64, u64)>,
-}
-
-#[allow(dead_code)]
-impl HopperGenerationCache {
-    /// Increments the change generation of the container or hopper at `pos`.
-    #[inline]
-    pub fn bump(&mut self, pos: [i32; 3]) {
-        let entry = self.container_gen.entry(pos).or_insert(0);
-        *entry = entry.wrapping_add(1);
-    }
-
-    /// Returns the current change generation for `pos`.
-    #[inline]
-    pub fn generation(&self, pos: [i32; 3]) -> u64 {
-        self.container_gen.get(&pos).copied().unwrap_or(0)
-    }
-
-    /// Records that `hopper` scanned `target` and found no transferable items at the current generations.
-    #[inline]
-    pub fn mark_idle_pair(&mut self, hopper: [i32; 3], target: [i32; 3]) {
-        let pair = (self.generation(hopper), self.generation(target));
-        self.last_checked.insert((hopper, target), pair);
-    }
-
-    /// Returns `true` when neither `hopper` nor `target` has changed since the last idle scan.
-    #[inline]
-    pub fn can_skip(&self, hopper: [i32; 3], target: [i32; 3]) -> bool {
-        let Some(&(h_gen, t_gen)) = self.last_checked.get(&(hopper, target)) else {
-            return false;
-        };
-        h_gen == self.generation(hopper) && t_gen == self.generation(target)
-    }
-}
-
 /// The block entity state of a hopper.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct HopperData {
@@ -453,10 +411,37 @@ pub fn suck_up(
     moved
 }
 
+/// Whether any entity overlaps the pickup box above a hopper (the idle cache must not skip then).
+fn entities_near(store: &EntityStore, [x, y, z]: [i32; 3]) -> bool {
+    let area = AABB::new(
+        f64::from(x),
+        f64::from(y) + 1.0,
+        f64::from(z),
+        f64::from(x) + 1.0,
+        f64::from(y) + 2.0,
+        f64::from(z) + 1.0,
+    );
+    !store.query_vec(area).is_empty()
+}
+
 /// The hoppers a region ticks, with their transfer cooldown.
 #[derive(Debug, Default)]
 pub struct Hoppers {
     known: HashMap<[i32; 3], i32>,
+    /// Lithium-style idle cache: the combined write epoch of the hopper, the container above
+    /// and the facing block when a scan found nothing to move. While it is unchanged (and no
+    /// item entity is near) the slot scans are skipped.
+    idle: HashMap<[i32; 3], u64>,
+}
+
+/// The write epochs of the chunks a hopper reads: its own, the one above and the facing one.
+fn scan_epoch(source: &AnvilChunkSource, pos: [i32; 3]) -> u64 {
+    let target = facing(source, pos).map_or(pos, |o| [pos[0] + o[0], pos[1] + o[1], pos[2] + o[2]]);
+    [pos, [pos[0], pos[1] + 1, pos[2]], target]
+        .iter()
+        .fold(0u64, |sum, p| {
+            sum.wrapping_add(source.mutation_epoch(p[0].div_euclid(16), p[2].div_euclid(16)))
+        })
 }
 
 impl Hoppers {
@@ -499,6 +484,7 @@ impl Hoppers {
         for pos in positions {
             if name_at(source, pos) != Some("minecraft:hopper") {
                 self.known.remove(&pos);
+                self.idle.remove(&pos);
                 continue;
             }
             let cooldown = number(
@@ -513,6 +499,11 @@ impl Hoppers {
             }
             if !enabled(source, pos) {
                 self.known.insert(pos, 0);
+                continue;
+            }
+            let epoch = scan_epoch(source, pos);
+            let idle = self.idle.get(&pos) == Some(&epoch);
+            if idle && !entities_near(entities, pos) {
                 continue;
             }
             let mut data = load(source, pos);
@@ -543,6 +534,10 @@ impl Hoppers {
             if moved {
                 data.cooldown = COOLDOWN;
                 store(source, pos, &data);
+                self.idle.remove(&pos);
+            } else {
+                // Taken after the (unchanged) scan; any later write bumps the epoch.
+                self.idle.insert(pos, scan_epoch(source, pos));
             }
             self.known.insert(pos, data.cooldown);
         }
@@ -559,6 +554,7 @@ impl Hoppers {
             .collect();
         for pos in moving {
             if let Some(cooldown) = self.known.remove(&pos) {
+                self.idle.remove(&pos);
                 out.known.insert(pos, cooldown);
             }
         }
@@ -703,6 +699,37 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn an_idle_hopper_resumes_when_its_container_is_filled_later() {
+        let source = loaded().await;
+        chest(&source, [12, 66, 12]);
+        source
+            .set_block(12, 65, 12, hopper_state("down", "true"))
+            .unwrap();
+        chest(&source, [12, 64, 12]);
+        let mut hoppers = Hoppers::default();
+        hoppers.blocks_changed(&source, &[[12, 65, 12]]);
+        let mut entities = EntityStore::default();
+        let mut rng = Rng::default();
+        // Nothing to move: the scan is cached as idle.
+        for _ in 0..20 {
+            hoppers.tick(&source, &mut entities, &mut rng);
+        }
+        assert!(hoppers.idle.contains_key(&[12, 65, 12]));
+        fill_chest(
+            &source,
+            [12, 66, 12],
+            ItemStack::from_name("stone").unwrap().copy_with_count(2),
+        );
+        for _ in 0..2 {
+            hoppers.tick(&source, &mut entities, &mut rng);
+        }
+        assert_eq!(
+            block_container::load_slots(&source, [12, 64, 12], 27)[0].count,
+            1
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn powered_hopper_stops_and_data_round_trips() {
         let source = loaded().await;
         chest(&source, [2, 70, 2]);
@@ -786,24 +813,5 @@ mod tests {
         assert_eq!(insert_slots("brewing_stand", Face::Top, 5), vec![3]);
         assert_eq!(extract_slots("furnace", 3), vec![2]);
         assert_eq!(extract_slots("hopper", SIZE), (0..SIZE).collect::<Vec<_>>());
-    }
-}
-
-#[cfg(test)]
-mod generation_cache_tests {
-    use super::HopperGenerationCache;
-
-    #[test]
-    fn an_idle_pair_is_skipped_until_either_side_changes() {
-        let mut cache = HopperGenerationCache::default();
-        let (h, c) = ([0, 64, 0], [0, 65, 0]);
-        assert!(!cache.can_skip(h, c));
-        cache.mark_idle_pair(h, c);
-        assert!(cache.can_skip(h, c));
-        cache.bump(c);
-        assert!(!cache.can_skip(h, c));
-        cache.mark_idle_pair(h, c);
-        cache.bump(h);
-        assert!(!cache.can_skip(h, c));
     }
 }

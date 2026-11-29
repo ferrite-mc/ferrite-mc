@@ -332,6 +332,19 @@ fn server_manager(actions: Receiver<Action>, messages: Sender<UiMessage>) {
 }
 
 fn forward_messages(app: AppHandle, messages: Receiver<UiMessage>) {
+    // The dashboard chip shows live TPS / MSPT once a second while a world is running.
+    let metrics_app = app.clone();
+    thread::spawn(move || {
+        loop {
+            thread::sleep(Duration::from_secs(1));
+            if let Some((tps, mspt)) = ferrite_server::metrics::snapshot() {
+                let _ = metrics_app.emit(
+                    "server-metrics",
+                    serde_json::json!({ "tps": tps, "mspt": mspt }),
+                );
+            }
+        }
+    });
     while let Ok(message) = messages.recv() {
         match message {
             UiMessage::Log(line) => {
