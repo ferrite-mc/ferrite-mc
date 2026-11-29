@@ -19866,83 +19866,89 @@ impl Region {
         self.resolve_uses(ctx);
         self.tick_kinetic_weapons(ctx);
         if entities_run {
-            self.tick_arrows(ctx);
-            self.tick_bobbers(&blocks);
-            ferrite_entity::lightning::tick_lightning(&mut self.entities);
             self.tick_weather_lightning(ctx);
-            let paddles: Vec<_> = self
-                .players
-                .values_mut()
-                .filter_map(|p| p.boat_paddle.take().map(|input| (p.uuid, input)))
-                .collect();
-            for (rider, (left, right)) in paddles {
-                if let Some(vehicle) = super::ride::vehicle_of(rider) {
-                    let _ = ferrite_entity::vehicle::set_boat_input(
-                        &mut self.entities,
-                        vehicle,
-                        left,
-                        right,
-                    );
-                }
-            }
-            let vehicle_events = ferrite_entity::vehicle::tick_vehicles_full_with_speed(
-                &mut self.entities,
-                &blocks,
-                &|uuid| !super::ride::passengers_of(uuid).is_empty(),
-                f64::from(rules.max_minecart_speed),
-            );
-            for event in vehicle_events {
-                match event {
-                    ferrite_entity::vehicle::VehicleEvent::TntExplode { pos } => {
-                        if rules.tnt_explodes {
-                            self.explode_with_decay(
-                                [pos.x, pos.y, pos.z],
-                                super::explosion::TNT_POWER,
-                                true,
-                                rules.tnt_explosion_drop_decay,
-                                ctx,
-                            );
-                        }
-                    }
-                    ferrite_entity::vehicle::VehicleEvent::CommandBlockActivate { entity, pos } => {
-                        self.run_minecart_command(ctx, entity, pos);
-                    }
-                    ferrite_entity::vehicle::VehicleEvent::HopperPickup { cart_uuid, item } => {
-                        let mut slots = super::equine_chest::load(cart_uuid, 5);
-                        let mut rem = item;
-                        for slot in &mut slots {
-                            if slot.is_empty() {
-                                *slot = rem;
-                                break;
-                            } else if slot.item == rem.item
-                                && slot.components == rem.components
-                                && slot.count < slot.max_stack_size()
-                            {
-                                let space = slot.max_stack_size() - slot.count;
-                                let take = rem.count.min(space);
-                                slot.count += take;
-                                rem.count -= take;
-                                if rem.count <= 0 {
-                                    break;
-                                }
-                            }
-                        }
-                        super::equine_chest::store(cart_uuid, &slots);
-                    }
-                }
-            }
-            self.tick_horses(ctx);
-            self.sync_trades();
-            self.land_tridents();
-            self.tick_dragon_effects(ctx);
-            self.tick_potion_clouds();
             for player in self.players.values_mut() {
                 player.send_held_maps();
             }
-            self.tick_mob_effects(ctx);
-            self.tick_mobs_with_owner_attacks(ctx, &blocks, &owner_attacks);
-            self.tick_allays(ctx, &blocks);
-            self.tick_mob_pickups(ctx);
+            // End gateways and crystal respawns live in blocks, not the entity store.
+            self.tick_dragon_effects(ctx);
+            if !self.entities.is_empty() {
+                self.tick_arrows(ctx);
+                self.tick_bobbers(&blocks);
+                ferrite_entity::lightning::tick_lightning(&mut self.entities);
+                for p in self.players.values_mut() {
+                    if let Some((left, right)) = p.boat_paddle.take()
+                        && let Some(vehicle) = super::ride::vehicle_of(p.uuid)
+                    {
+                        let _ = ferrite_entity::vehicle::set_boat_input(
+                            &mut self.entities,
+                            vehicle,
+                            left,
+                            right,
+                        );
+                    }
+                }
+                let vehicle_events = ferrite_entity::vehicle::tick_vehicles_full_with_speed(
+                    &mut self.entities,
+                    &blocks,
+                    &|uuid| !super::ride::passengers_of(uuid).is_empty(),
+                    f64::from(rules.max_minecart_speed),
+                );
+                for event in vehicle_events {
+                    match event {
+                        ferrite_entity::vehicle::VehicleEvent::TntExplode { pos } => {
+                            if rules.tnt_explodes {
+                                self.explode_with_decay(
+                                    [pos.x, pos.y, pos.z],
+                                    super::explosion::TNT_POWER,
+                                    true,
+                                    rules.tnt_explosion_drop_decay,
+                                    ctx,
+                                );
+                            }
+                        }
+                        ferrite_entity::vehicle::VehicleEvent::CommandBlockActivate {
+                            entity,
+                            pos,
+                        } => {
+                            self.run_minecart_command(ctx, entity, pos);
+                        }
+                        ferrite_entity::vehicle::VehicleEvent::HopperPickup { cart_uuid, item } => {
+                            let mut slots = super::equine_chest::load(cart_uuid, 5);
+                            let mut rem = item;
+                            for slot in &mut slots {
+                                if slot.is_empty() {
+                                    *slot = rem;
+                                    break;
+                                } else if slot.item == rem.item
+                                    && slot.components == rem.components
+                                    && slot.count < slot.max_stack_size()
+                                {
+                                    let space = slot.max_stack_size() - slot.count;
+                                    let take = rem.count.min(space);
+                                    slot.count += take;
+                                    rem.count -= take;
+                                    if rem.count <= 0 {
+                                        break;
+                                    }
+                                }
+                            }
+                            super::equine_chest::store(cart_uuid, &slots);
+                        }
+                    }
+                }
+                self.tick_horses(ctx);
+                self.sync_trades();
+                self.land_tridents();
+                self.tick_potion_clouds();
+                self.tick_mob_effects(ctx);
+                self.tick_mobs_with_owner_attacks(ctx, &blocks, &owner_attacks);
+                self.tick_allays(ctx, &blocks);
+                self.tick_mob_pickups(ctx);
+            } else {
+                // The end fight starts from an empty entity store (it spawns the dragon).
+                self.tick_end_fight(ctx);
+            }
             self.raids.tick(
                 &mut self.entities,
                 &mut self.players,

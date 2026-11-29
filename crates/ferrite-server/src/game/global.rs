@@ -212,6 +212,10 @@ struct TickInput {
     hidden: std::collections::HashSet<(Uuid, Uuid)>,
     /// The player count changed, so the old visible maps cannot be updated incrementally.
     full_scan: bool,
+    /// Pre-encoded movement packets for each moved target (indexed by slot), shared across all
+    /// tracking worker threads so movement frames are serialized & compressed once instead of
+    /// once per worker (8x reduction on 8-thread fan-out).
+    shared_moves: Vec<Option<MoveCache>>,
 }
 
 struct MoveCache {
@@ -471,26 +475,46 @@ fn run_tracking_chunk(
                         // packets, so encode them once per tick. Reusing the packet buffer also
                         // keeps walking targets allocation-free after the first chunk.
                         let target_pose = Pose::from(target);
-                        let cache = &mut scratch.moves[ti];
-                        if cache.as_ref().is_none_or(|cache| {
-                            cache.old != old.pose
-                                || cache.new != target_pose
-                                || cache.entity != target.entity
-                        }) {
-                            let cache = cache.get_or_insert_with(|| MoveCache {
-                                old: old.pose,
-                                new: target_pose,
-                                entity: target.entity,
-                                packets: Vec::new(),
-                            });
-                            cache.old = old.pose;
-                            cache.new = target_pose;
-                            cache.entity = target.entity;
-                            movement_packets(&mut cache.packets, shared_encoder, target, &old.pose);
-                        }
-                        if let Some(cache) = &*cache {
-                            for packet in &cache.packets {
+                        if let Some(shared) = input
+                            .shared_moves
+                            .get(ti)
+                            .and_then(Option::as_ref)
+                            .filter(|c| {
+                                c.old == old.pose
+                                    && c.new == target_pose
+                                    && c.entity == target.entity
+                            })
+                        {
+                            for packet in &shared.packets {
                                 let _ = observer.outbound.send(packet.clone());
+                            }
+                        } else {
+                            let cache = &mut scratch.moves[ti];
+                            if cache.as_ref().is_none_or(|cache| {
+                                cache.old != old.pose
+                                    || cache.new != target_pose
+                                    || cache.entity != target.entity
+                            }) {
+                                let cache = cache.get_or_insert_with(|| MoveCache {
+                                    old: old.pose,
+                                    new: target_pose,
+                                    entity: target.entity,
+                                    packets: Vec::new(),
+                                });
+                                cache.old = old.pose;
+                                cache.new = target_pose;
+                                cache.entity = target.entity;
+                                movement_packets(
+                                    &mut cache.packets,
+                                    shared_encoder,
+                                    target,
+                                    &old.pose,
+                                );
+                            }
+                            if let Some(cache) = &*cache {
+                                for packet in &cache.packets {
+                                    let _ = observer.outbound.send(packet.clone());
+                                }
                             }
                         }
                         let tracked = entry.get_mut();
@@ -1104,15 +1128,30 @@ impl GlobalRegion {
             input.observer_dirty.clear();
             input.observer_dirty.resize(input.players.len(), false);
             input.moved_targets.clear();
+            input.shared_moves.truncate(input.players.len());
+            input.shared_moves.resize_with(input.players.len(), || None);
+            let enc = self.shared_encoder.as_deref();
             for (i, p) in input.players.iter().enumerate() {
-                let changed = input.full_scan
-                    || self
-                        .last_poses
-                        .get(&p.uuid)
-                        .is_none_or(|last| *last != TrackedPose::from(p));
+                let prev = self.last_poses.get(&p.uuid);
+                let cur_tracked = TrackedPose::from(p);
+                let changed = input.full_scan || prev.is_none_or(|last| *last != cur_tracked);
                 input.observer_dirty[i] = changed;
                 if changed {
                     input.moved_targets.push(i);
+                    if let Some(last) = prev
+                        && last.pose != cur_tracked.pose
+                    {
+                        let slot = input.shared_moves[i].get_or_insert_with(|| MoveCache {
+                            old: last.pose,
+                            new: cur_tracked.pose,
+                            entity: p.entity,
+                            packets: Vec::new(),
+                        });
+                        slot.old = last.pose;
+                        slot.new = cur_tracked.pose;
+                        slot.entity = p.entity;
+                        movement_packets(&mut slot.packets, enc, p, &last.pose);
+                    }
                 }
             }
         }
