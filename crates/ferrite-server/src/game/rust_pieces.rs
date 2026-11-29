@@ -287,6 +287,7 @@ impl RustGenerator {
             "shipwreck" | "shipwreck_beached" => self
                 .shipwreck(short == "shipwreck_beached", cx, cz)
                 .map(|b| vec![b]),
+            "igloo" => self.igloo(cx, cz),
             "mineshaft" | "mineshaft_mesa" => {
                 Some(self.mineshaft(short == "mineshaft_mesa", cx, cz))
             }
@@ -470,6 +471,37 @@ impl RustGenerator {
             false,
             [4, 15],
         ))
+    }
+
+    /// `IglooPieces.addPieces`: the optional laboratory and ladder shaft, then the top piece.
+    fn igloo(&self, cx: i32, cz: i32) -> Option<Vec<[i32; 6]>> {
+        let mut random = Legacy::large_feature_seed(self.seed as i64, cx, cz);
+        let rotation = random.next_int(4) as u8;
+        let base = [cx * 16, 90, cz * 16];
+        let piece = |name: &str, pivot: [i32; 2], offset: [i32; 3], depth: i32| {
+            let size = self.assembly.template_size(&format!("igloo/{name}"))?;
+            Some(template_box(
+                size,
+                [
+                    base[0] + offset[0],
+                    base[1] + offset[1] - depth,
+                    base[2] + offset[2],
+                ],
+                rotation,
+                false,
+                pivot,
+            ))
+        };
+        let mut pieces = Vec::new();
+        if random.next_double() < 0.5 {
+            let depth = random.next_int(8) + 4;
+            pieces.push(piece("bottom", [3, 7], [0, -3, -2], depth * 3)?);
+            for i in 0..depth - 1 {
+                pieces.push(piece("middle", [1, 1], [2, -3, 4], i * 3)?);
+            }
+        }
+        pieces.push(piece("top", [3, 5], [0, 0, 0], 0)?);
+        Some(pieces)
     }
 
     /// `ScatteredFeaturePiece` (`SinglePieceStructure`): a fixed-size box at the chunk corner whose
