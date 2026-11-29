@@ -2461,6 +2461,14 @@ mod tests {
             m.equipment[mob::MAIN_HAND as usize] = sword;
             m.in_water_time = 250;
         }
+        // `new_mob` may have rolled a vanilla weapon or armor stack (5% on Hard); explicit
+        // stacks outrank the packed ids, so clear them to keep this test deterministic.
+        for slot in [
+            ferrite_entity::EquipmentSlot::MainHand,
+            ferrite_entity::EquipmentSlot::Head,
+        ] {
+            zombie.data.equipment.set(slot, None);
+        }
         let mut creeper = mob::new_mob(
             MobKind::Creeper,
             Vec3::new(2.5, 64.0, 0.5),

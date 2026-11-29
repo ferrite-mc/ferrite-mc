@@ -937,7 +937,9 @@ pub fn tick(
         Activity::Work => state.workstation,
         Activity::Rest => state.bed.or(Some(home)),
         Activity::Meet => state.meeting_point,
-        Activity::Idle | Activity::Play => None,
+        // `JumpOnBed`: playing children head for a vacant bed and bounce on it.
+        Activity::Play => nearest_bed(store, key, blocks, pos),
+        Activity::Idle => None,
     };
 
     // Vanilla `Villager.shouldRestock` plus the two-per-day `RestocksToday` cap. A restock
@@ -997,6 +999,74 @@ pub fn gift_loot_table(profession: Profession, baby: bool) -> &'static str {
             "minecraft:gameplay/hero_of_the_village/unemployed_gift"
         }
     }
+}
+
+/// How many of `item` the inventory holds.
+fn count_item(inventory: &crate::piglin::PiglinInventory, item: &str) -> i32 {
+    inventory
+        .slots()
+        .iter()
+        .filter(|stack| !stack.is_empty() && stack.name() == Some(item))
+        .map(|stack| stack.count)
+        .sum()
+}
+
+/// Removes up to `wanted` of `item` from the inventory and returns how many were taken
+/// (`SimpleContainer.removeItemType`).
+pub fn remove_item(inventory: &mut crate::piglin::PiglinInventory, item: &str, wanted: i32) -> i32 {
+    let mut left = wanted;
+    for slot in 0..crate::piglin::INVENTORY_SLOTS {
+        if left <= 0 {
+            break;
+        }
+        let Some(stack) = inventory.get(slot).cloned() else {
+            continue;
+        };
+        if stack.is_empty() || stack.name() != Some(item) {
+            continue;
+        }
+        let taken = stack.count.min(left);
+        left -= taken;
+        let rest = stack.count - taken;
+        inventory.set(
+            slot,
+            if rest > 0 {
+                stack.copy_with_count(rest)
+            } else {
+                ferrite_item::ItemStack::empty()
+            },
+        );
+    }
+    wanted - left
+}
+
+/// `WorkAtComposter.makeBread`: a farmer turns up to 9 wheat (three at a time) into up to 3
+/// bread, unless it already carries more than 36 bread. Returns the bread made.
+pub fn make_bread(inventory: &mut crate::piglin::PiglinInventory) -> i32 {
+    if count_item(inventory, "minecraft:bread") > 36 {
+        return 0;
+    }
+    let loaves = (count_item(inventory, "minecraft:wheat") / 3).min(3);
+    if loaves <= 0 {
+        return 0;
+    }
+    remove_item(inventory, "minecraft:wheat", loaves * 3);
+    if let Some(bread) = ferrite_item::ItemStack::from_name("minecraft:bread") {
+        inventory.add_item(&bread.copy_with_count(loaves));
+    }
+    loaves
+}
+
+/// Whether the villager would compost this item (`WorkAtComposter.COMPOSTABLE_ITEMS`).
+pub fn is_compostable_for_farmer(item: &str) -> bool {
+    matches!(item, "minecraft:wheat_seeds" | "minecraft:beetroot_seeds")
+}
+
+/// Takes one compostable seed out of the inventory, if the farmer has any.
+pub fn take_compostable_seed(inventory: &mut crate::piglin::PiglinInventory) -> bool {
+    ["minecraft:wheat_seeds", "minecraft:beetroot_seeds"]
+        .iter()
+        .any(|item| remove_item(inventory, item, 1) == 1)
 }
 
 /// `Villager.canBreed` threshold: food points (inventory plus `foodLevel`) needed to breed.
@@ -1520,6 +1590,32 @@ mod tests {
                 .add_item(&bread.copy_with_count(4));
         }
         assert_eq!(tick_breeding(&mut store2, &Flat::empty(), &mut rng), 0);
+    }
+
+    #[test]
+    fn a_farmer_bakes_wheat_into_bread_three_at_a_time() {
+        let mut inv = crate::piglin::PiglinInventory::new();
+        let wheat = ferrite_item::ItemStack::from_name("minecraft:wheat").unwrap();
+        inv.add_item(&wheat.copy_with_count(11));
+        assert_eq!(make_bread(&mut inv), 3);
+        assert_eq!(count_item(&inv, "minecraft:wheat"), 2);
+        assert_eq!(count_item(&inv, "minecraft:bread"), 3);
+        assert_eq!(make_bread(&mut inv), 0, "two wheat are not enough");
+        let seed = ferrite_item::ItemStack::from_name("minecraft:wheat_seeds").unwrap();
+        inv.add_item(&seed.copy_with_count(1));
+        assert!(take_compostable_seed(&mut inv));
+        assert!(!take_compostable_seed(&mut inv));
+    }
+
+    #[test]
+    fn a_playing_child_heads_for_a_vacant_bed() {
+        let (mut store, key, _) = villager();
+        crate::mob::state_mut(&mut store, key).unwrap().age = crate::breed::BABY_AGE;
+        let world = Flat::with("red_bed", [3, 64, 0]);
+        tick(&mut store, key, &world, 3000, 3000);
+        let state = state(&store, key).unwrap();
+        assert_eq!(state.activity, Activity::Play);
+        assert_eq!(state.destination, Some([3, 64, 0]));
     }
 
     #[test]

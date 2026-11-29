@@ -8457,6 +8457,7 @@ impl Region {
         if game_time % 20 == 0 {
             ferrite_entity::villager::tick_breeding(&mut self.entities, blocks, &mut self.rng);
             self.tick_hero_gifts();
+            self.tick_farmer_composters(ctx, game_time);
         }
         // Read immutable player snapshots across regions without taking another region's state.
         // Read the two shared maps separately so no locks are held together.
@@ -16333,6 +16334,115 @@ impl Region {
         // Like vanilla: the take animation first, the inventory sync at the end of the tick.
         for (viewer, bytes) in sent {
             deliver(&self.players, ctx, viewer, &bytes);
+        }
+    }
+
+    /// `WorkAtComposter`: a farmer standing at its composter during work bakes bread from wheat,
+    /// empties a ready composter into bone meal and composts the seeds it carries (up to 10 per
+    /// visit; every 300 ticks per villager, staggered by game time).
+    fn tick_farmer_composters(&mut self, ctx: &TickContext, game_time: i64) {
+        use ferrite_entity::villager::{self, Activity, Profession};
+        let Some(source) = ctx.source.as_deref() else {
+            return;
+        };
+        let keys: Vec<_> = self.entities.keys().to_vec();
+        for key in keys {
+            let Some(at) = self.entities.pos(key) else {
+                continue;
+            };
+            let Some(data) = self.entities.data(key) else {
+                continue;
+            };
+            let Some(state) = data.villager.as_ref() else {
+                continue;
+            };
+            if state.profession != Profession::Farmer
+                || state.activity != Activity::Work
+                || data
+                    .mob
+                    .as_ref()
+                    .is_none_or(|m| m.age < 0 || m.health <= 0.0)
+            {
+                continue;
+            }
+            let Some(site) = state.workstation else {
+                continue;
+            };
+            if !villager::workstation_reached(at, site)
+                || (game_time / 20 + i64::from(data.uuid.as_u128() as u8)) % 15 != 0
+            {
+                continue;
+            }
+            let Some(block) = source
+                .block(site[0], site[1], site[2])
+                .and_then(|s| u16::try_from(s).ok())
+            else {
+                continue;
+            };
+            if ferrite_data::blocks::state(block)
+                .is_none_or(|(name, _)| name != "minecraft:composter")
+            {
+                continue;
+            }
+            let Some(inventory) = self
+                .entities
+                .data_mut(key)
+                .and_then(|d| d.piglin_inventory.as_mut())
+            else {
+                continue;
+            };
+            villager::make_bread(inventory);
+            let mut current = block;
+            let mut updates = Vec::new();
+            let mut spill_bone_meal = false;
+            if super::composter::level_of(current) == Some(super::composter::READY)
+                && let Some(reset) = super::blocks::with_props(current, &[("level", "0")])
+            {
+                current = reset;
+                spill_bone_meal = true;
+                updates.push((site, current));
+            }
+            let mut schedule_ready = false;
+            for _ in 0..10 {
+                let seed = ferrite_item::ItemStack::from_name("minecraft:wheat_seeds");
+                let Some(seed) = seed else { break };
+                if super::composter::level_of(current)
+                    .is_none_or(|l| l >= super::composter::MAX_LEVEL)
+                {
+                    break;
+                }
+                if !villager::take_compostable_seed(inventory) {
+                    break;
+                }
+                if let Some(super::composter::ComposterUse::Filled { state: next, ready }) =
+                    super::composter::use_on(current, &seed, &mut self.rng)
+                {
+                    if next != current {
+                        current = next;
+                        updates.push((site, current));
+                    }
+                    schedule_ready |= ready;
+                }
+            }
+            if !updates.is_empty() {
+                self.place_blocks(ctx, &updates);
+            }
+            if schedule_ready {
+                self.block_ticks
+                    .schedule(site, super::block_ticks::BlockTick::ComposterReady, 20);
+            }
+            if spill_bone_meal
+                && let Some(bone_meal) = ferrite_item::ItemStack::from_name("minecraft:bone_meal")
+            {
+                let pos = ferrite_math::Vec3::new(
+                    f64::from(site[0]) + 0.5,
+                    f64::from(site[1]) + 1.1,
+                    f64::from(site[2]) + 0.5,
+                );
+                let record =
+                    item::new_item_stack(pos, ferrite_math::Vec3::ZERO, &bone_meal, &mut self.rng);
+                self.entities.insert(record);
+            }
         }
     }
 

@@ -3494,6 +3494,13 @@ pub fn tick_full_with_scratch(
                     walking = follow_path_with(store, key, blocks, start, target, &path_opts)
                         .or_else(|| Some(yaw_towards(dx, dz)));
                     speed = VILLAGER_SPEED;
+                } else if activity == crate::villager::Activity::Play
+                    && was_on_ground
+                    && rng.next_int(10) == 0
+                {
+                    // `JumpOnBed`: bounce on the bed.
+                    let vel = store.vel(key).unwrap_or_default();
+                    store.set_vel(key, Vec3::new(vel.x, 0.42, vel.z));
                 }
             } else if kind == MobKind::Goat {
                 match crate::goat::tick_goat(

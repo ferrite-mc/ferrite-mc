@@ -167,3 +167,36 @@ ravager and zoglin within 8 blocks, `is_villager_threat`). **Still missing:** br
 (`VillagerMakeLove`), `WorkAtComposter`, `GiveGiftToHero`, `JumpOnBed`. They need a villager food
 inventory that `VillagerState` does not have (no field, no NBT persistence), so they were not
 started; breeding in particular depends on it (willingness is food-based in vanilla).
+
+### Villager behaviors: implemented
+
+- `VillagerMakeLove` (`villager::tick_breeding`): `VillagerState` has no inventory of its own; the
+  villager reuses the `PiglinInventory` slot on `EntityData` (`piglin_inventory`, now also saved
+  and loaded for `Villager`). Villagers pick up bread, potato, carrot, beetroot, wheat and
+  seeds (`wants_to_pick_up`). `Villager.canBreed` is ported (12 food points, awake adult, age 0;
+  bread 4, potato/carrot/beetroot 1); two willing villagers within 5 blocks with a vacant bed in
+  range eat 12 points, take the 6000-tick cooldown and produce a baby. Simplified: they do not walk
+  to each other, `foodLevel` is not modelled, and the vacant-bed check can count a parent's own bed.
+- `GiveGiftToHero` (`region::tick_hero_gifts`): a Hero of the Village within 5 blocks gets the
+  profession, baby or unemployed gift table (`gameplay/hero_of_the_village/*`), then
+  `600 + nextInt(6001)` ticks of cooldown. Checked every 20 ticks.
+- `WorkAtComposter` (`region::tick_farmer_composters`): a working farmer at its composter bakes
+  wheat into bread (`make_bread`), empties a ready composter into bone meal and composts up to ten
+  seeds per visit, every 300 ticks.
+- `JumpOnBed`: playing children walk to a vacant bed and bounce (`Activity::Play`).
+- Not done: villager death drops of the inventory, farmers sharing food between villagers,
+  farmland harvesting into the inventory, and the village-wide `foodLevel`.
+
+### Third slice: goal lists read from the jar (not compared in detail)
+
+- Blaze: attack, `MoveTowardsRestrictionGoal`, stroll, look, `HurtByTargetGoal`, target.
+- Ghast: random float, look, shoot fireball, target. Phantom: attack strategy, sweep, circle,
+  attack-player target.
+- Vindicator: float, avoid entity, break door, `RaiderOpenDoorGoal`, `HoldGroundAttackGoal`,
+  melee, three targets, **`VindicatorJohnnyAttackGoal`** (not found in Ferrite), stroll, look.
+- Evoker: float, casting spell, two avoid-entity goals, summon/attack/wololo spells, stroll, look.
+- Ravager: float, melee, stroll, look, hurt-by plus three target goals.
+- Wolf: float, panic, sit, `WolfAvoidEntityGoal` (not found), leap, melee, follow owner, breed,
+  stroll, `BegGoal`, look, owner-hurt targets, non-tame random targets (two), universal anger reset.
+- Gaps found by keyword search (confirm before implementing): Johnny the vindicator, the raider
+  `HoldGroundAttackGoal`, and the wolf's avoid goal for the mobs it flees from.

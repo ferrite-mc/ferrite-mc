@@ -35,6 +35,15 @@ fn property(state: u16, key: &str) -> Option<&'static str> {
         .map(|(_, value)| *value)
 }
 
+/// The `level` property of a composter state.
+pub(super) fn level_of(state: u16) -> Option<u8> {
+    let (name, _) = blocks::state(state)?;
+    if name != "minecraft:composter" {
+        return None;
+    }
+    property(state, "level")?.parse().ok()
+}
+
 /// A copy of `state` with `level` replaced.
 fn with_level(state: u16, level: u8) -> Option<u16> {
     let value = level.to_string();
