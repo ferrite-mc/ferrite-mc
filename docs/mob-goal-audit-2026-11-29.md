@@ -157,4 +157,13 @@ constructor constants above, driven from the zombie-family chase arm in `ai.rs` 
 Drowned, ZombieVillager and ZombifiedPiglin holding a spear. Stab damage uses
 `combat::kinetic_damage` with the measured horizontal speed. **Not ported:** the exact
 reposition (6..=7) path logic and the vanilla navigation details, so timings are approximate.
-Still missing: the three Piglin Brain spear behaviors and the villager behaviors listed above.
+Piglin: the jar's `SpearApproach` / `SpearAttack` / `SpearRetreat` track a `SPEAR_STATUS` memory
+(APPROACH, CHARGING, then retreat) with `KINETIC_WEAPON` on the main hand as the gate; that maps
+onto the same state machine, so `ai.rs::tick_spear` drives Piglin from it too.
+Mobs honor only the duration window of the kinetic damage condition: its 4.6 blocks/s minimum
+relative speed is above a walking mob's speed, so applying it would make mob spears never hit.
+Villager: `VillagerPanicTrigger` is implemented (flee at 1.5x from zombie-family, illagers, vex,
+ravager and zoglin within 8 blocks, `is_villager_threat`). **Still missing:** breeding
+(`VillagerMakeLove`), `WorkAtComposter`, `GiveGiftToHero`, `JumpOnBed`. They need a villager food
+inventory that `VillagerState` does not have (no field, no NBT persistence), so they were not
+started; breeding in particular depends on it (willingness is food-based in vanilla).
