@@ -163,6 +163,106 @@ pub fn nearest_hostile_mob(
         .map(|(k, p, _)| (k, p))
 }
 
+/// Where villagers stand: the stand-in for the village POIs (`ServerLevel.isVillage`) because
+/// Ferrite has no global point-of-interest table.
+fn village_points(store: &EntityStore) -> Vec<Vec3> {
+    store
+        .keys()
+        .iter()
+        .filter(|&&k| mob::state(store, k).is_some_and(|s| s.kind == MobKind::Villager))
+        .filter_map(|&k| store.pos(k))
+        .collect()
+}
+
+/// Whether `pos` is inside a village: a village point within two sections (32 blocks).
+pub fn is_village(points: &[Vec3], pos: Vec3) -> bool {
+    points
+        .iter()
+        .any(|p| (p.x - pos.x).abs() <= 32.0 && (p.z - pos.z).abs() <= 32.0)
+}
+
+/// A point `reach` blocks from `from` towards `to`, jittered like `getPosTowards(10, 7)`.
+fn towards(from: Vec3, to: Vec3, reach: f64, rng: &mut Rng) -> Vec3 {
+    let dx = to.x - from.x;
+    let dz = to.z - from.z;
+    let len = (dx * dx + dz * dz).sqrt();
+    let (ux, uz) = if len < 1e-6 {
+        (0.0, 0.0)
+    } else {
+        (dx / len, dz / len)
+    };
+    let step = reach.min(len);
+    Vec3::new(
+        from.x + ux * step + f64::from(rng.next_int(5) - 2),
+        from.y,
+        from.z + uz * step + f64::from(rng.next_int(5) - 2),
+    )
+}
+
+/// The iron golem's village goals: `MoveBackToVillageGoal` (priority 2, speed 0.6, interval 10)
+/// when outside a village and `GolemRandomStrollInVillageGoal` (priority 4, speed 0.6, interval
+/// 240) otherwise. Returns the walking goal while one is active.
+pub fn village_goal(
+    store: &mut EntityStore,
+    key: EntityKey,
+    start: Vec3,
+    rng: &mut Rng,
+) -> Option<Vec3> {
+    let state = *mob::state(store, key)?;
+    if let Some(dest) = state.ram_target {
+        if start.distance_to_sqr(dest) > 4.0 && state.long_jump_cooldown > 0 {
+            if let Some(s) = mob::state_mut(store, key) {
+                s.long_jump_cooldown -= 1;
+            }
+            return Some(dest);
+        }
+        if let Some(s) = mob::state_mut(store, key) {
+            s.ram_target = None;
+        }
+    }
+    let points = village_points(store);
+    let inside = is_village(&points, start);
+    let goal = if !inside && rng.next_int(10) == 0 {
+        points
+            .iter()
+            .min_by(|a, b| {
+                a.distance_to_sqr(start)
+                    .total_cmp(&b.distance_to_sqr(start))
+            })
+            .map(|&p| towards(start, p, 10.0, rng))
+    } else if inside && rng.next_int(240) == 0 {
+        let anywhere = |rng: &mut Rng| {
+            Vec3::new(
+                start.x + f64::from(rng.next_int(21) - 10),
+                start.y,
+                start.z + f64::from(rng.next_int(21) - 10),
+            )
+        };
+        if rng.next_f64() < 0.3 {
+            Some(anywhere(rng))
+        } else {
+            let near: Vec<Vec3> = points
+                .iter()
+                .copied()
+                .filter(|p| (p.x - start.x).abs() <= 32.0 && (p.z - start.z).abs() <= 32.0)
+                .collect();
+            if near.is_empty() {
+                Some(anywhere(rng))
+            } else {
+                let p = near[rng.next_int(near.len() as i32) as usize];
+                Some(towards(start, p, 10.0, rng))
+            }
+        }
+    } else {
+        None
+    }?;
+    if let Some(s) = mob::state_mut(store, key) {
+        s.ram_target = Some(goal);
+        s.long_jump_cooldown = 300;
+    }
+    Some(goal)
+}
+
 /// `Shulker$ShulkerDefenseAttackGoal` target: the nearest hostile mob that is not a shulker.
 pub fn nearest_shulker_enemy(
     store: &EntityStore,

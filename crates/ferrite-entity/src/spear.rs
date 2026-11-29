@@ -162,26 +162,28 @@ fn away_point(pos: Vec3, target: Vec3, rng: &mut Rng) -> Vec3 {
     )
 }
 
-/// `LandRandomPos.getPosAway(mob, min - d, max - d, ..)`: the mob walks `min - d ..= max - d`
-/// blocks (floored at 0 and 1 for the retreat, unclamped for the run-up) straight away from the
-/// target, so it ends `min..=max` blocks from it. The vanilla sample also scatters the direction
-/// randomly; here the line is exact.
+/// `LandRandomPos.getPosAway(mob, min - d, max - d, 7, target)`: the distance is
+/// `lerp(sqrt(nextDouble), lo, hi)` (`lo`, `hi` floored at 0 and 1 for the retreat, unclamped
+/// for the run-up) and the direction is the line away from the target turned by up to 90 degrees
+/// either way (`RandomPos.generateRandomDirectionWithinRadians`), so the mob scatters instead of
+/// walking a perfect line.
 fn away_point_between(pos: Vec3, target: Vec3, min: i32, max: i32, rng: &mut Rng) -> Vec3 {
     let dx = pos.x - target.x;
     let dz = pos.z - target.z;
     let d = (dx * dx + dz * dz).sqrt();
-    let (ux, uz) = if d > 1e-6 {
-        (dx / d, dz / d)
-    } else {
-        (1.0, 0.0)
-    };
     let (lo, hi) = if min == COOLDOWN_DISTANCE_MIN {
         ((f64::from(min) - d).max(0.0), (f64::from(max) - d).max(1.0))
     } else {
         (f64::from(min) - d, f64::from(max) - d)
     };
-    let travel = lo + f64::from(rng.next_f32()) * (hi - lo);
-    Vec3::new(pos.x + ux * travel, pos.y, pos.z + uz * travel)
+    let travel = lo + rng.next_f64().sqrt() * (hi - lo);
+    let half_pi = std::f64::consts::FRAC_PI_2;
+    let angle = dz.atan2(dx) - half_pi + (2.0 * f64::from(rng.next_f32()) - 1.0) * half_pi;
+    Vec3::new(
+        pos.x - travel * angle.sin(),
+        pos.y,
+        pos.z + travel * angle.cos(),
+    )
 }
 
 #[cfg(test)]
@@ -225,9 +227,13 @@ mod tests {
         let SpearAction::Retreat { to } = s.tick(pos, target, 0.0, 2.0, &mut rng) else {
             panic!("retreats after the stab");
         };
-        let d = (to.x - target.x).hypot(to.z - target.z);
-        assert!((9.0..=11.0).contains(&d), "retreat distance {d}");
-        assert!(to.x < target.x, "away from the target");
+        // The scatter keeps the walk within 90 degrees of straight away from the target and
+        // no longer than `max(1, 11 - d)` blocks.
+        let (away_x, away_z) = (pos.x - target.x, pos.z - target.z);
+        let (mx, mz) = (to.x - pos.x, to.z - pos.z);
+        assert!(mx * away_x + mz * away_z >= -1e-9, "not towards the target");
+        let d0 = away_x.hypot(away_z);
+        assert!(mx.hypot(mz) <= (11.0 - d0).max(1.0) + 1e-9);
     }
 
     #[test]
@@ -252,8 +258,10 @@ mod tests {
         let SpearAction::Reposition { to } = s.tick(v(4.0), target, 1.0, 2.0, &mut rng) else {
             panic!("repositions when in reach before the delay");
         };
-        let d = (to.x - target.x).abs();
-        assert!((6.0..=7.0).contains(&d), "run-up distance {d}");
+        let (away_x, away_z) = (4.0 - target.x, 0.0 - target.z);
+        let (mx, mz) = (to.x - 4.0, to.z - 0.0);
+        assert!(mx * away_x + mz * away_z >= -1e-9, "run-up backs away");
+        assert!(mx.hypot(mz) <= 7.0 - 1.0 + 1e-9, "run-up distance");
         // Still repositioning on the way, charging again once there.
         assert!(matches!(
             s.tick(v(3.0), target, 4.0, 2.0, &mut rng),

@@ -159,6 +159,16 @@ pub fn go_to_lava(
         )
     };
     if let Some(at) = state.shade_pos {
+        // `MoveToBlockGoal.canContinueToUse`: give up once `tryTicks` passes `maxStayTicks`.
+        if state.cat_stay == 0 {
+            if let Some(state) = crate::mob::state_mut(store, key) {
+                state.shade_pos = None;
+            }
+            return None;
+        }
+        if let Some(state) = crate::mob::state_mut(store, key) {
+            state.cat_stay -= 1;
+        }
         let goal = center(at);
         let dx = goal.x - start.x;
         let dz = goal.z - start.z;
@@ -217,8 +227,11 @@ pub fn go_to_lava(
         }
     }
     let (_, at) = best?;
+    let bound = rng.next_int(1200) + 1200;
+    let stay = (rng.next_int(bound) + 1200) as u16;
     if let Some(state) = crate::mob::state_mut(store, key) {
         state.shade_pos = Some(at);
+        state.cat_stay = stay;
     }
     Some(center(at))
 }
@@ -250,6 +263,40 @@ mod lava_tests {
         assert!((goal.x - 5.5).abs() < 0.01);
         assert!(go_to_lava(&mut store, key, &world, goal, true, &mut rng).is_none());
         assert!(crate::mob::state(&store, key).unwrap().shade_pos.is_none());
+    }
+
+    #[test]
+    fn a_strider_gives_up_on_unreachable_lava_after_its_stay_budget() {
+        let mut world = TestWorld::flat(64);
+        let lava = ferrite_data::blocks::default_state("lava").unwrap();
+        world.blocks.insert((5, 63, 0), lava);
+        let mut store = EntityStore::default();
+        let mut rng = crate::Rng::new(3);
+        let key = store.insert(new_mob(
+            MobKind::Strider,
+            Vec3::new(0.5, 64.0, 0.5),
+            &mut rng,
+        ));
+        let start = Vec3::new(0.5, 64.0, 0.5);
+        let mut chose = None;
+        for tick in 0..600 {
+            if go_to_lava(&mut store, key, &world, start, false, &mut rng).is_some()
+                && chose.is_none()
+            {
+                chose = Some(tick);
+            }
+        }
+        assert!(chose.is_some());
+        // The strider never arrives (it stays at `start`); the goal ends within 3600 ticks.
+        let mut dropped = false;
+        for _ in 0..3700 {
+            go_to_lava(&mut store, key, &world, start, false, &mut rng);
+            if crate::mob::state(&store, key).unwrap().shade_pos.is_none() {
+                dropped = true;
+                break;
+            }
+        }
+        assert!(dropped);
     }
 
     #[test]

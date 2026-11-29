@@ -1271,6 +1271,9 @@ pub fn tick_full_with_scratch(
         if kind == MobKind::Shulker {
             tick_shulker_peek(store, key, rng);
         }
+        if kind == MobKind::ElderGuardian {
+            tick_elder_curse(store, key, start_pos_of(store, key), players, &mut events);
+        }
         if kind == MobKind::Parrot {
             tick_land_on_shoulder(
                 store,
@@ -1508,6 +1511,20 @@ pub fn tick_full_with_scratch(
                 } else {
                     select_target(hostile_targets, current, start, kind.follow_range()).copied()
                 };
+                // `Vex$VexCopyOwnerTargetGoal` (priority 2): attack whatever the summoning evoker
+                // targets, ahead of the nearest-player goal.
+                if kind == MobKind::Vex
+                    && let Some(owner) = store.data(key).and_then(|d| d.origin_owner)
+                    && let Some(owner_target) = store.keys().iter().find_map(|&k| {
+                        let data = store.data(k)?;
+                        (data.uuid == owner)
+                            .then(|| data.mob.as_ref().and_then(|m| m.target))
+                            .flatten()
+                    })
+                    && let Some(t) = hostile_targets.iter().find(|t| t.uuid == owner_target)
+                {
+                    target = Some(*t);
+                }
                 // Vanilla spiders are neutral in bright light (`getLightLevelDependentMagicValue`
                 // >= 0.5, i.e. light level 12 or more at the eyes): `SpiderTargetGoal` picks no new
                 // target, and `SpiderAttackGoal` drops the current one with a 1 in 100 chance a tick.
@@ -1594,6 +1611,39 @@ pub fn tick_full_with_scratch(
                             });
                         }
                     }
+                } else if kind == MobKind::Vex && target.is_none() {
+                    // `Vex$VexRandomMoveGoal`: with nothing to chase, drift to a random point
+                    // within 7 blocks (5 vertically) at speed 0.25.
+                    directed = true;
+                    let current = mob::state(store, key).and_then(|s| s.ram_target);
+                    let dest = match current {
+                        Some(p) if start.distance_to_sqr(p) > 1.0 => p,
+                        _ => {
+                            if rng.next_int(7) == 0 {
+                                let p = Vec3::new(
+                                    start.x + f64::from(rng.next_int(15) - 7),
+                                    start.y + f64::from(rng.next_int(11) - 5),
+                                    start.z + f64::from(rng.next_int(15) - 7),
+                                );
+                                if let Some(state) = mob::state_mut(store, key) {
+                                    state.ram_target = Some(p);
+                                }
+                                p
+                            } else {
+                                start
+                            }
+                        }
+                    };
+                    walking = Some(yaw_towards(dest.x - start.x, dest.z - start.z));
+                    speed = 0.25;
+                    flying_to = Some(dest.y);
+                } else if kind == MobKind::Ghast && target.is_none() {
+                    // `Ghast$RandomFloatAroundGoal` also runs without a target.
+                    directed = true;
+                    let wander = ghast_float_point(store, key, start, rng);
+                    walking = Some(yaw_towards(wander.x - start.x, wander.z - start.z));
+                    speed = 0.3;
+                    flying_to = Some(wander.y);
                 } else if kind == MobKind::Evoker && target.is_none() {
                     // `SpellcasterIllager.SpellcasterCastingSpellGoal` holds the evoker still
                     // while it casts; `WololoSpellGoal` turns a blue sheep red.
@@ -1993,21 +2043,7 @@ pub fn tick_full_with_scratch(
                             directed = true;
                             // `RandomFloatAroundGoal`: drift to a random point within 16 blocks
                             // on every axis, picking a new one on arrival.
-                            let anchor = mob::state(store, key).and_then(|s| s.ram_target);
-                            let wander = match anchor {
-                                Some(p) if start.distance_to_sqr(p) > 2.25 => p,
-                                _ => {
-                                    let p = Vec3::new(
-                                        start.x + f64::from(rng.next_int(33) - 16),
-                                        (start.y + f64::from(rng.next_int(33) - 16)).max(5.0),
-                                        start.z + f64::from(rng.next_int(33) - 16),
-                                    );
-                                    if let Some(state) = mob::state_mut(store, key) {
-                                        state.ram_target = Some(p);
-                                    }
-                                    p
-                                }
-                            };
+                            let wander = ghast_float_point(store, key, start, rng);
                             walking = Some(yaw_towards(wander.x - start.x, wander.z - start.z));
                             speed = 0.3;
                             flying_to = Some(wander.y);
@@ -2136,9 +2172,9 @@ pub fn tick_full_with_scratch(
                             // `Phantom` attack strategy: circle an anchor 20-40 blocks above the
                             // target, then sweep down at it every 8-12 seconds.
                             const SEA_LEVEL: f64 = 63.0;
-                            let (phase, anchor, sweep_in) = mob::state(store, key)
-                                .map(|s| (s.ram_phase, s.ram_target, s.special_timer))
-                                .unwrap_or((0, None, 0));
+                            let (phase, anchor) = mob::state(store, key)
+                                .map(|s| (s.ram_phase, s.ram_target))
+                                .unwrap_or((0, None));
                             let pick_anchor = |rng: &mut Rng| {
                                 Vec3::new(
                                     target.pos.x.floor() + 0.5,
@@ -2182,12 +2218,7 @@ pub fn tick_full_with_scratch(
                                 }
                             } else {
                                 // `PhantomCircleAroundAnchorGoal`: orbit the anchor.
-                                let angle = f64::from(sweep_in) * 0.12;
-                                goal = Vec3::new(
-                                    anchor.x + angle.cos() * 8.0,
-                                    anchor.y,
-                                    anchor.z + angle.sin() * 8.0,
-                                );
+                                goal = phantom_circle_point(store, key, blocks, start, anchor, rng);
                                 let mut begin = false;
                                 if let Some(state) = mob::state_mut(store, key) {
                                     state.special_timer = state.special_timer.saturating_sub(1);
@@ -2453,33 +2484,20 @@ pub fn tick_full_with_scratch(
                             {
                                 walking = None;
                                 speed = 0.0;
-                                let (fire_beam, fire_curse) =
-                                    if let Some(state) = mob::state_mut(store, key) {
-                                        state.special_timer += 1;
-                                        // `GuardianAttackGoal`: attackTime starts at -10 and the beam
-                                        // lands at `getAttackDuration` (80, elder 60).
-                                        let beam_at = if is_elder { 70 } else { 90 };
-                                        let beam = if state.special_timer >= beam_at {
-                                            state.special_timer = 0;
-                                            true
-                                        } else {
-                                            false
-                                        };
-                                        let curse = if is_elder {
-                                            if state.special_cooldown == 0 {
-                                                state.special_cooldown = 1200;
-                                                true
-                                            } else {
-                                                state.special_cooldown -= 1;
-                                                false
-                                            }
-                                        } else {
-                                            false
-                                        };
-                                        (beam, curse)
+                                let fire_beam = if let Some(state) = mob::state_mut(store, key) {
+                                    state.special_timer += 1;
+                                    // `GuardianAttackGoal`: attackTime starts at -10 and the beam
+                                    // lands at `getAttackDuration` (80, elder 60).
+                                    let beam_at = if is_elder { 70 } else { 90 };
+                                    if state.special_timer >= beam_at {
+                                        state.special_timer = 0;
+                                        true
                                     } else {
-                                        (false, false)
-                                    };
+                                        false
+                                    }
+                                } else {
+                                    false
+                                };
                                 if fire_beam {
                                     // Attack damage attribute plus the indirect-magic hit
                                     // `1 + 2 (Hard) + 2 (elder)`.
@@ -2494,20 +2512,14 @@ pub fn tick_full_with_scratch(
                                         magic_damage: magic,
                                     });
                                 }
-                                if fire_curse {
-                                    events.push(MobEvent::ElderGuardianCurse {
-                                        player: target.uuid,
-                                        at: start,
-                                    });
-                                }
                             } else {
+                                // `GuardianAttackGoal`: losing sight clears the target, and
+                                // guardians have no chase goal, so they go back to swimming.
                                 if let Some(state) = mob::state_mut(store, key) {
                                     state.special_timer = 0;
+                                    state.target = None;
                                 }
-                                walking = follow_path_with(
-                                    store, key, blocks, start, target.pos, &path_opts,
-                                );
-                                speed = 1.0;
+                                directed = false;
                             }
                         }
                         MobKind::Evoker => {
@@ -3396,6 +3408,31 @@ pub fn tick_full_with_scratch(
                     }
                 }
                 MobKind::Dolphin => {
+                    let submerged = fluid_depth >= f64::from(kind.props().eye_height);
+                    match crate::dolphin::tick_breath(
+                        store,
+                        key,
+                        in_water,
+                        submerged,
+                        was_on_ground,
+                        start,
+                        blocks,
+                    ) {
+                        crate::dolphin::Breath::Surface => {
+                            // `BreathAirGoal`: kick upwards until the head clears the water.
+                            directed = true;
+                            if let Some(v) = store.vel(key) {
+                                store.set_vel(key, Vec3::new(v.x, v.y.max(0.0) + 0.05, v.z));
+                            }
+                        }
+                        crate::dolphin::Breath::SeekWater(goal) => {
+                            directed = true;
+                            walking = follow_path_with(store, key, blocks, start, goal, &path_opts)
+                                .or_else(|| Some(yaw_towards(goal.x - start.x, goal.z - start.z)));
+                            speed = crate::dolphin::FIND_LIQUID_SPEED;
+                        }
+                        crate::dolphin::Breath::None => {}
+                    }
                     let yaw_deg = f64::from(store.data(key).map_or(0.0, |d| d.yaw));
                     if let Some(event) = crate::dolphin::tick_dolphin_items(
                         store, key, start, yaw_deg, in_water, blocks, rng,
@@ -3761,6 +3798,14 @@ pub fn tick_full_with_scratch(
                     walking = follow_path_with(store, key, blocks, start, victim_pos, &path_opts);
                     speed = CHASE_ACCELERATION;
                 }
+            } else if kind == MobKind::IronGolem
+                && let Some(dest) = crate::golem::village_goal(store, key, start, rng)
+            {
+                // `MoveBackToVillageGoal` / `GolemRandomStrollInVillageGoal` (speed 0.6).
+                directed = true;
+                walking = follow_path_with(store, key, blocks, start, dest, &path_opts)
+                    .or_else(|| Some(yaw_towards(dest.x - start.x, dest.z - start.z)));
+                speed = 0.6;
             } else if kind == MobKind::SnowGolem
                 && let Some((move_to, aim_pos)) =
                     crate::golem::tick_snow_golem(store, key, blocks, start, rng, &mut events)
@@ -3928,6 +3973,14 @@ pub fn tick_full_with_scratch(
                 walking = follow_path_with(store, key, blocks, start, to, &path_opts)
                     .or_else(|| Some(yaw_towards(to.x - start.x, to.z - start.z)));
                 speed = s;
+            } else if matches!(kind, MobKind::Cat | MobKind::Ocelot)
+                && let Some(hunt) = crate::ocelot::hunt(store, key, start, was_on_ground, rng)
+            {
+                // `LeapAtTargetGoal` + `OcelotAttackGoal`.
+                directed = true;
+                walking = follow_path_with(store, key, blocks, start, hunt.goal, &path_opts)
+                    .or_else(|| Some(yaw_towards(hunt.goal.x - start.x, hunt.goal.z - start.z)));
+                speed = hunt.speed;
             } else if let Some((mate, mate_pos)) = crate::breed::mate_for(store, key) {
                 directed = true;
                 walking = follow_path_with(store, key, blocks, start, mate_pos, &path_opts)
@@ -4808,6 +4861,33 @@ fn is_villager_threat(kind: MobKind) -> bool {
         )
 }
 
+/// `ElderGuardian.customServerAiStep`: every 1200 ticks, whether or not it has a target, each
+/// player within 50 blocks gets the curse.
+fn tick_elder_curse(
+    store: &mut EntityStore,
+    key: EntityKey,
+    pos: Vec3,
+    players: &[Target],
+    events: &mut Vec<MobEvent>,
+) {
+    let Some(state) = mob::state_mut(store, key) else {
+        return;
+    };
+    if state.special_cooldown > 0 {
+        state.special_cooldown -= 1;
+        return;
+    }
+    state.special_cooldown = 1200;
+    for target in players {
+        if target.pos.distance_to_sqr(pos) <= 2500.0 {
+            events.push(MobEvent::ElderGuardianCurse {
+                player: target.uuid,
+                at: pos,
+            });
+        }
+    }
+}
+
 fn start_pos_of(store: &EntityStore, key: EntityKey) -> Vec3 {
     store.pos(key).unwrap_or_default()
 }
@@ -4838,6 +4918,99 @@ fn tick_shulker_peek(store: &mut EntityStore, key: EntityKey, rng: &mut Rng) {
             crate::metadata::shulker::PEEK,
             ferrite_protocol::packets::play::MetaValue::Byte(raw),
         );
+    }
+}
+
+/// `PhantomCircleAroundAnchorGoal.tick`/`selectNext`: the point the phantom flies to, re-rolling
+/// the orbit height, radius, direction and angle on the vanilla odds.
+fn phantom_circle_point(
+    store: &mut EntityStore,
+    key: EntityKey,
+    blocks: &impl BlockGetter,
+    start: Vec3,
+    anchor: Vec3,
+    rng: &mut Rng,
+) -> Vec3 {
+    let Some(state) = mob::state(store, key).copied() else {
+        return anchor;
+    };
+    let [mut distance, mut height, mut clockwise, mut angle] = state.circle;
+    let mut point = state.move_point;
+    let corner = Vec3::new(anchor.x.floor(), anchor.y.floor(), anchor.z.floor());
+    let select_next = |angle: &mut f32, clockwise: f32, distance: f32, height: f32| {
+        *angle += clockwise * 0.261_799_4;
+        Vec3::new(
+            corner.x + f64::from(distance) * f64::from(*angle).cos(),
+            corner.y + f64::from(-4.0 + height),
+            corner.z + f64::from(distance) * f64::from(*angle).sin(),
+        )
+    };
+    if distance == 0.0 {
+        distance = 5.0 + rng.next_f32() * 10.0;
+        height = -4.0 + rng.next_f32() * 9.0;
+        clockwise = if rng.next_int(2) == 0 { 1.0 } else { -1.0 };
+        point = Some(select_next(&mut angle, clockwise, distance, height));
+    }
+    if rng.next_int(350) == 0 {
+        height = -4.0 + rng.next_f32() * 9.0;
+    }
+    if rng.next_int(250) == 0 {
+        distance += 1.0;
+        if distance > 15.0 {
+            distance = 5.0;
+            clockwise = -clockwise;
+        }
+    }
+    if rng.next_int(450) == 0 {
+        angle = rng.next_f32() * 2.0 * std::f32::consts::PI;
+        point = Some(select_next(&mut angle, clockwise, distance, height));
+    }
+    let mut p = point.unwrap_or(anchor);
+    if p.distance_to_sqr(start) < 4.0 {
+        p = select_next(&mut angle, clockwise, distance, height);
+    }
+    let (bx, by, bz) = (
+        start.x.floor() as i32,
+        start.y.floor() as i32,
+        start.z.floor() as i32,
+    );
+    let empty = |dy: i32| {
+        blocks
+            .block_state(bx, by + dy, bz)
+            .is_none_or(|s| !crate::spawn::is_solid(s))
+    };
+    if p.y < start.y && !empty(-1) {
+        height = height.max(1.0);
+        p = select_next(&mut angle, clockwise, distance, height);
+    }
+    if p.y > start.y && !empty(1) {
+        height = height.min(-1.0);
+        p = select_next(&mut angle, clockwise, distance, height);
+    }
+    if let Some(state) = mob::state_mut(store, key) {
+        state.circle = [distance, height, clockwise, angle];
+        state.move_point = Some(p);
+    }
+    p
+}
+
+/// `Ghast$RandomFloatAroundGoal`: the current drift point, or a new random one within 16 blocks
+/// on every axis once the ghast has arrived.
+fn ghast_float_point(store: &mut EntityStore, key: EntityKey, start: Vec3, rng: &mut Rng) -> Vec3 {
+    let anchor = mob::state(store, key).and_then(|s| s.ram_target);
+    match anchor {
+        Some(p) if start.distance_to_sqr(p) > 2.25 => p,
+        _ => {
+            let p = Vec3::new(
+                start.x + f64::from(rng.next_int(33) - 16),
+                (start.y + f64::from(rng.next_int(33) - 16)).max(5.0),
+                start.z + f64::from(rng.next_int(33) - 16),
+            );
+            if let Some(state) = mob::state_mut(store, key) {
+                state.ram_target = Some(p);
+            }
+            p
+        }
     }
 }
 
@@ -10282,6 +10455,9 @@ mod tests {
         assert!(swept, "the phantom starts a sweep");
         assert!(max_y > 80.0, "it circles well above the target first");
         assert!(bit, "the sweep ends in a bite");
+        let circle = mob::state(&store, phantom).unwrap().circle;
+        assert!((5.0..=16.0).contains(&circle[0]), "orbit radius {circle:?}");
+        assert!(circle[2].abs() == 1.0, "orbit direction {circle:?}");
     }
 
     #[test]
@@ -10517,6 +10693,216 @@ mod tests {
             );
         }
         assert_eq!(mob::state(&quiet, s2).unwrap().wool_color, 11);
+    }
+
+    #[test]
+    fn an_iron_golem_outside_a_village_walks_back_towards_it() {
+        let mut store = EntityStore::default();
+        let mut rng = Rng::new(17);
+        let world = TestWorld::flat(64);
+        let far = [Target {
+            uuid: Uuid::from_u128(4),
+            pos: Vec3::new(30.0, 64.0, 70.0),
+        }];
+        let golem = store.insert(new_mob(
+            MobKind::IronGolem,
+            Vec3::new(0.5, 64.0, 0.5),
+            &mut rng,
+        ));
+        let villager = store.insert(new_mob(
+            MobKind::Villager,
+            Vec3::new(50.5, 64.0, 0.5),
+            &mut rng,
+        ));
+        mob::state_mut(&mut store, villager).unwrap().no_ai = true;
+        for _ in 0..1500 {
+            tick_full(
+                &mut store,
+                &world,
+                &far,
+                &MobRules::default(),
+                &[],
+                &[],
+                &mut rng,
+            );
+        }
+        let x = store.pos(golem).unwrap().x;
+        assert!(x > 20.0, "the golem heads for the village, x = {x}");
+    }
+
+    #[test]
+    fn idle_vex_and_ghasts_drift_and_a_vex_copies_its_evokers_target() {
+        let world = TestWorld::flat(64);
+        let far = [Target {
+            uuid: Uuid::from_u128(5),
+            pos: Vec3::new(60.0, 64.0, 0.5),
+        }];
+        let mut rng = Rng::new(23);
+        for kind in [MobKind::Vex, MobKind::Ghast] {
+            let mut store = EntityStore::default();
+            let m = store.insert(new_mob(kind, Vec3::new(0.5, 80.0, 0.5), &mut rng));
+            let first = store.pos(m).unwrap();
+            for _ in 0..300 {
+                tick_full(
+                    &mut store,
+                    &world,
+                    &far,
+                    &MobRules::default(),
+                    &[],
+                    &[],
+                    &mut rng,
+                );
+            }
+            assert!(
+                store.pos(m).unwrap().distance_to_sqr(first) > 1.0,
+                "{kind:?} drifts"
+            );
+        }
+
+        // The evoker sees the player at 12 blocks; the vex stands 30 blocks away, beyond its own
+        // range, yet it adopts the evoker's target.
+        let player = Uuid::from_u128(6);
+        let near = [Target {
+            uuid: player,
+            pos: Vec3::new(12.0, 64.0, 0.5),
+        }];
+        let mut store = EntityStore::default();
+        let evoker = store.insert(new_mob(
+            MobKind::Evoker,
+            Vec3::new(0.5, 64.0, 0.5),
+            &mut rng,
+        ));
+        let evoker_uuid = store.data(evoker).unwrap().uuid;
+        let mut vex_record = new_mob(MobKind::Vex, Vec3::new(40.5, 64.0, 0.5), &mut rng);
+        vex_record.data.origin_owner = Some(evoker_uuid);
+        let vex = store.insert(vex_record);
+        let mut copied = false;
+        for _ in 0..10 {
+            tick_full(
+                &mut store,
+                &world,
+                &near,
+                &MobRules::default(),
+                &[],
+                &[],
+                &mut rng,
+            );
+            copied |= mob::state(&store, vex).unwrap().target == Some(player);
+        }
+        assert!(copied);
+    }
+
+    #[test]
+    fn elder_guardians_curse_every_1200_ticks_without_a_target_and_guardians_drop_unseen_targets() {
+        let world = TestWorld::flat(64);
+        let mut rng = Rng::new(31);
+        // The curse reaches players within 50 blocks even though the elder cannot target them.
+        let player = Uuid::from_u128(11);
+        let near = [Target {
+            uuid: player,
+            pos: Vec3::new(45.0, 64.0, 0.5),
+        }];
+        let mut store = EntityStore::default();
+        let elder = store.insert(new_mob(
+            MobKind::ElderGuardian,
+            Vec3::new(0.5, 64.0, 0.5),
+            &mut rng,
+        ));
+        mob::state_mut(&mut store, elder).unwrap().special_cooldown = 5;
+        let mut curses = Vec::new();
+        for tick in 1..=2500 {
+            let evs = tick_full(
+                &mut store,
+                &world,
+                &near,
+                &MobRules::default(),
+                &[],
+                &[],
+                &mut rng,
+            );
+            if evs
+                .iter()
+                .any(|e| matches!(e, MobEvent::ElderGuardianCurse { .. }))
+            {
+                curses.push(tick);
+            }
+        }
+        assert_eq!(curses, vec![6, 1207, 2408]);
+
+        // A guardian whose target is behind a wall drops it instead of chasing.
+        let mut world = TestWorld::flat(64);
+        let stone = ferrite_data::blocks::default_state("stone").unwrap();
+        for y in 64..70 {
+            for z in -2..=3 {
+                world.blocks.insert((4, y, z), stone);
+            }
+        }
+        let behind = [Target {
+            uuid: player,
+            pos: Vec3::new(8.5, 65.0, 0.5),
+        }];
+        let mut store = EntityStore::default();
+        let guardian = store.insert(new_mob(
+            MobKind::Guardian,
+            Vec3::new(0.5, 65.0, 0.5),
+            &mut rng,
+        ));
+        for _ in 0..40 {
+            tick_full(
+                &mut store,
+                &world,
+                &behind,
+                &MobRules::default(),
+                &[],
+                &[],
+                &mut rng,
+            );
+        }
+        assert!(
+            store.pos(guardian).unwrap().x < 6.0,
+            "no chase through the wall"
+        );
+    }
+
+    #[test]
+    fn wild_cats_and_ocelots_hunt_their_prey_but_tamed_cats_do_not() {
+        let world = TestWorld::flat(64);
+        let far = [Target {
+            uuid: Uuid::from_u128(12),
+            pos: Vec3::new(60.0, 64.0, 0.5),
+        }];
+        let hunt = |hunter: MobKind, prey: MobKind, owner: Option<Uuid>| {
+            let mut rng = Rng::new(41);
+            let mut store = EntityStore::default();
+            let h = store.insert(new_mob(hunter, Vec3::new(0.5, 64.0, 0.5), &mut rng));
+            mob::state_mut(&mut store, h).unwrap().owner = owner;
+            let p = store.insert(new_mob(prey, Vec3::new(7.5, 64.0, 0.5), &mut rng));
+            mob::state_mut(&mut store, p).unwrap().no_ai = true;
+            let full = mob::state(&store, p).unwrap().health;
+            for _ in 0..600 {
+                tick_full(
+                    &mut store,
+                    &world,
+                    &far,
+                    &MobRules::default(),
+                    &[],
+                    &[],
+                    &mut rng,
+                );
+            }
+            mob::state(&store, p).unwrap().health < full
+        };
+        assert!(hunt(MobKind::Ocelot, MobKind::Chicken, None));
+        assert!(hunt(MobKind::Cat, MobKind::Rabbit, None));
+        assert!(!hunt(
+            MobKind::Cat,
+            MobKind::Rabbit,
+            Some(Uuid::from_u128(1))
+        ));
+        assert!(
+            !hunt(MobKind::Cat, MobKind::Chicken, None),
+            "cats leave chickens alone"
+        );
     }
 
     #[test]

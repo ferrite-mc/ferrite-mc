@@ -139,6 +139,41 @@ pub const POI_RADIUS: f64 = 48.0;
 /// Distance at which the walk to a point of interest counts as done.
 const POI_REACHED_SQR: f64 = 3.0 * 3.0;
 
+/// The 4-block cell of a point of interest, hashed for the visited list.
+fn cell(pos: ferrite_math::Vec3) -> u32 {
+    let (x, y, z) = (
+        (pos.x.floor() as i32) >> 2,
+        (pos.y.floor() as i32) >> 2,
+        (pos.z.floor() as i32) >> 2,
+    );
+    (x.wrapping_mul(73_856_093) ^ y.wrapping_mul(19_349_663) ^ z.wrapping_mul(83_492_791)) as u32
+}
+
+fn has_visited(list: &[u32; 15], len: u8, pos: ferrite_math::Vec3) -> bool {
+    let c = cell(pos);
+    list[..usize::from(len)].contains(&c)
+}
+
+/// `MoveThroughVillageGoal` keeps the last 15 visited points; the oldest drops out first.
+fn remember_visited(state: &mut crate::mob::MobState, poi: [i32; 3]) {
+    let c = cell(ferrite_math::Vec3::new(
+        f64::from(poi[0]),
+        f64::from(poi[1]),
+        f64::from(poi[2]),
+    ));
+    let len = usize::from(state.raid_visited_len);
+    if state.raid_visited[..len].contains(&c) {
+        return;
+    }
+    if len == state.raid_visited.len() {
+        state.raid_visited.copy_within(1.., 0);
+        state.raid_visited[len - 1] = c;
+    } else {
+        state.raid_visited[len] = c;
+        state.raid_visited_len += 1;
+    }
+}
+
 /// `RaiderMoveThroughVillageGoal`: once inside the village a raider with no target walks from
 /// one point of interest to the next. There is no global POI table, so villagers' positions
 /// within 48 blocks stand in for beds, bells and workstations. Returns the point to walk to.
@@ -168,8 +203,12 @@ pub fn move_through_village(
         }
         if let Some(state) = crate::mob::state_mut(store, key) {
             state.raid_poi = None;
+            remember_visited(state, poi);
         }
     }
+    let visited = crate::mob::state(store, key)
+        .map(|s| (s.raid_visited, s.raid_visited_len))
+        .unwrap_or_default();
     let mut candidates = Vec::new();
     for (&other, &pos) in store.keys().iter().zip(store.positions()) {
         if other == key {
@@ -182,11 +221,16 @@ pub fn move_through_village(
             && !s.is_dead()
             && start.distance_to_sqr(pos) <= POI_RADIUS * POI_RADIUS
             && start.distance_to_sqr(pos) > POI_REACHED_SQR
+            && !has_visited(&visited.0, visited.1, pos)
         {
             candidates.push(pos);
         }
     }
     if candidates.is_empty() {
+        // Everything nearby was visited: start the tour again.
+        if let Some(state) = crate::mob::state_mut(store, key) {
+            state.raid_visited_len = 0;
+        }
         return None;
     }
     let pos = candidates[rng.next_int(candidates.len() as i32) as usize];
@@ -248,6 +292,54 @@ mod village_walk_tests {
                 .raid_poi
                 .is_none()
         );
+    }
+}
+
+#[cfg(test)]
+mod visited_tests {
+    use super::*;
+    use crate::mob::{MobKind, new_mob};
+    use crate::rng::Rng;
+    use crate::store::EntityStore;
+    use ferrite_math::Vec3;
+
+    #[test]
+    fn a_raider_tours_every_point_before_repeating_and_remembers_at_most_fifteen() {
+        let mut store = EntityStore::default();
+        let mut rng = Rng::new(2);
+        let raider = store.insert(new_mob(
+            MobKind::Pillager,
+            Vec3::new(0.5, 64.0, 0.5),
+            &mut rng,
+        ));
+        crate::mob::state_mut(&mut store, raider).unwrap().raid_home = Some([0, 64, 0]);
+        for x in [10.5, 20.5, 30.5] {
+            store.insert(new_mob(
+                MobKind::Villager,
+                Vec3::new(x, 64.0, 0.5),
+                &mut rng,
+            ));
+        }
+        let mut seen = Vec::new();
+        let mut pos = Vec3::new(0.5, 64.0, 0.5);
+        for _ in 0..3 {
+            let goal = move_through_village(&mut store, raider, pos, &mut rng).unwrap();
+            assert!(
+                !seen.contains(&goal.x.floor()),
+                "visited {seen:?}, again {goal:?}"
+            );
+            seen.push(goal.x.floor());
+            pos = goal;
+            // Arrive: the next call records the point as visited and picks the next.
+            let _ = move_through_village(&mut store, raider, pos, &mut rng);
+            crate::mob::state_mut(&mut store, raider).unwrap().raid_poi = None;
+        }
+        assert_eq!(seen.len(), 3);
+        let state = crate::mob::state_mut(&mut store, raider).unwrap();
+        for i in 0..40 {
+            remember_visited(state, [i * 8, 64, 0]);
+        }
+        assert_eq!(state.raid_visited_len, 15);
     }
 }
 

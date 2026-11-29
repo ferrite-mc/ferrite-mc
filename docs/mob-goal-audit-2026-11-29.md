@@ -349,10 +349,38 @@ Now matching 26.3:
   11 and 34). Attack, target selection and hostile-mob defence were already in.
 - Blaze: the `BlazeAttackGoal` step cycle, hover and fireball spread were already modelled.
 
-Still unchecked or simplified: parrot `LandOnOwnersShoulderGoal` trigger, strider
-`MoveToBlockGoal` retry details, dolphin air-supply check, `getPosAway` scatter, raid visited POI
-list, ocelot pounce speeds, cat goals (relax on owner, lie on block, sit on block), ghast
-idle drift without a target (`RandomFloatAroundGoal` only runs while a target is held), shulker peek and defense goals, guardian target clearing (it re-chases instead) and
-the elder curse cadence, evoker wololo (needs sheep access), vex `CopyOwnerTarget` and random
-move, phantom anchor circle shape (an 8-block orbit, not vanilla's randomised radius and
-direction), and iron golem village goals (`MoveBackToVillage`, `GolemRandomStrollInVillage`).
+## Seventh pass: the remaining items
+
+- Cats (`cat.rs`): `CatRelaxOnOwnerGoal` (a sleeping owner within 10 blocks on a `#cats_can_lie_on`
+  bed, the cat curls up beside them and, after 100 ticks of sleep and a 70 % roll, leaves
+  `gameplay/cat_morning_gift` loot when they wake), `CatLieOnBlockGoal` (range 8, vertical 6, speed
+  1.1, retry every 40 ticks) and `CatSitOnBlockGoal` (chest, lit furnace, bed head; speed 0.8,
+  retry every 200..400 ticks). Players' `sit` orders always win. Wild cats hunt rabbits and baby
+  turtles and ocelots hunt chickens (`OcelotAttackGoal`: 0.8 far, 1.33 between 2 and 4 blocks,
+  0.6 inside 15; `LeapAtTargetGoal` 0.3); tamed cats do not hunt.
+- Parrot `LandOnOwnersShoulderGoal`: touching its owner makes a tamed, standing, unleashed parrot ask
+  the region to move onto a free shoulder (not for spectators or flying players).
+- Shulker: peek goal (a 1 in 40 roll opens the shell for `20 + 2 * nextInt(20)` ticks, raw peek 100
+  while a target is held), `ShulkerDefenseAttackGoal` (shoots hostile non-shulker mobs when no
+  player is targeted) and no stroll.
+- Evoker wololo: with no target and `mobGriefing`, a blue sheep within 16/4/16 turns red after a
+  60-tick hold (warm-up 40, interval 140).
+- Vex `CopyOwnerTargetGoal` (the vex adopts its evoker's target) and `VexRandomMoveGoal`; ghast
+  `RandomFloatAroundGoal` also without a target.
+- Iron golem `MoveBackToVillageGoal` and `GolemRandomStrollInVillageGoal`: villager positions stand in
+  for the village points, 32-block village radius.
+- Guardian: losing line of sight clears the target and it goes back to swimming (it has no chase
+  goal); the elder curse now runs on its own 1200-tick cycle for every player within 50 blocks,
+  with a random phase per elder.
+- Phantom: the circle uses the vanilla radius (5..15), height, direction and angle re-rolls, and the
+  ceiling/floor nudges.
+- Dolphin: air supply (4800, drowning at -20, refilled by 4 in air), moistness (2400, dry-out damage),
+  `BreathAirGoal` below 140 and `TryFindLiquidGoal`; the treasure goal needs air >= 100.
+- Strider lava goal gives up after `nextInt(nextInt(1200) + 1200) + 1200` ticks.
+- Spear retreat and run-up use the `getPosAway` scatter (`lerp(sqrt(nextDouble), lo, hi)` blocks,
+  direction within 90 degrees of straight away).
+- Raiders remember the last 15 points of interest they walked through.
+
+Known remaining differences: `AvoidEntityGoal` recomputes the straight flee direction every tick
+instead of scattering one path at the start; the dolphin air and moistness values are not saved to
+NBT; the village for the iron golem is approximated by villager positions rather than the POI table.

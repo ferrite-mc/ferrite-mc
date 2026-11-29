@@ -1094,6 +1094,20 @@ pub struct MobState {
     pub cat_relax: bool,
     /// The cat's sitting pose came from a cat goal, not from a player's order.
     pub cat_posing: bool,
+    /// Phantom circle parameters (`PhantomCircleAroundAnchorGoal`): distance, height, clockwise
+    /// sign and angle. A zero distance means the circle has not started.
+    pub circle: [f32; 4],
+    /// The point a phantom is flying to (`Phantom.moveTargetPoint`).
+    pub move_point: Option<Vec3>,
+    /// Air supply of a dolphin (`Entity.airSupply`, 4800 when full).
+    pub air: i32,
+    /// Dolphin moistness (`Dolphin.MOISTNESS`, 2400 when wet).
+    pub moisture: i32,
+    /// Cells of the points of interest a raider already walked through
+    /// (`MoveThroughVillageGoal.visited`, at most 15, oldest dropped first).
+    pub raid_visited: [u32; 15],
+    /// How many entries of [`Self::raid_visited`] are used.
+    pub raid_visited_len: u8,
     /// Cooldown between long jumps (goat and frog `LONG_JUMP_COOLING_DOWN`).
     pub long_jump_cooldown: u16,
     /// Target position locked by a goat's ram preparation/charge.
@@ -1225,6 +1239,12 @@ impl MobState {
             cat_lying: false,
             cat_relax: false,
             cat_posing: false,
+            circle: [0.0; 4],
+            move_point: None,
+            air: 4800,
+            moisture: 2400,
+            raid_visited: [0; 15],
+            raid_visited_len: 0,
             long_jump_cooldown: 0,
             ram_target: None,
             ram_phase: 0,
@@ -1522,6 +1542,12 @@ pub fn new_mob_with_difficulty(
         // `GoatAi.initMemories`: screaming goats ram far more often.
         mob.special_cooldown = crate::goat::ram_cooldown(mob.screaming, rng);
         mob.long_jump_cooldown = 600 + rng.next_int(600) as u16;
+    }
+    if kind == MobKind::ElderGuardian
+        && let Some(mob) = data.mob.as_mut()
+    {
+        // `(tickCount + id) % 1200 == 0`: each elder has its own phase in the curse cycle.
+        mob.special_cooldown = rng.next_int(1200) as u16;
     }
     if kind == MobKind::Shulker
         && let Some(mob) = data.mob.as_mut()

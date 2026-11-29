@@ -8,6 +8,7 @@
 use crate::EntityKey;
 use crate::ai::Target;
 use crate::metadata::ocelot;
+use crate::mob::{self, MobKind};
 use crate::rng::Rng;
 use crate::store::EntityStore;
 use ferrite_math::Vec3;
@@ -19,6 +20,115 @@ pub const WALK_SPEED: f64 = 0.8;
 pub const SPRINT_SPEED: f64 = 1.33;
 /// `AvoidEntityGoal.tick` switches to the sprint modifier inside 7 blocks (squared 49).
 const SPRINT_RADIUS_SQR: f64 = 49.0;
+
+/// `LeapAtTargetGoal(0.3)` vertical speed of cats and ocelots.
+const LEAP_Y: f64 = 0.3;
+/// Horizontal pounce speed (`LeapAtTargetGoal.start` scales the direction by 0.4).
+const LEAP_XZ: f64 = 0.4;
+
+/// Whether `kind` hunts `prey` (`NonTameRandomTargetGoal` for cats, `NearestAttackableTargetGoal`
+/// for ocelots, plus baby turtles on land for both).
+fn is_prey(hunter: MobKind, prey: &mob::MobState) -> bool {
+    match prey.kind {
+        MobKind::Rabbit => hunter == MobKind::Cat,
+        MobKind::Chicken => hunter == MobKind::Ocelot,
+        MobKind::Turtle => prey.age < 0,
+        _ => false,
+    }
+}
+
+/// What a hunting cat or ocelot wants this tick.
+pub struct Hunt {
+    pub goal: Vec3,
+    pub speed: f64,
+}
+
+/// `OcelotAttackGoal` with `LeapAtTargetGoal`: wild cats chase rabbits, ocelots chase chickens,
+/// both pounce from 2 to 4 blocks and bite for the attack damage. Walks at 0.8, sprints at 1.33
+/// between 2 and 4 blocks and slows to 0.6 inside 15 blocks.
+pub fn hunt(
+    store: &mut EntityStore,
+    key: EntityKey,
+    start: Vec3,
+    on_ground: bool,
+    rng: &mut Rng,
+) -> Option<Hunt> {
+    let state = *mob::state(store, key)?;
+    if !matches!(state.kind, MobKind::Cat | MobKind::Ocelot) || state.owner.is_some() {
+        return None;
+    }
+    // Keep the current victim while it lives, else roll for a new nearest one (interval 10).
+    let current = state.stare_target.and_then(|uuid| {
+        store.keys().iter().copied().find(|&k| {
+            store.data(k).is_some_and(|d| d.uuid == uuid)
+                && mob::state(store, k).is_some_and(|s| !s.is_dead() && is_prey(state.kind, s))
+        })
+    });
+    let victim = current.or_else(|| {
+        if rng.next_int(10) != 0 {
+            return None;
+        }
+        store
+            .keys()
+            .iter()
+            .copied()
+            .filter(|&k| {
+                mob::state(store, k).is_some_and(|s| !s.is_dead() && is_prey(state.kind, s))
+            })
+            .filter_map(|k| {
+                let p = store.pos(k)?;
+                let dx = p.x - start.x;
+                let dz = p.z - start.z;
+                (dx * dx + dz * dz <= 256.0 && (p.y - start.y).abs() <= 4.0)
+                    .then_some((k, dx * dx + dz * dz))
+            })
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+            .map(|(k, _)| k)
+    });
+    let Some(victim) = victim else {
+        if let Some(s) = mob::state_mut(store, key) {
+            s.stare_target = None;
+        }
+        return None;
+    };
+    let uuid = store.data(victim)?.uuid;
+    let pos = store.pos(victim)?;
+    if let Some(s) = mob::state_mut(store, key) {
+        s.stare_target = Some(uuid);
+    }
+    let d2 = start.distance_to_sqr(pos);
+    // `LeapAtTargetGoal`: one roll in five from 2 to 4 blocks away while on the ground.
+    if on_ground && (4.0..=16.0).contains(&d2) && rng.next_int(5) == 0 {
+        let vel = store.vel(key).unwrap_or_default();
+        let dir = Vec3::new(pos.x - start.x, 0.0, pos.z - start.z);
+        let (x, z) = if dir.length_sqr() > 1.0e-7 {
+            let n = dir.normalize();
+            (n.x * LEAP_XZ + vel.x * 0.2, n.z * LEAP_XZ + vel.z * 0.2)
+        } else {
+            (vel.x, vel.z)
+        };
+        store.set_vel(key, Vec3::new(x, LEAP_Y, z));
+    }
+    // `OcelotAttackGoal.tick`: reach is twice the body width (0.6) squared.
+    let reach_sqr = (0.6f64 * 2.0).powi(2);
+    if d2 <= reach_sqr {
+        let ready = mob::state(store, key).is_some_and(|s| s.attack_cooldown == 0);
+        if ready {
+            mob::hurt(store, victim, state.kind.attack_damage(), Some(start));
+            if let Some(s) = mob::state_mut(store, key) {
+                s.attack_cooldown = 20;
+            }
+        }
+    }
+    let speed = if d2 > reach_sqr && d2 < 16.0 {
+        SPRINT_SPEED
+    } else if d2 < 225.0 {
+        0.6
+    } else {
+        WALK_SPEED
+    };
+    Some(Hunt { goal: pos, speed })
+}
 
 /// Whether the ocelot trusts players.
 pub fn is_trusting(store: &EntityStore, key: EntityKey) -> bool {

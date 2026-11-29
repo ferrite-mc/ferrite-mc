@@ -9,6 +9,7 @@
 //! asks the region for the nearest `#minecraft:dolphin_located` structure within 50 chunks and
 //! swims there at 1.3; arriving within 4 blocks (or finding nothing) clears `gotFish`.
 
+use crate::BlockGetter;
 use crate::EntityKey;
 use crate::ai::MobEvent;
 use crate::mob;
@@ -53,6 +54,7 @@ pub fn got_fish(store: &EntityStore, key: EntityKey) -> bool {
 
 /// Fed dolphins that still need a treasure search, with their positions.
 pub fn needing_treasure(store: &EntityStore) -> Vec<(EntityKey, Vec3)> {
+    // `DolphinSwimToTreasureGoal.canUse` needs `getAirSupply() >= 100`.
     store
         .keys()
         .iter()
@@ -60,7 +62,10 @@ pub fn needing_treasure(store: &EntityStore) -> Vec<(EntityKey, Vec3)> {
         .filter(|&(&key, _)| {
             got_fish(store, key)
                 && mob::state(store, key).is_some_and(|s| {
-                    s.kind == mob::MobKind::Dolphin && !s.is_dead() && s.treasure_pos.is_none()
+                    s.kind == mob::MobKind::Dolphin
+                        && !s.is_dead()
+                        && s.treasure_pos.is_none()
+                        && s.air >= 100
                 })
         })
         .map(|(&key, &pos)| (key, pos))
@@ -189,6 +194,74 @@ mod treasure_tests {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn dolphin_air_runs_down_underwater_refills_in_air_and_dry_land_seeks_water() {
+        use crate::physics::tests::TestWorld;
+        let mut rng = Rng::new(1);
+        let mut store = EntityStore::default();
+        let key = store.insert(mob::new_mob(
+            mob::MobKind::Dolphin,
+            Vec3::new(0.5, 64.0, 0.5),
+            &mut rng,
+        ));
+        let mut world = TestWorld::flat(64);
+        let water = ferrite_data::blocks::default_state("water").unwrap();
+        world.blocks.insert((6, 64, 0), water);
+        // Submerged: one air per tick, then BreathAirGoal below 140.
+        mob::state_mut(&mut store, key).unwrap().air = 150;
+        let mut surfaced = false;
+        for _ in 0..20 {
+            surfaced |= tick_breath(
+                &mut store,
+                key,
+                true,
+                true,
+                false,
+                Vec3::new(0.5, 64.0, 0.5),
+                &world,
+            ) == Breath::Surface;
+        }
+        assert!(surfaced);
+        assert_eq!(mob::state(&store, key).unwrap().air, 130);
+        // Drowning: -20 deals damage and resets the air to 0.
+        mob::state_mut(&mut store, key).unwrap().air = -19;
+        let before = mob::state(&store, key).unwrap().health;
+        tick_breath(
+            &mut store,
+            key,
+            true,
+            true,
+            false,
+            Vec3::new(0.5, 64.0, 0.5),
+            &world,
+        );
+        assert!(mob::state(&store, key).unwrap().health < before);
+        // In air the supply refills four at a time.
+        mob::state_mut(&mut store, key).unwrap().air = 100;
+        tick_breath(
+            &mut store,
+            key,
+            true,
+            false,
+            false,
+            Vec3::new(0.5, 64.0, 0.5),
+            &world,
+        );
+        assert_eq!(mob::state(&store, key).unwrap().air, 104);
+        // Stranded on land: walk to the water six blocks away, and moisture drains.
+        let step = tick_breath(
+            &mut store,
+            key,
+            false,
+            false,
+            true,
+            Vec3::new(0.5, 64.0, 0.5),
+            &world,
+        );
+        assert!(matches!(step, Breath::SeekWater(p) if (p.x - 6.5).abs() < 1e-9));
+        assert_eq!(mob::state(&store, key).unwrap().moisture, MAX_MOISTURE - 1);
+    }
     use super::*;
     use crate::mob::{MobKind, new_mob};
     use crate::physics::tests::TestWorld;
@@ -260,4 +333,101 @@ mod tests {
         tick_dolphin_items(&mut store, dolphin, start, 0.0, true, &world, &mut rng);
         assert_eq!(mob::state(&store, dolphin).unwrap().equipment[0], 0);
     }
+}
+
+/// Full dolphin air supply (`Dolphin.getMaxAirSupply`).
+pub const MAX_AIR: i32 = 4800;
+/// Full dolphin moistness (`Dolphin.MOISTNESS` default).
+pub const MAX_MOISTURE: i32 = 2400;
+/// `BreathAirGoal.canUse`: surface below this air supply.
+pub const BREATH_BELOW: i32 = 140;
+/// `TryFindLiquidGoal` move speed.
+pub const FIND_LIQUID_SPEED: f64 = 1.5;
+
+/// What the dolphin's breath and moisture rules ask for.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Breath {
+    None,
+    /// `BreathAirGoal`: swim up towards air.
+    Surface,
+    /// `TryFindLiquidGoal`: stranded on land, walk to this water.
+    SeekWater(Vec3),
+}
+
+fn water_at(blocks: &impl BlockGetter, x: i32, y: i32, z: i32) -> bool {
+    blocks
+        .block_state(x, y, z)
+        .and_then(ferrite_data::blocks::state)
+        .is_some_and(|(name, _)| name == "minecraft:water")
+}
+
+/// One tick of `Entity` air handling, `Dolphin.aiStep` moisture and the two priority-0 goals.
+/// Underwater the air runs down (drowning at -20 deals 2 damage); in air it refills by 4. Out of
+/// water the moistness runs down and a dry dolphin takes 1 damage.
+pub fn tick_breath(
+    store: &mut EntityStore,
+    key: EntityKey,
+    in_water: bool,
+    submerged: bool,
+    on_ground: bool,
+    start: Vec3,
+    blocks: &impl BlockGetter,
+) -> Breath {
+    let Some(state) = mob::state_mut(store, key) else {
+        return Breath::None;
+    };
+    let mut hurt = 0.0;
+    if submerged {
+        state.air -= 1;
+        if state.air <= -20 {
+            state.air = 0;
+            hurt = 2.0;
+        }
+    } else {
+        state.air = (state.air + 4).min(MAX_AIR);
+    }
+    if in_water {
+        state.moisture = MAX_MOISTURE;
+    } else {
+        state.moisture -= 1;
+        if state.moisture <= 0 {
+            hurt = f32::max(hurt, 1.0);
+        }
+    }
+    let low_air = state.air < BREATH_BELOW;
+    if hurt > 0.0 {
+        mob::hurt(store, key, hurt, None);
+    }
+    if low_air && in_water {
+        return Breath::Surface;
+    }
+    if on_ground && !in_water {
+        // `TryFindLiquidGoal`: the nearest water within 8 blocks.
+        let (bx, by, bz) = (
+            start.x.floor() as i32,
+            start.y.floor() as i32,
+            start.z.floor() as i32,
+        );
+        let mut best: Option<(i32, [i32; 3])> = None;
+        for dx in -8..=8 {
+            for dz in -8..=8 {
+                for dy in -2..=2 {
+                    let d = dx * dx + dz * dz + dy * dy;
+                    if best.is_none_or(|(b, _)| d < b)
+                        && water_at(blocks, bx + dx, by + dy, bz + dz)
+                    {
+                        best = Some((d, [bx + dx, by + dy, bz + dz]));
+                    }
+                }
+            }
+        }
+        if let Some((_, p)) = best {
+            return Breath::SeekWater(Vec3::new(
+                f64::from(p[0]) + 0.5,
+                f64::from(p[1]) + 0.5,
+                f64::from(p[2]) + 0.5,
+            ));
+        }
+    }
+    Breath::None
 }
