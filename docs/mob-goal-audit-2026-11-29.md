@@ -260,8 +260,8 @@ on tries one random neighbouring block each tick with probability 1/10 and, on a
 turns it infested and vanishes (`SilverfishMerge`). Breaking an infested block in survival without
 Silk Touch releases a silverfish. Simplified: the wake-up scan takes the first blocks found in a
 fixed order rather than vanilla's incremental per-tick scan, and the merge needs no idle
-navigation check. Still open from the fourth slice: Dolphin treasure
-the raider MoveThroughVillage goal.
+navigation check. Still open from the fourth slice: exact spear pathing and priority/timing parity
+(see below).
 
 ## Panda pose goals (`panda.rs`)
 
@@ -286,3 +286,13 @@ Raiders spawned by a raid remember the raid centre (`raid_home`, transient) and,
 walk toward it in 15 block steps until within 24 blocks (stand-in for `isVillage`). Open:
 `RaiderMoveThroughVillageGoal` (POI based, speed 1.05), recruiting nearby raiders, and keeping
 raid membership across saves.
+
+## Raider village walk and dolphin treasure
+
+- `raid.rs::move_through_village` (`RaiderMoveThroughVillageGoal`, speed 1.05): inside the village
+  a targetless raider walks between villagers within 48 blocks. There is no global POI table, so
+  villager positions stand in for beds, bells and workstations; vanilla's visited list is not kept.
+- `dolphin.rs` treasure goal: a fish sets `gotFish` (a baby grows instead); the region asks the
+  world source for the nearest `#minecraft:dolphin_located` structure within 50 chunks and the
+  dolphin swims there at 1.3 until within 4 blocks. No structure found clears `gotFish`. Open: the
+  air supply check (`>= 100`), the stuck state and the entity-event particles.

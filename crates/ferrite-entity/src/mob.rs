@@ -1095,6 +1095,10 @@ pub struct MobState {
     pub raid_captain: bool,
     /// The centre of the raid this raider belongs to (`PathfindToRaidGoal`). Transient.
     pub raid_home: Option<[i32; 3]>,
+    /// The village point a raider is walking to (`RaiderMoveThroughVillageGoal.poiPos`). Transient.
+    pub raid_poi: Option<[i32; 3]>,
+    /// A fed dolphin heads for the treasure at this block (`Dolphin.treasurePos`). Transient.
+    pub treasure_pos: Option<[i32; 3]>,
     /// UUID of the banner captain this pillager follows while it has no target. Vanilla keeps
     /// the patrol leader's identity out of the save (`PatrollingMonster` runtime goal state).
     pub patrol_leader: Option<uuid::Uuid>,
@@ -1264,6 +1268,8 @@ impl MobState {
             celebrating: false,
             raid_captain: false,
             raid_home: None,
+            raid_poi: None,
+            treasure_pos: None,
             patrol_leader: None,
             drink_timer: 0,
             drink_potion: None,

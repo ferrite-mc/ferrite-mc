@@ -132,6 +132,125 @@ pub fn pathfind_to_raid(
     ))
 }
 
+/// `RaiderMoveThroughVillageGoal` speed.
+pub const VILLAGE_SPEED: f64 = 1.05;
+/// POI search radius of `RaiderMoveThroughVillageGoal`.
+pub const POI_RADIUS: f64 = 48.0;
+/// Distance at which the walk to a point of interest counts as done.
+const POI_REACHED_SQR: f64 = 3.0 * 3.0;
+
+/// `RaiderMoveThroughVillageGoal`: once inside the village a raider with no target walks from
+/// one point of interest to the next. There is no global POI table, so villagers' positions
+/// within 48 blocks stand in for beds, bells and workstations. Returns the point to walk to.
+pub fn move_through_village(
+    store: &mut crate::store::EntityStore,
+    key: crate::EntityKey,
+    start: ferrite_math::Vec3,
+    rng: &mut crate::rng::Rng,
+) -> Option<ferrite_math::Vec3> {
+    let state = crate::mob::state(store, key)?;
+    if state.raid_home.is_none()
+        || !state.kind.is_raider()
+        || state.target.is_some()
+        || state.is_dead()
+        || state.has_rider
+    {
+        return None;
+    }
+    if let Some(poi) = state.raid_poi {
+        let goal = ferrite_math::Vec3::new(
+            f64::from(poi[0]) + 0.5,
+            f64::from(poi[1]),
+            f64::from(poi[2]) + 0.5,
+        );
+        if start.distance_to_sqr(goal) > POI_REACHED_SQR {
+            return Some(goal);
+        }
+        if let Some(state) = crate::mob::state_mut(store, key) {
+            state.raid_poi = None;
+        }
+    }
+    let mut candidates = Vec::new();
+    for (&other, &pos) in store.keys().iter().zip(store.positions()) {
+        if other == key {
+            continue;
+        }
+        let Some(s) = crate::mob::state(store, other) else {
+            continue;
+        };
+        if s.kind == crate::mob::MobKind::Villager
+            && !s.is_dead()
+            && start.distance_to_sqr(pos) <= POI_RADIUS * POI_RADIUS
+            && start.distance_to_sqr(pos) > POI_REACHED_SQR
+        {
+            candidates.push(pos);
+        }
+    }
+    if candidates.is_empty() {
+        return None;
+    }
+    let pos = candidates[rng.next_int(candidates.len() as i32) as usize];
+    let poi = [
+        pos.x.floor() as i32,
+        pos.y.floor() as i32,
+        pos.z.floor() as i32,
+    ];
+    if let Some(state) = crate::mob::state_mut(store, key) {
+        state.raid_poi = Some(poi);
+    }
+    Some(ferrite_math::Vec3::new(
+        f64::from(poi[0]) + 0.5,
+        f64::from(poi[1]),
+        f64::from(poi[2]) + 0.5,
+    ))
+}
+
+#[cfg(test)]
+mod village_walk_tests {
+    use super::*;
+    use crate::mob::{MobKind, new_mob};
+    use crate::rng::Rng;
+    use crate::store::EntityStore;
+    use ferrite_math::Vec3;
+
+    #[test]
+    fn raider_in_the_village_walks_between_villagers_and_ignores_far_ones() {
+        let mut store = EntityStore::default();
+        let mut rng = Rng::new(1);
+        let raider = store.insert(new_mob(
+            MobKind::Pillager,
+            Vec3::new(0.5, 64.0, 0.5),
+            &mut rng,
+        ));
+        store.insert(new_mob(
+            MobKind::Villager,
+            Vec3::new(10.5, 64.0, 0.5),
+            &mut rng,
+        ));
+        store.insert(new_mob(
+            MobKind::Villager,
+            Vec3::new(200.5, 64.0, 0.5),
+            &mut rng,
+        ));
+        let start = Vec3::new(0.5, 64.0, 0.5);
+        assert!(move_through_village(&mut store, raider, start, &mut rng).is_none());
+        crate::mob::state_mut(&mut store, raider).unwrap().raid_home = Some([0, 64, 0]);
+        let goal = move_through_village(&mut store, raider, start, &mut rng).unwrap();
+        assert!((goal.x - 10.5).abs() < 1.0, "heads for the near villager");
+        // Arriving clears the point of interest and, with none left, the goal ends.
+        assert!(
+            move_through_village(&mut store, raider, Vec3::new(10.0, 64.0, 0.5), &mut rng)
+                .is_none()
+        );
+        assert!(
+            crate::mob::state(&store, raider)
+                .unwrap()
+                .raid_poi
+                .is_none()
+        );
+    }
+}
+
 #[cfg(test)]
 mod pathing_tests {
     use super::*;

@@ -11406,6 +11406,58 @@ impl Region {
         }
     }
 
+    /// `DolphinSwimToTreasureGoal.start`: a fed dolphin asks for the nearest structure of the
+    /// `dolphin_located` tag; with none found it gives up (`gotFish` cleared).
+    fn tick_dolphin_treasure(&mut self, ctx: &TickContext) {
+        let Some(source) = ctx.source.as_deref() else {
+            return;
+        };
+        for (key, pos) in ferrite_entity::dolphin::needing_treasure(&self.entities) {
+            let found = match source.locate_structure(
+                ferrite_entity::dolphin::TREASURE_TAG,
+                pos.x.floor() as i32,
+                pos.z.floor() as i32,
+                ferrite_entity::dolphin::TREASURE_SEARCH_CHUNKS,
+            ) {
+                Some(Ok(Some((x, y, z)))) => Some([x, y, z]),
+                _ => None,
+            };
+            match found {
+                Some(at) => {
+                    if let Some(state) = ferrite_entity::mob::state_mut(&mut self.entities, key) {
+                        state.treasure_pos = Some(at);
+                    }
+                }
+                None => ferrite_entity::dolphin::set_got_fish(&mut self.entities, key, false),
+            }
+        }
+    }
+
+    /// `Dolphin.mobInteract`: a fish grows a baby or sets `gotFish` on an adult.
+    fn use_dolphin(&mut self, key: ferrite_entity::EntityKey, held: &str) -> bool {
+        let Some(state) = ferrite_entity::mob::state(&self.entities, key) else {
+            return false;
+        };
+        if state.kind != ferrite_entity::mob::MobKind::Dolphin
+            || !ferrite_data::tags::contains(
+                "item",
+                "fishes",
+                held.strip_prefix("minecraft:").unwrap_or(held),
+            )
+        {
+            return false;
+        }
+        if state.age < 0 {
+            if let Some(s) = ferrite_entity::mob::state_mut(&mut self.entities, key) {
+                let seconds = (-s.age as f32 / 20.0 * 0.1) as i32;
+                s.age = (s.age + seconds * 20).min(0);
+            }
+        } else {
+            ferrite_entity::dolphin::set_got_fish(&mut self.entities, key, true);
+        }
+        true
+    }
+
     /// Eyes of ender: a new one looks for the nearest stronghold, then flies; when its life ends it
     /// drops as an item or shatters.
     fn tick_eyes(&mut self, ctx: &TickContext) {
@@ -11678,6 +11730,14 @@ impl Region {
                     continue;
                 }
                 if self.use_allay(uuid, key, name, slot, gamemode) {
+                    continue;
+                }
+                if self.use_dolphin(key, name) {
+                    if gamemode != 1
+                        && let Some(p) = self.players.get_mut(&uuid)
+                    {
+                        p.inventory.set(slot, held.copy_with_count(held.count - 1));
+                    }
                     continue;
                 }
                 if ferrite_entity::breed::feed(&mut self.entities, key, name, uuid)
@@ -19763,6 +19823,7 @@ impl Region {
             self.tick_tnt(ctx);
             self.tick_fireworks(ctx);
             self.tick_eyes(ctx);
+            self.tick_dolphin_treasure(ctx);
         }
         self.scratch_alive = alive;
         stage!("containers");

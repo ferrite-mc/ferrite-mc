@@ -2916,6 +2916,18 @@ pub fn tick_full_with_scratch(
                         f64::from(kind.props().eye_height),
                         player_positions.as_slice(),
                     );
+                } else if let Some(goal) = crate::raid::move_through_village(store, key, start, rng)
+                {
+                    // `RaiderMoveThroughVillageGoal`: walk from point of interest to point of interest.
+                    directed = true;
+                    walking = follow_path_with(store, key, blocks, start, goal, &path_opts)
+                        .or_else(|| Some(yaw_towards(goal.x - start.x, goal.z - start.z)));
+                    speed = crate::raid::VILLAGE_SPEED;
+                    look = look_at(
+                        start,
+                        f64::from(kind.props().eye_height),
+                        player_positions.as_slice(),
+                    );
                 } else if kind == MobKind::Drowned
                     && let Some(goal) =
                         crate::drowned::daylight_target(blocks, start, in_water, bright_now, rng)
@@ -3132,6 +3144,13 @@ pub fn tick_full_with_scratch(
                         store, key, start, yaw_deg, in_water, blocks, rng,
                     ) {
                         events.push(event);
+                    }
+                    if let Some(goal) = crate::dolphin::treasure_goal(store, key, start) {
+                        // `DolphinSwimToTreasureGoal`: swim to the structure at 1.3.
+                        directed = true;
+                        walking = follow_path_with(store, key, blocks, start, goal, &path_opts)
+                            .or_else(|| Some(yaw_towards(goal.x - start.x, goal.z - start.z)));
+                        speed = crate::dolphin::TREASURE_SPEED;
                     }
                     let grant = if let Some(state) = mob::state_mut(store, key) {
                         if state.special_cooldown > 0 {
