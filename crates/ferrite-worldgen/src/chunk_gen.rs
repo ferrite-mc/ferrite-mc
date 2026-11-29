@@ -422,6 +422,17 @@ impl NoiseChunkGenerator {
         }
     }
 
+    /// The raw climate target `[temperature, humidity, continentalness, erosion, depth, weirdness]`.
+    pub fn climate_target(&self, wx: i32, wy: i32, wz: i32) -> [f32; 6] {
+        with_eval_cache(self.cache_count, |cache| {
+            self.settings.climate.sample_cached(
+                FunctionContext::new(wx, wy, wz),
+                &self.noises,
+                cache,
+            )
+        })
+    }
+
     /// Returns the biome registry ID at block coordinates `(wx, wy, wz)`.
     pub fn biome_id_at(&self, wx: i32, wy: i32, wz: i32) -> u32 {
         with_eval_cache(self.cache_count, |cache| {

@@ -66,6 +66,28 @@ pub fn load_noises(worldgen_dir: &Path, seed: u64) -> Result<NoiseMap, LoaderErr
         } else {
             vec![1.0; octave_count]
         };
+        let legacy_offset = match id.as_str() {
+            "minecraft:nether/temperature" => Some(0u64),
+            "minecraft:nether/vegetation" => Some(1u64),
+            _ => None,
+        };
+        if let Some(offset) = legacy_offset {
+            let modifiers: Vec<f64> = val["amplitude_modifiers"]
+                .as_array()
+                .map(|a| a.iter().map(|v| v.as_f64().unwrap_or(1.0)).collect())
+                .unwrap_or_default();
+            noises.insert(
+                id,
+                Arc::new(NormalNoise::legacy_nether_biome(
+                    seed.wrapping_add(offset),
+                    base_octave,
+                    octave_count,
+                    base_amplitude,
+                    &modifiers,
+                )),
+            );
+            continue;
+        }
         let mut n_rng = factory.from_hash_of(&id);
         noises.insert(
             id,

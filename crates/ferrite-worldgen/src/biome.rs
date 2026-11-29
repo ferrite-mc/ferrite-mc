@@ -2,6 +2,17 @@
 
 use crate::density::{DensityFunction, EvalCache, FunctionContext, NoiseMap};
 
+/// `Climate.quantizeCoord`.
+#[inline]
+pub fn quantize(v: f32) -> i64 {
+    (v * 10000.0) as i64
+}
+
+#[inline]
+fn quantize_target(target: [f32; 6]) -> [i64; 6] {
+    target.map(quantize)
+}
+
 /// A 1D parameter range `[min, max]` in climate space.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Parameter {
@@ -20,15 +31,13 @@ impl Parameter {
         Self { min, max }
     }
 
+    /// `Climate.Parameter.distance` on the quantised (`(long)(x * 10000.0F)`) values; `target`
+    /// is already quantised.
     #[inline]
-    pub fn distance(self, v: f32) -> f32 {
-        if v > self.max {
-            v - self.max
-        } else if v < self.min {
-            self.min - v
-        } else {
-            0.0
-        }
+    pub fn distance(self, target: i64) -> i64 {
+        let above = target - quantize(self.max);
+        let below = quantize(self.min) - target;
+        if above > 0 { above } else { below.max(0) }
     }
 
     #[inline]
@@ -55,14 +64,14 @@ pub struct ParameterPoint {
 impl ParameterPoint {
     /// Squared Euclidean distance from `target` to this hypercube, including `offset^2`.
     #[inline]
-    pub fn fitness(&self, target: [f32; 6]) -> f32 {
+    pub fn fitness(&self, target: [i64; 6]) -> i64 {
         let d0 = self.temperature.distance(target[0]);
         let d1 = self.humidity.distance(target[1]);
         let d2 = self.continentalness.distance(target[2]);
         let d3 = self.erosion.distance(target[3]);
         let d4 = self.depth.distance(target[4]);
         let d5 = self.weirdness.distance(target[5]);
-        d0 * d0 + d1 * d1 + d2 * d2 + d3 * d3 + d4 * d4 + d5 * d5 + self.offset * self.offset
+        d0 * d0 + d1 * d1 + d2 * d2 + d3 * d3 + d4 * d4 + d5 * d5 + quantize(self.offset).pow(2)
     }
 
     #[inline]
@@ -199,7 +208,7 @@ impl RTreeNode {
         }
     }
 
-    fn min_dist(&self, target: [f32; 6]) -> f32 {
+    fn min_dist(&self, target: [i64; 6]) -> i64 {
         let b = self.bounds();
         let d0 = b[0].distance(target[0]);
         let d1 = b[1].distance(target[1]);
@@ -207,11 +216,11 @@ impl RTreeNode {
         let d3 = b[3].distance(target[3]);
         let d4 = b[4].distance(target[4]);
         let d5 = b[5].distance(target[5]);
-        let d6 = b[6].distance(0.0);
+        let d6 = b[6].distance(0);
         d0 * d0 + d1 * d1 + d2 * d2 + d3 * d3 + d4 * d4 + d5 * d5 + d6 * d6
     }
 
-    fn search(&self, target: [f32; 6], best: &mut (u32, f32, bool)) {
+    fn search(&self, target: [i64; 6], best: &mut (u32, i64, bool)) {
         if self.min_dist(target) >= best.1 {
             return;
         }
@@ -342,22 +351,22 @@ impl MultiNoiseBiomeSource {
     }
 
     /// Evaluates the closest `depth == [0.0, 0.0]` surface biome for a 2D column `base_2d`
-    /// (with `base_2d[4] == 0.0`), returning `Some((biome_id, dist_sq_5d))` when
-    /// `zero_depth_invariant` holds.
+    /// (with `base_2d[4] == 0.0`), returning `Some((biome_id, dist_sq_5d))` (in quantised
+    /// units) when `zero_depth_invariant` holds.
     ///
     /// Because every `depth == [0.0, 0.0]` biome's 6D squared fitness at any depth `d` is
     /// `dist_sq_5d + d * d`, this single column lookup determines the best surface biome across
     /// all 64 vertical biome cells in the column; vertical queries only need to test the tiny
     /// [`Self::non_zero_depth_tree`] (cave biomes).
     #[inline]
-    pub fn find_zero_depth_column_biome(&self, mut base_2d: [f32; 6]) -> Option<(u32, f32)> {
+    pub fn find_zero_depth_column_biome(&self, mut base_2d: [f32; 6]) -> Option<(u32, i64)> {
         if !self.zero_depth_invariant {
             return None;
         }
         base_2d[4] = 0.0;
         let tree = self.zero_depth_tree.as_ref()?;
-        let mut best = (0u32, f32::INFINITY, true);
-        tree.search(base_2d, &mut best);
+        let mut best = (0u32, i64::MAX, true);
+        tree.search(quantize_target(base_2d), &mut best);
         Some((best.0, best.1))
     }
 
@@ -369,17 +378,18 @@ impl MultiNoiseBiomeSource {
         &self,
         target: [f32; 6],
         zero_biome: u32,
-        zero_dist_sq_5d: f32,
+        zero_dist_sq_5d: i64,
     ) -> u32 {
-        let d = target[4];
-        if d <= 0.0 {
+        let q = quantize_target(target);
+        let d = q[4];
+        if target[4] <= 0.0 {
             return zero_biome;
         }
         let Some(cave_tree) = &self.non_zero_depth_tree else {
             return zero_biome;
         };
         let mut best = (zero_biome, zero_dist_sq_5d + d * d, true);
-        cave_tree.search(target, &mut best);
+        cave_tree.search(q, &mut best);
         best.0
     }
 
@@ -388,16 +398,17 @@ impl MultiNoiseBiomeSource {
     /// climate channels and `depth <= 0.0` is mathematically guaranteed to return `biome_id`.
     #[inline]
     pub fn find_biome_with_zero_depth_flag(&self, target: [f32; 6]) -> (u32, bool) {
+        let q = quantize_target(target);
         if let Some(tree) = &self.tree {
-            let mut best = (0u32, f32::INFINITY, false);
-            tree.search(target, &mut best);
+            let mut best = (0u32, i64::MAX, false);
+            tree.search(q, &mut best);
             return (best.0, self.zero_depth_invariant && best.2);
         }
         let mut best_id = 0u32;
-        let mut best_dist = f32::INFINITY;
+        let mut best_dist = i64::MAX;
         let mut best_zero = false;
         for &(point, biome_id) in &self.entries {
-            let d = point.fitness(target);
+            let d = point.fitness(q);
             if d < best_dist {
                 best_dist = d;
                 best_id = biome_id;

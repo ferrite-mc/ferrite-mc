@@ -631,6 +631,9 @@ pub struct NormalNoise {
     value_factor: f64,
     first: PerlinNoise,
     second: PerlinNoise,
+    /// `NormalNoise.createForLegacyNetherBiome`: the pre-1.18 float stack used by the nether
+    /// `temperature` / `vegetation` climate noises.
+    legacy: Option<std::sync::Arc<LegacyNetherNoise>>,
 }
 
 impl NormalNoise {
@@ -658,7 +661,29 @@ impl NormalNoise {
             value_factor,
             first,
             second,
+            legacy: None,
         }
+    }
+
+    /// The legacy nether-biome noise of `NormalNoise.createForLegacyNetherBiome` for the noise
+    /// parameters `(first_octave, octave_count, base_amplitude, amplitude modifiers)`, seeded from
+    /// a `LegacyRandomSource(seed)`.
+    pub fn legacy_nether_biome(
+        seed: u64,
+        first_octave: i32,
+        octave_count: usize,
+        base_amplitude: f64,
+        modifiers: &[f64],
+    ) -> Self {
+        let stack =
+            LegacyNetherNoise::new(seed, first_octave, octave_count, base_amplitude, modifiers);
+        let mut base = Self::new(
+            &mut XoroshiroRandom::from_seed(0),
+            first_octave,
+            &vec![1.0; octave_count.max(1)],
+        );
+        base.legacy = Some(std::sync::Arc::new(stack));
+        base
     }
 
     /// Creates a `NormalNoise` matching Minecraft 26.3's `NormalNoise(Parameters)` formula:
@@ -700,6 +725,9 @@ impl NormalNoise {
     }
 
     pub fn get_value(&self, x: f64, y: f64, z: f64) -> f64 {
+        if let Some(legacy) = &self.legacy {
+            return f64::from(legacy.get(x, y, z));
+        }
         let x2 = x * 1.018_126_888_217_522_7;
         let y2 = y * 1.018_126_888_217_522_7;
         let z2 = z * 1.018_126_888_217_522_7;
@@ -1095,5 +1123,240 @@ mod wide_sample_tests {
                 );
             }
         }
+    }
+}
+
+/// `java.util.Random`-style LCG behind vanilla's `LegacyRandomSource`.
+struct JavaRandom(u64);
+
+impl JavaRandom {
+    fn new(seed: u64) -> Self {
+        Self((seed ^ 25_214_903_917) & 0xFFFF_FFFF_FFFF)
+    }
+    fn next(&mut self, bits: u32) -> i32 {
+        self.0 = self.0.wrapping_mul(25_214_903_917).wrapping_add(11) & 0xFFFF_FFFF_FFFF;
+        (self.0 >> (48 - bits)) as i64 as i32
+    }
+    fn next_int(&mut self, bound: i32) -> i32 {
+        if bound & (bound - 1) == 0 {
+            return ((i64::from(bound) * i64::from(self.next(31))) >> 31) as i32;
+        }
+        loop {
+            let bits = self.next(31);
+            let value = bits % bound;
+            if bits.wrapping_sub(value).wrapping_add(bound - 1) >= 0 {
+                return value;
+            }
+        }
+    }
+    fn next_double(&mut self) -> f64 {
+        let high = i64::from(self.next(26));
+        let low = i64::from(self.next(27));
+        ((high << 27) + low) as f64 * (1.0 / (1u64 << 53) as f64)
+    }
+}
+
+const GRADIENTS: [[i32; 3]; 16] = [
+    [1, 1, 0],
+    [-1, 1, 0],
+    [1, -1, 0],
+    [-1, -1, 0],
+    [1, 0, 1],
+    [-1, 0, 1],
+    [1, 0, -1],
+    [-1, 0, -1],
+    [0, 1, 1],
+    [0, -1, 1],
+    [0, 1, -1],
+    [0, -1, -1],
+    [1, 1, 0],
+    [0, -1, 1],
+    [-1, 1, 0],
+    [0, -1, -1],
+];
+
+/// 26.3's `PerlinNoise`: float arithmetic around a double random origin.
+struct FloatPerlin {
+    perms: [u8; 256],
+    offset: [f64; 3],
+}
+
+impl FloatPerlin {
+    fn new(random: &mut JavaRandom) -> Self {
+        let offset = [
+            random.next_double() * 256.0,
+            random.next_double() * 256.0,
+            random.next_double() * 256.0,
+        ];
+        let mut perms = [0u8; 256];
+        for (i, slot) in perms.iter_mut().enumerate() {
+            *slot = i as u8;
+        }
+        for i in 0..256usize {
+            let at = random.next_int((256 - i) as i32) as usize;
+            perms.swap(i, at + i);
+        }
+        Self { perms, offset }
+    }
+
+    fn permute(&self, x: i32) -> i32 {
+        i32::from(self.perms[(x & 0xFF) as usize])
+    }
+
+    fn wrap(x: f64) -> f64 {
+        let half = f64::from_bits(16_777_216.0f64.to_bits() - 1);
+        if x >= -half && x < half {
+            x
+        } else {
+            x - (x / 33_554_432.0 + 0.5).floor() * 33_554_432.0
+        }
+    }
+
+    fn grad_dot(hash: i32, x: f32, y: f32, z: f32) -> f32 {
+        let g = GRADIENTS[(hash & 15) as usize];
+        g[0] as f32 * x + g[1] as f32 * y + g[2] as f32 * z
+    }
+
+    fn get(&self, xi: f64, yi: f64, zi: f64) -> f32 {
+        let x = Self::wrap(xi) + self.offset[0];
+        let y = Self::wrap(yi) + self.offset[1];
+        let z = Self::wrap(zi) + self.offset[2];
+        let (fx, fy, fz) = (x.floor() as i32, y.floor() as i32, z.floor() as i32);
+        let rx = (x - f64::from(fx)) as f32;
+        let ry = (y - f64::from(fy)) as f32;
+        let rz = (z - f64::from(fz)) as f32;
+        let x0 = self.permute(fx);
+        let x1 = self.permute(fx + 1);
+        let xy00 = self.permute(x0 + fy);
+        let xy01 = self.permute(x0 + fy + 1);
+        let xy10 = self.permute(x1 + fy);
+        let xy11 = self.permute(x1 + fy + 1);
+        let d000 = Self::grad_dot(self.permute(xy00 + fz), rx, ry, rz);
+        let d100 = Self::grad_dot(self.permute(xy10 + fz), rx - 1.0, ry, rz);
+        let d010 = Self::grad_dot(self.permute(xy01 + fz), rx, ry - 1.0, rz);
+        let d110 = Self::grad_dot(self.permute(xy11 + fz), rx - 1.0, ry - 1.0, rz);
+        let d001 = Self::grad_dot(self.permute(xy00 + fz + 1), rx, ry, rz - 1.0);
+        let d101 = Self::grad_dot(self.permute(xy10 + fz + 1), rx - 1.0, ry, rz - 1.0);
+        let d011 = Self::grad_dot(self.permute(xy01 + fz + 1), rx, ry - 1.0, rz - 1.0);
+        let d111 = Self::grad_dot(self.permute(xy11 + fz + 1), rx - 1.0, ry - 1.0, rz - 1.0);
+        let smooth = |t: f32| t * t * t * (t * (t * 6.0 - 15.0) + 10.0);
+        let lerp = |a: f32, p0: f32, p1: f32| p0 + a * (p1 - p0);
+        let (ax, ay, az) = (smooth(rx), smooth(ry), smooth(rz));
+        let lerp2 = |p00: f32, p10: f32, p01: f32, p11: f32| {
+            lerp(ay, lerp(ax, p00, p10), lerp(ax, p01, p11))
+        };
+        lerp(
+            az,
+            lerp2(d000, d100, d010, d110),
+            lerp2(d001, d101, d011, d111),
+        )
+    }
+}
+
+/// The two interleaved float stacks of `NormalNoise.createForLegacyNetherBiome`.
+#[derive(Debug)]
+pub struct LegacyNetherNoise {
+    layers: Vec<(FloatPerlinBox, f64, f32)>,
+}
+
+struct FloatPerlinBox(FloatPerlin);
+
+impl std::fmt::Debug for FloatPerlinBox {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("FloatPerlin")
+    }
+}
+
+impl LegacyNetherNoise {
+    fn new(
+        seed: u64,
+        first_octave: i32,
+        octave_count: usize,
+        base_amplitude: f64,
+        modifiers: &[f64],
+    ) -> Self {
+        // `NormalNoise(Parameters)` with the default (enabled) normalisation.
+        let mods: Vec<f64> = if modifiers.is_empty() {
+            vec![1.0; octave_count]
+        } else {
+            modifiers.to_vec()
+        };
+        let mut amplitude = base_amplitude
+            * (0.5f64.powi(-(octave_count as i32 - 1))
+                / (0.5f64.powi(-(octave_count as i32)) - 1.0));
+        let mut target = 0.0;
+        let mut variance = 0.0;
+        for &m in &mods {
+            if m != 0.0 {
+                let a = (amplitude * m).abs();
+                target += a;
+                let dev = 0.270_224_783_124_521_1 * a;
+                variance += dev * dev;
+            }
+            amplitude *= 0.5;
+        }
+        let input_deviation = variance.sqrt();
+        let normalization = if input_deviation == 0.0 {
+            0.0
+        } else {
+            (target * (1.0 / 3.0)) / (input_deviation * std::f64::consts::SQRT_2)
+        };
+        let value_factor = (normalization * base_amplitude) as f32;
+
+        let mut random = JavaRandom::new(seed);
+        let build = |random: &mut JavaRandom| -> Vec<(FloatPerlinBox, f64, f32)> {
+            let octaves = mods.len();
+            let zero = -first_octave;
+            let mut levels: Vec<Option<FloatPerlin>> = (0..octaves).map(|_| None).collect();
+            let zero_octave = FloatPerlin::new(random);
+            if zero >= 0 && (zero as usize) < octaves && mods[zero as usize] != 0.0 {
+                levels[zero as usize] = Some(zero_octave);
+            }
+            let mut i = zero - 1;
+            while i >= 0 {
+                if (i as usize) < octaves && mods[i as usize] != 0.0 {
+                    levels[i as usize] = Some(FloatPerlin::new(random));
+                } else {
+                    for _ in 0..262 {
+                        random.next(32);
+                    }
+                }
+                i -= 1;
+            }
+            let mut factor = 2.0f64.powi(-zero);
+            let mut vf = 2.0f64.powi(octaves as i32 - 1) / (2.0f64.powi(octaves as i32) - 1.0);
+            let mut out = Vec::new();
+            for (ix, level) in levels.into_iter().enumerate() {
+                if let Some(noise) = level {
+                    out.push((FloatPerlinBox(noise), factor, (vf * mods[ix]) as f32));
+                }
+                factor *= 2.0;
+                vf /= 2.0;
+            }
+            out
+        };
+        let first = build(&mut random);
+        let second = build(&mut random);
+        let mut layers = Vec::new();
+        for (noise, frequency, amp) in first {
+            layers.push((noise, frequency, amp * value_factor));
+        }
+        for (noise, frequency, amp) in second {
+            layers.push((
+                noise,
+                frequency * 1.018_126_888_217_522_7,
+                amp * value_factor,
+            ));
+        }
+        Self { layers }
+    }
+
+    /// `NoiseStack.get`: float accumulation over the layers.
+    pub fn get(&self, x: f64, y: f64, z: f64) -> f32 {
+        let mut value = 0.0f32;
+        for (noise, frequency, amplitude) in &self.layers {
+            value += amplitude * noise.0.get(x * frequency, y * frequency, z * frequency);
+        }
+        value
     }
 }
