@@ -11,6 +11,7 @@
 //! creeper blast) are returned to the caller, because players are not in the entity store and
 //! explosions are a region concern.
 
+use crate::EntityKey;
 use crate::mob::{self, MobKind};
 use crate::path;
 use crate::physics::{self, BlockGetter};
@@ -509,14 +510,16 @@ pub enum MobEvent {
     },
     /// An Elder Guardian inflicts Mining Fatigue III on a nearby player.
     ElderGuardianCurse { player: Uuid, at: Vec3 },
-    /// An Evoker casts Evoker Fangs targeting `player`.
-    EvokerFangs {
-        player: Uuid,
-        from: Vec3,
-        damage: f32,
+    /// An Evoker raises one `minecraft:evoker_fangs` at `at` that bites after `warmup` ticks.
+    EvokerFangs { owner: Uuid, at: Vec3, warmup: i32 },
+    /// An Evoker summons three Vex around `at` (`SummonSpellGoal`); `owner` is the evoker.
+    SummonVex {
+        evoker: crate::EntityKey,
+        owner: Uuid,
+        at: Vec3,
+        lifetimes: [i32; 3],
+        offsets: [(i32, i32); 3],
     },
-    /// An Evoker summons Vex minions near `at`.
-    SummonVex { evoker: crate::EntityKey, at: Vec3 },
     /// A Ghast launches a large explosive `minecraft:fireball`.
     GhastFireball {
         from: Vec3,
@@ -1255,6 +1258,9 @@ pub fn tick_full_with_scratch(
         if kind == MobKind::Bee && crate::bee::tick_post_sting(store, key, rng) {
             continue;
         }
+        if kind == MobKind::Vex {
+            tick_vex_life(store, key);
+        }
         if kind == MobKind::Piglin
             && crate::piglin::tick_admiring(store, key) == crate::piglin::Admire::Barter
         {
@@ -1987,10 +1993,40 @@ pub fn tick_full_with_scratch(
                                 });
                             }
                         }
+                        MobKind::Vex => {
+                            directed = true;
+                            // `Vex.VexChargeAttackGoal`: one in seven ticks (and not already
+                            // charging) it dashes at the target's eyes and bites on contact.
+                            let charging = mob::state(store, key).is_some_and(|s| s.charged);
+                            let started =
+                                !charging && horizontal * horizontal > 4.0 && rng.next_int(7) == 0;
+                            if started && let Some(state) = mob::state_mut(store, key) {
+                                state.charged = true;
+                            }
+                            let charging = charging || started;
+                            let eye_y = target.pos.y + 1.62;
+                            if charging {
+                                walking = Some(yaw_towards(dx, dz));
+                                speed = 1.0;
+                                flying_to = Some(eye_y - f64::from(kind.props().height) * 0.5);
+                                if in_melee_reach(kind, start, target.pos, horizontal) {
+                                    events.push(MobEvent::Melee {
+                                        player: target.uuid,
+                                        damage: kind.attack_damage(),
+                                        from: start,
+                                        attacker: key,
+                                    });
+                                    if let Some(state) = mob::state_mut(store, key) {
+                                        state.charged = false;
+                                    }
+                                }
+                            } else {
+                                flying_to = Some(start.y);
+                            }
+                        }
                         MobKind::PiglinBrute
                         | MobKind::Vindicator
                         | MobKind::Phantom
-                        | MobKind::Vex
                         | MobKind::Silverfish
                         | MobKind::Endermite
                         | MobKind::Giant
@@ -2287,56 +2323,59 @@ pub fn tick_full_with_scratch(
                         }
                         MobKind::Evoker => {
                             directed = true;
-                            // Evokers keep distance and cast Evoker Fangs every 80 ticks.
-                            if horizontal > 14.0 {
+                            let vex_near = vex_within(store, start, 16.0);
+                            let spell = tick_evoker_spell(store, key, vex_near, rng);
+                            let holding = mob::state(store, key).is_some_and(|s| s.spell_hold > 0);
+                            // `AvoidEntityGoal(Player, 8, 0.6, 1.0)` (priority 2) only runs while
+                            // the casting goal (priority 1) is not holding the evoker still.
+                            if holding {
+                                walking = None;
+                                speed = 0.0;
+                            } else if let Some(away) =
+                                flee_entity_direction(start, player_positions.as_slice(), 8.0)
+                            {
+                                walking = Some(yaw_towards(away.x, away.z));
+                                speed = if horizontal < 7.0 { 1.0 } else { 0.6 };
+                            } else if horizontal > 14.0 {
                                 walking = follow_path_with(
                                     store, key, blocks, start, target.pos, &path_opts,
                                 );
-                                speed = 1.0;
+                                speed = 0.6;
                             } else {
                                 walking = None;
                                 speed = 0.0;
-                                let (cast_fangs, cast_vex) = if let Some(state) =
-                                    mob::state_mut(store, key)
-                                {
-                                    if state.special_cooldown > 0 {
-                                        state.special_cooldown -= 1;
-                                        (false, false)
-                                    } else {
-                                        state.special_cooldown = 80;
-                                        state.special_timer = state.special_timer.wrapping_add(1);
-                                        if state.special_timer.is_multiple_of(3) {
-                                            (false, true)
-                                        } else {
-                                            (true, false)
-                                        }
+                            }
+                            match spell {
+                                EvokerSpell::None => {}
+                                EvokerSpell::Prepare(sound) => events.push(MobEvent::Sound {
+                                    at: start,
+                                    sound,
+                                    volume: 1.0,
+                                    pitch: 1.0,
+                                }),
+                                EvokerSpell::Fangs => {
+                                    let owner = store.data(key).map(|d| d.uuid);
+                                    if let Some(owner) = owner {
+                                        evoker_fangs(blocks, owner, start, target.pos, &mut events);
                                     }
-                                } else {
-                                    (false, false)
-                                };
-                                if cast_fangs {
-                                    events.push(MobEvent::EvokerFangs {
-                                        player: target.uuid,
-                                        from: start,
-                                        damage: 6.0,
-                                    });
-                                    events.push(MobEvent::Sound {
-                                        at: start,
-                                        sound: "minecraft:entity.evoker.cast_spell",
-                                        volume: 1.0,
-                                        pitch: 1.0,
-                                    });
-                                } else if cast_vex {
-                                    events.push(MobEvent::SummonVex {
-                                        evoker: key,
-                                        at: start,
-                                    });
-                                    events.push(MobEvent::Sound {
-                                        at: start,
-                                        sound: "minecraft:entity.evoker.prepare_summon",
-                                        volume: 1.0,
-                                        pitch: 1.0,
-                                    });
+                                }
+                                EvokerSpell::Summon => {
+                                    if let Some(owner) = store.data(key).map(|d| d.uuid) {
+                                        let mut offsets = [(0, 0); 3];
+                                        let mut lifetimes = [0; 3];
+                                        for i in 0..3 {
+                                            offsets[i] =
+                                                (-2 + rng.next_int(5), -2 + rng.next_int(5));
+                                            lifetimes[i] = 20 * (30 + rng.next_int(90));
+                                        }
+                                        events.push(MobEvent::SummonVex {
+                                            evoker: key,
+                                            owner,
+                                            at: start,
+                                            lifetimes,
+                                            offsets,
+                                        });
+                                    }
                                 }
                             }
                         }
@@ -4531,6 +4570,164 @@ fn is_villager_threat(kind: MobKind) -> bool {
                 | MobKind::Ravager
                 | MobKind::Zoglin
         )
+}
+
+/// `Vex.tick`: a summoned vex starves one point of health every second once its limited life
+/// (`Vex.limitedLifeTicks`, kept in `MobState::lifetime`) has run out.
+fn tick_vex_life(store: &mut EntityStore, key: EntityKey) {
+    let Some(state) = mob::state_mut(store, key) else {
+        return;
+    };
+    if state.lifetime > 0 {
+        state.lifetime -= 1;
+        if state.lifetime == 0 {
+            // `spell_kind` marks "life is over", `spell_hold` is the starve countdown.
+            state.spell_kind = 255;
+            state.spell_hold = 1;
+        }
+        return;
+    }
+    if state.spell_kind == 255 {
+        state.spell_hold = state.spell_hold.saturating_sub(1);
+        if state.spell_hold == 0 {
+            state.spell_hold = 20;
+            mob::hurt(store, key, 1.0, None);
+        }
+    }
+}
+
+/// What an evoker's spell goals ask for this tick.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum EvokerSpell {
+    None,
+    /// A cast began: play the prepare sound.
+    Prepare(&'static str),
+    Fangs,
+    Summon,
+}
+
+/// Live Vex within `radius` blocks of `pos` (`SummonSpellGoal`'s `nearbyVex` count).
+fn vex_within(store: &EntityStore, pos: Vec3, radius: f64) -> usize {
+    let r2 = radius * radius;
+    store
+        .keys()
+        .iter()
+        .filter(|&&k| {
+            mob::state(store, k).is_some_and(|s| s.kind == MobKind::Vex)
+                && store.pos(k).is_some_and(|p| {
+                    (p.x - pos.x).powi(2) + (p.y - pos.y).powi(2) + (p.z - pos.z).powi(2) <= r2
+                })
+        })
+        .count()
+}
+
+/// Vanilla `SpellcasterIllager` spell goals for the evoker: summon (casting 100, interval 340),
+/// fangs (40 / 100), each with a 20-tick warm-up; only one spell runs at a time.
+fn tick_evoker_spell(
+    store: &mut EntityStore,
+    key: EntityKey,
+    vex_near: usize,
+    rng: &mut Rng,
+) -> EvokerSpell {
+    let Some(state) = mob::state_mut(store, key) else {
+        return EvokerSpell::None;
+    };
+    for n in &mut state.spell_next {
+        *n = n.saturating_sub(1);
+    }
+    let mut out = EvokerSpell::None;
+    if state.spell_hold > 0 {
+        state.spell_hold -= 1;
+        if state.spell_warmup > 0 {
+            state.spell_warmup -= 1;
+            if state.spell_warmup == 0 {
+                out = match state.spell_kind {
+                    1 => EvokerSpell::Summon,
+                    _ => EvokerSpell::Fangs,
+                };
+            }
+        }
+        return out;
+    }
+    state.spell_kind = 0;
+    if state.spell_next[0] == 0 && (rng.next_int(8) + 1) as usize > vex_near {
+        state.spell_kind = 1;
+        state.spell_hold = 100;
+        state.spell_warmup = 20;
+        state.spell_next[0] = 340;
+        out = EvokerSpell::Prepare("minecraft:entity.evoker.prepare_summon");
+    } else if state.spell_next[1] == 0 {
+        state.spell_kind = 2;
+        state.spell_hold = 40;
+        state.spell_warmup = 20;
+        state.spell_next[1] = 100;
+        out = EvokerSpell::Prepare("minecraft:entity.evoker.prepare_attack");
+    }
+    out
+}
+
+/// The fangs layout of `AttackSpellGoal.performSpellCasting`: a double ring when the target is
+/// within 3 blocks, otherwise a 16-long line towards it.
+fn evoker_fangs(
+    blocks: &impl physics::BlockGetter,
+    owner: Uuid,
+    from: Vec3,
+    target: Vec3,
+    events: &mut Vec<MobEvent>,
+) {
+    let min_y = target.y.min(from.y);
+    let max_y = target.y.max(from.y) + 1.0;
+    let dx = target.x - from.x;
+    let dz = target.z - from.z;
+    let rot = dz.atan2(dx);
+    let place = |x: f64, z: f64, warmup: i32, events: &mut Vec<MobEvent>| {
+        if let Some(y) = fangs_ground(blocks, x, z, min_y, max_y) {
+            events.push(MobEvent::EvokerFangs {
+                owner,
+                at: Vec3::new(x, y, z),
+                warmup,
+            });
+        }
+    };
+    if dx * dx + dz * dz < 9.0 {
+        for i in 0..5 {
+            let a = rot + f64::from(i) * std::f64::consts::PI * 0.4;
+            place(from.x + a.cos() * 1.5, from.z + a.sin() * 1.5, 0, events);
+        }
+        for i in 0..8 {
+            let a =
+                rot + f64::from(i) * std::f64::consts::PI * 2.0 / 8.0 + std::f64::consts::PI * 0.4;
+            place(from.x + a.cos() * 2.5, from.z + a.sin() * 2.5, 3, events);
+        }
+    } else {
+        for i in 0..16 {
+            let d = 1.25 * f64::from(i + 1);
+            place(from.x + rot.cos() * d, from.z + rot.sin() * d, i, events);
+        }
+    }
+}
+
+/// Vanilla `createSpellEntity` ground search: the highest block between `max_y` and `min_y - 1`
+/// with a solid top and open space above.
+fn fangs_ground(
+    blocks: &impl physics::BlockGetter,
+    x: f64,
+    z: f64,
+    min_y: f64,
+    max_y: f64,
+) -> Option<f64> {
+    let (bx, bz) = (x.floor() as i32, z.floor() as i32);
+    let mut y = max_y.floor() as i32;
+    let floor = min_y.floor() as i32 - 1;
+    while y >= floor {
+        let below = blocks.block_state(bx, y - 1, bz);
+        let here = blocks.block_state(bx, y, bz);
+        if below.is_some_and(crate::spawn::is_solid) && !here.is_some_and(crate::spawn::is_solid) {
+            return Some(f64::from(y));
+        }
+        y -= 1;
+    }
+    None
 }
 
 /// Direction away from the nearest threat within `radius` blocks (`AvoidEntityGoal`).
@@ -9476,28 +9673,6 @@ mod tests {
             "elder guardian must fire GuardianBeam after 70 ticks"
         );
         store.remove(elder);
-
-        // 3. Evoker casts EvokerFangs at ranged target.
-        let evoker = store.insert(new_mob(
-            MobKind::Evoker,
-            Vec3::new(0.5, 64.0, 0.5),
-            &mut rng,
-        ));
-        let evs = tick_full(
-            &mut store,
-            &world,
-            &targets,
-            &MobRules::default(),
-            &[],
-            &[],
-            &mut rng,
-        );
-        assert!(
-            evs.iter()
-                .any(|e| matches!(e, MobEvent::EvokerFangs { player, .. } if *player == player_id)),
-            "evoker must cast EvokerFangs"
-        );
-        store.remove(evoker);
     }
 
     #[test]
@@ -9531,6 +9706,158 @@ mod tests {
         // chargeTime 20 fires, then -40 → 60 ticks between fireballs.
         assert!(shots.len() >= 2, "{shots:?}");
         assert_eq!(shots[1] - shots[0], 60, "{shots:?}");
+    }
+
+    #[test]
+    fn evoker_casts_fangs_in_a_line_then_a_ring_and_summons_vex_on_its_own_cooldowns() {
+        let mut store = EntityStore::default();
+        let mut rng = Rng::new(5);
+        let world = TestWorld::flat(64);
+        let id = Uuid::from_u128(0xABCD);
+        let far = [Target {
+            uuid: id,
+            pos: Vec3::new(12.0, 64.0, 0.5),
+        }];
+        let _evoker = store.insert(new_mob(
+            MobKind::Evoker,
+            Vec3::new(0.5, 64.0, 0.5),
+            &mut rng,
+        ));
+        let mut fangs_ticks = Vec::new();
+        let mut summons = Vec::new();
+        let mut line = 0;
+        for tick in 1..=400 {
+            let evs = tick_full(
+                &mut store,
+                &world,
+                &far,
+                &MobRules::default(),
+                &[],
+                &[],
+                &mut rng,
+            );
+            let n = evs
+                .iter()
+                .filter(|e| matches!(e, MobEvent::EvokerFangs { .. }))
+                .count();
+            if n > 0 {
+                fangs_ticks.push(tick);
+                line = line.max(n);
+            }
+            if evs.iter().any(|e| matches!(e, MobEvent::SummonVex { .. })) {
+                summons.push(tick);
+            }
+        }
+        // Summon goal outranks fangs: first cast is the summon, firing after the 20-tick warm-up,
+        // then fangs once the 100-tick hold ends, repeating every 100 ticks.
+        assert_eq!(summons.first(), Some(&21), "{summons:?}");
+        assert_eq!(summons.get(1), Some(&363), "{summons:?}");
+        assert!(fangs_ticks.len() >= 2, "{fangs_ticks:?}");
+        assert_eq!(fangs_ticks[1] - fangs_ticks[0], 100, "{fangs_ticks:?}");
+        assert_eq!(line, 16, "a far target gets a 16-fang line");
+    }
+
+    #[test]
+    fn summoned_vex_starves_once_its_limited_life_ends_and_charges_at_targets() {
+        let mut store = EntityStore::default();
+        let mut rng = Rng::new(11);
+        let world = TestWorld::flat(64);
+        let idle = [Target {
+            uuid: Uuid::from_u128(2),
+            pos: Vec3::new(40.0, 64.0, 0.5),
+        }];
+        let vex = store.insert(new_mob(MobKind::Vex, Vec3::new(0.5, 66.0, 0.5), &mut rng));
+        mob::state_mut(&mut store, vex).unwrap().lifetime = 30;
+        let start_hp = mob::state(&store, vex).unwrap().health;
+        for _ in 0..29 {
+            tick_full(
+                &mut store,
+                &world,
+                &idle,
+                &MobRules::default(),
+                &[],
+                &[],
+                &mut rng,
+            );
+        }
+        assert_eq!(mob::state(&store, vex).unwrap().health, start_hp);
+        for _ in 0..25 {
+            tick_full(
+                &mut store,
+                &world,
+                &idle,
+                &MobRules::default(),
+                &[],
+                &[],
+                &mut rng,
+            );
+        }
+        let st = *mob::state(&store, vex).unwrap();
+        assert!(
+            st.health < start_hp,
+            "starved {} {} {} {}",
+            st.lifetime,
+            st.spell_kind,
+            st.spell_hold,
+            st.hurt_time
+        );
+
+        let mut store = EntityStore::default();
+        let near = [Target {
+            uuid: Uuid::from_u128(3),
+            pos: Vec3::new(4.5, 64.0, 0.5),
+        }];
+        let vex = store.insert(new_mob(MobKind::Vex, Vec3::new(0.5, 65.0, 0.5), &mut rng));
+        let mut bit = false;
+        let mut charged = false;
+        for _ in 0..200 {
+            let evs = tick_full(
+                &mut store,
+                &world,
+                &near,
+                &MobRules::default(),
+                &[],
+                &[],
+                &mut rng,
+            );
+            charged |= mob::state(&store, vex).is_some_and(|s| s.charged);
+            bit |= evs.iter().any(|e| matches!(e, MobEvent::Melee { .. }));
+        }
+        assert!(charged && bit, "vex charges and bites");
+    }
+
+    #[test]
+    fn evoker_close_target_gets_a_ring_of_thirteen_fangs() {
+        let mut store = EntityStore::default();
+        let mut rng = Rng::new(9);
+        let world = TestWorld::flat(64);
+        let close = [Target {
+            uuid: Uuid::from_u128(1),
+            pos: Vec3::new(2.0, 64.0, 0.5),
+        }];
+        store.insert(new_mob(
+            MobKind::Evoker,
+            Vec3::new(0.5, 64.0, 0.5),
+            &mut rng,
+        ));
+        let mut best = 0;
+        for _ in 0..140 {
+            let evs = tick_full(
+                &mut store,
+                &world,
+                &close,
+                &MobRules::default(),
+                &[],
+                &[],
+                &mut rng,
+            );
+            let n = evs
+                .iter()
+                .filter(|e| matches!(e, MobEvent::EvokerFangs { .. }))
+                .count();
+            best = best.max(n);
+        }
+        assert_eq!(best, 13);
     }
 
     #[test]
@@ -9581,36 +9908,6 @@ mod tests {
         assert!(saw_charging, "ghast must set IS_CHARGING while charging");
         assert!(saw_fireball, "ghast must emit GhastFireball");
         store.remove(ghast);
-
-        // 2. Evoker summons Vex on its 3rd spell cast.
-        let evoker = store.insert(new_mob(
-            MobKind::Evoker,
-            Vec3::new(0.5, 64.0, 0.5),
-            &mut rng,
-        ));
-        let mut fangs = 0usize;
-        let mut vex_summons = 0usize;
-        for _ in 0..170 {
-            let evs = tick_full(
-                &mut store,
-                &world,
-                &far_target,
-                &MobRules::default(),
-                &[],
-                &[],
-                &mut rng,
-            );
-            for e in evs {
-                match e {
-                    MobEvent::EvokerFangs { .. } => fangs += 1,
-                    MobEvent::SummonVex { .. } => vex_summons += 1,
-                    _ => {}
-                }
-            }
-        }
-        assert!(fangs >= 2, "evoker should cast fangs before vex summon");
-        assert!(vex_summons >= 1, "evoker must emit SummonVex on 3rd cast");
-        store.remove(evoker);
 
         // 3. Ravager emits RavagerRoar when close to target.
         let ravager = store.insert(new_mob(

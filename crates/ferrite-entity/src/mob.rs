@@ -1070,6 +1070,14 @@ pub struct MobState {
     pub special_cooldown: u16,
     /// Active phase tick counter for multi-tick special goals (goat ram, fox crouch, frog tongue).
     pub special_timer: u16,
+    /// Evoker next-cast countdowns, indexed summon / fangs / wololo (`nextAttackTickCount`).
+    pub spell_next: [u16; 3],
+    /// Evoker cast warm-up left before the spell fires (`SpellcasterUseSpellGoal.attackWarmupDelay`).
+    pub spell_warmup: u16,
+    /// Ticks the caster stands still (`spellCastingTickCount`).
+    pub spell_hold: u16,
+    /// Spell being cast (`IllagerSpell` id: 0 none, 1 summon vex, 2 fangs).
+    pub spell_kind: u8,
     /// Cooldown between long jumps (goat and frog `LONG_JUMP_COOLING_DOWN`).
     pub long_jump_cooldown: u16,
     /// Target position locked by a goat's ram preparation/charge.
@@ -1189,6 +1197,10 @@ impl MobState {
             ticks_without_nectar: 0,
             special_cooldown: 0,
             special_timer: 0,
+            spell_next: [0; 3],
+            spell_warmup: 0,
+            spell_hold: 0,
+            spell_kind: 0,
             long_jump_cooldown: 0,
             ram_target: None,
             ram_phase: 0,
@@ -1974,6 +1986,20 @@ pub fn sync_state_metadata(data: &mut EntityData) {
             data.metadata.set(
                 crate::metadata::raider::CELEBRATING,
                 MetaValue::Boolean(state.celebrating),
+            );
+            data.metadata.set(
+                crate::metadata::raider::SPELL_CASTING,
+                MetaValue::Byte(if state.spell_hold > 0 {
+                    state.spell_kind as i8
+                } else {
+                    0
+                }),
+            );
+        }
+        MobKind::Vex => {
+            data.metadata.set(
+                crate::metadata::vex::FLAGS,
+                MetaValue::Byte(i8::from(state.charged)),
             );
         }
         MobKind::Axolotl => {

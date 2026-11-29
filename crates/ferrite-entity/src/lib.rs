@@ -35,6 +35,7 @@ pub mod equipment;
 pub mod experience;
 pub mod eye;
 pub mod falling;
+pub mod fangs;
 pub mod firework;
 pub mod fox;
 pub mod frog;

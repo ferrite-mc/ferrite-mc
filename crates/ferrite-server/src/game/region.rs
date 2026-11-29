@@ -8897,43 +8897,33 @@ impl Region {
                     }
                     self.play_sound_near(at, "minecraft:entity.elder_guardian.curse", 1.0, 1.0);
                 }
-                ai::MobEvent::EvokerFangs {
-                    player,
-                    from,
-                    damage,
-                } => {
-                    if self.players.contains_key(&player) {
-                        self.damage_player_with(
-                            player,
-                            damage,
-                            DamageKind::Magic,
-                            from,
-                            None,
-                            0.0,
-                            0.0,
-                            0,
-                        );
-                    }
-                    self.play_sound_near(from, "minecraft:entity.evoker_fangs.attack", 1.0, 1.0);
+                ai::MobEvent::EvokerFangs { owner, at, warmup } => {
+                    self.entities
+                        .insert(ferrite_entity::fangs::new_fangs(at, warmup, Some(owner)));
                 }
-                ai::MobEvent::SummonVex { at, .. } => {
-                    let existing_vex = self
-                        .entities
-                        .keys()
-                        .iter()
-                        .filter(|&&k| {
-                            mob::state(&self.entities, k).is_some_and(|s| s.kind == MobKind::Vex)
-                                && self.entities.pos(k).is_some_and(|p| {
-                                    (p.x - at.x).powi(2) + (p.z - at.z).powi(2) <= 256.0
-                                })
-                        })
-                        .count();
-                    let to_spawn = 2usize.min(6usize.saturating_sub(existing_vex));
-                    for i in 0..to_spawn {
-                        let offset = if i == 0 { -1.0 } else { 1.0 };
-                        let pos = ferrite_math::Vec3::new(at.x + offset, at.y + 1.5, at.z + offset);
-                        self.entities
-                            .insert(mob::new_mob(MobKind::Vex, pos, &mut self.rng));
+                ai::MobEvent::SummonVex {
+                    owner,
+                    at,
+                    lifetimes,
+                    offsets,
+                    ..
+                } => {
+                    for (i, (dx, dz)) in offsets.into_iter().enumerate() {
+                        let pos = ferrite_math::Vec3::new(
+                            (at.x.floor() + f64::from(dx)) + 0.5,
+                            at.y.floor() + 1.0,
+                            (at.z.floor() + f64::from(dz)) + 0.5,
+                        );
+                        let key =
+                            self.entities
+                                .insert(mob::new_mob(MobKind::Vex, pos, &mut self.rng));
+                        if let Some(state) = mob::state_mut(&mut self.entities, key) {
+                            // `Vex.setLimitedLife`: starves once these ticks run out.
+                            state.lifetime = lifetimes[i].max(0) as u32;
+                        }
+                        if let Some(data) = self.entities.data_mut(key) {
+                            data.origin_owner = Some(owner);
+                        }
                     }
                 }
                 ai::MobEvent::GhastFireball {
@@ -18510,6 +18500,70 @@ impl Region {
     }
 
     /// Ticks primed TNT and runs its `Explosion` where a fuse ends.
+    /// Ticks evoker fangs: starts the bite animation and damages everything in reach when the
+    /// jaws close (vanilla `EvokerFangs.dealDamageTo`; illagers and the owner's allies are spared).
+    fn tick_fangs(&mut self, ctx: &TickContext) {
+        use ferrite_entity::fangs::{self, FangsEvent};
+        for ev in fangs::tick_fangs(&mut self.entities) {
+            match ev {
+                FangsEvent::Started(key, pos) => {
+                    self.broadcast_status(ctx, key, fangs::STATUS_START);
+                    self.play_sound_near(pos, "minecraft:entity.evoker_fangs.attack", 1.0, 1.0);
+                }
+                FangsEvent::Bite { pos, .. } => {
+                    let (hx, hy) = (fangs::WIDTH / 2.0 + 0.2, fangs::HEIGHT);
+                    let inside = |p: [f64; 3], w: f64, h: f64| {
+                        let r = w / 2.0;
+                        p[0] + r > pos.x - hx
+                            && p[0] - r < pos.x + hx
+                            && p[2] + r > pos.z - hx
+                            && p[2] - r < pos.z + hx
+                            && p[1] + h > pos.y
+                            && p[1] < pos.y + hy
+                    };
+                    let victims: Vec<Uuid> = self
+                        .players
+                        .iter()
+                        .filter(|(_, p)| {
+                            p.gamemode != 1
+                                && p.gamemode != 3
+                                && !p.survival.dead
+                                && inside(p.pos, 0.6, 1.8)
+                        })
+                        .map(|(&id, _)| id)
+                        .collect();
+                    for id in victims {
+                        self.damage_player_with(
+                            id,
+                            fangs::DAMAGE,
+                            DamageKind::Magic,
+                            pos,
+                            None,
+                            0.0,
+                            0.0,
+                            0,
+                        );
+                    }
+                    let mobs: Vec<ferrite_entity::EntityKey> = self
+                        .entities
+                        .keys()
+                        .iter()
+                        .copied()
+                        .filter(|&k| {
+                            mob::state(&self.entities, k)
+                                .is_some_and(|s| !s.kind.is_raider() && s.kind != MobKind::Vex)
+                                && self.entities.pos(k).zip(self.entities.data(k)).is_some_and(
+                                    |(p, d)| inside([p.x, p.y, p.z], d.width, d.height),
+                                )
+                        })
+                        .collect();
+                    for k in mobs {
+                        mob::hurt_with(&mut self.entities, k, fangs::DAMAGE, Some(pos), true);
+                    }
+                }
+            }
+        }
+    }
     fn tick_tnt(&mut self, ctx: &TickContext) {
         let Some(source) = ctx.source.as_deref() else {
             return;
@@ -19854,6 +19908,7 @@ impl Region {
             self.pick_up_items(ctx);
             self.tick_falling(ctx);
             self.tick_tnt(ctx);
+            self.tick_fangs(ctx);
             self.tick_fireworks(ctx);
             self.tick_eyes(ctx);
             self.tick_dolphin_treasure(ctx);
