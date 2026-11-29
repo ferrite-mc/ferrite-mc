@@ -564,6 +564,29 @@ pub fn piglin_barter(rng: &mut ferrite_entity::Rng) -> Vec<ferrite_item::ItemSta
         .collect()
 }
 
+/// Rolls a hero-of-the-village gift table (`GiveGiftToHero`), with the villager as the entity.
+pub fn villager_gift(
+    table_id: &str,
+    rng: &mut ferrite_entity::Rng,
+) -> Vec<ferrite_item::ItemStack> {
+    let Some(table) = tables().and_then(|tables| tables.get(table_id)) else {
+        return Vec::new();
+    };
+    let context = LootContext {
+        this_entity: Some(ferrite_loot::EntityFacts {
+            entity_type: "minecraft:villager".to_owned(),
+            ..Default::default()
+        }),
+        host: Some(default_host()),
+        ..LootContext::default()
+    };
+    table
+        .roll_stacks(&context, &mut LootRng(rng))
+        .into_iter()
+        .filter_map(loot_stack_to_item)
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1085,5 +1108,27 @@ mod tests {
             );
         }
         assert!(seen.len() >= 10, "expected variety, saw {seen:?}");
+    }
+
+    #[test]
+    fn hero_gifts_roll_the_profession_table() {
+        if tables().is_none() {
+            return;
+        }
+        use ferrite_entity::villager::{Profession, gift_loot_table};
+        let mut rng = ferrite_entity::Rng::new(9);
+        for _ in 0..40 {
+            let stacks = villager_gift(gift_loot_table(Profession::Farmer, false), &mut rng);
+            assert_eq!(stacks.len(), 1);
+            assert!(matches!(
+                stacks[0].name().unwrap(),
+                "minecraft:bread" | "minecraft:pumpkin_pie" | "minecraft:cookie"
+            ));
+        }
+        assert!(
+            gift_loot_table(Profession::Nitwit, false).ends_with("unemployed_gift")
+                && gift_loot_table(Profession::Farmer, true).ends_with("baby_gift")
+        );
+        assert!(!villager_gift(gift_loot_table(Profession::None, true), &mut rng).is_empty());
     }
 }

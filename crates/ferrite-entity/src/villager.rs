@@ -475,6 +475,9 @@ pub struct VillagerState {
     pub search_timer: u16,
     /// Where the villager spawned; it wanders back within [`WANDER_RADIUS`].
     pub home: [f64; 3],
+    /// Ticks until the next Hero of the Village gift (`GiveGiftToHero.timeUntilNextGift`);
+    /// derived and not persisted.
+    pub gift_cooldown: i32,
 }
 
 impl VillagerState {
@@ -497,6 +500,7 @@ impl VillagerState {
             meeting_point: None,
             search_timer: 0,
             home,
+            gift_cooldown: GIFT_FIRST_COOLDOWN,
         }
     }
 
@@ -960,6 +964,37 @@ pub fn tick(
         data.villager = Some(state.clone());
         if identity_changed {
             sync_metadata(&mut data.metadata, &state);
+        }
+    }
+}
+
+/// `GiveGiftToHero`: the first gift comes after 600 ticks.
+pub const GIFT_FIRST_COOLDOWN: i32 = 600;
+/// `GiveGiftToHero`: a Hero of the Village within this many blocks gets a gift.
+pub const GIFT_RANGE: f64 = 5.0;
+
+/// The loot table `GiveGiftToHero` rolls for this villager (`GIFTS` by profession, the baby
+/// table for children and the unemployed table for everything without a gift).
+pub fn gift_loot_table(profession: Profession, baby: bool) -> &'static str {
+    if baby {
+        return "minecraft:gameplay/hero_of_the_village/baby_gift";
+    }
+    match profession {
+        Profession::Armorer => "minecraft:gameplay/hero_of_the_village/armorer_gift",
+        Profession::Butcher => "minecraft:gameplay/hero_of_the_village/butcher_gift",
+        Profession::Cartographer => "minecraft:gameplay/hero_of_the_village/cartographer_gift",
+        Profession::Cleric => "minecraft:gameplay/hero_of_the_village/cleric_gift",
+        Profession::Farmer => "minecraft:gameplay/hero_of_the_village/farmer_gift",
+        Profession::Fisherman => "minecraft:gameplay/hero_of_the_village/fisherman_gift",
+        Profession::Fletcher => "minecraft:gameplay/hero_of_the_village/fletcher_gift",
+        Profession::Leatherworker => "minecraft:gameplay/hero_of_the_village/leatherworker_gift",
+        Profession::Librarian => "minecraft:gameplay/hero_of_the_village/librarian_gift",
+        Profession::Mason => "minecraft:gameplay/hero_of_the_village/mason_gift",
+        Profession::Shepherd => "minecraft:gameplay/hero_of_the_village/shepherd_gift",
+        Profession::Toolsmith => "minecraft:gameplay/hero_of_the_village/toolsmith_gift",
+        Profession::Weaponsmith => "minecraft:gameplay/hero_of_the_village/weaponsmith_gift",
+        Profession::None | Profession::Nitwit => {
+            "minecraft:gameplay/hero_of_the_village/unemployed_gift"
         }
     }
 }

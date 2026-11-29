@@ -8456,6 +8456,7 @@ impl Region {
         // Breeding checks are cheap but pairwise, so run them on a slow cadence.
         if game_time % 20 == 0 {
             ferrite_entity::villager::tick_breeding(&mut self.entities, blocks, &mut self.rng);
+            self.tick_hero_gifts();
         }
         // Read immutable player snapshots across regions without taking another region's state.
         // Read the two shared maps separately so no locks are held together.
@@ -16332,6 +16333,69 @@ impl Region {
         // Like vanilla: the take animation first, the inventory sync at the end of the tick.
         for (viewer, bytes) in sent {
             deliver(&self.players, ctx, viewer, &bytes);
+        }
+    }
+
+    /// `GiveGiftToHero`: a villager throws its profession's gift (or the baby/unemployed table)
+    /// at a Hero of the Village within five blocks, then waits `600 + nextInt(6001)` ticks.
+    /// Runs every 20 ticks, so the cooldown counts down in steps of 20.
+    fn tick_hero_gifts(&mut self) {
+        use ferrite_entity::villager;
+        let heroes: Vec<ferrite_math::Vec3> = self
+            .players
+            .values()
+            .filter(|player| {
+                player.gamemode != 3
+                    && player
+                        .effects
+                        .get(ferrite_entity::effect::Effect::HeroOfTheVillage)
+                        .is_some()
+            })
+            .map(|player| ferrite_math::Vec3::new(player.pos[0], player.pos[1], player.pos[2]))
+            .collect();
+        if heroes.is_empty() {
+            return;
+        }
+        let keys: Vec<_> = self.entities.keys().to_vec();
+        for key in keys {
+            let Some(at) = self.entities.pos(key) else {
+                continue;
+            };
+            let Some(data) = self.entities.data_mut(key) else {
+                continue;
+            };
+            let Some(state) = data.villager.as_mut() else {
+                continue;
+            };
+            let Some(mob) = data.mob.as_ref() else {
+                continue;
+            };
+            if mob.kind != MobKind::Villager || mob.health <= 0.0 {
+                continue;
+            }
+            state.gift_cooldown -= 20;
+            if state.gift_cooldown > 0 {
+                continue;
+            }
+            let table = villager::gift_loot_table(state.profession, mob.age < 0);
+            let uuid = data.uuid;
+            let Some(&hero) = heroes.iter().find(|hero| {
+                (hero.x - at.x).powi(2) + (hero.z - at.z).powi(2)
+                    <= villager::GIFT_RANGE * villager::GIFT_RANGE
+            }) else {
+                continue;
+            };
+            state.gift_cooldown = 600 + self.rng.next_int(6001);
+            let origin = ferrite_entity::piglin::throw_origin(at);
+            let vel = ferrite_entity::piglin::throw_velocity(at, hero);
+            for stack in super::drops::villager_gift(table, &mut self.rng) {
+                let mut record = item::new_item_stack(origin, vel, &stack, &mut self.rng);
+                if let Some(item_state) = record.data.item.as_mut() {
+                    item_state.pickup_delay = ferrite_entity::item::DEFAULT_PICKUP_DELAY;
+                    item_state.thrower = Some(uuid);
+                }
+                self.entities.insert(record);
+            }
         }
     }
 
