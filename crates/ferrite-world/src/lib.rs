@@ -49,6 +49,72 @@ pub struct PalettedContainer {
     counts: Vec<(u32, u16)>,
     data: Vec<u64>,
 }
+#[cfg(all(target_arch = "x86_64", target_endian = "little"))]
+#[target_feature(enable = "avx2")]
+unsafe fn bswap_u64_avx2(src: *const u64, dst: *mut u8, count: usize) -> usize {
+    use core::arch::x86_64::*;
+    let mask = _mm256_setr_epi8(
+        7, 6, 5, 4, 3, 2, 1, 0, 15, 14, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1, 0, 15, 14, 13,
+        12, 11, 10, 9, 8,
+    );
+    let chunks = count / 4;
+    for i in 0..chunks {
+        let v = unsafe { _mm256_loadu_si256(src.add(i * 4).cast::<__m256i>()) };
+        let swapped = _mm256_shuffle_epi8(v, mask);
+        unsafe { _mm256_storeu_si256(dst.add(i * 32).cast::<__m256i>(), swapped) };
+    }
+    chunks * 4
+}
+
+#[cfg(all(target_arch = "aarch64", target_endian = "little"))]
+unsafe fn bswap_u64_neon(src: *const u64, dst: *mut u8, count: usize) -> usize {
+    use core::arch::aarch64::*;
+    let chunks = count / 2;
+    for i in 0..chunks {
+        let v = unsafe { vld1q_u8(src.add(i * 2).cast::<u8>()) };
+        let swapped = unsafe { vrev64q_u8(v) };
+        unsafe { vst1q_u8(dst.add(i * 16), swapped) };
+    }
+    chunks * 2
+}
+
+/// Appends `words` in big-endian byte order using AVX2 (`vpshufb`) or NEON (`vrev64q_u8`) when available.
+pub(crate) fn write_be_u64_slice(out: &mut Vec<u8>, words: &[u64]) {
+    let byte_len = words.len() * 8;
+    if byte_len == 0 {
+        return;
+    }
+    out.reserve(byte_len);
+    let start = out.len();
+    let mut done = 0usize;
+    #[cfg(all(target_arch = "x86_64", target_endian = "little"))]
+    if words.len() >= 4 && std::arch::is_x86_feature_detected!("avx2") {
+        // SAFETY: AVX2 is verified above; `reserve(byte_len)` guarantees writable capacity.
+        done = unsafe { bswap_u64_avx2(words.as_ptr(), out.as_mut_ptr().add(start), words.len()) };
+    }
+    #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
+    if words.len() >= 2 {
+        // SAFETY: NEON is mandatory on AArch64; `reserve(byte_len)` guarantees writable capacity.
+        done = unsafe { bswap_u64_neon(words.as_ptr(), out.as_mut_ptr().add(start), words.len()) };
+    }
+    let spare = &mut out.spare_capacity_mut()[done * 8..byte_len];
+    for (dst, &word) in spare.as_chunks_mut::<8>().0.iter_mut().zip(&words[done..]) {
+        let be = word.to_be_bytes();
+        dst[0].write(be[0]);
+        dst[1].write(be[1]);
+        dst[2].write(be[2]);
+        dst[3].write(be[3]);
+        dst[4].write(be[4]);
+        dst[5].write(be[5]);
+        dst[6].write(be[6]);
+        dst[7].write(be[7]);
+    }
+    // SAFETY: `reserve(byte_len)` succeeded and all `byte_len` bytes were initialized above.
+    unsafe {
+        out.set_len(start + byte_len);
+    }
+}
+
 impl PalettedContainer {
     pub fn new(kind: PaletteKind, value: u32, global_bits: u8) -> Result<Self, PaletteError> {
         if global_bits <= kind.max_bits() || global_bits > 32 {
@@ -568,27 +634,7 @@ impl PalettedContainer {
                 put_varint(out, value);
             }
         }
-        let byte_len = self.data.len() * 8;
-        if byte_len > 0 {
-            out.reserve(byte_len);
-            let start = out.len();
-            let spare = &mut out.spare_capacity_mut()[..byte_len];
-            for (dst, &word) in spare.as_chunks_mut::<8>().0.iter_mut().zip(&self.data) {
-                let be = word.to_be_bytes();
-                dst[0].write(be[0]);
-                dst[1].write(be[1]);
-                dst[2].write(be[2]);
-                dst[3].write(be[3]);
-                dst[4].write(be[4]);
-                dst[5].write(be[5]);
-                dst[6].write(be[6]);
-                dst[7].write(be[7]);
-            }
-            // SAFETY: `reserve(byte_len)` succeeded and all `byte_len` bytes were initialized above.
-            unsafe {
-                out.set_len(start + byte_len);
-            }
-        }
+        write_be_u64_slice(out, &self.data);
     }
 }
 /// Reads one packed entry from a container of width `bits`.
@@ -875,6 +921,27 @@ mod frequency_tests {
                 fast.value_counts().collect::<BTreeMap<_, _>>(),
                 slow.value_counts().collect::<BTreeMap<_, _>>()
             );
+        }
+    }
+}
+
+#[cfg(test)]
+mod be_slice_tests {
+    use super::write_be_u64_slice;
+
+    #[test]
+    fn simd_big_endian_write_matches_scalar_for_all_lengths() {
+        for len in 0..40usize {
+            let words: Vec<u64> = (0..len as u64)
+                .map(|i| i.wrapping_mul(0x0102_0304_0506_0708) ^ 0xA5)
+                .collect();
+            let mut out = vec![0xEE];
+            write_be_u64_slice(&mut out, &words);
+            let mut expected = vec![0xEE];
+            for w in &words {
+                expected.extend_from_slice(&w.to_be_bytes());
+            }
+            assert_eq!(out, expected, "len {len}");
         }
     }
 }

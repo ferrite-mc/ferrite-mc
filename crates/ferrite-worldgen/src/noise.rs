@@ -35,6 +35,15 @@ fn smoothstep(t: f64) -> f64 {
 /// target emits; out-of-range values keep the precise path.
 #[inline(always)]
 fn floor_i(v: f64) -> i32 {
+    #[cfg(any(
+        all(target_arch = "x86_64", target_feature = "sse4.1"),
+        target_arch = "aarch64"
+    ))]
+    {
+        // Hardware `vroundsd` / `frintm`: single branchless instruction.
+        return v.floor() as i32;
+    }
+    #[allow(unreachable_code)]
     if v.abs() < 2_147_483_648.0 {
         let i = v as i32;
         if v - f64::from(i) < 0.0 { i - 1 } else { i }
@@ -46,6 +55,15 @@ fn floor_i(v: f64) -> i32 {
 /// [`floor_i`] for the fractional part: returns `(floor, v - floor)`.
 #[inline(always)]
 fn floor_split(v: f64) -> (i32, f64) {
+    #[cfg(any(
+        all(target_arch = "x86_64", target_feature = "sse4.1"),
+        target_arch = "aarch64"
+    ))]
+    {
+        let f = v.floor();
+        return (f as i32, v - f);
+    }
+    #[allow(unreachable_code)]
     if v.abs() < 2_147_483_648.0 {
         let mut i = v as i32;
         let mut f = v - f64::from(i);
@@ -62,6 +80,14 @@ fn floor_split(v: f64) -> (i32, f64) {
 
 #[inline(always)]
 fn floor_f(v: f64) -> f64 {
+    #[cfg(any(
+        all(target_arch = "x86_64", target_feature = "sse4.1"),
+        target_arch = "aarch64"
+    ))]
+    {
+        return v.floor();
+    }
+    #[allow(unreachable_code)]
     if v.abs() < 2_147_483_648.0 {
         let i = v as i32;
         if v - f64::from(i) < 0.0 {
@@ -71,6 +97,52 @@ fn floor_f(v: f64) -> f64 {
         }
     } else {
         v.floor()
+    }
+}
+
+/// Bit-exact IEEE-754 trilinear interpolation: evaluates all 4 X-lerps in a single AVX2 `__m256d`
+/// vector op (without FMA) so results remain identical to scalar `a + t * (b - a)` to the last ULP.
+#[inline(always)]
+#[allow(clippy::too_many_arguments)]
+fn trilerp(
+    u: f64,
+    v: f64,
+    w: f64,
+    x00: f64,
+    x10: f64,
+    x01: f64,
+    x11: f64,
+    y00: f64,
+    y10: f64,
+    y01: f64,
+    y11: f64,
+) -> f64 {
+    #[cfg(all(target_arch = "x86_64", target_feature = "avx2"))]
+    {
+        use core::arch::x86_64::*;
+        // SAFETY: `target_feature = "avx2"` is enabled at compile time.
+        unsafe {
+            let a = _mm256_setr_pd(x00, x01, y00, y01);
+            let b = _mm256_setr_pd(x10, x11, y10, y11);
+            let uv = _mm256_set1_pd(u);
+            // Exact IEEE-754 `a + u * (b - a)` across all 4 lanes in parallel.
+            let l = _mm256_add_pd(a, _mm256_mul_pd(uv, _mm256_sub_pd(b, a)));
+            let mut lanes = [0.0f64; 4];
+            _mm256_storeu_pd(lanes.as_mut_ptr(), l);
+            let m0 = lerp(v, lanes[0], lanes[1]);
+            let m1 = lerp(v, lanes[2], lanes[3]);
+            return lerp(w, m0, m1);
+        }
+    }
+    #[allow(unreachable_code)]
+    {
+        let l0 = lerp(u, x00, x10);
+        let l1 = lerp(u, x01, x11);
+        let l2 = lerp(u, y00, y10);
+        let l3 = lerp(u, y01, y11);
+        let m0 = lerp(v, l0, l1);
+        let m1 = lerp(v, l2, l3);
+        lerp(w, m0, m1)
     }
 }
 
@@ -176,15 +248,7 @@ impl ImprovedNoise {
         let y01 = grad_dot(self.p(ab + zi + 1), dx, dy_grad - 1.0, dz - 1.0);
         let y11 = grad_dot(self.p(bb + zi + 1), dx - 1.0, dy_grad - 1.0, dz - 1.0);
 
-        let l0 = lerp(u, x00, x10);
-        let l1 = lerp(u, x01, x11);
-        let l2 = lerp(u, y00, y10);
-        let l3 = lerp(u, y01, y11);
-
-        let m0 = lerp(v, l0, l1);
-        let m1 = lerp(v, l2, l3);
-
-        lerp(w, m0, m1)
+        trilerp(u, v, w, x00, x10, x01, x11, y00, y10, y01, y11)
     }
 
     #[inline(always)]
@@ -244,15 +308,7 @@ impl ImprovedNoise {
         let y01 = grad_dot(self.p(ab + zi + 1), dx, dy_grad - 1.0, dz - 1.0);
         let y11 = grad_dot(self.p(bb + zi + 1), dx - 1.0, dy_grad - 1.0, dz - 1.0);
 
-        let l0 = lerp(xz.u, x00, x10);
-        let l1 = lerp(xz.u, x01, x11);
-        let l2 = lerp(xz.u, y00, y10);
-        let l3 = lerp(xz.u, y01, y11);
-
-        let m0 = lerp(v, l0, l1);
-        let m1 = lerp(v, l2, l3);
-
-        lerp(xz.w, m0, m1)
+        trilerp(xz.u, v, xz.w, x00, x10, x01, x11, y00, y10, y01, y11)
     }
 
     /// Vanilla's `ImprovedNoise.noise(x, y, z, yScale, yMax)` supporting Y-smearing for `BlendedNoise`.

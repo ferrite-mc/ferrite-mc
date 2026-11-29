@@ -523,18 +523,11 @@ impl<D: RegionData> Regionizer<D> {
             .copied()
             .filter(|&section| self.is_dead_section(section))
             .collect();
-        let radius = self.empty_radius;
-        self.empty_radius = 0;
         for section in dead {
-            if !self.sections.contains_key(&section) {
-                continue;
+            if let Some(&(_, owner_id)) = self.sections.get(&section) {
+                self.retire_empty_section(section, owner_id);
             }
-            let ghost = ChunkPos(section.0 << self.shift, section.1 << self.shift);
-            self.chunks.insert(ghost, 1);
-            self.sections.get_mut(&section).unwrap().0 = 1;
-            self.remove_chunk(ghost);
         }
-        self.empty_radius = radius;
     }
     pub fn remove_chunk(&mut self, chunk: ChunkPos) -> bool {
         let Some(count) = self.chunks.get_mut(&chunk) else {
@@ -556,16 +549,20 @@ impl<D: RegionData> Regionizer<D> {
             // markNotTicking performs threshold-based cleanup.
             return true;
         }
+        self.retire_empty_section(section, id);
+        true
+    }
+    fn retire_empty_section(&mut self, section: SectionPos, id: RegionId) {
         self.sections.remove(&section);
         self.regions.get_mut(&id).unwrap().sections.remove(&section);
         if self.regions[&id].sections.is_empty() {
             let mut region = self.regions.remove(&id).unwrap();
             region.state = RegionState::Dead;
             self.retired.push(region.data.unwrap());
-            return true;
+            return;
         }
         if self.still_connected(id, section) {
-            return true;
+            return;
         }
         let mut remaining = std::mem::take(&mut self.regions.get_mut(&id).unwrap().sections);
         let mut components = Vec::new();
@@ -612,7 +609,6 @@ impl<D: RegionData> Regionizer<D> {
             region.tick_count = tick_count;
             self.regions.insert(new_id, region);
         }
-        true
     }
 }
 

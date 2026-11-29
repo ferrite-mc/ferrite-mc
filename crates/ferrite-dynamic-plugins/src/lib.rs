@@ -823,18 +823,24 @@ impl DynamicPluginManager {
     pub fn load_library(&self, path: &Path) -> Result<LoadedDynamicPlugin, DynamicLoadError> {
         let canonical = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
         let source_mtime = file_mtime(&canonical);
-        let staged_path = self.stage_copy(&canonical)?;
+        struct StageFileGuard(Option<PathBuf>);
+        impl Drop for StageFileGuard {
+            fn drop(&mut self) {
+                if let Some(p) = self.0.take() {
+                    let _ = std::fs::remove_file(p);
+                }
+            }
+        }
+        let mut staged_guard = StageFileGuard(Some(self.stage_copy(&canonical)?));
+        let staged_path_ref = staged_guard.0.as_ref().unwrap().clone();
 
         // SAFETY: We validate the exported symbol signature, non-null vtable pointer, and ABI
         // version before calling any function pointer, and retain `Library` for the lifetime of
         // the instance.
         let library = unsafe {
-            Library::new(&staged_path).map_err(|source| {
-                let _ = std::fs::remove_file(&staged_path);
-                DynamicLoadError::Open {
-                    path: canonical.clone(),
-                    source,
-                }
+            Library::new(&staged_path_ref).map_err(|source| DynamicLoadError::Open {
+                path: canonical.clone(),
+                source,
             })?
         };
         let vtable = unsafe {
@@ -917,7 +923,7 @@ impl DynamicPluginManager {
                 vtable,
                 vtable_v2,
                 source_mtime,
-                staged_path: Some(staged_path),
+                staged_path: staged_guard.0.take(),
                 disabled: false,
                 library: Some(library),
             });

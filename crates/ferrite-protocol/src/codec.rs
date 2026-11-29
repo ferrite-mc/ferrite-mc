@@ -95,6 +95,26 @@ impl VarInt {
     /// Decode from a partial buffer: `Ok(None)` means more bytes are needed.
     #[inline]
     pub fn decode_partial(buf: &[u8]) -> Result<Option<(i32, usize)>, DecodeError> {
+        #[cfg(all(target_arch = "x86_64", target_feature = "bmi2"))]
+        if buf.len() >= 8 {
+            const DATA_MASK: [u64; 6] = [
+                0,
+                0x0000_0000_0000_007f,
+                0x0000_0000_0000_7f7f,
+                0x0000_0000_007f_7f7f,
+                0x0000_0000_7f7f_7f7f,
+                0x0000_000f_7f7f_7f7f,
+            ];
+            let word = u64::from_le_bytes(buf[..8].try_into().unwrap());
+            let term = (!word) & 0x0000_0080_8080_8080;
+            if term == 0 {
+                return Err(DecodeError::VarIntTooLong);
+            }
+            let len = ((term.trailing_zeros() as usize) >> 3) + 1;
+            // SAFETY: `target_feature = "bmi2"` is enabled at compile time.
+            let val = unsafe { core::arch::x86_64::_pext_u64(word, DATA_MASK[len]) } as i32;
+            return Ok(Some((val, len)));
+        }
         // One- and two-byte values dominate packet data and exit with one test.
         if let Some(&first) = buf.first() {
             if first & 0x80 == 0 {
