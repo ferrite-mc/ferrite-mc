@@ -4548,6 +4548,92 @@ mod tests {
         }
     }
 
+    /// Dumps the three worst layers of `CAVE_CHUNK=cx,cz` as maps: `.` air in both, `#` solid in
+    /// both, `V` air only in vanilla, `O` air only in ours.
+    #[test]
+    #[ignore = "needs an oracle world"]
+    fn debug_cave_slice() {
+        let files = std::env::var("FERRITE_OVERWORLD_REGIONS").unwrap();
+        let at = std::env::var("CAVE_CHUNK").unwrap();
+        let (cx, cz): (i32, i32) = {
+            let mut it = at.split(',').map(|v| v.parse().unwrap());
+            (it.next().unwrap(), it.next().unwrap())
+        };
+        let base = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../vanilla/26.3/generated");
+        let registry = Arc::new(RuntimeRegistry::load(&base).unwrap());
+        let g = RustGenerator::with_vanilla_data(777, Arc::clone(&registry), &base);
+        let mut found = None;
+        for file in files.split(',') {
+            let name = Path::new(file)
+                .file_name()
+                .unwrap()
+                .to_string_lossy()
+                .into_owned();
+            let parts: Vec<&str> = name.trim_end_matches(".mca").split('.').collect();
+            let (rx, rz): (i32, i32) = (parts[1].parse().unwrap(), parts[2].parse().unwrap());
+            if (rx, rz) == (cx.div_euclid(32), cz.div_euclid(32)) {
+                let region = ferrite_world::RegionFile::open(Path::new(file), rx, rz).unwrap();
+                found = region.read_chunk(cx, cz).unwrap();
+            }
+        }
+        let (_, tag) = ferrite_nbt::binary::read_named(&found.unwrap()).unwrap();
+        let van = ferrite_world::chunk_from_nbt(&tag, -64, 384, registry.as_ref()).unwrap();
+        let ours = g.generate(Dimension::Overworld, cx, cz).unwrap().chunk;
+        let air = |c: &ferrite_world::Chunk, x: u8, y: i32, z: u8| {
+            c.block(x, y, z)
+                .is_some_and(|s| ferrite_data::block_props::get(s as u16).is_air)
+        };
+        let mut layers: Vec<(usize, i32)> = (-60..40)
+            .map(|y| {
+                let mut n = 0;
+                for z in 0..16u8 {
+                    for x in 0..16u8 {
+                        if air(&van, x, y, z) != air(&ours, x, y, z) {
+                            n += 1;
+                        }
+                    }
+                }
+                (n, y)
+            })
+            .collect();
+        layers.sort_by_key(|l| std::cmp::Reverse(l.0));
+        if let Ok(probe) = std::env::var("CAVE_PROBE") {
+            let v: Vec<i32> = probe.split(',').map(|v| v.parse().unwrap()).collect();
+            let name = |c: &ferrite_world::Chunk| {
+                c.block(v[0] as u8, v[1], v[2] as u8)
+                    .and_then(|s| ferrite_data::blocks::state(s as u16))
+                    .map_or_else(|| "?".to_owned(), |(n, _)| n.to_owned())
+            };
+            eprintln!("DBGPROBE vanilla {} ours {}", name(&van), name(&ours));
+            let quart = |c: &ferrite_world::Chunk| {
+                let section = ((v[1] + 64) >> 4) as usize;
+                let index = (((v[1] + 64) & 15) >> 2) as usize * 16
+                    + (v[2] as usize >> 2) * 4
+                    + (v[0] as usize >> 2);
+                c.sections()[section].biomes().get(index).unwrap_or(0)
+            };
+            eprintln!(
+                "DBGPROBE biome vanilla {} ours {}",
+                registry.biome_name(quart(&van)).unwrap_or("?"),
+                registry.biome_name(quart(&ours)).unwrap_or("?")
+            );
+        }
+        for (n, y) in layers.iter().take(3) {
+            eprintln!("DBGSLICE y {y} differing {n}");
+            for z in 0..16u8 {
+                let row: String = (0..16u8)
+                    .map(|x| match (air(&van, x, *y, z), air(&ours, x, *y, z)) {
+                        (true, true) => '.',
+                        (false, false) => '#',
+                        (true, false) => 'V',
+                        (false, true) => 'O',
+                    })
+                    .collect();
+                eprintln!("DBGSLICE {row}");
+            }
+        }
+    }
+
     /// Compares the stronghold blocks at `STRONGHOLD_CHUNK=cx,cz` with an oracle world, block by
     /// block inside the piece boxes. Regions in `FERRITE_OVERWORLD_REGIONS`.
     #[test]
