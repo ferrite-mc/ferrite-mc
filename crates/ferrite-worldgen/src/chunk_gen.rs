@@ -190,12 +190,17 @@ pub struct NoiseGeneratorSettings {
     pub palette: TerrainPalette,
 }
 
+/// The 2D climate channels of a quart column and its best `depth == 0` biome with distance.
+type QuartColumn = ([f32; 6], Option<(u32, i64)>);
+
 /// The world access of the surface build: biomes from the climate sampler and the preliminary
 /// surface level of the chunk.
 struct GenSurfaceEnv<'a> {
     generator: &'a NoiseChunkGenerator,
     cache: &'a mut EvalCache,
     biomes: std::collections::HashMap<(i32, i32, i32), u32>,
+    /// Per quart column: the 2D climate channels and the best `depth == 0` biome.
+    columns: std::collections::HashMap<(i32, i32), QuartColumn>,
     base_x: i32,
     base_z: i32,
     /// `chunk_surface_level` at the four chunk corners (`[x][z]`).
@@ -236,12 +241,46 @@ impl crate::material::SurfaceEnv for GenSurfaceEnv<'_> {
             return biome;
         }
         let (wx, wy, wz) = (quart_x << 2, quart_y << 2, quart_z << 2);
-        let target = self.generator.settings.climate.sample_cached(
-            FunctionContext::new(wx, wy, wz),
-            &self.generator.noises,
-            self.cache,
-        );
-        let biome = self.generator.biome_from_sample(wx, wz, target);
+        let generator = self.generator;
+        let settings = &generator.settings;
+        let biome = if settings.end_biomes.is_none()
+            && !settings.climate.horizontal_channels_depend_on_y()
+        {
+            // The same column shortcut as the chunk's biome grid: one R-tree search per column
+            // finds the best `depth == 0` biome, and only cave biomes are tested per height.
+            let ctx_2d = FunctionContext::new(wx, settings.sea_level + 4, wz);
+            let (base_2d, col_zero) =
+                *self.columns.entry((quart_x, quart_z)).or_insert_with(|| {
+                    let base_2d = settings.climate.sample_2d_channels_cached(
+                        ctx_2d,
+                        &generator.noises,
+                        self.cache,
+                    );
+                    (
+                        base_2d,
+                        settings.biome_source.find_zero_depth_column_biome(base_2d),
+                    )
+                });
+            let target = settings.climate.sample_depth_with_2d(
+                FunctionContext::new(wx, wy, wz),
+                &generator.noises,
+                self.cache,
+                base_2d,
+            );
+            match col_zero {
+                Some((zero_biome, zero_dist)) => settings
+                    .biome_source
+                    .find_biome_with_column_zero_depth(target, zero_biome, zero_dist),
+                None => generator.biome_from_sample(wx, wz, target),
+            }
+        } else {
+            let target = settings.climate.sample_cached(
+                FunctionContext::new(wx, wy, wz),
+                &generator.noises,
+                self.cache,
+            );
+            generator.biome_from_sample(wx, wz, target)
+        };
         self.biomes.insert((quart_x, quart_y, quart_z), biome);
         biome
     }
@@ -1554,6 +1593,7 @@ impl NoiseChunkGenerator {
             generator: self,
             cache: &mut surface_cache,
             biomes: std::collections::HashMap::new(),
+            columns: std::collections::HashMap::new(),
             base_x,
             base_z,
             corners: None,
