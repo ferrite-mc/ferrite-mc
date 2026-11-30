@@ -30,6 +30,16 @@ impl Rotation {
         })
     }
 
+    /// The rotation for `steps` clockwise quarter turns.
+    pub fn from_steps(steps: u8) -> Self {
+        match steps % 4 {
+            0 => Self::None,
+            1 => Self::Clockwise90,
+            2 => Self::Clockwise180,
+            _ => Self::CounterClockwise90,
+        }
+    }
+
     fn steps(self) -> u8 {
         match self {
             Self::None => 0,
@@ -200,6 +210,20 @@ impl Template {
             palette,
             blocks,
             entities,
+        })
+    }
+
+    /// The template's blocks as stored: position, resolved state (jigsaws already replaced by
+    /// their `final_state`) and block entity NBT. `structure_void` and `structure_block` are
+    /// included; callers drop them like vanilla's `BlockIgnoreProcessor`.
+    pub fn raw_blocks(&self) -> impl Iterator<Item = ([i32; 3], u16, Option<&Compound>)> + '_ {
+        self.blocks.iter().filter_map(|(pos, index, nbt)| {
+            let state = if *index > usize::MAX / 2 {
+                u16::try_from(usize::MAX - index).ok()
+            } else {
+                self.palette.get(*index).copied().flatten()
+            }?;
+            Some((*pos, state, nbt.as_ref()))
         })
     }
 

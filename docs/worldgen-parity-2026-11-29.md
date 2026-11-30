@@ -51,10 +51,16 @@ locally with Vineflower; nothing from Mojang is committed.
 * Feature decoration (trees, disks, basalt blobs, ores) is not vanilla's placed-feature pipeline;
   the iceberg *feature* in particular is missing.
 * Stronghold blocks are not generated (only the layout, which feeds the Beardifier).
-* Structure blocks: only the start chunk gets an approximate "landmark" build (`rust_decorate.rs`);
-  vanilla places every piece's blocks in every chunk it touches (templates, processors, loot seeds).
-  The jigsaw *layout* and the nether fortress blocks are exact; the block placement for villages,
-  strongholds and the other structures is the largest remaining gap.
+* Jigsaw structure blocks (villages, pillager outposts, bastions, ancient cities, trail ruins, trial
+  chambers) are placed from the exact piece layout in every chunk a piece touches
+  (`rust_structure_blocks.rs`): template blocks with rotation, `BlockIgnore` (air too for
+  `legacy_single_pool_element`), jigsaw `final_state`, the `rule`, `protected_blocks` and `block_rot`
+  processors, the terrain-matching gravity (`WORLD_SURFACE_WG`, -1) and waterlogging. Checked against the
+  seed-777 server (`debug_structure_blocks`): village_plains 94.4% and village_snowy 91.1% of the blocks
+  inside the piece boxes match; what remains is trees, ores and grass from the feature pipeline. Not
+  modelled: the `capped` processor, template entities, chest loot seeds. Non-jigsaw structures (igloo,
+  shipwreck, ruined portal, ...) keep the start-chunk approximation (`rust_decorate.rs`), and the
+  stronghold has its layout only.
 * Igloo pieces are implemented from the decompiled source but not oracle-checked; likewise desert/jungle
   pyramid, woodland mansion, ocean monument, end city (the seed-777 oracle area contains none).
 * Buried treasure, shipwreck, ocean ruin and swamp hut y is the pre-placement constant. Vanilla

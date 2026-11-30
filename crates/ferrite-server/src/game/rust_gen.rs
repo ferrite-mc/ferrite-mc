@@ -40,6 +40,8 @@ mod pieces;
 mod placement;
 #[path = "rust_stronghold.rs"]
 mod stronghold;
+#[path = "rust_structure_blocks.rs"]
+mod structure_blocks;
 
 /// `Structure.terrainAdaptation()` of the 26.3 structures (from `worldgen/structure/*.json`).
 fn terrain_adaptation(id: &str) -> ferrite_worldgen::beardifier::TerrainAdjustment {
@@ -1139,6 +1141,85 @@ impl RustGenerator {
     /// `Beardifier.forStructuresInChunk`: the terrain adaptation of the jigsaw structures near a
     /// chunk. A start counts when its pieces' box touches the chunk, as in the structure
     /// references vanilla keeps per chunk; its pieces then count within 12 blocks.
+    /// Writes the template blocks of every jigsaw piece that touches chunk `(x, z)` and returns
+    /// the block entities among them.
+    #[allow(clippy::too_many_arguments)]
+    fn place_structure_blocks(
+        &self,
+        dimension: Dimension,
+        x: i32,
+        z: i32,
+        min_y: i32,
+        height_blocks: u32,
+        raw_blocks: &mut [u16],
+        surface_h: &[u16; 256],
+    ) -> Vec<((u8, i32, u8), BlockEntity)> {
+        let mut entities = Vec::new();
+        let mut surface = [0i32; 256];
+        for (out, &h) in surface.iter_mut().zip(surface_h.iter()) {
+            *out = min_y + i32::from(h);
+        }
+        let max_y = min_y + height_blocks as i32 - 1;
+        let (base_x, base_z) = (x * 16, z * 16);
+        let mut seen: Vec<(&str, i32, i32)> = Vec::new();
+        let root = self.assembly.data_root();
+        for spec in STRUCTURE_SPECS.iter().filter(|s| s.dimension == dimension) {
+            let short = spec.id.strip_prefix("minecraft:").unwrap_or(spec.id);
+            if !self.assembly.knows(short) {
+                continue;
+            }
+            let (rx, rz) = (x.div_euclid(spec.spacing), z.div_euclid(spec.spacing));
+            let reach = 160 / (spec.spacing * 16) + 1;
+            for dz in -reach..=reach {
+                for dx in -reach..=reach {
+                    let Some((scx, scz)) = self.spec_start_chunk(spec, rx + dx, rz + dz) else {
+                        continue;
+                    };
+                    if (scx - x).abs() > 8
+                        || (scz - z).abs() > 8
+                        || seen.contains(&(spec.id, scx, scz))
+                    {
+                        continue;
+                    }
+                    seen.push((spec.id, scx, scz));
+                    let Some(start) = self.jigsaw_start(dimension, short, scx, scz) else {
+                        continue;
+                    };
+                    for piece in &start.pieces {
+                        let placed = {
+                            let view = structure_blocks::ChunkView {
+                                blocks: raw_blocks,
+                                min_y,
+                                max_y,
+                                base_x,
+                                base_z,
+                                surface: &surface,
+                            };
+                            structure_blocks::piece_blocks(root, piece, &view)
+                        };
+                        for block in placed {
+                            let [bx, by, bz] = block.pos;
+                            let (lx, lz) = ((bx - base_x) as usize, (bz - base_z) as usize);
+                            raw_blocks[(by - min_y) as usize * 256 + lz * 16 + lx] = block.state;
+                            let key = (lx as u8, by, lz as u8);
+                            entities.retain(|(k, _): &((u8, i32, u8), BlockEntity)| *k != key);
+                            if let Some(mut nbt) = block.nbt
+                                && let Some(Tag::String(id)) = nbt.get("id").cloned()
+                                && let Some(type_id) = self.registry.entity_id(&id)
+                            {
+                                for field in ["id", "x", "y", "z"] {
+                                    nbt.shift_remove(field);
+                                }
+                                entities.push((key, BlockEntity { type_id, data: nbt }));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        entities
+    }
+
     fn beardifier_for_chunk(
         &self,
         dimension: Dimension,
@@ -2038,9 +2119,24 @@ impl ChunkGenerator for RustGenerator {
             fortress_entities = entities;
             self.fix_fortress_fences(x, z, &mut raw_blocks, min_y, height_blocks, &fences);
         }
+        // Jigsaw structures are built from their real pieces, in every chunk they touch.
+        let structure_entities = self.place_structure_blocks(
+            dimension,
+            x,
+            z,
+            min_y,
+            height_blocks,
+            &mut raw_blocks,
+            &surface_h,
+        );
         let starts: Vec<_> = starts
             .into_iter()
-            .filter(|(id, _)| id != "minecraft:fortress")
+            .filter(|(id, _)| {
+                id != "minecraft:fortress"
+                    && !self
+                        .assembly
+                        .knows(id.strip_prefix("minecraft:").unwrap_or(id))
+            })
             .collect();
         let (max_deco_y, mut deco_block_entities) = decorate::decorate_chunk_u16(
             decorate::DecorateSpec {
@@ -2089,6 +2185,9 @@ impl ChunkGenerator for RustGenerator {
                 &raw_blocks[sy * 4096..(sy + 1) * 4096],
                 self.registry.as_ref(),
             );
+        }
+        for (pos, entity) in structure_entities {
+            chunk.block_entities.insert(pos, entity);
         }
         for (pos, entity) in deco_block_entities {
             match entity {
@@ -3353,9 +3452,11 @@ mod tests {
             }
             total += 256;
             exact += same;
-            // A column or two may differ where a feature or structure block sits on the terrain.
+            // A few columns differ where a feature (tree, grass) or a village block (path, farm
+            // soil) sits on the terrain: the village pieces are placed now, features are not
+            // vanilla's yet.
             assert!(
-                same >= 253,
+                same >= 245,
                 "chunk {cx},{cz}: only {same}/256 columns match the server"
             );
         }
@@ -3557,6 +3658,98 @@ mod tests {
             }
         }
         eprintln!("DBGSTERRAIN total {total} wrong {wrong}");
+    }
+
+    /// Compares the jigsaw structure blocks of the start at `STRUCTURE_CHUNK=cx,cz`
+    /// (`STRUCTURE_ID`, default `village_snowy`) with an oracle world, block by block inside the
+    /// pieces' boxes. Regions in `FERRITE_OVERWORLD_REGIONS`.
+    #[test]
+    #[ignore = "needs an oracle world"]
+    fn debug_structure_blocks() {
+        let files = std::env::var("FERRITE_OVERWORLD_REGIONS").unwrap();
+        let at = std::env::var("STRUCTURE_CHUNK").unwrap();
+        let id = std::env::var("STRUCTURE_ID").unwrap_or_else(|_| "village_snowy".into());
+        let (sx, sz): (i32, i32) = {
+            let mut it = at.split(',').map(|v| v.parse().unwrap());
+            (it.next().unwrap(), it.next().unwrap())
+        };
+        let base = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../vanilla/26.3/generated");
+        let registry = Arc::new(RuntimeRegistry::load(&base).unwrap());
+        let g = RustGenerator::with_vanilla_data(777, Arc::clone(&registry), &base);
+        let start = g.jigsaw_start(Dimension::Overworld, &id, sx, sz).unwrap();
+        let mut regions = HashMap::new();
+        for file in files.split(',') {
+            let name = Path::new(file)
+                .file_name()
+                .unwrap()
+                .to_string_lossy()
+                .into_owned();
+            let parts: Vec<&str> = name.trim_end_matches(".mca").split('.').collect();
+            let (rx, rz): (i32, i32) = (parts[1].parse().unwrap(), parts[2].parse().unwrap());
+            regions.insert(
+                (rx, rz),
+                ferrite_world::RegionFile::open(Path::new(file), rx, rz).unwrap(),
+            );
+        }
+        let name_of = |c: &ferrite_world::Chunk, x: u8, y: i32, z: u8| {
+            c.block(x, y, z)
+                .and_then(|s| ferrite_data::blocks::state(s as u16))
+                .map_or_else(
+                    || "?".to_owned(),
+                    |(n, _)| n.trim_start_matches("minecraft:").to_owned(),
+                )
+        };
+        let (mut total, mut wrong, mut chunks) = (0usize, 0usize, 0usize);
+        let mut kinds: HashMap<(String, String), usize> = HashMap::new();
+        for cz in sz - 10..=sz + 10 {
+            for cx in sx - 10..=sx + 10 {
+                let Some(region) = regions.get(&(cx.div_euclid(32), cz.div_euclid(32))) else {
+                    continue;
+                };
+                let Ok(Some(bytes)) = region.read_chunk(cx, cz) else {
+                    continue;
+                };
+                let (_, tag) = ferrite_nbt::binary::read_named(&bytes).unwrap();
+                if !matches!(&tag, Tag::Compound(c)
+                    if matches!(c.get("Status"), Some(Tag::String(s)) if s.ends_with("full")))
+                {
+                    continue;
+                }
+                chunks += 1;
+                let van = ferrite_world::chunk_from_nbt(&tag, -64, 384, registry.as_ref()).unwrap();
+                let ours = g.generate(Dimension::Overworld, cx, cz).unwrap().chunk;
+                for z in 0..16u8 {
+                    for x in 0..16u8 {
+                        let (wx, wz) = (cx * 16 + i32::from(x), cz * 16 + i32::from(z));
+                        for y in -60..200 {
+                            if !start.pieces.iter().any(|p| {
+                                let b = p.bounds;
+                                wx >= b[0]
+                                    && wx <= b[3]
+                                    && y >= b[1]
+                                    && y <= b[4]
+                                    && wz >= b[2]
+                                    && wz <= b[5]
+                            }) {
+                                continue;
+                            }
+                            total += 1;
+                            let (a, b) = (name_of(&van, x, y, z), name_of(&ours, x, y, z));
+                            if a != b {
+                                wrong += 1;
+                                *kinds.entry((a, b)).or_default() += 1;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        let mut top: Vec<_> = kinds.into_iter().collect();
+        top.sort_by_key(|(_, n)| std::cmp::Reverse(*n));
+        eprintln!("DBGSTRUCT chunks {chunks} total {total} wrong {wrong}");
+        for ((a, b), n) in top.iter().take(25) {
+            eprintln!("DBGSTRUCT  vanilla {a} ours {b}: {n}");
+        }
     }
 
     #[test]

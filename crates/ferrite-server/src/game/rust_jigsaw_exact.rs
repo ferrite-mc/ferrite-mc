@@ -149,6 +149,11 @@ enum Element {
     Single {
         template: Arc<Template>,
         rigid: bool,
+        /// The element's `location` and `processors` (a list name or an inline list).
+        location: String,
+        processors: Value,
+        /// `LegacySinglePoolElement` also ignores the template's air.
+        ignore_air: bool,
     },
     List {
         elements: Vec<Arc<Element>>,
@@ -160,6 +165,26 @@ enum Element {
 }
 
 impl Element {
+    /// The templates a piece with this element places, in order.
+    fn templates(&self) -> Vec<PieceTemplate> {
+        match self {
+            Self::Single {
+                location,
+                processors,
+                rigid,
+                ignore_air,
+                ..
+            } => vec![PieceTemplate {
+                location: location.clone(),
+                processors: processors.clone(),
+                rigid: *rigid,
+                ignore_air: *ignore_air,
+            }],
+            Self::List { elements, .. } => elements.iter().flat_map(|e| e.templates()).collect(),
+            Self::Empty | Self::Feature { .. } => Vec::new(),
+        }
+    }
+
     fn rigid(&self) -> bool {
         match self {
             Self::Empty => true,
@@ -429,9 +454,23 @@ pub(super) trait Terrain {
     fn max_y(&self) -> i32;
 }
 
+/// One template of a piece (`SinglePoolElement`): what is placed and how it is processed.
+#[derive(Clone, Debug)]
+pub(super) struct PieceTemplate {
+    pub location: String,
+    pub processors: Value,
+    pub rigid: bool,
+    /// `BlockIgnoreProcessor.STRUCTURE_AND_AIR` instead of `STRUCTURE_BLOCK`.
+    pub ignore_air: bool,
+}
+
 /// A placed piece's box.
 #[derive(Clone, Debug)]
 pub(super) struct Piece {
+    /// The templates placed at `position` with `rotation` (a list element has several).
+    pub templates: Vec<PieceTemplate>,
+    pub position: [i32; 3],
+    pub rotation: u8,
     pub bounds: Bounds,
     /// `getElement().getProjection() == RIGID`.
     pub rigid: bool,
@@ -463,6 +502,11 @@ impl Library {
             pools: Mutex::new(HashMap::new()),
             defs: Mutex::new(HashMap::new()),
         }
+    }
+
+    /// `<vanilla data>/data/minecraft`.
+    pub(super) fn data_root(&self) -> &Path {
+        &self.root
     }
 
     fn def(&self, structure: &str) -> Option<Arc<Def>> {
@@ -574,7 +618,13 @@ impl Library {
                         jigsaws: Vec::new(),
                     })
                 });
-                Some(Element::Single { template, rigid })
+                Some(Element::Single {
+                    template,
+                    rigid,
+                    location: location.to_owned(),
+                    processors: json.get("processors").cloned().unwrap_or(Value::Null),
+                    ignore_air: kind.ends_with("legacy_single_pool_element"),
+                })
             }
             _ => None,
         }
@@ -755,6 +805,9 @@ impl Library {
             pieces: pieces
                 .into_iter()
                 .map(|p| Piece {
+                    templates: p.element.templates(),
+                    position: p.position,
+                    rotation: p.rotation,
                     bounds: p.bounds,
                     rigid: p.element.rigid(),
                     ground_level_delta: p.ground_level_delta,
