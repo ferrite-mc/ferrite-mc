@@ -26,11 +26,15 @@
   (`debug_overworld_veins`): 32 of 32 `raw_iron_block`/`raw_copper_block` positions in 120 chunks match.
 - **Nether fossil** (`beard_thin`, one piece) and every structure reference now use the +-12 box
   inflation of `Structure.adjustBoundingBox`; the nether is fed to the Beardifier.
+- **Strongholds** (`rust_stronghold.rs`): the full piece tree (weights, small-door children, filler
+  corridor, retry until a portal room exists, shift below sea level) feeds the `bury` Beardifier; both
+  oracle strongholds match box for box.
+- **Frozen ocean icebergs** in `material.rs`, verified against an oracle world.
 - Fortress fences connect to soul sand and bone blocks.
 
 ## Not done
 
-- Stronghold `bury` Beardifier: no piece boxes are available yet.
+- Stronghold blocks (the layout is done, see `rust_stronghold.rs`).
 - Placement-time y correction of single-piece structures (buried treasure, shipwreck, ocean ruin,
   swamp hut, pyramids, igloo): vanilla mutates the piece box when the first chunk containing it is
   decorated, so the result depends on chunk generation order and has no fixed oracle.

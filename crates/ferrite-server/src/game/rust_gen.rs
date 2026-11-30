@@ -38,6 +38,8 @@ mod mineshaft;
 mod pieces;
 #[path = "rust_placement.rs"]
 mod placement;
+#[path = "rust_stronghold.rs"]
+mod stronghold;
 
 /// `Structure.terrainAdaptation()` of the 26.3 structures (from `worldgen/structure/*.json`).
 fn terrain_adaptation(id: &str) -> ferrite_worldgen::beardifier::TerrainAdjustment {
@@ -2222,6 +2224,8 @@ impl ChunkGenerator for RustGenerator {
                             // them, in the start chunk when a piece reaches it.
                             let pos = self
                                 .jigsaw_piece_boxes(spec.dimension, spec.id, scx, scz)
+                                // Strongholds are located by their start chunk, not a piece.
+                                .filter(|_| spec.id != "minecraft:stronghold")
                                 .and_then(|boxes| {
                                     let (lo_x, lo_z) = (scx * 16, scz * 16);
                                     boxes
@@ -3477,6 +3481,97 @@ mod tests {
         assert!(g.nether.settings.material.is_some());
     }
 
+    /// Air/solid mismatches around an oracle stronghold, outside its piece boxes (whose blocks are
+    /// not generated yet). `STRONGHOLD_CHUNK=cx,cz`, regions in `FERRITE_OVERWORLD_REGIONS`.
+    #[test]
+    #[ignore = "needs an oracle world"]
+    fn debug_stronghold_terrain() {
+        let files = std::env::var("FERRITE_OVERWORLD_REGIONS").unwrap();
+        let at = std::env::var("STRONGHOLD_CHUNK").unwrap();
+        let (sx, sz): (i32, i32) = {
+            let mut it = at.split(',').map(|v| v.parse().unwrap());
+            (it.next().unwrap(), it.next().unwrap())
+        };
+        let base = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../vanilla/26.3/generated");
+        let registry = Arc::new(RuntimeRegistry::load(&base).unwrap());
+        let g = RustGenerator::with_vanilla_data(777, Arc::clone(&registry), &base);
+        let boxes: Vec<[i32; 6]> = stronghold::layout(777, sx, sz, 63, -64)
+            .iter()
+            .map(|p| p.bounds)
+            .collect();
+        let (mut total, mut wrong) = (0usize, 0usize);
+        let mut regions = HashMap::new();
+        for file in files.split(',') {
+            let name = Path::new(file)
+                .file_name()
+                .unwrap()
+                .to_string_lossy()
+                .into_owned();
+            let parts: Vec<&str> = name.trim_end_matches(".mca").split('.').collect();
+            let (rx, rz): (i32, i32) = (parts[1].parse().unwrap(), parts[2].parse().unwrap());
+            regions.insert(
+                (rx, rz),
+                ferrite_world::RegionFile::open(Path::new(file), rx, rz).unwrap(),
+            );
+        }
+        let is_air = |c: &ferrite_world::Chunk, x: u8, y: i32, z: u8| {
+            c.block(x, y, z)
+                .and_then(|s| ferrite_data::blocks::state(s as u16))
+                .is_none_or(|(n, _)| n.ends_with("air") || n.ends_with("water"))
+        };
+        for cz in sz - 6..=sz + 6 {
+            for cx in sx - 6..=sx + 6 {
+                let Some(region) = regions.get(&(cx.div_euclid(32), cz.div_euclid(32))) else {
+                    continue;
+                };
+                let Ok(Some(bytes)) = region.read_chunk(cx, cz) else {
+                    continue;
+                };
+                let (_, tag) = ferrite_nbt::binary::read_named(&bytes).unwrap();
+                if !matches!(&tag, Tag::Compound(c)
+                    if matches!(c.get("Status"), Some(Tag::String(s)) if s.ends_with("full")))
+                {
+                    continue;
+                }
+                let van = ferrite_world::chunk_from_nbt(&tag, -64, 384, registry.as_ref()).unwrap();
+                let ours = g.generate(Dimension::Overworld, cx, cz).unwrap().chunk;
+                for z in 0..16u8 {
+                    for x in 0..16u8 {
+                        for y in -60..50 {
+                            let (wx, wz) = (cx * 16 + i32::from(x), cz * 16 + i32::from(z));
+                            if boxes.iter().any(|b| {
+                                wx >= b[0] - 1
+                                    && wx <= b[3] + 1
+                                    && y >= b[1] - 1
+                                    && y <= b[4] + 1
+                                    && wz >= b[2] - 1
+                                    && wz <= b[5] + 1
+                            }) {
+                                continue;
+                            }
+                            total += 1;
+                            wrong += usize::from(is_air(&van, x, y, z) != is_air(&ours, x, y, z));
+                        }
+                    }
+                }
+            }
+        }
+        eprintln!("DBGSTERRAIN total {total} wrong {wrong}");
+    }
+
+    #[test]
+    #[ignore = "prints coordinates"]
+    fn debug_stronghold_cells() {
+        let base = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../vanilla/26.3/generated");
+        let registry = Arc::new(RuntimeRegistry::load(&base).unwrap());
+        let g = RustGenerator::with_vanilla_data(777, Arc::clone(&registry), &base);
+        let mut cells: Vec<_> = g.stronghold_cells().values().copied().collect();
+        cells.sort_by_key(|(x, z)| x * x + z * z);
+        for (x, z) in cells.iter().take(4) {
+            eprintln!("DBGSTRONG chunk ({x},{z}) block ({},{})", x * 16, z * 16);
+        }
+    }
+
     #[test]
     #[ignore = "prints coordinates"]
     fn debug_locate_biome() {
@@ -3484,8 +3579,18 @@ mod tests {
         let base = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../vanilla/26.3/generated");
         let registry = Arc::new(RuntimeRegistry::load(&base).unwrap());
         let g = RustGenerator::with_vanilla_data(777, Arc::clone(&registry), &base);
-        for (x, z) in [(0, 0), (4000, 0), (-4000, 0), (0, 4000), (0, -4000), (6000, 6000), (-6000, -6000)] {
-            let found = g.locate_biome(Dimension::Overworld, &target, x, z, 6000).unwrap();
+        for (x, z) in [
+            (0, 0),
+            (4000, 0),
+            (-4000, 0),
+            (0, 4000),
+            (0, -4000),
+            (6000, 6000),
+            (-6000, -6000),
+        ] {
+            let found = g
+                .locate_biome(Dimension::Overworld, &target, x, z, 6000)
+                .unwrap();
             eprintln!("DBGLOC from ({x},{z}): {found:?}");
         }
     }

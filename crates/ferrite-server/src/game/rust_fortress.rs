@@ -109,11 +109,11 @@ pub(super) enum Kind {
     StalkRoom,
 }
 
-type Bounds = [i32; 6];
+pub(super) type Bounds = [i32; 6];
 
 /// `BoundingBox.orientBox`.
 #[allow(clippy::too_many_arguments)]
-fn orient_box(foot: [i32; 3], off: [i32; 3], size: [i32; 3], dir: Dir) -> Bounds {
+pub(super) fn orient_box(foot: [i32; 3], off: [i32; 3], size: [i32; 3], dir: Dir) -> Bounds {
     let [fx, fy, fz] = foot;
     let [ox, oy, oz] = off;
     let [w, h, d] = size;
@@ -153,7 +153,7 @@ fn orient_box(foot: [i32; 3], off: [i32; 3], size: [i32; 3], dir: Dir) -> Bounds
     }
 }
 
-fn intersects(a: &Bounds, b: &Bounds) -> bool {
+pub(super) fn intersects(a: &Bounds, b: &Bounds) -> bool {
     a[3] >= b[0] && a[0] <= b[3] && a[5] >= b[2] && a[2] <= b[5] && a[4] >= b[1] && a[1] <= b[4]
 }
 

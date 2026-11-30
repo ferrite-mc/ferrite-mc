@@ -18,6 +18,9 @@ locally with Vineflower; nothing from Mojang is committed.
 | Nether fortress blocks | 191/195 oracle blocks (details in `beardifier-and-fortress-2026-11-30.md`) |
 | Surface rules (`material.rs`) | nether layers (soul sand valley, nylium, basalt, gravel) exact in the inspected columns; bedrock gradients exact |
 | Ore veins (`ore_vein.rs`) | `debug_overworld_veins`: 32/32 raw iron/copper block positions in 120 chunks |
+| Stronghold piece layout (`rust_stronghold.rs`) | `stronghold_layouts_match_the_26_3_server`: two oracle strongholds (204 + 125 pieces), every box equal incl. the shift below sea level |
+| Stronghold `bury` Beardifier | around the oracle stronghold at chunk (-29, -105), air/solid mismatches outside the piece boxes drop from 87,801 to 62,322 (the rest is decoration and unfinished features) |
+| Frozen ocean icebergs (`frozenOceanExtension`) | 21,249 of our 21,876 `packed_ice`/`snow_block` blocks sit where the oracle has them; the oracle has more because the iceberg feature adds its own |
 | World carvers | ported with vanilla's seeding; carved cave mouths get the `hasGrass` repaint |
 
 ## What changed in the density pipeline
@@ -44,13 +47,16 @@ locally with Vineflower; nothing from Mojang is committed.
 
 ## Known gaps
 
-* Feature decoration (trees, disks, basalt blobs, ores) is not vanilla's placed-feature pipeline.
-* Stronghold `bury` Beardifier needs piece boxes that are not generated yet.
-* Frozen-ocean surface extension (icebergs) and the `temperature` material condition are not
-  implemented; no vanilla rule uses `temperature`.
+* Feature decoration (trees, disks, basalt blobs, ores) is not vanilla's placed-feature pipeline;
+  the iceberg *feature* in particular is missing.
+* Stronghold blocks are not generated (only the layout, which feeds the Beardifier).
+* The `temperature` material condition is not implemented; no vanilla rule uses it.
 * Igloo pieces are implemented from the decompiled source but not oracle-checked; likewise desert/jungle
   pyramid, woodland mansion, ocean monument, end city (the seed-777 oracle area contains none).
-* Buried treasure, shipwreck, ocean ruin and swamp hut y is the pre-placement constant; vanilla
-  moves them to the terrain at placement time (depends on chunk order, no fixed oracle).
-* Nether biome ties (23) depend on vanilla's thread-local RTree `lastResult`.
+* Buried treasure, shipwreck, ocean ruin and swamp hut y is the pre-placement constant. Vanilla
+  corrects it from the heights of the columns inside the *chunk being written* when the first chunk
+  containing the piece is decorated, so it depends on chunk generation order and cannot be matched
+  to a fixed oracle.
+* Nether biome ties (23) depend on vanilla's thread-local RTree `lastResult`, i.e. on which thread
+  searched what before; two vanilla runs can disagree, so there is no fixed oracle.
 * The village's own chunk uses placeholder houses; chest loot seeds are not vanilla's.
