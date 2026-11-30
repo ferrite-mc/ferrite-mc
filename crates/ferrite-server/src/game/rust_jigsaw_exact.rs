@@ -433,6 +433,12 @@ pub(super) trait Terrain {
 #[derive(Clone, Debug)]
 pub(super) struct Piece {
     pub bounds: Bounds,
+    /// `getElement().getProjection() == RIGID`.
+    pub rigid: bool,
+    /// `getGroundLevelDelta()`.
+    pub ground_level_delta: i32,
+    /// `JigsawJunction` source `(x, groundY, z)` of each junction of the piece.
+    pub junctions: Vec<[i32; 3]>,
 }
 
 /// The start of a jigsaw structure: the stub position (for the biome check) and its pieces.
@@ -718,6 +724,7 @@ impl Library {
             ground_level_delta,
             rotation: center_rotation,
             bounds: center_bounds,
+            junctions: Vec::new(),
         }];
         if def.max_depth > 0 {
             let outer = [
@@ -747,7 +754,12 @@ impl Library {
             position: [center_x, center_y, center_z],
             pieces: pieces
                 .into_iter()
-                .map(|p| Piece { bounds: p.bounds })
+                .map(|p| Piece {
+                    bounds: p.bounds,
+                    rigid: p.element.rigid(),
+                    ground_level_delta: p.ground_level_delta,
+                    junctions: p.junctions,
+                })
                 .collect(),
         })
     }
@@ -930,6 +942,7 @@ struct Placed {
     ground_level_delta: i32,
     rotation: u8,
     bounds: Bounds,
+    junctions: Vec<[i32; 3]>,
 }
 
 /// The free space of `JigsawPlacement`'s `VoxelShape`: an outer box minus the boxes used so far.
@@ -1135,12 +1148,29 @@ impl Placer<'_> {
                         } else {
                             1
                         };
+                        let junction_y = if source_rigid {
+                            source_box_y + source_local_y
+                        } else if target_rigid {
+                            target_box_y + target_local_y
+                        } else {
+                            source_base_height + delta_y / 2
+                        };
+                        self.pieces[source].junctions.push([
+                            target_jigsaw_pos[0],
+                            junction_y - source_local_y + source_ground,
+                            target_jigsaw_pos[2],
+                        ]);
                         self.pieces.push(Placed {
                             element: Arc::clone(&target_element),
                             position: target_position,
                             ground_level_delta: target_ground,
                             rotation: target_rotation,
                             bounds: target_bounds,
+                            junctions: vec![[
+                                source_jigsaw.pos[0],
+                                junction_y - target_local_y + target_ground,
+                                source_jigsaw.pos[2],
+                            ]],
                         });
                         if depth < self.def.max_depth {
                             self.queue.add(

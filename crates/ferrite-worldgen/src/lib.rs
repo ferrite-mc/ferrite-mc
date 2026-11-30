@@ -4,6 +4,7 @@
 //! and noise chunk generator.
 
 pub mod aquifer;
+pub mod beardifier;
 pub mod biome;
 pub mod chunk_gen;
 pub mod density;

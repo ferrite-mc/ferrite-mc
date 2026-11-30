@@ -39,6 +39,20 @@ mod pieces;
 #[path = "rust_placement.rs"]
 mod placement;
 
+/// `Structure.terrainAdaptation()` of the 26.3 structures (from `worldgen/structure/*.json`).
+fn terrain_adaptation(id: &str) -> ferrite_worldgen::beardifier::TerrainAdjustment {
+    use ferrite_worldgen::beardifier::TerrainAdjustment as T;
+    let short = id.strip_prefix("minecraft:").unwrap_or(id);
+    match short {
+        "ancient_city" => T::BeardBox,
+        "trail_ruins" | "stronghold" => T::Bury,
+        "trial_chambers" => T::Encapsulate,
+        "pillager_outpost" | "nether_fossil" => T::BeardThin,
+        s if s.starts_with("village_") || s.starts_with("abandoned_camp") => T::BeardThin,
+        _ => T::None,
+    }
+}
+
 struct StructureSpec {
     id: &'static str,
     dimension: Dimension,
@@ -1120,6 +1134,86 @@ impl RustGenerator {
             .clone()
     }
 
+    /// `Beardifier.forStructuresInChunk`: the terrain adaptation of the jigsaw structures near a
+    /// chunk. A start counts when its pieces' box touches the chunk, as in the structure
+    /// references vanilla keeps per chunk; its pieces then count within 12 blocks.
+    fn beardifier_for_chunk(
+        &self,
+        dimension: Dimension,
+        x: i32,
+        z: i32,
+    ) -> Option<ferrite_worldgen::beardifier::Beardifier> {
+        use ferrite_worldgen::beardifier::{BeardPiece, TerrainAdjustment};
+        if dimension != Dimension::Overworld {
+            return None;
+        }
+        let (min_x, min_z) = (x * 16, z * 16);
+        let mut starts: Vec<(TerrainAdjustment, Vec<BeardPiece>)> = Vec::new();
+        let mut seen: Vec<(&str, i32, i32)> = Vec::new();
+        for spec in STRUCTURE_SPECS.iter().filter(|s| s.dimension == dimension) {
+            let adjustment = terrain_adaptation(spec.id);
+            if adjustment == TerrainAdjustment::None {
+                continue;
+            }
+            let (rx, rz) = (x.div_euclid(spec.spacing), z.div_euclid(spec.spacing));
+            let reach = 160 / (spec.spacing * 16) + 1;
+            for dz in -reach..=reach {
+                for dx in -reach..=reach {
+                    let Some((scx, scz)) = self.spec_start_chunk(spec, rx + dx, rz + dz) else {
+                        continue;
+                    };
+                    if (scx - x).abs() > 8
+                        || (scz - z).abs() > 8
+                        || seen.contains(&(spec.id, scx, scz))
+                    {
+                        continue;
+                    }
+                    seen.push((spec.id, scx, scz));
+                    let short = spec.id.strip_prefix("minecraft:").unwrap_or(spec.id);
+                    let Some(start) = self.jigsaw_start(dimension, short, scx, scz) else {
+                        continue;
+                    };
+                    let present = self
+                        .structure_starts(dimension, scx, scz)
+                        .is_ok_and(|all| all.iter().any(|(id, _)| id == spec.id));
+                    if !present {
+                        continue;
+                    }
+                    let mut overall = [i32::MAX, i32::MAX, i32::MIN, i32::MIN];
+                    for p in &start.pieces {
+                        overall[0] = overall[0].min(p.bounds[0]);
+                        overall[1] = overall[1].min(p.bounds[2]);
+                        overall[2] = overall[2].max(p.bounds[3]);
+                        overall[3] = overall[3].max(p.bounds[5]);
+                    }
+                    if overall[0] > min_x + 15
+                        || overall[2] < min_x
+                        || overall[1] > min_z + 15
+                        || overall[3] < min_z
+                    {
+                        continue;
+                    }
+                    starts.push((
+                        adjustment,
+                        start
+                            .pieces
+                            .iter()
+                            .map(|p| BeardPiece {
+                                bounds: p.bounds,
+                                rigid: p.rigid,
+                                ground_level_delta: p.ground_level_delta,
+                                junctions: p.junctions.clone(),
+                                pool_element: true,
+                            })
+                            .collect(),
+                    ));
+                }
+            }
+        }
+        let beardifier = ferrite_worldgen::beardifier::Beardifier::for_chunk(x, z, &starts);
+        (!beardifier.is_empty()).then_some(beardifier)
+    }
+
     /// Every fortress piece, with its blocks' inputs, that can touch chunk `(x, z)`.
     fn fortress_pieces_near(&self, x: i32, z: i32) -> Vec<fortress::PlacedPiece> {
         type Placed = std::sync::Mutex<HashMap<(u64, i32, i32), Arc<Vec<fortress::PlacedPiece>>>>;
@@ -1720,9 +1814,10 @@ impl ChunkGenerator for RustGenerator {
             static RAW_BLOCKS: std::cell::RefCell<Vec<u16>> = const { std::cell::RefCell::new(Vec::new()) };
         }
         let mut raw_blocks = RAW_BLOCKS.with(|cell| std::mem::take(&mut *cell.borrow_mut()));
-        let (mut chunk, active_sections) =
-            self.generator_for(dimension)
-                .generate_chunk_into_u16(x, z, &mut raw_blocks);
+        let beardifier = self.beardifier_for_chunk(dimension, x, z);
+        let (mut chunk, active_sections) = self
+            .generator_for(dimension)
+            .generate_chunk_into_u16_with(x, z, &mut raw_blocks, beardifier.as_ref());
 
         let min_y = chunk.min_y();
         let height_blocks = chunk.height_blocks();
@@ -3001,6 +3096,115 @@ mod tests {
             i64::from(found.0).pow(2) + i64::from(found.2).pow(2)
                 >= i64::from(nearest.0).pow(2) + i64::from(nearest.1).pow(2)
         );
+    }
+
+    /// The y of the highest natural terrain block (stone, deepslate, dirt, grass or path) of every
+    /// column of a chunk; structure blocks on top of it (planks, leaves ...) are ignored.
+    fn top_stone_columns(chunk: &ferrite_world::Chunk, registry: &RuntimeRegistry) -> Vec<i32> {
+        use ferrite_world::BlockStateRegistry;
+        let none = std::collections::BTreeMap::new();
+        let natural: Vec<u32> = [
+            "minecraft:stone",
+            "minecraft:deepslate",
+            "minecraft:dirt",
+            "minecraft:grass_block",
+            "minecraft:dirt_path",
+        ]
+        .iter()
+        .map(|n| registry.block_id(n, &none).unwrap())
+        .collect();
+        let mut tops = Vec::with_capacity(256);
+        for lz in 0..16u8 {
+            for lx in 0..16u8 {
+                let top = (chunk.min_y()..chunk.min_y() + chunk.height_blocks() as i32)
+                    .rev()
+                    .find(|&y| chunk.block(lx, y, lz).is_some_and(|s| natural.contains(&s)))
+                    .unwrap_or(i32::MIN);
+                tops.push(top);
+            }
+        }
+        tops
+    }
+
+    /// Writes `tests/fixtures/village_terrain_777.jsonl` from a real 26.3 server world
+    /// (`FERRITE_VILLAGE_REGION=<path to r.1.0.mca>`); run it by hand.
+    #[test]
+    #[ignore]
+    fn dump_village_terrain_fixture() {
+        let region = std::env::var("FERRITE_VILLAGE_REGION").expect("FERRITE_VILLAGE_REGION");
+        let base = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../vanilla/26.3/generated");
+        let registry = RuntimeRegistry::load(&base).unwrap();
+        let region = ferrite_world::RegionFile::open(Path::new(&region), 1, 0).unwrap();
+        let mut out = String::new();
+        for cz in 21..=24 {
+            for cx in 37..=40 {
+                let (rx, rz) = (cx, cz);
+                let Some(bytes) = region.read_chunk(rx, rz).unwrap() else {
+                    continue;
+                };
+                let (_, tag) = ferrite_nbt::binary::read_named(&bytes).unwrap();
+                let chunk = ferrite_world::chunk_from_nbt(&tag, -64, 384, &registry).unwrap();
+                let tops = top_stone_columns(&chunk, &registry);
+                out.push_str(&format!("{{\"cx\":{cx},\"cz\":{cz},\"tops\":{tops:?}}}\n"));
+            }
+        }
+        std::fs::write(
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/village_terrain_777.jsonl"),
+            out,
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn terrain_around_a_village_matches_the_26_3_server() {
+        let base = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../vanilla/26.3/generated");
+        let fixture =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/village_terrain_777.jsonl");
+        if !base.exists() || !fixture.exists() {
+            return;
+        }
+        let registry = Arc::new(RuntimeRegistry::load(&base).unwrap());
+        let g = RustGenerator::with_vanilla_data(777, Arc::clone(&registry), &base);
+        let (mut total, mut exact, mut chunks) = (0usize, 0usize, 0usize);
+        for line in std::fs::read_to_string(fixture).unwrap().lines() {
+            let v: serde_json::Value = serde_json::from_str(line).unwrap();
+            let (cx, cz) = (
+                v["cx"].as_i64().unwrap() as i32,
+                v["cz"].as_i64().unwrap() as i32,
+            );
+            let want: Vec<i64> = v["tops"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|n| n.as_i64().unwrap())
+                .collect();
+            let got = g.generate(Dimension::Overworld, cx, cz).unwrap();
+            let tops = top_stone_columns(&got.chunk, &registry);
+            let same = tops
+                .iter()
+                .zip(&want)
+                .filter(|(a, b)| i64::from(**a) == **b)
+                .count();
+            chunks += 1;
+            if (cx, cz) == (38, 22) {
+                // The village's own chunk holds its real houses, which replace terrain blocks and
+                // are not part of the terrain generation.
+                assert!(
+                    same * 100 >= 256 * 50,
+                    "village chunk matches only {same}/256"
+                );
+                continue;
+            }
+            total += 256;
+            exact += same;
+            // A column or two may differ where a feature or structure block sits on the terrain.
+            assert!(
+                same >= 253,
+                "chunk {cx},{cz}: only {same}/256 columns match the server"
+            );
+        }
+        eprintln!("village terrain parity: {exact}/{total} columns in {chunks} chunks");
+        assert!(chunks > 0);
     }
 
     #[test]

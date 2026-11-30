@@ -531,6 +531,19 @@ impl NoiseChunkGenerator {
         chunk_z: i32,
         blocks: &mut Vec<u16>,
     ) -> (Chunk, usize) {
+        self.generate_chunk_into_u16_with(chunk_x, chunk_z, blocks, None)
+    }
+
+    /// [`Self::generate_chunk_into_u16`] with the terrain adaptation of nearby structures: the
+    /// beardifier is added to the final density of every block (it sits outside `interpolated`).
+    pub fn generate_chunk_into_u16_with(
+        &self,
+        chunk_x: i32,
+        chunk_z: i32,
+        blocks: &mut Vec<u16>,
+        beardifier: Option<&crate::beardifier::Beardifier>,
+    ) -> (Chunk, usize) {
+        let beardifier = beardifier.filter(|b| !b.is_empty());
         let min_y = self.settings.min_y;
         let chunk_height = self.settings.height;
         let gen_height = self.settings.gen_height.min(chunk_height);
@@ -767,8 +780,24 @@ impl NoiseChunkGenerator {
                     let c011 = corners[idx(cx, cy + 1, cz + 1)];
                     let c111 = corners[idx(cx + 1, cy + 1, cz + 1)];
 
+                    // The beardifier is added per block, so its cells cannot use the corner shortcuts.
+                    let near_beard = beardifier.is_some_and(|b| {
+                        b.affects_box(
+                            [
+                                base_x + (cx * cell_w) as i32,
+                                cell_wy_base,
+                                base_z + (cz * cell_w) as i32,
+                            ],
+                            [
+                                base_x + ((cx + 1) * cell_w) as i32,
+                                cell_wy_end,
+                                base_z + ((cz + 1) * cell_w) as i32,
+                            ],
+                        )
+                    });
                     // Fast skip: if all 8 corners are <= 0 above sea level (and in End or Overworld), the cell is air.
-                    let all_non_pos = c000 <= 0.0
+                    let all_non_pos = !near_beard
+                        && c000 <= 0.0
                         && c100 <= 0.0
                         && c010 <= 0.0
                         && c110 <= 0.0
@@ -803,7 +832,8 @@ impl NoiseChunkGenerator {
                         continue;
                     }
                     // Fast fill: all-solid underground/interior cell with uniform material.
-                    let all_pos = c000 > 0.0
+                    let all_pos = !near_beard
+                        && c000 > 0.0
                         && c100 > 0.0
                         && c010 > 0.0
                         && c110 > 0.0
@@ -952,6 +982,13 @@ impl NoiseChunkGenerator {
                                     f64::from(interpolated)
                                 };
 
+                                let density = match beardifier {
+                                    Some(b) => f64::from(
+                                        density as f32
+                                            + b.sample(base_x + lx as i32, wy, base_z + lz as i32),
+                                    ),
+                                    None => density,
+                                };
                                 let state = match dim {
                                     DimensionKind::Overworld => {
                                         let is_bedrock = wy == min_y
