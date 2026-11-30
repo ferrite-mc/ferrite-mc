@@ -7,8 +7,8 @@ Current as of **2026-11-29**.
 - [`../README.md`](../README.md) / [`../README.en.md`](../README.en.md) — project status, build,
   verification and roadmap.
 - [`handoff/2026-11-29-current-state.md`](handoff/2026-11-29-current-state.md) — current-state
-- [`handoff/2026-11-30-worldgen-parity.md`](handoff/2026-11-30-worldgen-parity.md) — worldgen vanilla-parity state, every open mismatch and next steps
   handover: HEAD, the 2026-11-28 benchmark/regression work, verification status and next actions.
+- [`handoff/2026-11-30-worldgen-parity.md`](handoff/2026-11-30-worldgen-parity.md) — worldgen vanilla-parity state, every open mismatch and next steps
 - [`BACKLOG.md`](BACKLOG.md) — the single list of open work.
 - [`COMMANDS-STATUS.md`](COMMANDS-STATUS.md) — command-tree parity and remaining command blockers.
 - Gameplay and world:
