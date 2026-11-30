@@ -932,6 +932,8 @@ pub struct RustGenerator {
     pending_entities: std::sync::Mutex<HashMap<(u8, i32, i32), Vec<Compound>>>,
     /// The exact `underground_ores` step of the overworld, when the vanilla data is present.
     ore_features: Option<ore_features::OreFeatures>,
+    /// The `local_modifications` step (the amethyst geodes).
+    geode_features: Option<ore_features::OreFeatures>,
     /// `BiomeManager.obfuscateSeed` of the world seed, for the fiddled biome lookups of features.
     zoom_seed: i64,
     /// `OCEAN_FLOOR_WG` heights (first free y) of overworld chunks, for the ore probes.
@@ -2012,6 +2014,12 @@ impl RustGenerator {
             ore_features: ore_features::OreFeatures::load(
                 &vanilla_data.join("data/minecraft"),
                 &vanilla_data.join("reports/biome_parameters/minecraft/overworld.json"),
+                ore_features::ORE_STEP,
+            ),
+            geode_features: ore_features::OreFeatures::load(
+                &vanilla_data.join("data/minecraft"),
+                &vanilla_data.join("reports/biome_parameters/minecraft/overworld.json"),
+                ore_features::LOCAL_MODIFICATIONS_STEP,
             ),
             floors: std::sync::Mutex::new(HashMap::new()),
             prebuilt: std::sync::Mutex::new(HashMap::new()),
@@ -2566,6 +2574,22 @@ impl ChunkGenerator for RustGenerator {
         let own_biomes = (dimension == Dimension::Overworld).then(|| chunk_biomes(&chunk));
         let terrain_floors =
             exact_ores.then(|| self.ocean_floor_of(&raw_blocks[..active_sections * 4096], min_y));
+        // `local_modifications` (the geodes) comes before the underground structures and the ores.
+        if exact_ores && let Some(geodes) = &self.geode_features {
+            let host = OreHost {
+                generator: self,
+                seen: std::cell::RefCell::new(HashMap::new()),
+                last: std::cell::RefCell::new(None),
+            };
+            geodes.apply(
+                self.seed,
+                (x, z),
+                min_y,
+                height_blocks as i32,
+                &mut raw_blocks,
+                &host,
+            );
+        }
         let mut mineshaft_entities = Vec::new();
         if let (Some(biomes), true) = (&own_biomes, dimension == Dimension::Overworld) {
             let floors = terrain_floors.unwrap_or_else(|| {

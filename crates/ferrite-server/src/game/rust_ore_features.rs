@@ -15,7 +15,9 @@ use ferrite_worldgen::random::XoroshiroRandom;
 use serde_json::Value;
 
 /// `GenerationStep.Decoration.UNDERGROUND_ORES`.
-const STEP: usize = 6;
+pub(super) const ORE_STEP: usize = 6;
+/// `GenerationStep.Decoration.LOCAL_MODIFICATIONS` (the amethyst geodes).
+pub(super) const LOCAL_MODIFICATIONS_STEP: usize = 2;
 
 /// What the features read from the world around the chunk.
 pub(super) trait Host {
@@ -90,6 +92,7 @@ struct Disk {
 enum Kind {
     Ore(Ore),
     Disk(Disk),
+    Geode(Box<Geode>),
 }
 
 enum Rule {
@@ -99,6 +102,33 @@ enum Rule {
     /// Whether each block state id is in the tag (one lookup per block instead of a name hash).
     Tag(Arc<Vec<bool>>),
     Height(i32, i32),
+}
+
+/// A `GeodeFeature` configuration.
+struct Geode {
+    filling: u16,
+    inner: u16,
+    alternate_inner: u16,
+    middle: u16,
+    outer: u16,
+    inner_placements: Vec<u16>,
+    invalid_blocks: Arc<Vec<bool>>,
+    cannot_replace: Arc<Vec<bool>>,
+    /// `filling`, `inner_layer`, `middle_layer`, `outer_layer`.
+    layers: [f64; 4],
+    crack_chance: f64,
+    base_crack_size: f64,
+    crack_point_offset: i32,
+    use_alternate_layer0_chance: f64,
+    use_potential_placements_chance: f64,
+    placements_require_layer0_alternate: bool,
+    outer_wall_distance: (i32, i32),
+    distribution_points: (i32, i32),
+    point_offset: (i32, i32),
+    min_gen_offset: i32,
+    max_gen_offset: i32,
+    noise_multiplier: f64,
+    invalid_blocks_threshold: i32,
 }
 
 struct Target {
@@ -123,6 +153,7 @@ struct Entry {
 
 /// The ore features of the overworld's `underground_ores` step, in vanilla order.
 pub(super) struct OreFeatures {
+    step: usize,
     entries: Vec<Entry>,
 }
 
@@ -292,6 +323,85 @@ fn rule(value: &Value) -> Option<Rule> {
         )),
         _ => None,
     }
+}
+
+fn tag_bitmap(tag: &str) -> Option<Arc<Vec<bool>>> {
+    let members = crate::game::block_tags::members(tag)?;
+    Some(Arc::new(
+        (0..ferrite_data::blocks::STATE_COUNT)
+            .map(|id| {
+                ferrite_data::blocks::state(id as u16)
+                    .is_some_and(|(name, _)| members.contains(name))
+            })
+            .collect(),
+    ))
+}
+
+fn range_of(value: &Value, default: (i32, i32)) -> (i32, i32) {
+    if value.is_null() {
+        return default;
+    }
+    match int_provider(value) {
+        Some(IntProvider::Constant(n)) => (n, n),
+        Some(IntProvider::Uniform(lo, hi)) => (lo, hi),
+        None => default,
+    }
+}
+
+/// A geode block provider: `{"id": "minecraft:air"}`, a plain state, or a state name.
+fn geode_state(value: &Value) -> Option<u16> {
+    if let Some(text) = value.as_str() {
+        return crate::game::structure_template::parse_state(text);
+    }
+    if let Some(id) = value["id"].as_str() {
+        return crate::game::structure_template::parse_state(id);
+    }
+    super::structure_blocks::parse_state_json(value)
+}
+
+fn geode(value: &Value) -> Option<Geode> {
+    if value["type"].as_str()? != "minecraft:geode" {
+        return None;
+    }
+    let blocks = &value["blocks"];
+    let layers = &value["layers"];
+    let crack = &value["crack"];
+    let number = |v: &Value, default: f64| v.as_f64().unwrap_or(default);
+    Some(Geode {
+        filling: geode_state(&blocks["filling_provider"])?,
+        inner: geode_state(&blocks["inner_layer_provider"])?,
+        alternate_inner: geode_state(&blocks["alternate_inner_layer_provider"])?,
+        middle: geode_state(&blocks["middle_layer_provider"])?,
+        outer: geode_state(&blocks["outer_layer_provider"])?,
+        inner_placements: blocks["inner_placements"]
+            .as_array()?
+            .iter()
+            .map(geode_state)
+            .collect::<Option<Vec<_>>>()?,
+        invalid_blocks: tag_bitmap(blocks["invalid_blocks"].as_str()?)?,
+        cannot_replace: tag_bitmap(blocks["cannot_replace"].as_str()?)?,
+        layers: [
+            number(&layers["filling"], 1.7),
+            number(&layers["inner_layer"], 2.2),
+            number(&layers["middle_layer"], 3.2),
+            number(&layers["outer_layer"], 4.2),
+        ],
+        crack_chance: number(&crack["generate_crack_chance"], 1.0),
+        base_crack_size: number(&crack["base_crack_size"], 2.0),
+        crack_point_offset: crack["crack_point_offset"].as_i64().unwrap_or(2) as i32,
+        use_alternate_layer0_chance: number(&value["use_alternate_layer0_chance"], 0.0),
+        use_potential_placements_chance: number(&value["use_potential_placements_chance"], 0.35),
+        placements_require_layer0_alternate: value["placements_require_layer0_alternate"]
+            .as_bool()
+            .unwrap_or(true),
+        outer_wall_distance: range_of(&value["outer_wall_distance"], (4, 5)),
+        distribution_points: range_of(&value["distribution_points"], (3, 4)),
+        point_offset: range_of(&value["point_offset"], (1, 2)),
+        min_gen_offset: value["min_gen_offset"].as_i64().unwrap_or(-16) as i32,
+        max_gen_offset: value["max_gen_offset"].as_i64().unwrap_or(16) as i32,
+        noise_multiplier: number(&value["noise_multiplier"], 0.05),
+        invalid_blocks_threshold: value["invalid_blocks_threshold"].as_i64()? as i32,
+    })
 }
 
 fn ore(value: &Value) -> Option<Ore> {
@@ -469,6 +579,39 @@ pub(super) fn decoration_random(
     WorldgenRandom::new(decoration.wrapping_add(index).wrapping_add(10_000 * step) as u64)
 }
 
+/// A state with one property changed, when the block has it.
+fn set_property(state: u16, key: &str, value: &str) -> u16 {
+    let Some((name, props)) = ferrite_data::blocks::state(state) else {
+        return state;
+    };
+    if !props.iter().any(|(k, _)| *k == key) {
+        return state;
+    }
+    let refs: Vec<(&str, &str)> = props
+        .iter()
+        .map(|(k, v)| if *k == key { (*k, value) } else { (*k, *v) })
+        .collect();
+    ferrite_data::blocks::state_id(name, &refs).unwrap_or(state)
+}
+
+/// `FluidState.isSource` of a block state: a still water block or a waterlogged block.
+fn is_water_source(state: u16) -> bool {
+    let Some((name, props)) = ferrite_data::blocks::state(state) else {
+        return false;
+    };
+    (name == "minecraft:water" && props.iter().any(|(k, v)| *k == "level" && *v == "0"))
+        || props
+            .iter()
+            .any(|(k, v)| *k == "waterlogged" && *v == "true")
+}
+
+/// `Blocks.WATER` with a full fluid (`BuddingAmethystBlock.canClusterGrowAtState`).
+fn is_full_water(state: u16) -> bool {
+    ferrite_data::blocks::state(state).is_some_and(|(name, props)| {
+        name == "minecraft:water" && props.iter().any(|(k, v)| *k == "level" && *v == "0")
+    })
+}
+
 fn between(random: &mut WorldgenRandom, min: i32, max: i32) -> i32 {
     random.next_i32_bound(max - min + 1) + min
 }
@@ -490,7 +633,7 @@ fn floor(v: f64) -> i32 {
 impl OreFeatures {
     /// Loads the step from `data_root` (`vanilla/<version>/generated/data/minecraft`) with the
     /// overworld biome order of the multi-noise `report`.
-    pub(super) fn load(data_root: &Path, report: &Path) -> Option<Self> {
+    pub(super) fn load(data_root: &Path, report: &Path, step: usize) -> Option<Self> {
         let parameters = read_json(report)?;
         let mut biomes: Vec<String> = Vec::new();
         for item in parameters["biomes"].as_array()? {
@@ -499,7 +642,7 @@ impl OreFeatures {
                 biomes.push(name);
             }
         }
-        let (order, membership) = sorted_step(data_root, &biomes, STEP)?;
+        let (order, membership) = sorted_step(data_root, &biomes, step)?;
         let mut entries = Vec::new();
         for (index, name) in order.iter().enumerate() {
             let short = name.strip_prefix("minecraft:").unwrap_or(name);
@@ -515,10 +658,12 @@ impl OreFeatures {
                 ))),
                 inline => Some(inline.clone()),
             };
-            let Some(kind) = configured
-                .as_ref()
-                .and_then(|c| ore(c).map(Kind::Ore).or_else(|| disk(c).map(Kind::Disk)))
-            else {
+            let Some(kind) = configured.as_ref().and_then(|c| {
+                ore(c)
+                    .map(Kind::Ore)
+                    .or_else(|| disk(c).map(Kind::Disk))
+                    .or_else(|| geode(c).map(|g| Kind::Geode(Box::new(g))))
+            }) else {
                 continue;
             };
             let Some(modifiers) = placed["placement"]
@@ -536,7 +681,7 @@ impl OreFeatures {
                 biomes: have,
             });
         }
-        (!entries.is_empty()).then_some(Self { entries })
+        (!entries.is_empty()).then_some(Self { step, entries })
     }
 
     /// Places the veins of the 3x3 chunks around `chunk` into its `blocks` (`min_y` is the lowest
@@ -555,8 +700,9 @@ impl OreFeatures {
             for ox in chunk.0 - 1..=chunk.0 + 1 {
                 for entry in &self.entries {
                     let mut random =
-                        decoration_random(seed, ox, oz, entry.index as i64, STEP as i64);
+                        decoration_random(seed, ox, oz, entry.index as i64, self.step as i64);
                     let mut world = World {
+                        seed,
                         chunk,
                         origin: (ox, oz),
                         min_y,
@@ -575,9 +721,12 @@ impl OreFeatures {
 #[derive(Default)]
 struct Scratch {
     tested: Vec<u64>,
+    /// The geode noise (`NormalNoise.createParity(-4, 1.0)` on `LegacyRandomSource(seed)`).
+    geode_noise: Option<Arc<ferrite_worldgen::noise::NormalNoise>>,
 }
 
 struct World<'a> {
+    seed: u64,
     chunk: (i32, i32),
     /// The chunk the running feature started in.
     origin: (i32, i32),
@@ -595,6 +744,7 @@ impl World<'_> {
             match &entry.kind {
                 Kind::Ore(ore) => self.place_ore(ore, random, pos),
                 Kind::Disk(disk) => self.place_disk(disk, random, pos),
+                Kind::Geode(geode) => self.place_geode(geode, random, pos),
             }
             return;
         };
@@ -770,6 +920,193 @@ impl World<'_> {
                     }
                 }
             }
+        }
+    }
+
+    /// `GeodeFeature.place`. Only the blocks of this chunk are written; the other chunks that the
+    /// geode reaches replay it themselves.
+    fn place_geode(&mut self, g: &Geode, random: &mut WorldgenRandom, origin: [i32; 3]) {
+        use ferrite_worldgen::random::LegacyRandom;
+        let points_count = between(random, g.distribution_points.0, g.distribution_points.1);
+        let seed = self.seed;
+        let noise = Arc::clone(self.scratch.geode_noise.get_or_insert_with(|| {
+            Arc::new(ferrite_worldgen::noise::NormalNoise::new(
+                &mut LegacyRandom::new(seed),
+                -4,
+                &[1.0],
+            ))
+        }));
+        let crack_adjustment = f64::from(points_count) / f64::from(g.outer_wall_distance.1);
+        let inner_air = 1.0 / g.layers[0].sqrt();
+        let innermost = 1.0 / (g.layers[1] + crack_adjustment).sqrt();
+        let inner_crust = 1.0 / (g.layers[2] + crack_adjustment).sqrt();
+        let outer_crust = 1.0 / (g.layers[3] + crack_adjustment).sqrt();
+        let crack_size = 1.0
+            / (g.base_crack_size
+                + random.next_f64() / 2.0
+                + if points_count > 3 {
+                    crack_adjustment
+                } else {
+                    0.0
+                })
+            .sqrt();
+        let generate_crack = f64::from(random.next_f32()) < g.crack_chance;
+        let mut invalid = 0;
+        let mut points: Vec<([i32; 3], i32)> = Vec::new();
+        for _ in 0..points_count {
+            let x = between(random, g.outer_wall_distance.0, g.outer_wall_distance.1);
+            let y = between(random, g.outer_wall_distance.0, g.outer_wall_distance.1);
+            let z = between(random, g.outer_wall_distance.0, g.outer_wall_distance.1);
+            let pos = [origin[0] + x, origin[1] + y, origin[2] + z];
+            let state = self.block_at(pos[0], pos[1], pos[2]);
+            let bad = state.is_some_and(|s| {
+                ferrite_data::block_props::get(s).is_air
+                    || g.invalid_blocks
+                        .get(usize::from(s))
+                        .copied()
+                        .unwrap_or(false)
+            });
+            if bad {
+                invalid += 1;
+                if invalid > g.invalid_blocks_threshold {
+                    return;
+                }
+            }
+            let offset = between(random, g.point_offset.0, g.point_offset.1);
+            points.push((pos, offset));
+        }
+        let mut crack_points: Vec<[i32; 3]> = Vec::new();
+        if generate_crack {
+            let k = random.next_i32_bound(4);
+            let c = points_count * 2 + 1;
+            let (dx, dz) = match k {
+                0 => (c, 0),
+                1 => (0, c),
+                2 => (c, c),
+                _ => (0, 0),
+            };
+            for dy in [7, 5, 1] {
+                crack_points.push([origin[0] + dx, origin[1] + dy, origin[2] + dz]);
+            }
+        }
+        let dist_sq = |a: [i32; 3], b: [i32; 3]| {
+            let (dx, dy, dz) = (a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+            f64::from(dx) * f64::from(dx)
+                + f64::from(dy) * f64::from(dy)
+                + f64::from(dz) * f64::from(dz)
+        };
+        let mut potential: Vec<[i32; 3]> = Vec::new();
+        let (lo, hi) = (g.min_gen_offset, g.max_gen_offset);
+        for z in origin[2] + lo..=origin[2] + hi {
+            for y in origin[1] + lo..=origin[1] + hi {
+                for x in origin[0] + lo..=origin[0] + hi {
+                    let pos = [x, y, z];
+                    let offset =
+                        f64::from(noise.get_value(f64::from(x), f64::from(y), f64::from(z)) as f32)
+                            * g.noise_multiplier;
+                    let mut shell = 0.0;
+                    for (point, extra) in &points {
+                        shell += 1.0 / (dist_sq(pos, *point) + f64::from(*extra)).sqrt() + offset;
+                    }
+                    if shell < outer_crust {
+                        continue;
+                    }
+                    if shell >= inner_air {
+                        self.geode_set(g, pos, g.filling);
+                        continue;
+                    }
+                    let mut crack_sum = 0.0;
+                    for point in &crack_points {
+                        crack_sum += 1.0
+                            / (dist_sq(pos, *point) + f64::from(g.crack_point_offset)).sqrt()
+                            + offset;
+                    }
+                    if generate_crack && crack_sum >= crack_size {
+                        self.geode_set(g, pos, self.air_state());
+                        continue;
+                    }
+                    if shell >= innermost {
+                        let alternate =
+                            f64::from(random.next_f32()) < g.use_alternate_layer0_chance;
+                        self.geode_set(
+                            g,
+                            pos,
+                            if alternate {
+                                g.alternate_inner
+                            } else {
+                                g.inner
+                            },
+                        );
+                        if g.placements_require_layer0_alternate && !alternate
+                            || f64::from(random.next_f32()) >= g.use_potential_placements_chance
+                        {
+                            continue;
+                        }
+                        potential.push(pos);
+                        continue;
+                    }
+                    if shell >= inner_crust {
+                        self.geode_set(g, pos, g.middle);
+                        continue;
+                    }
+                    self.geode_set(g, pos, g.outer);
+                }
+            }
+        }
+        const DIRECTIONS: [(&str, [i32; 3]); 6] = [
+            ("down", [0, -1, 0]),
+            ("up", [0, 1, 0]),
+            ("north", [0, 0, -1]),
+            ("south", [0, 0, 1]),
+            ("west", [-1, 0, 0]),
+            ("east", [1, 0, 0]),
+        ];
+        for crystal in potential {
+            let mut state =
+                g.inner_placements[random.next_i32_bound(g.inner_placements.len() as i32) as usize];
+            for (name, step) in DIRECTIONS {
+                state = set_property(state, "facing", name);
+                let at = [
+                    crystal[0] + step[0],
+                    crystal[1] + step[1],
+                    crystal[2] + step[2],
+                ];
+                let Some(there) = self.block_at(at[0], at[1], at[2]) else {
+                    continue;
+                };
+                state = set_property(
+                    state,
+                    "waterlogged",
+                    if is_water_source(there) {
+                        "true"
+                    } else {
+                        "false"
+                    },
+                );
+                let free = ferrite_data::block_props::get(there).is_air || is_full_water(there);
+                if free {
+                    self.geode_set(g, at, state);
+                    break;
+                }
+            }
+        }
+    }
+
+    fn air_state(&self) -> u16 {
+        ferrite_data::blocks::default_state("minecraft:air").unwrap_or(0)
+    }
+
+    /// `GeodeFeature.safeSetBlock`: only into the chunk being written, and not over
+    /// `#features_cannot_replace`.
+    fn geode_set(&mut self, g: &Geode, pos: [i32; 3], state: u16) {
+        if let Some(at) = self.index(pos[0], pos[1], pos[2])
+            && !g
+                .cannot_replace
+                .get(usize::from(self.blocks[at]))
+                .copied()
+                .unwrap_or(false)
+        {
+            self.blocks[at] = state;
         }
     }
 
@@ -970,7 +1307,7 @@ mod tests {
         if !report.exists() {
             return;
         }
-        let ores = OreFeatures::load(&root, &report).expect("ore step loads");
+        let ores = OreFeatures::load(&root, &report, ORE_STEP).expect("ore step loads");
         assert!(
             ores.entries.len() >= 25,
             "ore features: {}",
@@ -978,5 +1315,21 @@ mod tests {
         );
         let indices: Vec<usize> = ores.entries.iter().map(|e| e.index).collect();
         assert!(indices.windows(2).all(|w| w[0] < w[1]));
+    }
+
+    #[test]
+    fn the_local_modifications_step_loads_the_amethyst_geode() {
+        let data = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../vanilla/26.3/generated");
+        let root = data.join("data/minecraft");
+        let report = data.join("reports/biome_parameters/minecraft/overworld.json");
+        if !report.exists() {
+            return;
+        }
+        let step =
+            OreFeatures::load(&root, &report, LOCAL_MODIFICATIONS_STEP).expect("decoration step");
+        assert!(step.entries.iter().any(
+            |e| matches!(&e.kind, Kind::Geode(g) if g.outer_wall_distance == (4, 6)
+                    && g.distribution_points == (3, 4))
+        ));
     }
 }
