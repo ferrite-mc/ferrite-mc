@@ -55,8 +55,10 @@ locally with Vineflower; nothing from Mojang is committed.
   on `next(bits)` (the high bits of one xoroshiro `nextLong`), not on xoroshiro's own `nextInt` /
   `nextFloat`; `WorldgenRandom` in that file does the same. Against the seed-777 server
   (`debug_ore_blocks`, 49 chunks) 178,869 of 179,983 ore / granite / diorite / andesite / tuff /
-  gravel / dirt blocks agree (99.4 %). Open: `ore_clay` (13 blocks in lush caves, none on our side)
-  and veins that other chunks wrote into a neighbour first. Every other step (lakes, geodes, disks,
+  gravel / dirt blocks agree (99.4 %). The 13 clay blocks the server has come from the
+  `lush_caves_clay` / `disk_clay` features (other steps), not from `ore_clay`; the rest are veins that
+  other chunks wrote into a neighbour first. Feature biome checks use vanilla's fiddled
+  `BiomeManager.getBiome` lookup (`zoomed_quart`). Every other step (lakes, geodes, disks,
   vegetation, trees, iceberg, ...) is still the approximate `rust_decorate.rs`.
 * Stronghold blocks are generated (`rust_stronghold_blocks.rs`): all 11 piece types, the filler corridor, doors,
   chests, the portal room frames and silverfish spawner, from the exact layout, with the chunk's

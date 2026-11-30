@@ -47,6 +47,70 @@ mod stronghold_blocks;
 #[path = "rust_structure_blocks.rs"]
 mod structure_blocks;
 
+/// `BiomeManager.obfuscateSeed`: the first eight bytes of the SHA-256 of the little-endian seed.
+fn zoom_seed_of(seed: u64) -> i64 {
+    use sha2::{Digest, Sha256};
+    let digest = Sha256::digest(seed.to_le_bytes());
+    i64::from_le_bytes(digest[..8].try_into().unwrap())
+}
+
+/// `BiomeManager.getBiome`: the quart cell whose fiddled distance to the block is smallest.
+fn zoomed_quart(zoom_seed: i64, x: i32, y: i32, z: i32) -> (i32, i32, i32) {
+    fn next(seed: i64, increment: i64) -> i64 {
+        seed.wrapping_mul(
+            seed.wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407),
+        )
+        .wrapping_add(increment)
+    }
+    fn fiddle(rand: i64) -> f64 {
+        let d = (rand >> 24).rem_euclid(1024) as f64 / 1024.0;
+        (d - 0.5) * 0.9
+    }
+    let (x, y, z) = (x - 2, y - 2, z - 2);
+    let (xx, yy, zz) = (x >> 2, y >> 2, z >> 2);
+    let (xr, yr, zr) = (
+        f64::from(x & 3) / 4.0,
+        f64::from(y & 3) / 4.0,
+        f64::from(z & 3) / 4.0,
+    );
+    let (mut best, mut best_distance) = (0, f64::INFINITY);
+    for i in 0..8 {
+        let (xe, ye, ze) = (i & 4 == 0, i & 2 == 0, i & 1 == 0);
+        let (xi, yi, zi) = (
+            if xe { xx } else { xx + 1 },
+            if ye { yy } else { yy + 1 },
+            if ze { zz } else { zz + 1 },
+        );
+        let (xf, yf, zf) = (
+            if xe { xr } else { xr - 1.0 },
+            if ye { yr } else { yr - 1.0 },
+            if ze { zr } else { zr - 1.0 },
+        );
+        let mut rand = next(zoom_seed, i64::from(xi));
+        rand = next(rand, i64::from(yi));
+        rand = next(rand, i64::from(zi));
+        rand = next(rand, i64::from(xi));
+        rand = next(rand, i64::from(yi));
+        rand = next(rand, i64::from(zi));
+        let fx = fiddle(rand);
+        rand = next(rand, zoom_seed);
+        let fy = fiddle(rand);
+        rand = next(rand, zoom_seed);
+        let fz = fiddle(rand);
+        let distance = (zf + fz).powi(2) + (yf + fy).powi(2) + (xf + fx).powi(2);
+        if best_distance > distance {
+            best = i;
+            best_distance = distance;
+        }
+    }
+    (
+        if best & 4 == 0 { xx } else { xx + 1 },
+        if best & 2 == 0 { yy } else { yy + 1 },
+        if best & 1 == 0 { zz } else { zz + 1 },
+    )
+}
+
 /// The raw terrain of an overworld chunk (before any feature) and its ocean floor heights.
 struct Terrain {
     min_y: i32,
@@ -98,8 +162,9 @@ impl ore_features::Host for OreHost<'_> {
     }
 
     fn biome(&self, x: i32, y: i32, z: i32) -> String {
+        let (qx, qy, qz) = zoomed_quart(self.generator.zoom_seed, x, y, z);
         self.generator
-            .biome_at(Dimension::Overworld, x, y, z)
+            .biome_at(Dimension::Overworld, qx * 4, qy * 4, qz * 4)
             .unwrap_or_default()
     }
 }
@@ -814,6 +879,8 @@ pub struct RustGenerator {
     pending_entities: std::sync::Mutex<HashMap<(u8, i32, i32), Vec<Compound>>>,
     /// The exact `underground_ores` step of the overworld, when the vanilla data is present.
     ore_features: Option<ore_features::OreFeatures>,
+    /// `BiomeManager.obfuscateSeed` of the world seed, for the fiddled biome lookups of features.
+    zoom_seed: i64,
     /// `OCEAN_FLOOR_WG` heights (first free y) of overworld chunks, for the ore probes.
     floors: std::sync::Mutex<HashMap<(i32, i32), Arc<Terrain>>>,
 }
@@ -1802,6 +1869,7 @@ impl RustGenerator {
                 &vanilla_data.join("reports/biome_parameters/minecraft/overworld.json"),
             ),
             floors: std::sync::Mutex::new(HashMap::new()),
+            zoom_seed: zoom_seed_of(seed),
         }
     }
 
