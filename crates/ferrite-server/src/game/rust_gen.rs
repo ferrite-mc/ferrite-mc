@@ -34,6 +34,8 @@ mod jigsaw;
 mod mansion;
 #[path = "rust_mineshaft.rs"]
 mod mineshaft;
+#[path = "rust_mineshaft_blocks.rs"]
+mod mineshaft_blocks;
 #[path = "rust_ore_features.rs"]
 mod ore_features;
 #[path = "rust_pieces.rs"]
@@ -922,6 +924,8 @@ pub struct RustGenerator {
     registry: Arc<RuntimeRegistry>,
     biome_tags: HashMap<String, Vec<u32>>,
     deco: decorate::DecorationPalette,
+    /// `minecraft:cave_air`, what the carvers leave; counts as air everywhere.
+    cave_air: u16,
     jigsaw: jigsaw::JigsawLibrary,
     assembly: assembly::Library,
     /// Template entities of freshly generated chunks, until the world spawns them.
@@ -1419,6 +1423,94 @@ impl RustGenerator {
         entities
     }
 
+    /// Mineshaft blocks (`underground_structures` step) of every mineshaft reaching this chunk.
+    #[allow(clippy::too_many_arguments)]
+    fn place_mineshafts(
+        &self,
+        x: i32,
+        z: i32,
+        min_y: i32,
+        height_blocks: u32,
+        raw_blocks: &mut [u16],
+        floors: &[i32; 256],
+        biomes: &[u32],
+    ) -> Vec<((u8, i32, u8), decorate::DecoratedBlockEntity)> {
+        type Layouts =
+            std::sync::Mutex<HashMap<(u64, bool, i32, i32), Option<Arc<mineshaft::Layout>>>>;
+        static CACHE: std::sync::OnceLock<Layouts> = std::sync::OnceLock::new();
+        let mut blocked: Vec<u32> = biomes.to_vec();
+        blocked.sort_unstable();
+        blocked.dedup();
+        blocked.retain(|&id| self.biome_name_of(id) == "minecraft:deep_dark");
+        let blocking_biome = |bx: i32, by: i32, bz: i32| -> bool {
+            if blocked.is_empty() {
+                return false;
+            }
+            let block_y = (by - min_y).max(0);
+            let index = (block_y >> 4) as usize * 64
+                + (((block_y >> 2) & 3) * 4 + ((bz & 15) >> 2)) as usize * 4
+                + ((bx & 15) >> 2) as usize;
+            biomes.get(index).is_some_and(|id| blocked.contains(id))
+        };
+        let around = mineshaft_blocks::Surroundings {
+            floors,
+            blocking_biome: &blocking_biome,
+        };
+        let mut chunk = stronghold_blocks::Chunk {
+            blocks: &mut raw_blocks[..height_blocks as usize * 256],
+            min_y,
+            chunk_x: x,
+            chunk_z: z,
+            max_written_y: min_y - 1,
+            entities: Vec::new(),
+        };
+        for (mesa, index) in [
+            (false, mineshaft_blocks::INDEX_NORMAL),
+            (true, mineshaft_blocks::INDEX_MESA),
+        ] {
+            let id = if mesa {
+                "minecraft:mineshaft_mesa"
+            } else {
+                "minecraft:mineshaft"
+            };
+            let Some(spec) = STRUCTURE_SPECS.iter().find(|s| s.id == id) else {
+                continue;
+            };
+            let mut random = mineshaft_blocks::feature_random(self.seed, x, z, index);
+            for cz in z - 8..=z + 8 {
+                for cx in x - 8..=x + 8 {
+                    let key = (self.seed, mesa, cx, cz);
+                    let cached = CACHE
+                        .get_or_init(Default::default)
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .get(&key)
+                        .cloned();
+                    let layout = cached.unwrap_or_else(|| {
+                        let starts_here = self
+                            .spec_start_chunk(spec, cx, cz)
+                            .is_some_and(|c| c == (cx, cz))
+                            && self
+                                .structure_starts(Dimension::Overworld, cx, cz)
+                                .is_ok_and(|all| all.iter().any(|(sid, _)| sid == id));
+                        let made =
+                            starts_here.then(|| Arc::new(self.mineshaft_layout(mesa, cx, cz)));
+                        CACHE
+                            .get_or_init(Default::default)
+                            .lock()
+                            .unwrap_or_else(|e| e.into_inner())
+                            .insert(key, made.clone());
+                        made
+                    });
+                    if let Some(layout) = layout {
+                        mineshaft_blocks::place_chunk(&layout, &mut chunk, &mut random, &around);
+                    }
+                }
+            }
+        }
+        chunk.entities
+    }
+
     /// Builds the stronghold pieces that touch chunk `(x, z)` (overworld only).
     fn place_strongholds(
         &self,
@@ -1736,6 +1828,7 @@ impl RustGenerator {
         let state = |name: &str| ferrite_data::blocks::default_state(name).unwrap_or(0);
         let palette = TerrainPalette {
             air: state("minecraft:air"),
+            cave_air: state("minecraft:cave_air"),
             stone: state("minecraft:stone"),
             deepslate: state("minecraft:deepslate"),
             bedrock: state("minecraft:bedrock"),
@@ -1912,6 +2005,7 @@ impl RustGenerator {
             registry,
             biome_tags,
             deco,
+            cave_air: state("minecraft:cave_air"),
             jigsaw,
             assembly,
             pending_entities: std::sync::Mutex::new(HashMap::new()),
@@ -1974,6 +2068,9 @@ impl RustGenerator {
         let height = chunk.height_blocks();
         let biomes = chunk_biomes(&chunk);
         let terrain_only = buffer[..active * 4096].to_vec();
+        let floors = self.ocean_floor_of(&terrain_only, min_y);
+        self.place_mineshafts(x, z, min_y, height, &mut buffer, &floors, &biomes);
+        let structured = buffer[..active * 4096].to_vec();
         {
             let mut stash = self.prebuilt.lock().unwrap();
             if stash.len() >= 96 {
@@ -1989,9 +2086,10 @@ impl RustGenerator {
             );
         }
         let mut surface_h = [0u16; 256];
-        ferrite_world::simd_heightmap::scan_surface_heights_u16(
+        ferrite_world::simd_heightmap::scan_surface_heights_u16_air2(
             &terrain_only,
             self.deco.air as u16,
+            self.cave_air,
             &mut surface_h,
         );
         self.place_structure_blocks(
@@ -2005,24 +2103,25 @@ impl RustGenerator {
         );
         self.place_strongholds(x, z, min_y, height, &mut buffer);
         let built_floors = self.ocean_floor_of(&buffer, min_y);
-        let terrain = self.terrain_from(&terrain_only, built_floors, min_y, biomes);
+        let terrain = self.terrain_from(structured, floors, built_floors, min_y, biomes);
         self.remember_terrain(x, z, terrain.clone());
         terrain
     }
 
     fn terrain_from(
         &self,
-        terrain_only: &[u16],
+        blocks: Vec<u16>,
+        floors: [i32; 256],
         built_floors: [i32; 256],
         min_y: i32,
         biomes: Vec<u32>,
     ) -> Arc<Terrain> {
         Arc::new(Terrain {
             min_y,
-            floors: self.ocean_floor_of(terrain_only, min_y),
+            floors,
             built_floors,
             biomes,
-            blocks: terrain_only.to_vec(),
+            blocks,
         })
     }
 
@@ -2456,14 +2555,25 @@ impl ChunkGenerator for RustGenerator {
         // [PATCH NOTE: AVX2-HEIGHTMAP-SCAN] Runtime-dispatched AVX2 16-lane surface scan.
         let air_u16 = self.deco.air as u16;
         let mut surface_h = [0u16; 256];
-        ferrite_world::simd_heightmap::scan_surface_heights_u16(
+        ferrite_world::simd_heightmap::scan_surface_heights_u16_air2(
             &raw_blocks[..active_sections * 4096],
             air_u16,
+            self.cave_air,
             &mut surface_h,
         );
 
         let exact_ores = dimension == Dimension::Overworld && self.ore_features.is_some();
-        let own_biomes = exact_ores.then(|| chunk_biomes(&chunk));
+        let own_biomes = (dimension == Dimension::Overworld).then(|| chunk_biomes(&chunk));
+        let terrain_floors =
+            exact_ores.then(|| self.ocean_floor_of(&raw_blocks[..active_sections * 4096], min_y));
+        let mut mineshaft_entities = Vec::new();
+        if let (Some(biomes), true) = (&own_biomes, dimension == Dimension::Overworld) {
+            let floors = terrain_floors.unwrap_or_else(|| {
+                self.ocean_floor_of(&raw_blocks[..active_sections * 4096], min_y)
+            });
+            mineshaft_entities =
+                self.place_mineshafts(x, z, min_y, height_blocks, &mut raw_blocks, &floors, biomes);
+        }
         let terrain_only = exact_ores.then(|| raw_blocks[..active_sections * 4096].to_vec());
 
         let starts = self.structure_starts(dimension, x, z).unwrap_or_default();
@@ -2552,13 +2662,23 @@ impl ChunkGenerator for RustGenerator {
 
         // The underground structures (mineshafts, dungeons) come before the ores in vanilla's
         // step order, so the ores only fill the stone they left.
-        if let (Some(ores), Some(terrain_only), Some(built_floors), Some(own_biomes)) =
-            (&self.ore_features, &terrain_only, built_floors, own_biomes)
-        {
+        if let (
+            Some(ores),
+            Some(terrain_only),
+            Some(floors),
+            Some(built_floors),
+            Some(own_biomes),
+        ) = (
+            &self.ore_features,
+            terrain_only,
+            terrain_floors,
+            built_floors,
+            own_biomes,
+        ) {
             self.remember_terrain(
                 x,
                 z,
-                self.terrain_from(terrain_only, built_floors, min_y, own_biomes),
+                self.terrain_from(terrain_only, floors, built_floors, min_y, own_biomes),
             );
             let host = OreHost {
                 generator: self,
@@ -2606,6 +2726,7 @@ impl ChunkGenerator for RustGenerator {
             );
         }
         deco_block_entities.extend(stronghold_entities);
+        deco_block_entities.extend(mineshaft_entities);
         for (pos, entity) in structure_entities {
             chunk.block_entities.insert(pos, entity);
         }

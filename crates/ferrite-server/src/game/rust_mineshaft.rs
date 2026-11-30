@@ -11,7 +11,7 @@ const SOUTH: u8 = 2;
 const WEST: u8 = 3;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Kind {
+pub(super) enum Kind {
     Room,
     Corridor,
     Crossing,
@@ -19,12 +19,23 @@ enum Kind {
 }
 
 #[derive(Clone, Copy)]
-struct Piece {
-    kind: Kind,
+pub(super) struct Piece {
+    pub(super) kind: Kind,
     /// `[min x, min y, min z, max x, max y, max z]`.
-    bounds: [i32; 6],
-    direction: u8,
-    depth: i32,
+    pub(super) bounds: [i32; 6],
+    pub(super) direction: u8,
+    pub(super) depth: i32,
+    /// `MineShaftCorridor.hasRails`.
+    pub(super) rails: bool,
+    /// `MineShaftCorridor.spiderCorridor`.
+    pub(super) spider: bool,
+}
+
+/// The pieces of one mineshaft and the entrance boxes of its start room.
+pub(super) struct Layout {
+    pub(super) pieces: Vec<Piece>,
+    pub(super) entrances: Vec<[i32; 6]>,
+    pub(super) mesa: bool,
 }
 
 /// `StructurePiecesBuilder` plus the random the pieces are generated with.
@@ -33,6 +44,7 @@ struct Shaft {
     random: Legacy,
     start_min_x: i32,
     start_min_z: i32,
+    entrances: Vec<[i32; 6]>,
 }
 
 fn shifted(b: [i32; 6], x: i32, y: i32, z: i32) -> [i32; 6] {
@@ -69,6 +81,8 @@ impl Shaft {
                 bounds,
                 direction,
                 depth,
+                rails: false,
+                spider: false,
             })
         } else if selection >= 70 {
             let base = match direction {
@@ -83,6 +97,8 @@ impl Shaft {
                 bounds,
                 direction,
                 depth,
+                rails: false,
+                spider: false,
             })
         } else {
             let mut length = self.random.next_int(3) + 2;
@@ -98,14 +114,14 @@ impl Shaft {
                 if !self.collides(&bounds) {
                     // The corridor constructor draws `hasRails`, then `spiderCorridor`.
                     let rails = self.random.next_int(3) == 0;
-                    if !rails {
-                        self.random.next_int(23);
-                    }
+                    let spider = !rails && self.random.next_int(23) == 0;
                     return Some(Piece {
                         kind: Kind::Corridor,
                         bounds,
                         direction,
                         depth,
+                        rails,
+                        spider,
                     });
                 }
                 length -= 1;
@@ -265,7 +281,15 @@ impl Shaft {
                             2 => ([min_x - 1, y, min_z + pos], WEST),
                             _ => ([max_x + 1, y, min_z + pos], EAST),
                         };
-                        self.generate(foot, to, depth);
+                        if let Some(child) = self.generate(foot, to, depth) {
+                            let c = self.pieces[child].bounds;
+                            self.entrances.push(match side {
+                                0 => [c[0], c[1], min_z, c[3], c[4], min_z + 1],
+                                1 => [c[0], c[1], max_z - 1, c[3], c[4], max_z],
+                                2 => [min_x, c[1], c[2], min_x + 1, c[4], c[5]],
+                                _ => [max_x - 1, c[1], c[2], max_x, c[4], c[5]],
+                            });
+                        }
                         pos += 4;
                     }
                 }
@@ -277,6 +301,15 @@ impl Shaft {
 impl RustGenerator {
     /// The piece boxes of the mineshaft starting in chunk `(cx, cz)`.
     pub(super) fn mineshaft(&self, mesa: bool, cx: i32, cz: i32) -> Vec<[i32; 6]> {
+        self.mineshaft_layout(mesa, cx, cz)
+            .pieces
+            .iter()
+            .map(|p| p.bounds)
+            .collect()
+    }
+
+    /// The pieces of the mineshaft starting in chunk `(cx, cz)`, moved to their final height.
+    pub(super) fn mineshaft_layout(&self, mesa: bool, cx: i32, cz: i32) -> Layout {
         let mut random = Legacy::large_feature_seed(self.seed as i64, cx, cz);
         random.next_double();
         let west = cx * 16 + 2;
@@ -290,10 +323,13 @@ impl RustGenerator {
                 bounds: [west, 50, north, max_x, max_y, max_z],
                 direction: NORTH,
                 depth: 0,
+                rails: false,
+                spider: false,
             }],
             random,
             start_min_x: west,
             start_min_z: north,
+            entrances: Vec::new(),
         };
         shaft.add_children(0);
 
@@ -334,10 +370,21 @@ impl RustGenerator {
             }
             y1 - overall[4]
         };
-        shaft
-            .pieces
-            .iter()
-            .map(|p| shifted(p.bounds, 0, dy, 0))
-            .collect()
+        Layout {
+            pieces: shaft
+                .pieces
+                .iter()
+                .map(|p| Piece {
+                    bounds: shifted(p.bounds, 0, dy, 0),
+                    ..*p
+                })
+                .collect(),
+            entrances: shaft
+                .entrances
+                .iter()
+                .map(|b| shifted(*b, 0, dy, 0))
+                .collect(),
+            mesa,
+        }
     }
 }

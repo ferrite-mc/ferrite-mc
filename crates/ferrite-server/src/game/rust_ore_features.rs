@@ -427,6 +427,10 @@ impl WorldgenRandom {
         }
     }
 
+    pub(super) fn next_bool(&mut self) -> bool {
+        self.next(1) != 0
+    }
+
     pub(super) fn next_f32(&mut self) -> f32 {
         self.next(24) as f32 * 5.960_464_5e-8
     }
