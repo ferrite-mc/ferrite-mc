@@ -96,7 +96,8 @@ enum Rule {
     AnyOf(Vec<Rule>),
     AllOf(Vec<Rule>),
     Not(Box<Rule>),
-    Tag(Arc<HashSet<String>>),
+    /// Whether each block state id is in the tag (one lookup per block instead of a name hash).
+    Tag(Arc<Vec<bool>>),
     Height(i32, i32),
 }
 
@@ -274,9 +275,17 @@ fn rule(value: &Value) -> Option<Rule> {
         "any_of" => Some(Rule::AnyOf(list("rules")?)),
         "all_of" => Some(Rule::AllOf(list("rules")?)),
         "not" => Some(Rule::Not(Box::new(rule(&value["rule"])?))),
-        "tag_match" => Some(Rule::Tag(crate::game::block_tags::members(
-            value["tag"].as_str()?,
-        )?)),
+        "tag_match" => {
+            let members = crate::game::block_tags::members(value["tag"].as_str()?)?;
+            Some(Rule::Tag(Arc::new(
+                (0..ferrite_data::blocks::STATE_COUNT)
+                    .map(|id| {
+                        ferrite_data::blocks::state(id as u16)
+                            .is_some_and(|(name, _)| members.contains(name))
+                    })
+                    .collect(),
+            )))
+        }
         "height_match" => Some(Rule::Height(
             value["min_inclusive"].as_i64()? as i32,
             value["max_inclusive"].as_i64()? as i32,
@@ -681,9 +690,7 @@ impl World<'_> {
             Rule::AnyOf(rules) => rules.iter().any(|r| self.rule_matches(r, state, y)),
             Rule::AllOf(rules) => rules.iter().all(|r| self.rule_matches(r, state, y)),
             Rule::Not(inner) => !self.rule_matches(inner, state, y),
-            Rule::Tag(set) => {
-                ferrite_data::blocks::state(state).is_some_and(|(name, _)| set.contains(name))
-            }
+            Rule::Tag(set) => set.get(usize::from(state)).copied().unwrap_or(false),
             Rule::Height(min, max) => (*min..=*max).contains(&y),
         }
     }
