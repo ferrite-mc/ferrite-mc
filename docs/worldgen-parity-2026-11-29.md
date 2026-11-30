@@ -65,7 +65,10 @@ locally with Vineflower; nothing from Mojang is committed.
   byte-identical results, so heightmap order is not the cause. The terrain test's 242/256 columns differ
   by features and village blocks, not terrain, so that is not it either. The misses are whole veins
   (chunks 40,19 / 36,20 / 40,18 / 37,17 lose most of their coal along the z=0 edge, biomes match), i.e. one
-  origin chunk's coal sequence desyncs; which origin and why is still open. Every other step (lakes, geodes, vegetation, trees,
+  origin chunk's coal sequence desyncs; which origin and why is still open. Likeliest cause (not proven): the
+  0.5 air-exposure discard of coal reads neighbouring blocks, and our caves differ from the server's in a few
+  blocks per chunk (oracle: 3-4 chunks of 9 around 40,18 have 0..38 differing air/fluid blocks below y=50),
+  which adds or drops one draw and shifts the rest of that origin's feature. Every other step (lakes, geodes, vegetation, trees,
   iceberg, ...) is still the approximate `rust_decorate.rs`.
 * Stronghold blocks are generated (`rust_stronghold_blocks.rs`): all 11 piece types, the filler corridor, doors,
   chests, the portal room frames and silverfish spawner, from the exact layout, with the chunk's
