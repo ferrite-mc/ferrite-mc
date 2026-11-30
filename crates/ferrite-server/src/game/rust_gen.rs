@@ -4398,6 +4398,79 @@ mod tests {
         }
     }
 
+    /// Underground water (`y < 40`) of every full chunk in the oracle regions, vanilla against
+    /// ours: the aquifer's flooded caves. Regions in `FERRITE_OVERWORLD_REGIONS`.
+    #[test]
+    #[ignore = "needs an oracle world"]
+    fn debug_aquifer_water() {
+        let files = std::env::var("FERRITE_OVERWORLD_REGIONS").unwrap();
+        let base = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../vanilla/26.3/generated");
+        let registry = Arc::new(RuntimeRegistry::load(&base).unwrap());
+        let g = RustGenerator::with_vanilla_data(777, Arc::clone(&registry), &base);
+        let water = ferrite_data::blocks::default_state("minecraft:water").unwrap();
+        let (mut chunks, mut both, mut only_vanilla, mut only_ours) = (0, 0usize, 0usize, 0usize);
+        let mut worst: Vec<(usize, i32, i32)> = Vec::new();
+        for file in files.split(',') {
+            let name = Path::new(file)
+                .file_name()
+                .unwrap()
+                .to_string_lossy()
+                .into_owned();
+            let parts: Vec<&str> = name.trim_end_matches(".mca").split('.').collect();
+            let (rx, rz): (i32, i32) = (parts[1].parse().unwrap(), parts[2].parse().unwrap());
+            let region = ferrite_world::RegionFile::open(Path::new(file), rx, rz).unwrap();
+            for lz in 0..32 {
+                for lx in 0..32 {
+                    let (cx, cz) = (rx * 32 + lx, rz * 32 + lz);
+                    let Ok(Some(bytes)) = region.read_chunk(cx, cz) else {
+                        continue;
+                    };
+                    let (_, tag) = ferrite_nbt::binary::read_named(&bytes).unwrap();
+                    if !matches!(&tag, Tag::Compound(c)
+                        if matches!(c.get("Status"), Some(Tag::String(s)) if s.ends_with("full")))
+                    {
+                        continue;
+                    }
+                    let van =
+                        ferrite_world::chunk_from_nbt(&tag, -64, 384, registry.as_ref()).unwrap();
+                    let ours = g.generate(Dimension::Overworld, cx, cz).unwrap().chunk;
+                    chunks += 1;
+                    let (mut ov, mut oo) = (0usize, 0usize);
+                    for z in 0..16u8 {
+                        for x in 0..16u8 {
+                            for y in -60..40 {
+                                let a = van.block(x, y, z) == Some(u32::from(water) as _);
+                                let b = ours.block(x, y, z) == Some(u32::from(water) as _);
+                                match (a, b) {
+                                    (true, true) => both += 1,
+                                    (true, false) => {
+                                        only_vanilla += 1;
+                                        ov += 1;
+                                    }
+                                    (false, true) => {
+                                        only_ours += 1;
+                                        oo += 1;
+                                    }
+                                    _ => {}
+                                }
+                            }
+                        }
+                    }
+                    if ov + oo > 0 {
+                        worst.push((ov + oo, cx, cz));
+                    }
+                }
+            }
+        }
+        worst.sort_by_key(|w| std::cmp::Reverse(w.0));
+        eprintln!(
+            "DBGAQW chunks {chunks} both {both} only_vanilla {only_vanilla} only_ours {only_ours}"
+        );
+        for (n, cx, cz) in worst.iter().take(10) {
+            eprintln!("DBGAQW  chunk {cx},{cz}: {n} differing");
+        }
+    }
+
     /// Compares the stronghold blocks at `STRONGHOLD_CHUNK=cx,cz` with an oracle world, block by
     /// block inside the piece boxes. Regions in `FERRITE_OVERWORLD_REGIONS`.
     #[test]
