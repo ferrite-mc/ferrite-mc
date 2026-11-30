@@ -65,7 +65,7 @@ locally with Vineflower; nothing from Mojang is committed.
   processors, the terrain-matching gravity (`WORLD_SURFACE_WG`, -1) and waterlogging. Checked against the
   seed-777 server (`debug_structure_blocks`): village_plains 94.4% and village_snowy 91.1% of the blocks
   inside the piece boxes match; what remains is trees, ores and grass from the feature pipeline. Not
-  modelled: the `capped` processor, template entities, chest loot seeds. Non-jigsaw structures (igloo,
+  modelled: template entities. The `capped` processor is implemented from the decompiled behaviour (shuffle of the piece's blocks seeded by the world seed and piece position) but could not be checked against an oracle: the trail ruins oracle world is void/flat. Chest loot seeds stay 0 like vanilla's template chests. Non-jigsaw structures (igloo,
   shipwreck, ruined portal, ...) keep the start-chunk approximation (`rust_decorate.rs`), and the
   stronghold has its layout only.
 * Igloo pieces are implemented from the decompiled source but not oracle-checked; likewise desert/jungle

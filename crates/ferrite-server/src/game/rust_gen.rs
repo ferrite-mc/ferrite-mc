@@ -1197,7 +1197,7 @@ impl RustGenerator {
                                 base_z,
                                 surface: &surface,
                             };
-                            structure_blocks::piece_blocks(root, piece, &view)
+                            structure_blocks::piece_blocks(root, self.seed, piece, &view)
                         };
                         for block in placed {
                             let [bx, by, bz] = block.pos;

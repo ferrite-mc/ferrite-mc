@@ -48,7 +48,12 @@ enum Processor {
         rottable: Option<Members>,
         integrity: f32,
     },
-    /// A processor this module does not model (`capped`, ...); it leaves blocks alone.
+    /// `CappedProcessor`: `delegate` alters at most `limit` blocks of the piece.
+    Capped {
+        delegate: Box<Processor>,
+        limit: i32,
+    },
+    /// A processor this module does not model; it leaves blocks alone.
     Other,
 }
 
@@ -153,6 +158,15 @@ fn parse_processor(json: &Value) -> Processor {
                 .and_then(crate::game::block_tags::members),
             integrity: json.get("integrity").and_then(Value::as_f64).unwrap_or(1.0) as f32,
         },
+        "capped" => Processor::Capped {
+            delegate: Box::new(parse_processor(
+                json.get("delegate").unwrap_or(&Value::Null),
+            )),
+            limit: json
+                .get("limit")
+                .and_then(Value::as_i64)
+                .map_or(0, |v| v as i32),
+        },
         _ => Processor::Other,
     }
 }
@@ -237,7 +251,10 @@ pub(super) struct PlacedBlock {
     pub nbt: Option<Compound>,
 }
 
-fn rule_test(test: &Test, state: u16, random: &mut Legacy) -> bool {
+fn rule_test(test: &Test, state: Option<u16>, random: &mut Legacy) -> bool {
+    let Some(state) = state else {
+        return matches!(test, Test::AlwaysTrue);
+    };
     match test {
         Test::AlwaysTrue => true,
         Test::BlockMatch(block) => block_name(state) == block,
@@ -279,8 +296,64 @@ fn waterlog(state: u16) -> u16 {
     ferrite_data::blocks::state_id(name, &changed).unwrap_or(state)
 }
 
+/// One template block while a piece is processed.
+struct Candidate<'t> {
+    /// Template-local position (the `original` of the processors).
+    local: [i32; 3],
+    /// World position after processing.
+    pos: [i32; 3],
+    state: u16,
+    nbt: Option<&'t Compound>,
+}
+
+/// `RuleProcessor`, `ProtectedBlockProcessor` and `BlockRotProcessor` on one block; `None` drops it.
+/// `location` is the world block at the position, unknown outside the chunk.
+fn run_processor(
+    processor: &Processor,
+    original: u16,
+    state: u16,
+    pos: [i32; 3],
+    location: Option<u16>,
+) -> Option<u16> {
+    let fresh = || Legacy::new(get_seed(pos[0], pos[1], pos[2]) as i64);
+    match processor {
+        Processor::Rule(rules) => {
+            let mut random = fresh();
+            for rule in rules {
+                if rule_test(&rule.input, Some(state), &mut random)
+                    && rule_test(&rule.location, location, &mut random)
+                {
+                    return Some(rule.output.unwrap_or(state));
+                }
+            }
+            Some(state)
+        }
+        Processor::Protected(tag) => match (tag, location) {
+            (Some(tag), Some(location)) if in_tag(tag, location) => None,
+            _ => Some(state),
+        },
+        Processor::BlockRot {
+            rottable,
+            integrity,
+        } => {
+            let applies = rottable.as_ref().is_none_or(|tag| in_tag(tag, original));
+            if applies && fresh().next_float() > *integrity {
+                None
+            } else {
+                Some(state)
+            }
+        }
+        Processor::Capped { .. } | Processor::Other => Some(state),
+    }
+}
+
 /// The blocks of `piece` that fall inside `view`'s chunk.
-pub(super) fn piece_blocks(root: &Path, piece: &Piece, view: &ChunkView<'_>) -> Vec<PlacedBlock> {
+pub(super) fn piece_blocks(
+    root: &Path,
+    seed: u64,
+    piece: &Piece,
+    view: &ChunkView<'_>,
+) -> Vec<PlacedBlock> {
     let mut out = Vec::new();
     let b = piece.bounds;
     if b[0] > view.base_x + 15
@@ -296,12 +369,13 @@ pub(super) fn piece_blocks(root: &Path, piece: &Piece, view: &ChunkView<'_>) -> 
             continue;
         };
         let list = processors(root, &part.processors);
+        let mut blocks: Vec<Candidate<'_>> = Vec::new();
         for (local, state, nbt) in template.raw_blocks() {
             let name = block_name(state);
-            if name == "structure_block" || name == "structure_void" {
-                continue;
-            }
-            if part.ignore_air && name == "air" {
+            if name == "structure_block"
+                || name == "structure_void"
+                || part.ignore_air && name == "air"
+            {
                 continue;
             }
             let [lx, ly, lz] = local;
@@ -311,51 +385,21 @@ pub(super) fn piece_blocks(root: &Path, piece: &Piece, view: &ChunkView<'_>) -> 
                 Rotation::Clockwise180 => (-lx, -lz),
                 Rotation::CounterClockwise90 => (lz, -lx),
             };
-            let (x, mut y, z) = (
+            let mut pos = [
                 piece.position[0] + rx,
                 piece.position[1] + ly,
                 piece.position[2] + rz,
-            );
-            // The processors run on the unrotated state at the transformed position.
-            let mut state = state;
+            ];
+            let location = view.state(pos[0], pos[1], pos[2]);
+            let mut current = state;
             let mut keep = true;
-            let mut random = Legacy::new(get_seed(x, y, z) as i64);
-            let location = view.state(x, y, z);
             for processor in list.iter() {
-                match processor {
-                    Processor::Rule(rules) => {
-                        let Some(location) = location else { continue };
-                        for rule in rules {
-                            if rule_test(&rule.input, state, &mut random)
-                                && rule_test(&rule.location, location, &mut random)
-                            {
-                                if let Some(output) = rule.output {
-                                    state = output;
-                                }
-                                break;
-                            }
-                        }
+                match run_processor(processor, state, current, pos, location) {
+                    Some(next) => current = next,
+                    None => {
+                        keep = false;
+                        break;
                     }
-                    Processor::Protected(tag) => {
-                        if let (Some(tag), Some(location)) = (tag, location)
-                            && in_tag(tag, location)
-                        {
-                            keep = false;
-                        }
-                    }
-                    Processor::BlockRot {
-                        rottable,
-                        integrity,
-                    } => {
-                        let applies = rottable.as_ref().is_none_or(|tag| in_tag(tag, state));
-                        if applies && random.next_float() > *integrity {
-                            keep = false;
-                        }
-                    }
-                    Processor::Other => {}
-                }
-                if !keep {
-                    break;
                 }
             }
             if !keep {
@@ -363,12 +407,60 @@ pub(super) fn piece_blocks(root: &Path, piece: &Piece, view: &ChunkView<'_>) -> 
             }
             // `GravityProcessor(WORLD_SURFACE_WG, -1)` of terrain-matching elements.
             if !part.rigid {
-                let (cx, cz) = (x - view.base_x, z - view.base_z);
-                if !(0..16).contains(&cx) || !(0..16).contains(&cz) {
-                    continue;
+                let (cx, cz) = (pos[0] - view.base_x, pos[2] - view.base_z);
+                if (0..16).contains(&cx) && (0..16).contains(&cz) {
+                    pos[1] = view.surface[(cz * 16 + cx) as usize] - 1 + ly;
                 }
-                y = view.surface[(cz * 16 + cx) as usize] - 1 + ly;
             }
+            blocks.push(Candidate {
+                local,
+                pos,
+                state: current,
+                nbt,
+            });
+        }
+        // `CappedProcessor.finalizeProcessing`: at most `limit` blocks, picked by a shuffle, are
+        // altered by the delegate.
+        for processor in list.iter() {
+            let Processor::Capped { delegate, limit } = processor else {
+                continue;
+            };
+            if *limit <= 0 || blocks.is_empty() {
+                continue;
+            }
+            let mut factory = Legacy::new(seed as i64);
+            let factory_seed = factory.next_long();
+            let at = piece.position;
+            let mut random = Legacy::new(get_seed(at[0], at[1], at[2]) as i64 ^ factory_seed);
+            let max = (*limit as usize).min(blocks.len());
+            let mut order: Vec<usize> = (0..blocks.len()).collect();
+            for i in (2..=order.len()).rev() {
+                let swap_to = random.next_int(i as i32) as usize;
+                order.swap(i - 1, swap_to);
+            }
+            let mut replaced = 0;
+            for index in order {
+                if replaced >= max {
+                    break;
+                }
+                let candidate = &blocks[index];
+                let original = template
+                    .raw_blocks()
+                    .find(|(local, _, _)| *local == candidate.local)
+                    .map_or(candidate.state, |(_, s, _)| s);
+                let location = view.state(candidate.pos[0], candidate.pos[1], candidate.pos[2]);
+                let changed =
+                    run_processor(delegate, original, candidate.state, candidate.pos, location);
+                if let Some(next) = changed
+                    && next != candidate.state
+                {
+                    blocks[index].state = next;
+                    replaced += 1;
+                }
+            }
+        }
+        for candidate in blocks {
+            let [x, y, z] = candidate.pos;
             if x < view.base_x
                 || x > view.base_x + 15
                 || z < view.base_z
@@ -378,7 +470,7 @@ pub(super) fn piece_blocks(root: &Path, piece: &Piece, view: &ChunkView<'_>) -> 
             {
                 continue;
             }
-            let mut state = transform_state(state, rotation, Mirror::None);
+            let mut state = transform_state(candidate.state, rotation, Mirror::None);
             if view
                 .state(x, y, z)
                 .is_some_and(|s| block_name(s) == "water")
@@ -388,7 +480,7 @@ pub(super) fn piece_blocks(root: &Path, piece: &Piece, view: &ChunkView<'_>) -> 
             out.push(PlacedBlock {
                 pos: [x, y, z],
                 state,
-                nbt: nbt.cloned(),
+                nbt: candidate.nbt.cloned(),
             });
         }
     }
@@ -412,6 +504,45 @@ mod tests {
         );
         let stone = ferrite_data::blocks::default_state("stone").unwrap();
         assert_eq!(waterlog(stone), stone);
+    }
+
+    #[test]
+    fn a_capped_processor_parses_its_delegate_and_limit() {
+        let spec = serde_json::json!({"processors": [{
+            "processor_type": "minecraft:capped",
+            "limit": 2,
+            "delegate": {"processor_type": "minecraft:rule", "rules": [{
+                "input_predicate": {"predicate_type": "minecraft:always_true"},
+                "location_predicate": {"predicate_type": "minecraft:always_true"},
+                "output_state": "minecraft:suspicious_gravel"
+            }]}
+        }]});
+        let list = processors(Path::new("/nonexistent"), &spec);
+        let Processor::Capped { delegate, limit } = &list[0] else {
+            panic!("not capped")
+        };
+        assert_eq!(*limit, 2);
+        let stone = ferrite_data::blocks::default_state("stone").unwrap();
+        let out = run_processor(delegate, stone, stone, [0, 0, 0], None);
+        assert_eq!(
+            out,
+            ferrite_data::blocks::default_state("suspicious_gravel")
+        );
+    }
+
+    #[test]
+    fn processors_each_draw_from_a_fresh_position_random() {
+        // Two identical block_rot processors must give the same verdict for one block.
+        let rot = Processor::BlockRot {
+            rottable: None,
+            integrity: 0.5,
+        };
+        let stone = ferrite_data::blocks::default_state("stone").unwrap();
+        for x in 0..32 {
+            let first = run_processor(&rot, stone, stone, [x, 64, 3], None);
+            let second = run_processor(&rot, stone, stone, [x, 64, 3], None);
+            assert_eq!(first, second);
+        }
     }
 
     #[test]
@@ -444,9 +575,9 @@ mod tests {
         let path = ferrite_data::blocks::default_state("dirt_path").unwrap();
         let water = ferrite_data::blocks::default_state("water").unwrap();
         let stone = ferrite_data::blocks::default_state("stone").unwrap();
-        assert!(rule_test(&rules[0].input, path, &mut random));
-        assert!(rule_test(&rules[0].location, water, &mut random));
-        assert!(!rule_test(&rules[0].location, stone, &mut random));
+        assert!(rule_test(&rules[0].input, Some(path), &mut random));
+        assert!(rule_test(&rules[0].location, Some(water), &mut random));
+        assert!(!rule_test(&rules[0].location, Some(stone), &mut random));
         assert_eq!(
             rules[0].output,
             ferrite_data::blocks::default_state("spruce_planks")
