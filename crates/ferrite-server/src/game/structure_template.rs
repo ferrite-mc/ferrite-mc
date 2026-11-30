@@ -519,8 +519,28 @@ fn rotate_direction(value: &str, steps: u8) -> String {
     }
 }
 
-/// Rotates and mirrors the directional properties of a state (`facing`, `axis`, `rotation`
-/// and the `north/east/south/west` connections). Stair shapes and similar are left as they are.
+/// `BaseRailBlock` shapes: each direction word is mirrored and turned, then the pair is put back
+/// in the order the state names use (`north_south`, `east_west`, `south_east`, `ascending_east`...).
+fn transform_rail_shape(shape: &str, mirror: Mirror, steps: u8) -> String {
+    let turn = |d: &str| rotate_direction(&mirror_direction(d, mirror), steps);
+    if let Some(direction) = shape.strip_prefix("ascending_") {
+        return format!("ascending_{}", turn(direction));
+    }
+    let Some((a, b)) = shape.split_once('_') else {
+        return shape.to_owned();
+    };
+    let (a, b) = (turn(a), turn(b));
+    let vertical = |d: &str| d == "north" || d == "south";
+    match (vertical(&a), vertical(&b)) {
+        (true, true) => "north_south".to_owned(),
+        (false, false) => "east_west".to_owned(),
+        (true, false) => format!("{a}_{b}"),
+        (false, true) => format!("{b}_{a}"),
+    }
+}
+
+/// Rotates and mirrors the directional properties of a state (`facing`, `axis`, `rotation`,
+/// rail `shape` and the `north/east/south/west` connections). Stair shapes and similar are left as they are.
 pub fn transform_state(state: u16, rotation: Rotation, mirror: Mirror) -> u16 {
     let Some((name, props)) = ferrite_data::blocks::state(state) else {
         return state;
@@ -554,6 +574,9 @@ pub fn transform_state(state: u16, rotation: Rotation, mirror: Mirror) -> u16 {
                     *value = ((mirrored + 4 * i32::from(steps)).rem_euclid(16)).to_string();
                 }
             }
+            "shape" if name.ends_with("rail") => {
+                *value = transform_rail_shape(value, mirror, steps);
+            }
             "north" | "east" | "south" | "west" => {
                 // The new side takes the value its source side had before the turn.
                 let from = HORIZONTAL
@@ -581,6 +604,33 @@ mod tests {
 
     fn id(text: &str) -> u16 {
         parse_state(text).unwrap()
+    }
+
+    #[test]
+    fn rail_shapes_turn_and_mirror() {
+        let turn = |text: &str, rotation, mirror| {
+            transform_state(
+                id(&format!("minecraft:rail[shape={text}]")),
+                rotation,
+                mirror,
+            )
+        };
+        assert_eq!(
+            turn("north_south", Rotation::Clockwise90, Mirror::None),
+            id("minecraft:rail[shape=east_west]")
+        );
+        assert_eq!(
+            turn("ascending_north", Rotation::Clockwise90, Mirror::None),
+            id("minecraft:rail[shape=ascending_east]")
+        );
+        assert_eq!(
+            turn("south_east", Rotation::Clockwise90, Mirror::None),
+            id("minecraft:rail[shape=south_west]")
+        );
+        assert_eq!(
+            turn("north_east", Rotation::None, Mirror::LeftRight),
+            id("minecraft:rail[shape=south_east]")
+        );
     }
 
     #[test]
