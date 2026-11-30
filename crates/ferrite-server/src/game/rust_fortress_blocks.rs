@@ -90,6 +90,8 @@ pub(super) struct ChunkWriter<'a> {
     pub max_written_y: i32,
     pub entities: Vec<((u8, i32, u8), FortressEntity)>,
     pub world_seed: u64,
+    /// World positions of the fences placed, whose connections the post-processing recomputes.
+    pub fences: Vec<[i32; 3]>,
 }
 
 struct Placer<'a, 'b> {
@@ -130,6 +132,9 @@ impl Placer<'_, '_> {
         if let Some(index) = self.index(pos) {
             self.out.blocks[index] = state;
             self.out.max_written_y = self.out.max_written_y.max(pos[1]);
+            if self.s.fence.contains(&state) {
+                self.out.fences.push(pos);
+            }
         }
     }
 
@@ -771,5 +776,52 @@ pub(super) fn place_chunk(pieces: &[PlacedPiece], writer: &mut ChunkWriter<'_>) 
             Kind::RoomCrossing => placer.room_crossing(),
             Kind::StairsRoom => placer.stairs_room(),
         }
+    }
+}
+
+/// The connection of a `nether_brick_fence` to a neighbour (`FenceBlock.connectsTo`): another
+/// nether brick fence, or a block whose face towards the fence is sturdy. `direction` is the
+/// step from the fence to the neighbour.
+pub(super) fn fence_connects(neighbour: u16, direction: Dir) -> bool {
+    let Some((name, props)) = ferrite_data::blocks::state(neighbour) else {
+        return false;
+    };
+    match name {
+        "minecraft:nether_brick_fence" => true,
+        "minecraft:nether_bricks"
+        | "minecraft:red_nether_bricks"
+        | "minecraft:netherrack"
+        | "minecraft:bedrock"
+        | "minecraft:glowstone"
+        | "minecraft:soul_soil"
+        | "minecraft:gravel"
+        | "minecraft:magma_block"
+        | "minecraft:basalt"
+        | "minecraft:blackstone"
+        | "minecraft:nether_quartz_ore"
+        | "minecraft:nether_gold_ore"
+        | "minecraft:ancient_debris"
+        | "minecraft:crimson_nylium"
+        | "minecraft:warped_nylium"
+        | "minecraft:nether_wart_block"
+        | "minecraft:warped_wart_block"
+        | "minecraft:shroomlight" => true,
+        "minecraft:nether_brick_stairs" => {
+            // A stair's `facing` is the side of its tall back, which is its full face; the
+            // fence sits on the opposite side of the step from the neighbour to the fence.
+            let facing = props
+                .iter()
+                .find(|(k, _)| *k == "facing")
+                .map(|(_, v)| *v)
+                .unwrap_or("north");
+            let towards_fence = match direction {
+                Dir::North => "south",
+                Dir::East => "west",
+                Dir::South => "north",
+                Dir::West => "east",
+            };
+            facing == towards_fence
+        }
+        _ => false,
     }
 }

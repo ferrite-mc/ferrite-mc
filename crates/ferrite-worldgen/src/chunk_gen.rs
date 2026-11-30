@@ -8,7 +8,10 @@ use crate::aquifer::{Aquifer, AquiferConfig, Fluid};
 use crate::biome::{ClimateSampler, EndBiomeSource, MultiNoiseBiomeSource};
 use crate::density::{Axis, BinaryOp, DensityFunction, EvalCache, FunctionContext, NoiseMap};
 use crate::noise::{NormalNoise, SimplexNoise};
-use crate::random::XoroshiroRandom;
+use crate::random::{
+    LegacyPositionalFactory, LegacyRandom, NoiseFactory, NoiseRandom, PositionalRandomFactory,
+    XoroshiroRandom,
+};
 
 thread_local! {
     static EVAL_CACHE_POOL: std::cell::RefCell<EvalCache> =
@@ -119,6 +122,46 @@ impl SurfaceBiomeIds {
     }
 }
 
+/// The positional random of a `vertical_gradient` surface condition (`bedrock_floor`/`roof`).
+enum GradientRandom {
+    Xoroshiro(PositionalRandomFactory),
+    Legacy(LegacyPositionalFactory),
+}
+
+impl GradientRandom {
+    /// `RandomState.getOrCreateRandomFactory(name)` for a world seed.
+    fn new(seed: u64, legacy: bool, name: &str) -> Self {
+        if legacy {
+            let mut base = LegacyRandom::new(seed);
+            let factory = base.fork_positional_rng();
+            let mut named = factory.hash_of(name);
+            Self::Legacy(named.fork_positional_rng())
+        } else {
+            let mut base = XoroshiroRandom::from_seed(seed);
+            let factory = base.fork_positional();
+            let mut named = factory.from_hash_of(name);
+            Self::Xoroshiro(named.fork_positional())
+        }
+    }
+
+    /// `VerticalGradientConditionSource`: true at and below `true_y`, false at and above
+    /// `false_y`, a position-seeded chance in between.
+    fn test(&self, x: i32, y: i32, z: i32, true_y: i32, false_y: i32) -> bool {
+        if y <= true_y {
+            return true;
+        }
+        if y >= false_y {
+            return false;
+        }
+        let probability = 1.0 + f64::from(y - true_y) / f64::from(false_y - true_y) * (0.0 - 1.0);
+        let value = match self {
+            Self::Xoroshiro(f) => f.at(x, y, z).next_f32(),
+            Self::Legacy(f) => f.at(x, y, z).next(24) as f32 / (1 << 24) as f32,
+        };
+        f64::from(value) < probability
+    }
+}
+
 /// Configuration for a noise-based dimension (e.g. Overworld `-64..320`, sea level `63`).
 #[derive(Debug, Clone)]
 pub struct NoiseGeneratorSettings {
@@ -132,6 +175,8 @@ pub struct NoiseGeneratorSettings {
     pub final_density: DensityFunction,
     /// Vanilla's aquifer (overworld only); `None` fills below sea level with the default fluid.
     pub aquifer: Option<Arc<AquiferConfig>>,
+    /// The carvers of the dimension's biomes, applied after the terrain fill.
+    pub carvers: Vec<crate::carver::Carver>,
     pub climate: ClimateSampler,
     pub biome_source: MultiNoiseBiomeSource,
     pub end_biomes: Option<EndBiomeSource>,
@@ -270,6 +315,7 @@ impl NoiseChunkGenerator {
                 cell_h: 8,
                 final_density,
                 aquifer: None,
+                carvers: Vec::new(),
                 climate,
                 biome_source,
                 end_biomes: None,
@@ -362,6 +408,7 @@ impl NoiseChunkGenerator {
                 cell_h: 8,
                 final_density,
                 aquifer: None,
+                carvers: Vec::new(),
                 climate,
                 biome_source,
                 end_biomes: None,
@@ -410,6 +457,7 @@ impl NoiseChunkGenerator {
                 cell_h: 4,
                 final_density,
                 aquifer: None,
+                carvers: Vec::new(),
                 climate,
                 biome_source: MultiNoiseBiomeSource::new(Vec::new()),
                 end_biomes: Some(end_biomes),
@@ -531,17 +579,20 @@ impl NoiseChunkGenerator {
         chunk_z: i32,
         blocks: &mut Vec<u16>,
     ) -> (Chunk, usize) {
-        self.generate_chunk_into_u16_with(chunk_x, chunk_z, blocks, None)
+        self.generate_chunk_into_u16_with(chunk_x, chunk_z, blocks, None, false)
     }
 
-    /// [`Self::generate_chunk_into_u16`] with the terrain adaptation of nearby structures: the
-    /// beardifier is added to the final density of every block (it sits outside `interpolated`).
+    /// [`Self::generate_chunk_into_u16`] with the terrain adaptation of nearby structures (the
+    /// beardifier is added to the final density of every block, outside `interpolated`) and,
+    /// when `carve` is set, the caves and ravines. The plain variant stays carver-free because
+    /// vanilla's base height queries use the uncarved noise column.
     pub fn generate_chunk_into_u16_with(
         &self,
         chunk_x: i32,
         chunk_z: i32,
         blocks: &mut Vec<u16>,
         beardifier: Option<&crate::beardifier::Beardifier>,
+        carve: bool,
     ) -> (Chunk, usize) {
         let beardifier = beardifier.filter(|b| !b.is_empty());
         let min_y = self.settings.min_y;
@@ -764,6 +815,29 @@ impl NoiseChunkGenerator {
         let aquifer_skip_y = aquifer
             .as_ref()
             .map_or(i32::MIN, |a| a.skip_sampling_above_y);
+        // The bedrock floor (and the nether's roof) are `vertical_gradient` surface rules.
+        let bedrock_floor = (dim != DimensionKind::End).then(|| {
+            GradientRandom::new(
+                self.seed,
+                dim == DimensionKind::Nether,
+                "minecraft:bedrock_floor",
+            )
+        });
+        let bedrock_roof = (dim == DimensionKind::Nether)
+            .then(|| GradientRandom::new(self.seed, true, "minecraft:bedrock_roof"));
+        let is_bedrock = |wx: i32, wy: i32, wz: i32| -> bool {
+            if wy < min_y + 5
+                && bedrock_floor
+                    .as_ref()
+                    .is_some_and(|r| r.test(wx, wy, wz, min_y, min_y + 5))
+            {
+                return true;
+            }
+            wy >= top_gen_y - 5
+                && bedrock_roof
+                    .as_ref()
+                    .is_some_and(|r| !r.test(wx, wy, wz, top_gen_y - 5, top_gen_y))
+        };
 
         // Trilinearly interpolate within each cell and place base blocks (heightmaps updated once at end).
         for cy in 0..(cells_y - 1) {
@@ -991,20 +1065,12 @@ impl NoiseChunkGenerator {
                                 };
                                 let state = match dim {
                                     DimensionKind::Overworld => {
-                                        let is_bedrock = wy == min_y
-                                            || (wy < min_y + 5 && {
-                                                let wx = base_x + lx as i32;
-                                                let wz = base_z + lz as i32;
-                                                let h = (wx as u64)
-                                                    .wrapping_mul(0x9E37_79B9_7F4A_7C15)
-                                                    ^ (wy as u64)
-                                                        .wrapping_mul(0xBF58_476D_1CE4_E5B9)
-                                                    ^ (wz as u64)
-                                                        .wrapping_mul(0x94D0_49BB_1331_11EB);
-                                                let h = (h ^ (h >> 30))
-                                                    .wrapping_mul(0xBF58_476D_1CE4_E5B9);
-                                                ((h >> 32) % 5) < (min_y + 5 - wy) as u64
-                                            });
+                                        let is_bedrock = density > 0.0
+                                            && is_bedrock(
+                                                base_x + lx as i32,
+                                                wy,
+                                                base_z + lz as i32,
+                                            );
                                         if is_bedrock {
                                             pal.bedrock
                                         } else if density > 0.0 {
@@ -1034,7 +1100,13 @@ impl NoiseChunkGenerator {
                                         }
                                     }
                                     DimensionKind::Nether => {
-                                        if wy == min_y || wy == top_gen_y {
+                                        if density > 0.0
+                                            && is_bedrock(
+                                                base_x + lx as i32,
+                                                wy,
+                                                base_z + lz as i32,
+                                            )
+                                        {
                                             pal.bedrock
                                         } else if density > 0.0 {
                                             pal.netherrack
@@ -1068,6 +1140,56 @@ impl NoiseChunkGenerator {
                 }
             }
         }
+        // Carvers cut caves, rooms and ravines into the finished terrain; the aquifer (or the
+        // dimension's global fluid) decides what fills each carved block.
+        if carve && !self.settings.carvers.is_empty() {
+            let mask = crate::carver::carve_chunk(
+                &self.settings.carvers,
+                self.seed,
+                chunk_x,
+                chunk_z,
+                min_y,
+                gen_height,
+            );
+            if !mask.is_empty() {
+                for lz in 0..16usize {
+                    for lx in 0..16usize {
+                        let (wx, wz) = (base_x + lx as i32, base_z + lz as i32);
+                        for wy in (mask.min_y()..=mask.max_y()).rev() {
+                            if !mask.is_carved(lx, wy, lz) {
+                                continue;
+                            }
+                            let index = ((wy - min_y) as usize) * 256 + lz * 16 + lx;
+                            if blocks[index] == pal.bedrock {
+                                continue;
+                            }
+                            let state = match aquifer.as_mut() {
+                                Some(aq) => {
+                                    let substance = if wy > aquifer_skip_y {
+                                        Some(aq.global_fluid_at(wy))
+                                    } else {
+                                        aq.compute_substance(wx, wy, wz, 0.0)
+                                    };
+                                    substance.map(|fluid| match fluid {
+                                        Fluid::Water => pal.water,
+                                        Fluid::Lava => pal.lava,
+                                        Fluid::Air => pal.air,
+                                    })
+                                }
+                                None if dim == DimensionKind::Nether && wy < sea_level => {
+                                    Some(pal.lava)
+                                }
+                                None => Some(pal.air),
+                            };
+                            if let Some(state) = state {
+                                blocks[index] = state;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         drop(aquifer);
         GEN_CORNERS.with(|cell| {
             let mut slot = cell.borrow_mut();

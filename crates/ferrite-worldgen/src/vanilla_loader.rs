@@ -312,6 +312,16 @@ pub fn load_dimension_generator(
             cell_h,
             final_density,
             aquifer,
+            carvers: crate::carver::load_carvers(
+                worldgen_dir,
+                if dimension == DimensionKind::Overworld {
+                    "overworld"
+                } else if dimension == DimensionKind::Nether {
+                    "nether"
+                } else {
+                    "end"
+                },
+            ),
             climate,
             biome_source,
             end_biomes,

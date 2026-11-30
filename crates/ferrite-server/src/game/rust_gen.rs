@@ -1214,6 +1214,115 @@ impl RustGenerator {
         (!beardifier.is_empty()).then_some(beardifier)
     }
 
+    /// Places the fortress blocks that fall in chunk `(x, z)` into its raw terrain. Returns the
+    /// highest y written, the chests and spawners to create, and the fence positions.
+    #[allow(clippy::type_complexity)]
+    fn build_fortress(
+        &self,
+        x: i32,
+        z: i32,
+        raw: &mut [u16],
+        min_y: i32,
+        height_blocks: u32,
+    ) -> (
+        i32,
+        Vec<((u8, i32, u8), fortress_blocks::FortressEntity)>,
+        Vec<[i32; 3]>,
+    ) {
+        let pieces = self.fortress_pieces_near(x, z);
+        if pieces.is_empty() {
+            return (min_y - 1, Vec::new(), Vec::new());
+        }
+        let mut writer = fortress_blocks::ChunkWriter {
+            blocks: &mut raw[..height_blocks as usize * 256],
+            min_y,
+            chunk_x: x,
+            chunk_z: z,
+            max_written_y: min_y - 1,
+            entities: Vec::new(),
+            world_seed: self.seed,
+            fences: Vec::new(),
+        };
+        fortress_blocks::place_chunk(&pieces, &mut writer);
+        (writer.max_written_y, writer.entities, writer.fences)
+    }
+
+    /// `markPosForPostprocessing` of fences: once the neighbouring chunks exist, every fence
+    /// recomputes its four connections from the blocks around it, across chunk borders too.
+    fn fix_fortress_fences(
+        &self,
+        x: i32,
+        z: i32,
+        raw: &mut [u16],
+        min_y: i32,
+        height_blocks: u32,
+        fences: &[[i32; 3]],
+    ) {
+        if fences.is_empty() {
+            return;
+        }
+        let mut neighbours: HashMap<(i32, i32), Vec<u16>> = HashMap::new();
+        let index = |pos: [i32; 3]| {
+            ((pos[1] - min_y) as usize) * 256
+                + (pos[2].rem_euclid(16) as usize) * 16
+                + pos[0].rem_euclid(16) as usize
+        };
+        for fence in fences {
+            let mut flags = [false; 4];
+            for (slot, (dir, (dx, dz))) in [
+                (fortress::Dir::North, (0, -1)),
+                (fortress::Dir::East, (1, 0)),
+                (fortress::Dir::South, (0, 1)),
+                (fortress::Dir::West, (-1, 0)),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                let pos = [fence[0] + dx, fence[1], fence[2] + dz];
+                let chunk = (pos[0].div_euclid(16), pos[2].div_euclid(16));
+                let state = if chunk == (x, z) {
+                    raw[index(pos)]
+                } else {
+                    let blocks = neighbours.entry(chunk).or_insert_with(|| {
+                        let mut blocks = Vec::new();
+                        let _ = self
+                            .generator_for(Dimension::Nether)
+                            .generate_chunk_into_u16_with(
+                                chunk.0,
+                                chunk.1,
+                                &mut blocks,
+                                None,
+                                true,
+                            );
+                        let _ = self.build_fortress(
+                            chunk.0,
+                            chunk.1,
+                            &mut blocks,
+                            min_y,
+                            height_blocks,
+                        );
+                        blocks
+                    });
+                    blocks[index(pos)]
+                };
+                flags[slot] = fortress_blocks::fence_connects(state, dir);
+            }
+            let text = |b: bool| if b { "true" } else { "false" };
+            if let Some(state) = ferrite_data::blocks::state_id(
+                "minecraft:nether_brick_fence",
+                &[
+                    ("north", text(flags[0])),
+                    ("east", text(flags[1])),
+                    ("south", text(flags[2])),
+                    ("west", text(flags[3])),
+                    ("waterlogged", "false"),
+                ],
+            ) {
+                raw[index(*fence)] = state;
+            }
+        }
+    }
+
     /// Every fortress piece, with its blocks' inputs, that can touch chunk `(x, z)`.
     fn fortress_pieces_near(&self, x: i32, z: i32) -> Vec<fortress::PlacedPiece> {
         type Placed = std::sync::Mutex<HashMap<(u64, i32, i32), Arc<Vec<fortress::PlacedPiece>>>>;
@@ -1817,7 +1926,7 @@ impl ChunkGenerator for RustGenerator {
         let beardifier = self.beardifier_for_chunk(dimension, x, z);
         let (mut chunk, active_sections) = self
             .generator_for(dimension)
-            .generate_chunk_into_u16_with(x, z, &mut raw_blocks, beardifier.as_ref());
+            .generate_chunk_into_u16_with(x, z, &mut raw_blocks, beardifier.as_ref(), true);
 
         let min_y = chunk.min_y();
         let height_blocks = chunk.height_blocks();
@@ -1868,21 +1977,11 @@ impl ChunkGenerator for RustGenerator {
         let mut fortress_entities = Vec::new();
         let mut fortress_top = min_y - 1;
         if dimension == Dimension::Nether {
-            let pieces = self.fortress_pieces_near(x, z);
-            if !pieces.is_empty() {
-                let mut writer = fortress_blocks::ChunkWriter {
-                    blocks: &mut raw_blocks[..height_blocks as usize * 256],
-                    min_y,
-                    chunk_x: x,
-                    chunk_z: z,
-                    max_written_y: min_y - 1,
-                    entities: Vec::new(),
-                    world_seed: self.seed,
-                };
-                fortress_blocks::place_chunk(&pieces, &mut writer);
-                fortress_top = writer.max_written_y;
-                fortress_entities = writer.entities;
-            }
+            let (top, entities, fences) =
+                self.build_fortress(x, z, &mut raw_blocks, min_y, height_blocks);
+            fortress_top = top;
+            fortress_entities = entities;
+            self.fix_fortress_fences(x, z, &mut raw_blocks, min_y, height_blocks, &fences);
         }
         let starts: Vec<_> = starts
             .into_iter()
@@ -3205,6 +3304,222 @@ mod tests {
         }
         eprintln!("village terrain parity: {exact}/{total} columns in {chunks} chunks");
         assert!(chunks > 0);
+    }
+
+    /// Count and hash of the fortress-only blocks (bricks, fences, stairs, chests, spawners) of a
+    /// chunk, plus the list of their `(x, y, z, state)` for debugging.
+    #[allow(clippy::type_complexity)]
+    fn fortress_signature(chunk: &ferrite_world::Chunk) -> (usize, u64, Vec<(u8, i32, u8, u32)>) {
+        let mut found = Vec::new();
+        for y in chunk.min_y()..chunk.min_y() + chunk.height_blocks() as i32 {
+            for lz in 0..16u8 {
+                for lx in 0..16u8 {
+                    let Some(state) = chunk.block(lx, y, lz) else {
+                        continue;
+                    };
+                    let Some((name, _)) = ferrite_data::blocks::state(state as u16) else {
+                        continue;
+                    };
+                    if matches!(
+                        name,
+                        "minecraft:nether_bricks"
+                            | "minecraft:nether_brick_fence"
+                            | "minecraft:nether_brick_stairs"
+                            | "minecraft:chest"
+                            | "minecraft:spawner"
+                    ) {
+                        found.push((lx, y, lz, state));
+                    }
+                }
+            }
+        }
+        let mut hash = 0xcbf2_9ce4_8422_2325u64;
+        for &(x, y, z, s) in &found {
+            for n in [u64::from(x), y as u64, u64::from(z), u64::from(s)] {
+                hash = (hash ^ n).wrapping_mul(0x0100_0000_01b3);
+            }
+        }
+        (found.len(), hash, found)
+    }
+
+    /// Writes `tests/fixtures/fortress_blocks_777.jsonl` from a real 26.3 nether region
+    /// (`FERRITE_NETHER_REGION=<r.0.0.mca>`); run it by hand.
+    #[test]
+    #[ignore]
+    fn dump_fortress_fixture() {
+        let region = std::env::var("FERRITE_NETHER_REGION").expect("FERRITE_NETHER_REGION");
+        let base = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../vanilla/26.3/generated");
+        let registry = RuntimeRegistry::load(&base).unwrap();
+        let region = ferrite_world::RegionFile::open(Path::new(&region), 0, 0).unwrap();
+        let mut out = String::new();
+        for cz in 0..=12 {
+            for cx in 12..=26 {
+                let Some(bytes) = region.read_chunk(cx, cz).unwrap() else {
+                    continue;
+                };
+                let (_, tag) = ferrite_nbt::binary::read_named(&bytes).unwrap();
+                let chunk = ferrite_world::chunk_from_nbt(&tag, 0, 256, &registry).unwrap();
+                let (count, hash, _) = fortress_signature(&chunk);
+                out.push_str(&format!(
+                    "{{\"cx\":{cx},\"cz\":{cz},\"count\":{count},\"hash\":{hash}}}\n"
+                ));
+            }
+        }
+        std::fs::write(
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/fortress_blocks_777.jsonl"),
+            out,
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn fortress_blocks_match_the_26_3_server() {
+        let base = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../vanilla/26.3/generated");
+        let fixture =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/fortress_blocks_777.jsonl");
+        if !base.exists() || !fixture.exists() {
+            return;
+        }
+        let registry = Arc::new(RuntimeRegistry::load(&base).unwrap());
+        let g = RustGenerator::with_vanilla_data(777, Arc::clone(&registry), &base);
+        let (mut chunks, mut exact, mut with_blocks) = (0, 0, 0);
+        for line in std::fs::read_to_string(fixture).unwrap().lines() {
+            let v: serde_json::Value = serde_json::from_str(line).unwrap();
+            let (cx, cz) = (
+                v["cx"].as_i64().unwrap() as i32,
+                v["cz"].as_i64().unwrap() as i32,
+            );
+            let want = (
+                v["count"].as_u64().unwrap() as usize,
+                v["hash"].as_u64().unwrap(),
+            );
+            let got = g.generate(Dimension::Nether, cx, cz).unwrap();
+            let (count, hash, _) = fortress_signature(&got.chunk);
+            chunks += 1;
+            with_blocks += usize::from(want.0 > 0);
+            exact += usize::from((count, hash) == want);
+            if (count, hash) != want {
+                eprintln!(
+                    "fortress chunk {cx},{cz}: server {} blocks, ours {count}",
+                    want.0
+                );
+            }
+        }
+        eprintln!("fortress block parity: {exact}/{chunks} chunks ({with_blocks} hold fortress)");
+        assert!(with_blocks > 0);
+        // The few chunks that differ touch blocks the nether surface rules place (soul soil,
+        // soul sand valley layers), which are not generated yet.
+        assert!(
+            exact * 100 >= chunks * 95,
+            "only {exact}/{chunks} chunks match"
+        );
+    }
+
+    #[test]
+    #[ignore]
+    fn debug_fortress_chunk() {
+        let region = std::env::var("FERRITE_NETHER_REGION").unwrap();
+        let (cx, cz): (i32, i32) = (
+            std::env::var("CX").unwrap().parse().unwrap(),
+            std::env::var("CZ").unwrap().parse().unwrap(),
+        );
+        let base = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../vanilla/26.3/generated");
+        let registry = Arc::new(RuntimeRegistry::load(&base).unwrap());
+        let g = RustGenerator::with_vanilla_data(777, Arc::clone(&registry), &base);
+        let region = ferrite_world::RegionFile::open(Path::new(&region), 0, 0).unwrap();
+        let bytes = region.read_chunk(cx, cz).unwrap().unwrap();
+        let (_, tag) = ferrite_nbt::binary::read_named(&bytes).unwrap();
+        let van = ferrite_world::chunk_from_nbt(&tag, 0, 256, registry.as_ref()).unwrap();
+        let ours = g.generate(Dimension::Nether, cx, cz).unwrap().chunk;
+        let (_, _, a) = fortress_signature(&van);
+        let (_, _, b) = fortress_signature(&ours);
+        let a: std::collections::HashMap<_, _> =
+            a.into_iter().map(|(x, y, z, s)| ((x, y, z), s)).collect();
+        let b: std::collections::HashMap<_, _> =
+            b.into_iter().map(|(x, y, z, s)| ((x, y, z), s)).collect();
+        let mut only_van: std::collections::BTreeMap<i32, usize> = Default::default();
+        let mut only_ours: std::collections::BTreeMap<i32, usize> = Default::default();
+        let mut differ = 0;
+        for (k, v) in &a {
+            match b.get(k) {
+                None => *only_van.entry(k.1).or_default() += 1,
+                Some(w) if w != v => differ += 1,
+                _ => {}
+            }
+        }
+        for k in b.keys() {
+            if !a.contains_key(k) {
+                *only_ours.entry(k.1).or_default() += 1;
+            }
+        }
+        eprintln!(
+            "DBG only_van by y {only_van:?}\nDBG only_ours by y {only_ours:?}\nDBG state differs {differ}"
+        );
+        let name = |c: &ferrite_world::Chunk, k: (u8, i32, u8)| {
+            c.block(k.0, k.1, k.2)
+                .and_then(|s| ferrite_data::blocks::state(s as u16))
+                .map(|(n, _)| n.to_owned())
+        };
+        let mut cols: Vec<_> = a.keys().filter(|k| !b.contains_key(k)).collect();
+        cols.sort();
+        for k in cols.iter().take(400).step_by(97) {
+            eprintln!(
+                "DBG missing {k:?}: ours {:?} above-ours {:?} below-ours {:?} van-above {:?}",
+                name(&ours, **k),
+                name(&ours, (k.0, k.1 + 1, k.2)),
+                name(&ours, (k.0, k.1 - 1, k.2)),
+                name(&van, (k.0, k.1 + 1, k.2))
+            );
+        }
+        for (k, v) in &a {
+            if b.get(k).is_some_and(|w| w != v) {
+                let around: Vec<_> = [(-1i32, 0i32), (1, 0), (0, -1), (0, 1)]
+                    .iter()
+                    .map(|(dx, dz)| {
+                        let (nx, nz) = (i32::from(k.0) + dx, i32::from(k.2) + dz);
+                        if (0..16).contains(&nx) && (0..16).contains(&nz) {
+                            van.block(nx as u8, k.1, nz as u8)
+                                .and_then(|s| ferrite_data::blocks::state(s as u16))
+                                .map(|(n, p)| format!("{n}{p:?}"))
+                        } else {
+                            None
+                        }
+                    })
+                    .collect();
+                eprintln!("DBG fence {k:?} neighbours W,E,N,S in vanilla {around:?}");
+            }
+        }
+        let mut shown = 0;
+        for (k, v) in &a {
+            if b.get(k).is_some_and(|w| w != v) && shown < 6 {
+                shown += 1;
+                eprintln!(
+                    "DBG {k:?} van={:?} ours={:?}",
+                    ferrite_data::blocks::state(*v as u16),
+                    ferrite_data::blocks::state(b[k] as u16)
+                );
+            }
+        }
+    }
+
+    #[test]
+    #[ignore]
+    fn print_fortress_start() {
+        let base = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../vanilla/26.3/generated");
+        let registry = Arc::new(RuntimeRegistry::load(&base).unwrap());
+        let g = RustGenerator::with_vanilla_data(777, Arc::clone(&registry), &base);
+        let spec = STRUCTURE_SPECS
+            .iter()
+            .find(|s| s.id == "minecraft:fortress")
+            .unwrap();
+        for rx in -3..3 {
+            for rz in -3..3 {
+                if let Some((cx, cz)) = g.spec_start_chunk(spec, rx, rz) {
+                    let p = fortress::pieces(777, cx, cz);
+                    eprintln!("FORT {cx} {cz} pieces={}", p.len());
+                }
+            }
+        }
     }
 
     #[test]

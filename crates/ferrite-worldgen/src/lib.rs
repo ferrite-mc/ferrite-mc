@@ -6,6 +6,7 @@
 pub mod aquifer;
 pub mod beardifier;
 pub mod biome;
+pub mod carver;
 pub mod chunk_gen;
 pub mod density;
 pub mod noise;

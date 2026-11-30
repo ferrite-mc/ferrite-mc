@@ -22,5 +22,7 @@
 - Placement-time y correction of single-piece structures (buried treasure, shipwreck, ocean ruin,
   swamp hut, pyramids, igloo): vanilla mutates the piece box when the first chunk containing it is
   decorated, so the result depends on chunk generation order and has no fixed oracle.
+- **Surface rules** (nether soul sand/soil, gravel, nylium, basalt; overworld biome surfaces) are
+  still the approximate decorate pass, and carved cave mouths do not get the `hasGrass` repaint.
 - The village's own chunk is not terrain-exact because real village houses are not generated; the
   placeholder shapes remain.
