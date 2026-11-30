@@ -32,7 +32,13 @@ pub(super) struct Piece {
     pub(super) bounds: Bounds,
     /// `FiveCrossing`'s `leftLow`, `leftHigh`, `rightLow`, `rightHigh`; `Straight`'s
     /// `leftChild`, `rightChild` in the first two slots.
-    flags: [bool; 4],
+    pub(super) flags: [bool; 4],
+    /// `SmallDoorType` of the entry door: 0 opening, 1 wood door, 2 grates, 3 iron door.
+    pub(super) door: u8,
+    /// `RoomCrossing.type` (0..=4).
+    pub(super) room: u8,
+    /// The `StairsDown` the whole stronghold starts from.
+    pub(super) start: bool,
 }
 
 /// `StrongholdPieces.PieceWeight`.
@@ -151,9 +157,16 @@ impl Builder {
             return None;
         }
         let mut flags = [false; 4];
+        let mut door = 0u8;
+        let mut room = 0u8;
         // `randomSmallDoor` is the first draw of every constructor except the portal room's.
         if kind != Kind::PortalRoom {
-            random.next_int(5);
+            door = match random.next_int(5) {
+                2 => 1,
+                3 => 2,
+                4 => 3,
+                _ => 0,
+            };
         }
         match kind {
             Kind::Straight => {
@@ -161,7 +174,7 @@ impl Builder {
                 flags[1] = random.next_int(2) == 0;
             }
             Kind::RoomCrossing => {
-                random.next_int(5);
+                room = random.next_int(5) as u8;
             }
             Kind::FiveCrossing => {
                 flags[0] = next_boolean(random);
@@ -177,6 +190,9 @@ impl Builder {
             depth,
             bounds,
             flags,
+            door,
+            room,
+            start: false,
         })
     }
 
@@ -238,6 +254,9 @@ impl Builder {
             depth,
             bounds,
             flags: [false; 4],
+            door: 0,
+            room: 0,
+            start: false,
         })
     }
 
@@ -367,6 +386,9 @@ pub(super) fn layout(
             depth: 0,
             bounds: [x, 64, z, x + 4, 74, z + 4],
             flags: [false; 4],
+            door: 0,
+            room: 0,
+            start: true,
         };
         let mut builder = Builder {
             pieces: vec![start],

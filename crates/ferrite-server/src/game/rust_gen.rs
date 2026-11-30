@@ -40,6 +40,8 @@ mod pieces;
 mod placement;
 #[path = "rust_stronghold.rs"]
 mod stronghold;
+#[path = "rust_stronghold_blocks.rs"]
+mod stronghold_blocks;
 #[path = "rust_structure_blocks.rs"]
 mod structure_blocks;
 
@@ -1220,6 +1222,54 @@ impl RustGenerator {
         entities
     }
 
+    /// Builds the stronghold pieces that touch chunk `(x, z)` (overworld only).
+    fn place_strongholds(
+        &self,
+        x: i32,
+        z: i32,
+        min_y: i32,
+        height_blocks: u32,
+        raw_blocks: &mut [u16],
+    ) -> Vec<((u8, i32, u8), decorate::DecoratedBlockEntity)> {
+        type Layouts = std::sync::Mutex<HashMap<(u64, i32, i32), Arc<Vec<stronghold::Piece>>>>;
+        static CACHE: std::sync::OnceLock<Layouts> = std::sync::OnceLock::new();
+        let mut chunk = stronghold_blocks::Chunk {
+            blocks: &mut raw_blocks[..height_blocks as usize * 256],
+            min_y,
+            chunk_x: x,
+            chunk_z: z,
+            max_written_y: min_y - 1,
+            entities: Vec::new(),
+        };
+        // Position of `stronghold` among the `surface_structures` (registry order, alphabetical).
+        // Which brick variant a block gets depends on it, and on which blocks were air before.
+        let index = 37;
+        for &(cx, cz) in self.stronghold_cells().values() {
+            if (cx - x).abs() > 9 || (cz - z).abs() > 9 {
+                continue;
+            }
+            let key = (self.seed, cx, cz);
+            let cached = CACHE
+                .get_or_init(Default::default)
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .get(&key)
+                .cloned();
+            let pieces = cached.unwrap_or_else(|| {
+                let made = Arc::new(stronghold::layout(self.seed, cx, cz, 63, -64));
+                CACHE
+                    .get_or_init(Default::default)
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .insert(key, made.clone());
+                made
+            });
+            let mut random = stronghold_blocks::feature_random(self.seed, x, z, index);
+            stronghold_blocks::place_chunk(&pieces, &mut chunk, &mut random);
+        }
+        chunk.entities
+    }
+
     fn beardifier_for_chunk(
         &self,
         dimension: Dimension,
@@ -2129,10 +2179,13 @@ impl ChunkGenerator for RustGenerator {
             &mut raw_blocks,
             &surface_h,
         );
+        let stronghold_entities =
+            self.place_strongholds(x, z, min_y, height_blocks, &mut raw_blocks);
         let starts: Vec<_> = starts
             .into_iter()
             .filter(|(id, _)| {
                 id != "minecraft:fortress"
+                    && id != "minecraft:stronghold"
                     && !self
                         .assembly
                         .knows(id.strip_prefix("minecraft:").unwrap_or(id))
@@ -2186,6 +2239,7 @@ impl ChunkGenerator for RustGenerator {
                 self.registry.as_ref(),
             );
         }
+        deco_block_entities.extend(stronghold_entities);
         for (pos, entity) in structure_entities {
             chunk.block_entities.insert(pos, entity);
         }
@@ -3749,6 +3803,136 @@ mod tests {
         eprintln!("DBGSTRUCT chunks {chunks} total {total} wrong {wrong}");
         for ((a, b), n) in top.iter().take(25) {
             eprintln!("DBGSTRUCT  vanilla {a} ours {b}: {n}");
+        }
+    }
+
+    /// Compares the stronghold blocks at `STRONGHOLD_CHUNK=cx,cz` with an oracle world, block by
+    /// block inside the piece boxes. Regions in `FERRITE_OVERWORLD_REGIONS`.
+    #[test]
+    #[ignore = "needs an oracle world"]
+    fn debug_stronghold_blocks() {
+        let files = std::env::var("FERRITE_OVERWORLD_REGIONS").unwrap();
+        let at = std::env::var("STRONGHOLD_CHUNK").unwrap();
+        let (sx, sz): (i32, i32) = {
+            let mut it = at.split(',').map(|v| v.parse().unwrap());
+            (it.next().unwrap(), it.next().unwrap())
+        };
+        let base = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../vanilla/26.3/generated");
+        let registry = Arc::new(RuntimeRegistry::load(&base).unwrap());
+        let g = RustGenerator::with_vanilla_data(777, Arc::clone(&registry), &base);
+        let boxes: Vec<[i32; 6]> = stronghold::layout(777, sx, sz, 63, -64)
+            .iter()
+            .filter(|p| p.kind != stronghold::Kind::Filler)
+            .map(|p| p.bounds)
+            .take(
+                std::env::var("STRONGHOLD_PIECES")
+                    .ok()
+                    .and_then(|v| v.parse().ok())
+                    .unwrap_or(usize::MAX),
+            )
+            .collect();
+        let mut regions = HashMap::new();
+        for file in files.split(',') {
+            let name = Path::new(file)
+                .file_name()
+                .unwrap()
+                .to_string_lossy()
+                .into_owned();
+            let parts: Vec<&str> = name.trim_end_matches(".mca").split('.').collect();
+            let (rx, rz): (i32, i32) = (parts[1].parse().unwrap(), parts[2].parse().unwrap());
+            regions.insert(
+                (rx, rz),
+                ferrite_world::RegionFile::open(Path::new(file), rx, rz).unwrap(),
+            );
+        }
+        let name_of = |c: &ferrite_world::Chunk, x: u8, y: i32, z: u8| {
+            c.block(x, y, z)
+                .and_then(|s| ferrite_data::blocks::state(s as u16))
+                .map_or_else(
+                    || "?".to_owned(),
+                    |(n, _)| n.trim_start_matches("minecraft:").to_owned(),
+                )
+        };
+        let (mut total, mut wrong, mut chunks) = (0usize, 0usize, 0usize);
+        let mut kinds: HashMap<(String, String), usize> = HashMap::new();
+        for cz in sz - 9..=sz + 9 {
+            for cx in sx - 9..=sx + 9 {
+                let Some(region) = regions.get(&(cx.div_euclid(32), cz.div_euclid(32))) else {
+                    continue;
+                };
+                let Ok(Some(bytes)) = region.read_chunk(cx, cz) else {
+                    continue;
+                };
+                let (_, tag) = ferrite_nbt::binary::read_named(&bytes).unwrap();
+                if !matches!(&tag, Tag::Compound(c)
+                    if matches!(c.get("Status"), Some(Tag::String(s)) if s.ends_with("full")))
+                {
+                    continue;
+                }
+                chunks += 1;
+                let van = ferrite_world::chunk_from_nbt(&tag, -64, 384, registry.as_ref()).unwrap();
+                let ours = g.generate(Dimension::Overworld, cx, cz).unwrap().chunk;
+                if (cx, cz) == (sx, sz) && std::env::var("STRONGHOLD_DUMP").is_ok() {
+                    let b = boxes[0];
+                    let letter = |n: &str| match n {
+                        "stone_bricks" => 'b',
+                        "mossy_stone_bricks" => 'm',
+                        "cracked_stone_bricks" => 'c',
+                        "infested_stone_bricks" => 'i',
+                        "cave_air" => '.',
+                        "air" => ' ',
+                        "stone" => 's',
+                        "smooth_stone_slab" => '_',
+                        _ => '?',
+                    };
+                    for y in b[1]..=b[4] {
+                        for (label, chunk) in [("vanilla", &van), ("ours   ", &ours)] {
+                            let mut rows = String::new();
+                            for z in b[2]..=b[5] {
+                                for x in b[0]..=b[3] {
+                                    rows.push(letter(&name_of(
+                                        chunk,
+                                        (x - cx * 16) as u8,
+                                        y,
+                                        (z - cz * 16) as u8,
+                                    )));
+                                }
+                                rows.push('/');
+                            }
+                            eprintln!("DBGDUMP y{y} {label} {rows}");
+                        }
+                    }
+                }
+                for z in 0..16u8 {
+                    for x in 0..16u8 {
+                        let (wx, wz) = (cx * 16 + i32::from(x), cz * 16 + i32::from(z));
+                        for y in -60..60 {
+                            if !boxes.iter().any(|b| {
+                                wx >= b[0]
+                                    && wx <= b[3]
+                                    && y >= b[1]
+                                    && y <= b[4]
+                                    && wz >= b[2]
+                                    && wz <= b[5]
+                            }) {
+                                continue;
+                            }
+                            total += 1;
+                            let (a, b) = (name_of(&van, x, y, z), name_of(&ours, x, y, z));
+                            if a != b {
+                                wrong += 1;
+                                *kinds.entry((a, b)).or_default() += 1;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        let mut top: Vec<_> = kinds.into_iter().collect();
+        top.sort_by_key(|(_, n)| std::cmp::Reverse(*n));
+        eprintln!("DBGSB chunks {chunks} total {total} wrong {wrong}");
+        for ((a, b), n) in top.iter().take(20) {
+            eprintln!("DBGSB  vanilla {a} ours {b}: {n}");
         }
     }
 

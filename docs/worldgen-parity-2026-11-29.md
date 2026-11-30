@@ -50,7 +50,14 @@ locally with Vineflower; nothing from Mojang is committed.
 
 * Feature decoration (trees, disks, basalt blobs, ores) is not vanilla's placed-feature pipeline;
   the iceberg *feature* in particular is missing.
-* Stronghold blocks are not generated (only the layout, which feeds the Beardifier).
+* Stronghold blocks are generated (`rust_stronghold_blocks.rs`): all 11 piece types, the filler corridor, doors,
+  chests, the portal room frames and silverfish spawner, from the exact layout, with the chunk's
+  feature-seeded random (`stronghold` is surface structure #37, step 4). The shapes match the seed-777
+  server (about 97% of the blocks inside the piece boxes agree on solid/air/slab/door shape). The stone
+  brick variants (cracked / mossy / infested) do not match yet: `generateBox` only draws a random number
+  for blocks that are not air, so the sequence needs the server's exact caves and bury density next to
+  the stronghold, and a sweep of the feature index 0..44 found no match. Template-level
+  `ChestCorridor` / `Library` chest loot seeds follow from the same sequence.
 * Jigsaw structure blocks (villages, pillager outposts, bastions, ancient cities, trail ruins, trial
   chambers) are placed from the exact piece layout in every chunk a piece touches
   (`rust_structure_blocks.rs`): template blocks with rotation, `BlockIgnore` (air too for
