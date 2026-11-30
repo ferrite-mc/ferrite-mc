@@ -48,16 +48,24 @@ locally with Vineflower; nothing from Mojang is committed.
 
 ## Known gaps
 
-* Feature decoration (trees, disks, basalt blobs, ores) is not vanilla's placed-feature pipeline;
-  the iceberg *feature* in particular is missing.
+* Feature decoration: the `underground_ores` step is vanilla's (`rust_ore_features.rs`):
+  `FeatureSorter` indices, `count` / `in_square` / `height_range` / `biome` / `rarity_filter`,
+  `OreFeature` with the OCEAN_FLOOR_WG probe and the air-exposure discard, seeded with
+  `WorldgenRandom.setDecorationSeed` / `setFeatureSeed`. Vanilla's `WorldgenRandom` builds every draw
+  on `next(bits)` (the high bits of one xoroshiro `nextLong`), not on xoroshiro's own `nextInt` /
+  `nextFloat`; `WorldgenRandom` in that file does the same. Against the seed-777 server
+  (`debug_ore_blocks`, 49 chunks) 178,869 of 179,983 ore / granite / diorite / andesite / tuff /
+  gravel / dirt blocks agree (99.4 %). Open: `ore_clay` (13 blocks in lush caves, none on our side)
+  and veins that other chunks wrote into a neighbour first. Every other step (lakes, geodes, disks,
+  vegetation, trees, iceberg, ...) is still the approximate `rust_decorate.rs`.
 * Stronghold blocks are generated (`rust_stronghold_blocks.rs`): all 11 piece types, the filler corridor, doors,
   chests, the portal room frames and silverfish spawner, from the exact layout, with the chunk's
-  feature-seeded random (`stronghold` is surface structure #37, step 4). The shapes match the seed-777
-  server (about 97% of the blocks inside the piece boxes agree on solid/air/slab/door shape). The stone
-  brick variants (cracked / mossy / infested) do not match yet: `generateBox` only draws a random number
-  for blocks that are not air, so the sequence needs the server's exact caves and bury density next to
-  the stronghold, and a sweep of the feature index 0..44 found no match. Template-level
-  `ChestCorridor` / `Library` chest loot seeds follow from the same sequence.
+  feature-seeded random (`stronghold` is surface structure #37, step 4; a sweep of the index 0..37
+  confirms it: 7,480 wrong blocks at 37 against about 17,000 at every other index). The shapes match
+  the seed-777 server. The brick variants are 83 % right: `generateBox` only draws a random number
+  for blocks that are not air, so the sequence needs the server's carved caves next to the
+  stronghold, which we do not have. Template-level `ChestCorridor` / `Library` chest loot seeds
+  follow from the same sequence.
 * Jigsaw structure blocks (villages, pillager outposts, bastions, ancient cities, trail ruins, trial
   chambers) are placed from the exact piece layout in every chunk a piece touches
   (`rust_structure_blocks.rs`): template blocks with rotation, `BlockIgnore` (air too for

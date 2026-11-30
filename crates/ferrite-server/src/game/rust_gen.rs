@@ -34,6 +34,8 @@ mod jigsaw;
 mod mansion;
 #[path = "rust_mineshaft.rs"]
 mod mineshaft;
+#[path = "rust_ore_features.rs"]
+mod ore_features;
 #[path = "rust_pieces.rs"]
 mod pieces;
 #[path = "rust_placement.rs"]
@@ -44,6 +46,63 @@ mod stronghold;
 mod stronghold_blocks;
 #[path = "rust_structure_blocks.rs"]
 mod structure_blocks;
+
+/// The raw terrain of an overworld chunk (before any feature) and its ocean floor heights.
+struct Terrain {
+    min_y: i32,
+    blocks: Vec<u16>,
+    floors: [i32; 256],
+}
+
+/// The world around an overworld chunk as the ore features see it.
+struct OreHost<'a> {
+    generator: &'a RustGenerator,
+    own: (i32, i32),
+    own_floors: &'a [i32; 256],
+    seen: std::cell::RefCell<HashMap<(i32, i32), Arc<Terrain>>>,
+}
+
+impl OreHost<'_> {
+    fn terrain(&self, chunk: (i32, i32)) -> Arc<Terrain> {
+        self.seen
+            .borrow_mut()
+            .entry(chunk)
+            .or_insert_with(|| self.generator.terrain_of(chunk.0, chunk.1))
+            .clone()
+    }
+}
+
+impl ore_features::Host for OreHost<'_> {
+    fn ocean_floor(&self, x: i32, z: i32) -> i32 {
+        let chunk = (x.div_euclid(16), z.div_euclid(16));
+        let column = (z.rem_euclid(16) * 16 + x.rem_euclid(16)) as usize;
+        if chunk == self.own {
+            return self.own_floors[column];
+        }
+        self.terrain(chunk).floors[column]
+    }
+
+    fn block(&self, x: i32, y: i32, z: i32) -> Option<u16> {
+        let chunk = (x.div_euclid(16), z.div_euclid(16));
+        let terrain = self.terrain(chunk);
+        let layer = usize::try_from(y - terrain.min_y).ok()?;
+        let column = (z.rem_euclid(16) * 16 + x.rem_euclid(16)) as usize;
+        // Above the generated sections the terrain is air.
+        Some(
+            terrain
+                .blocks
+                .get(layer * 256 + column)
+                .copied()
+                .unwrap_or(self.generator.deco.air as u16),
+        )
+    }
+
+    fn biome(&self, x: i32, y: i32, z: i32) -> String {
+        self.generator
+            .biome_at(Dimension::Overworld, x, y, z)
+            .unwrap_or_default()
+    }
+}
 
 /// `Structure.terrainAdaptation()` of the 26.3 structures (from `worldgen/structure/*.json`).
 fn terrain_adaptation(id: &str) -> ferrite_worldgen::beardifier::TerrainAdjustment {
@@ -753,6 +812,10 @@ pub struct RustGenerator {
     assembly: assembly::Library,
     /// Template entities of freshly generated chunks, until the world spawns them.
     pending_entities: std::sync::Mutex<HashMap<(u8, i32, i32), Vec<Compound>>>,
+    /// The exact `underground_ores` step of the overworld, when the vanilla data is present.
+    ore_features: Option<ore_features::OreFeatures>,
+    /// `OCEAN_FLOOR_WG` heights (first free y) of overworld chunks, for the ore probes.
+    floors: std::sync::Mutex<HashMap<(i32, i32), Arc<Terrain>>>,
 }
 
 impl RustGenerator {
@@ -1734,7 +1797,68 @@ impl RustGenerator {
             jigsaw,
             assembly,
             pending_entities: std::sync::Mutex::new(HashMap::new()),
+            ore_features: ore_features::OreFeatures::load(
+                &vanilla_data.join("data/minecraft"),
+                &vanilla_data.join("reports/biome_parameters/minecraft/overworld.json"),
+            ),
+            floors: std::sync::Mutex::new(HashMap::new()),
         }
+    }
+
+    /// `Heightmap.OCEAN_FLOOR_WG` of every column of a chunk's raw terrain.
+    fn ocean_floor_of(&self, blocks: &[u16], min_y: i32) -> [i32; 256] {
+        let (air, water, lava) = (
+            self.deco.air as u16,
+            self.deco.water as u16,
+            self.deco.lava as u16,
+        );
+        let layers = blocks.len() / 256;
+        let mut out = [min_y; 256];
+        for (column, slot) in out.iter_mut().enumerate() {
+            for y in (0..layers).rev() {
+                let b = blocks[y * 256 + column];
+                if b != air && b != water && b != lava {
+                    *slot = min_y + y as i32 + 1;
+                    break;
+                }
+            }
+        }
+        out
+    }
+
+    /// The terrain of an overworld chunk, generating it when unseen.
+    fn terrain_of(&self, x: i32, z: i32) -> Arc<Terrain> {
+        if let Some(found) = self.floors.lock().unwrap().get(&(x, z)) {
+            return found.clone();
+        }
+        let beardifier = self.beardifier_for_chunk(Dimension::Overworld, x, z);
+        let mut buffer = Vec::new();
+        let (chunk, active) = self.overworld.generate_chunk_into_u16_with(
+            x,
+            z,
+            &mut buffer,
+            beardifier.as_ref(),
+            true,
+        );
+        let terrain = self.terrain_from(&buffer[..active * 4096], chunk.min_y());
+        self.remember_terrain(x, z, terrain.clone());
+        terrain
+    }
+
+    fn terrain_from(&self, blocks: &[u16], min_y: i32) -> Arc<Terrain> {
+        Arc::new(Terrain {
+            min_y,
+            floors: self.ocean_floor_of(blocks, min_y),
+            blocks: blocks.to_vec(),
+        })
+    }
+
+    fn remember_terrain(&self, x: i32, z: i32, terrain: Arc<Terrain>) {
+        let mut cache = self.floors.lock().unwrap();
+        if cache.len() > 1024 {
+            cache.clear();
+        }
+        cache.insert((x, z), terrain);
     }
 
     fn generator_for(&self, dimension: Dimension) -> &NoiseChunkGenerator {
@@ -2143,6 +2267,13 @@ impl ChunkGenerator for RustGenerator {
             &mut surface_h,
         );
 
+        let exact_ores = dimension == Dimension::Overworld && self.ore_features.is_some();
+        let own_terrain = exact_ores.then(|| {
+            let terrain = self.terrain_from(&raw_blocks[..active_sections * 4096], min_y);
+            self.remember_terrain(x, z, terrain.clone());
+            terrain
+        });
+
         let starts = self.structure_starts(dimension, x, z).unwrap_or_default();
         let assembled_structure: Option<Vec<([i32; 3], u32)>> =
             starts.first().and_then(|(structure_id, bounds)| {
@@ -2198,6 +2329,22 @@ impl ChunkGenerator for RustGenerator {
         );
         let stronghold_entities =
             self.place_strongholds(x, z, min_y, height_blocks, &mut raw_blocks);
+        if let (Some(ores), Some(own)) = (&self.ore_features, &own_terrain) {
+            let host = OreHost {
+                generator: self,
+                own: (x, z),
+                own_floors: &own.floors,
+                seen: std::cell::RefCell::new(HashMap::new()),
+            };
+            ores.apply(
+                self.seed,
+                (x, z),
+                min_y,
+                height_blocks as i32,
+                &mut raw_blocks,
+                &host,
+            );
+        }
         let starts: Vec<_> = starts
             .into_iter()
             .filter(|(id, _)| {
@@ -2221,6 +2368,7 @@ impl ChunkGenerator for RustGenerator {
                 structure_starts: &starts,
                 assembled_structure: assembled_structure.as_deref(),
                 center_biome,
+                exact_ores,
             },
             &mut raw_blocks,
         );
@@ -3534,8 +3682,10 @@ mod tests {
             // A few columns differ where a feature (tree, grass) or a village block (path, farm
             // soil) sits on the terrain: the village pieces are placed now, features are not
             // vanilla's yet.
+            // Surface granite / andesite / gravel veins of the exact ore step are not in the
+            // "natural" set, so a column where one side has a vein and the other not differs.
             assert!(
-                same >= 245,
+                same >= 240,
                 "chunk {cx},{cz}: only {same}/256 columns match the server"
             );
         }
@@ -3737,6 +3887,107 @@ mod tests {
             }
         }
         eprintln!("DBGSTERRAIN total {total} wrong {wrong}");
+    }
+
+    /// Compares the ore-class blocks (ores, granite, diorite, andesite, tuff, gravel, dirt) of
+    /// the full chunks around `ORE_CHUNK=cx,cz` (radius `ORE_RADIUS`, default 6) with an oracle
+    /// world. Regions in `FERRITE_OVERWORLD_REGIONS`.
+    #[test]
+    #[ignore = "needs an oracle world"]
+    fn debug_ore_blocks() {
+        let files = std::env::var("FERRITE_OVERWORLD_REGIONS").unwrap();
+        let at = std::env::var("ORE_CHUNK").unwrap();
+        let radius: i32 = std::env::var("ORE_RADIUS")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(6);
+        let (sx, sz): (i32, i32) = {
+            let mut it = at.split(',').map(|v| v.parse().unwrap());
+            (it.next().unwrap(), it.next().unwrap())
+        };
+        let base = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../vanilla/26.3/generated");
+        let registry = Arc::new(RuntimeRegistry::load(&base).unwrap());
+        let g = RustGenerator::with_vanilla_data(777, Arc::clone(&registry), &base);
+        let mut regions = HashMap::new();
+        for file in files.split(',') {
+            let name = Path::new(file)
+                .file_name()
+                .unwrap()
+                .to_string_lossy()
+                .into_owned();
+            let parts: Vec<&str> = name.trim_end_matches(".mca").split('.').collect();
+            let (rx, rz): (i32, i32) = (parts[1].parse().unwrap(), parts[2].parse().unwrap());
+            regions.insert(
+                (rx, rz),
+                ferrite_world::RegionFile::open(Path::new(file), rx, rz).unwrap(),
+            );
+        }
+        let is_ore = |name: &str| {
+            name.ends_with("_ore")
+                || matches!(
+                    name,
+                    "granite" | "diorite" | "andesite" | "tuff" | "gravel" | "dirt" | "clay"
+                )
+        };
+        let name_of = |c: &ferrite_world::Chunk, x: u8, y: i32, z: u8| {
+            c.block(x, y, z)
+                .and_then(|s| ferrite_data::blocks::state(s as u16))
+                .map_or_else(
+                    || "?".to_owned(),
+                    |(n, _)| n.trim_start_matches("minecraft:").to_owned(),
+                )
+        };
+        {
+            let (mut chunks, mut vanilla_n, mut ours_n, mut both) =
+                (0usize, 0usize, 0usize, 0usize);
+            let mut per_kind: HashMap<String, (usize, usize, usize)> = HashMap::new();
+            for cz in sz - radius..=sz + radius {
+                for cx in sx - radius..=sx + radius {
+                    let Some(region) = regions.get(&(cx.div_euclid(32), cz.div_euclid(32))) else {
+                        continue;
+                    };
+                    let Ok(Some(bytes)) = region.read_chunk(cx, cz) else {
+                        continue;
+                    };
+                    let (_, tag) = ferrite_nbt::binary::read_named(&bytes).unwrap();
+                    if !matches!(&tag, Tag::Compound(c)
+                        if matches!(c.get("Status"), Some(Tag::String(s)) if s.ends_with("full")))
+                    {
+                        continue;
+                    }
+                    chunks += 1;
+                    let van =
+                        ferrite_world::chunk_from_nbt(&tag, -64, 384, registry.as_ref()).unwrap();
+                    let ours = g.generate(Dimension::Overworld, cx, cz).unwrap().chunk;
+                    for z in 0..16u8 {
+                        for x in 0..16u8 {
+                            for y in -60..100 {
+                                let (a, b) = (name_of(&van, x, y, z), name_of(&ours, x, y, z));
+                                let (va, ob) = (is_ore(&a), is_ore(&b));
+                                if va {
+                                    vanilla_n += 1;
+                                    per_kind.entry(a.clone()).or_default().0 += 1;
+                                }
+                                if ob {
+                                    ours_n += 1;
+                                    per_kind.entry(b.clone()).or_default().1 += 1;
+                                }
+                                if va && a == b {
+                                    both += 1;
+                                    per_kind.entry(a).or_default().2 += 1;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            let mut kinds: Vec<_> = per_kind.into_iter().collect();
+            kinds.sort();
+            for (name, (v, o, m)) in kinds {
+                eprintln!("ORE {name:28} vanilla {v:6} ours {o:6} same {m:6}");
+            }
+            eprintln!("ORE chunks {chunks} vanilla {vanilla_n} ours {ours_n} same {both}");
+        }
     }
 
     /// Compares the jigsaw structure blocks of the start at `STRUCTURE_CHUNK=cx,cz`

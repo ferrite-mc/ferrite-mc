@@ -10,7 +10,7 @@
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
 
-use ferrite_worldgen::random::XoroshiroRandom;
+use super::ore_features::WorldgenRandom;
 
 use super::decorate::DecoratedBlockEntity;
 use super::fortress::Dir;
@@ -46,15 +46,8 @@ pub(super) fn feature_random(
     chunk_x: i32,
     chunk_z: i32,
     index: i64,
-) -> XoroshiroRandom {
-    let mut random = XoroshiroRandom::from_seed(world_seed);
-    let x_scale = random.next_u64() as i64 | 1;
-    let z_scale = random.next_u64() as i64 | 1;
-    let decoration = (i64::from(chunk_x) * 16)
-        .wrapping_mul(x_scale)
-        .wrapping_add((i64::from(chunk_z) * 16).wrapping_mul(z_scale))
-        ^ world_seed as i64;
-    XoroshiroRandom::from_seed(decoration.wrapping_add(index).wrapping_add(10_000 * STEP) as u64)
+) -> WorldgenRandom {
+    super::ore_features::decoration_random(world_seed, chunk_x, chunk_z, index, STEP)
 }
 
 /// The chunk being written.
@@ -69,7 +62,7 @@ pub(super) struct Chunk<'a> {
 
 struct Placer<'a, 'b> {
     chunk: &'a mut Chunk<'b>,
-    random: &'a mut XoroshiroRandom,
+    random: &'a mut WorldgenRandom,
     piece: Piece,
     rotation: Rotation,
     mirror: Mirror,
@@ -311,7 +304,7 @@ impl Placer<'_, '_> {
         };
         self.chunk.blocks[index] = state;
         self.chunk.max_written_y = self.chunk.max_written_y.max(pos[1]);
-        let seed = self.random.next_u64() as i64;
+        let seed = self.random.next_i64();
         let lx = (pos[0] - self.chunk.chunk_x * 16) as u8;
         let lz = (pos[2] - self.chunk.chunk_z * 16) as u8;
         self.chunk.entities.push((
@@ -853,7 +846,7 @@ impl Placer<'_, '_> {
 }
 
 /// Places every piece of a stronghold that touches the chunk, sharing `random`.
-pub(super) fn place_chunk(pieces: &[Piece], chunk: &mut Chunk<'_>, random: &mut XoroshiroRandom) {
+pub(super) fn place_chunk(pieces: &[Piece], chunk: &mut Chunk<'_>, random: &mut WorldgenRandom) {
     let (x0, z0) = (chunk.chunk_x * 16, chunk.chunk_z * 16);
     for piece in pieces {
         let b = piece.bounds;
@@ -950,9 +943,9 @@ mod tests {
 
     #[test]
     fn the_feature_random_is_deterministic_per_chunk() {
-        let a = feature_random(777, 3, -4, 37).next_u64();
-        assert_eq!(a, feature_random(777, 3, -4, 37).next_u64());
-        assert_ne!(a, feature_random(777, 3, -4, 38).next_u64());
-        assert_ne!(a, feature_random(777, 4, -4, 37).next_u64());
+        let a = feature_random(777, 3, -4, 37).next_i64();
+        assert_eq!(a, feature_random(777, 3, -4, 37).next_i64());
+        assert_ne!(a, feature_random(777, 3, -4, 38).next_i64());
+        assert_ne!(a, feature_random(777, 4, -4, 37).next_i64());
     }
 }

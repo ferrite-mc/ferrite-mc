@@ -286,6 +286,8 @@ pub(super) struct DecorateSpec<'a> {
     pub structure_starts: &'a [(String, [i32; 6])],
     pub assembled_structure: Option<&'a [([i32; 3], u32)]>,
     pub center_biome: &'a str,
+    /// The exact `underground_ores` step already ran: skip the approximate ore bands.
+    pub exact_ores: bool,
 }
 
 #[inline(always)]
@@ -344,6 +346,7 @@ pub(super) fn decorate_chunk_u16(
         structure_starts,
         assembled_structure,
         center_biome,
+        exact_ores,
     } = spec;
     let mut max_written_y = min_y - 1;
     let mut block_entities = Vec::new();
@@ -403,130 +406,133 @@ pub(super) fn decorate_chunk_u16(
             attempts: u8,
             size: u8,
         }
-        let bands = [
-            OreBand {
-                stone_ore: pal.coal_ore,
-                deep_ore: pal.deepslate_coal_ore,
-                min_y: 0,
-                max_y: 160,
-                attempts: 30,
-                size: 10,
-            },
-            OreBand {
-                stone_ore: pal.iron_ore,
-                deep_ore: pal.deepslate_iron_ore,
-                min_y: -56,
-                max_y: 120,
-                attempts: 24,
-                size: 7,
-            },
-            OreBand {
-                stone_ore: pal.copper_ore,
-                deep_ore: pal.deepslate_copper_ore,
-                min_y: -16,
-                max_y: 96,
-                attempts: 18,
-                size: 7,
-            },
-            OreBand {
-                stone_ore: pal.gold_ore,
-                deep_ore: pal.deepslate_gold_ore,
-                min_y: -58,
-                max_y: 32,
-                attempts: 6,
-                size: 6,
-            },
-            OreBand {
-                stone_ore: pal.redstone_ore,
-                deep_ore: pal.deepslate_redstone_ore,
-                min_y: -59,
-                max_y: 15,
-                attempts: 9,
-                size: 6,
-            },
-            OreBand {
-                stone_ore: pal.diamond_ore,
-                deep_ore: 0,
-                min_y: 0,
-                max_y: 14,
-                attempts: 1,
-                size: 3,
-            },
-            OreBand {
-                stone_ore: 0,
-                deep_ore: pal.deepslate_diamond_ore,
-                min_y: -60,
-                max_y: -4,
-                attempts: 11,
-                size: 7,
-            },
-            OreBand {
-                stone_ore: pal.lapis_ore,
-                deep_ore: pal.deepslate_lapis_ore,
-                min_y: -56,
-                max_y: 48,
-                attempts: 6,
-                size: 5,
-            },
-        ];
-        // Underground stone variants (granite, diorite, andesite, tuff) and gravel blobs.
-        for (block_id, target_stone, lo_y, hi_y, attempts, radius) in [
-            (pal.andesite, pal.stone, 0i32, 60i32, 3u8, 4i32),
-            (pal.granite, pal.stone, 0, 60, 3, 4),
-            (pal.diorite, pal.stone, 0, 60, 3, 4),
-            (pal.tuff, pal.deepslate, -60, -2, 4, 4),
-            (pal.gravel, pal.stone, -40, 60, 4, 3),
-        ] {
-            if block_id == 0 || target_stone == 0 {
-                continue;
+        // The exact `underground_ores` step replaces these approximate bands and blobs.
+        if !exact_ores {
+            let bands = [
+                OreBand {
+                    stone_ore: pal.coal_ore,
+                    deep_ore: pal.deepslate_coal_ore,
+                    min_y: 0,
+                    max_y: 160,
+                    attempts: 30,
+                    size: 10,
+                },
+                OreBand {
+                    stone_ore: pal.iron_ore,
+                    deep_ore: pal.deepslate_iron_ore,
+                    min_y: -56,
+                    max_y: 120,
+                    attempts: 24,
+                    size: 7,
+                },
+                OreBand {
+                    stone_ore: pal.copper_ore,
+                    deep_ore: pal.deepslate_copper_ore,
+                    min_y: -16,
+                    max_y: 96,
+                    attempts: 18,
+                    size: 7,
+                },
+                OreBand {
+                    stone_ore: pal.gold_ore,
+                    deep_ore: pal.deepslate_gold_ore,
+                    min_y: -58,
+                    max_y: 32,
+                    attempts: 6,
+                    size: 6,
+                },
+                OreBand {
+                    stone_ore: pal.redstone_ore,
+                    deep_ore: pal.deepslate_redstone_ore,
+                    min_y: -59,
+                    max_y: 15,
+                    attempts: 9,
+                    size: 6,
+                },
+                OreBand {
+                    stone_ore: pal.diamond_ore,
+                    deep_ore: 0,
+                    min_y: 0,
+                    max_y: 14,
+                    attempts: 1,
+                    size: 3,
+                },
+                OreBand {
+                    stone_ore: 0,
+                    deep_ore: pal.deepslate_diamond_ore,
+                    min_y: -60,
+                    max_y: -4,
+                    attempts: 11,
+                    size: 7,
+                },
+                OreBand {
+                    stone_ore: pal.lapis_ore,
+                    deep_ore: pal.deepslate_lapis_ore,
+                    min_y: -56,
+                    max_y: 48,
+                    attempts: 6,
+                    size: 5,
+                },
+            ];
+            // Underground stone variants (granite, diorite, andesite, tuff) and gravel blobs.
+            for (block_id, target_stone, lo_y, hi_y, attempts, radius) in [
+                (pal.andesite, pal.stone, 0i32, 60i32, 3u8, 4i32),
+                (pal.granite, pal.stone, 0, 60, 3, 4),
+                (pal.diorite, pal.stone, 0, 60, 3, 4),
+                (pal.tuff, pal.deepslate, -60, -2, 4, 4),
+                (pal.gravel, pal.stone, -40, 60, 4, 3),
+            ] {
+                if block_id == 0 || target_stone == 0 {
+                    continue;
+                }
+                let lo = lo_y.max(min_y + 1);
+                let hi = hi_y.min(max_y - 1);
+                if lo > hi {
+                    continue;
+                }
+                let span = (hi - lo + 1) as u32;
+                for _ in 0..attempts {
+                    let ox = (next_u32(&mut rng) % 16) as i32;
+                    let oz = (next_u32(&mut rng) % 16) as i32;
+                    let oy = lo + (next_u32(&mut rng) % span) as i32;
+                    place_rock_blob(
+                        blocks,
+                        min_y,
+                        max_y,
+                        ox,
+                        oy,
+                        oz,
+                        radius,
+                        target_stone as u16,
+                        block_id as u16,
+                    );
+                }
             }
-            let lo = lo_y.max(min_y + 1);
-            let hi = hi_y.min(max_y - 1);
-            if lo > hi {
-                continue;
-            }
-            let span = (hi - lo + 1) as u32;
-            for _ in 0..attempts {
-                let ox = (next_u32(&mut rng) % 16) as i32;
-                let oz = (next_u32(&mut rng) % 16) as i32;
-                let oy = lo + (next_u32(&mut rng) % span) as i32;
-                place_rock_blob(
-                    blocks,
-                    min_y,
-                    max_y,
-                    ox,
-                    oy,
-                    oz,
-                    radius,
-                    target_stone as u16,
-                    block_id as u16,
-                );
-            }
-        }
-        for band in bands {
-            let lo = band.min_y.max(min_y + 1);
-            let hi = band.max_y.min(max_y - 1);
-            if lo > hi {
-                continue;
-            }
-            let span = (hi - lo + 1) as u32;
-            for _ in 0..band.attempts {
-                let ox = (next_u32(&mut rng) % 16) as i32;
-                let oz = (next_u32(&mut rng) % 16) as i32;
-                let oy = lo + (next_u32(&mut rng) % span) as i32;
-                place_ore_blob(
-                    blocks,
-                    min_y,
-                    max_y,
-                    &mut rng,
-                    ox,
-                    oy,
-                    oz,
-                    band.size,
-                    pal,
-                    band.stone_ore,
-                    band.deep_ore,
-                );
+            for band in bands {
+                let lo = band.min_y.max(min_y + 1);
+                let hi = band.max_y.min(max_y - 1);
+                if lo > hi {
+                    continue;
+                }
+                let span = (hi - lo + 1) as u32;
+                for _ in 0..band.attempts {
+                    let ox = (next_u32(&mut rng) % 16) as i32;
+                    let oz = (next_u32(&mut rng) % 16) as i32;
+                    let oy = lo + (next_u32(&mut rng) % span) as i32;
+                    place_ore_blob(
+                        blocks,
+                        min_y,
+                        max_y,
+                        &mut rng,
+                        ox,
+                        oy,
+                        oz,
+                        band.size,
+                        pal,
+                        band.stone_ore,
+                        band.deep_ore,
+                    );
+                }
             }
         }
 
@@ -2253,6 +2259,7 @@ mod tests {
                 structure_starts: &starts,
                 assembled_structure: None,
                 center_biome: "minecraft:plains",
+                exact_ores: false,
             },
             &mut ow_blocks,
         );
@@ -2293,6 +2300,7 @@ mod tests {
                 structure_starts: &n_starts,
                 assembled_structure: None,
                 center_biome: "minecraft:nether_wastes",
+                exact_ores: false,
             },
             &mut n_blocks,
         );
@@ -2333,6 +2341,7 @@ mod tests {
                 structure_starts: &e_starts,
                 assembled_structure: None,
                 center_biome: "minecraft:end_highlands",
+                exact_ores: false,
             },
             &mut e_blocks,
         );

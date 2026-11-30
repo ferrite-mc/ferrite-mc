@@ -65,7 +65,7 @@ fn block_name(state: u16) -> &'static str {
     ferrite_data::blocks::state(state).map_or("", |(name, _)| norm(name))
 }
 
-fn parse_state_json(value: &Value) -> Option<u16> {
+pub(super) fn parse_state_json(value: &Value) -> Option<u16> {
     match value {
         Value::String(text) => crate::game::structure_template::parse_state(text),
         Value::Object(map) => {
