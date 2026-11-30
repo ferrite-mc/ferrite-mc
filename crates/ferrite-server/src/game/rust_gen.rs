@@ -4471,6 +4471,83 @@ mod tests {
         }
     }
 
+    /// Air against solid underground, by height band, over every full chunk of the oracle
+    /// regions (`CAVE_STRIDE=n` takes every n-th chunk): where the caves differ.
+    #[test]
+    #[ignore = "needs an oracle world"]
+    fn debug_cave_shape() {
+        let files = std::env::var("FERRITE_OVERWORLD_REGIONS").unwrap();
+        let stride: i32 = std::env::var("CAVE_STRIDE")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(1);
+        let base = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../vanilla/26.3/generated");
+        let registry = Arc::new(RuntimeRegistry::load(&base).unwrap());
+        let g = RustGenerator::with_vanilla_data(777, Arc::clone(&registry), &base);
+        let is_air = |c: &ferrite_world::Chunk, x: u8, y: i32, z: u8| {
+            c.block(x, y, z)
+                .is_some_and(|s| ferrite_data::block_props::get(s as u16).is_air)
+        };
+        // band -> (both air, only vanilla air, only ours air)
+        let mut bands = [[0usize; 3]; 12];
+        let mut chunks = 0;
+        for file in files.split(',') {
+            let name = Path::new(file)
+                .file_name()
+                .unwrap()
+                .to_string_lossy()
+                .into_owned();
+            let parts: Vec<&str> = name.trim_end_matches(".mca").split('.').collect();
+            let (rx, rz): (i32, i32) = (parts[1].parse().unwrap(), parts[2].parse().unwrap());
+            let region = ferrite_world::RegionFile::open(Path::new(file), rx, rz).unwrap();
+            for lz in 0..32 {
+                for lx in 0..32 {
+                    let (cx, cz) = (rx * 32 + lx, rz * 32 + lz);
+                    if (cx + cz * 31).rem_euclid(stride) != 0 {
+                        continue;
+                    }
+                    let Ok(Some(bytes)) = region.read_chunk(cx, cz) else {
+                        continue;
+                    };
+                    let (_, tag) = ferrite_nbt::binary::read_named(&bytes).unwrap();
+                    if !matches!(&tag, Tag::Compound(c)
+                        if matches!(c.get("Status"), Some(Tag::String(s)) if s.ends_with("full")))
+                    {
+                        continue;
+                    }
+                    let van =
+                        ferrite_world::chunk_from_nbt(&tag, -64, 384, registry.as_ref()).unwrap();
+                    let ours = g.generate(Dimension::Overworld, cx, cz).unwrap().chunk;
+                    chunks += 1;
+                    for z in 0..16u8 {
+                        for x in 0..16u8 {
+                            for y in -64..32 {
+                                let band = ((y + 64) / 8) as usize;
+                                match (is_air(&van, x, y, z), is_air(&ours, x, y, z)) {
+                                    (true, true) => bands[band][0] += 1,
+                                    (true, false) => bands[band][1] += 1,
+                                    (false, true) => bands[band][2] += 1,
+                                    _ => {}
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        eprintln!("DBGCAVE chunks {chunks}");
+        for (i, b) in bands.iter().enumerate() {
+            let lo = i as i32 * 8 - 64;
+            eprintln!(
+                "DBGCAVE y {lo}..{}: both {} only_vanilla {} only_ours {}",
+                lo + 7,
+                b[0],
+                b[1],
+                b[2]
+            );
+        }
+    }
+
     /// Compares the stronghold blocks at `STRONGHOLD_CHUNK=cx,cz` with an oracle world, block by
     /// block inside the piece boxes. Regions in `FERRITE_OVERWORLD_REGIONS`.
     #[test]
