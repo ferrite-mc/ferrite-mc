@@ -21,6 +21,7 @@ locally with Vineflower; nothing from Mojang is committed.
 | Stronghold piece layout (`rust_stronghold.rs`) | `stronghold_layouts_match_the_26_3_server`: two oracle strongholds (204 + 125 pieces), every box equal incl. the shift below sea level |
 | Stronghold `bury` Beardifier | around the oracle stronghold at chunk (-29, -105), air/solid mismatches outside the piece boxes drop from 87,801 to 62,322 (the rest is decoration and unfinished features) |
 | Frozen ocean icebergs (`frozenOceanExtension`) | 21,249 of our 21,876 `packed_ice`/`snow_block` blocks sit where the oracle has them; the oracle has more because the iceberg feature adds its own |
+| `temperature` material condition | `Biome.getTemperature` with the frozen modifier and height adjustment; unit-tested (no vanilla rule uses it) |
 | World carvers | ported with vanilla's seeding; carved cave mouths get the `hasGrass` repaint |
 
 ## What changed in the density pipeline
@@ -50,7 +51,10 @@ locally with Vineflower; nothing from Mojang is committed.
 * Feature decoration (trees, disks, basalt blobs, ores) is not vanilla's placed-feature pipeline;
   the iceberg *feature* in particular is missing.
 * Stronghold blocks are not generated (only the layout, which feeds the Beardifier).
-* The `temperature` material condition is not implemented; no vanilla rule uses it.
+* Structure blocks: only the start chunk gets an approximate "landmark" build (`rust_decorate.rs`);
+  vanilla places every piece's blocks in every chunk it touches (templates, processors, loot seeds).
+  The jigsaw *layout* and the nether fortress blocks are exact; the block placement for villages,
+  strongholds and the other structures is the largest remaining gap.
 * Igloo pieces are implemented from the decompiled source but not oracle-checked; likewise desert/jungle
   pyramid, woodland mansion, ocean monument, end city (the seed-777 oracle area contains none).
 * Buried treasure, shipwreck, ocean ruin and swamp hut y is the pre-placement constant. Vanilla
