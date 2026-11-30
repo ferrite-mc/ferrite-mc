@@ -9573,6 +9573,11 @@ impl Region {
                 if !claimed {
                     continue;
                 }
+                for nbt in source.structure_entities(chunk.0, chunk.1) {
+                    if let Some(record) = super::entity_save::entity_from_nbt(&nbt) {
+                        self.entities.insert(record);
+                    }
+                }
                 for record in ferrite_entity::natural::chunk_generation_spawns(
                     &spawn_env,
                     (chunk.0, chunk.1),

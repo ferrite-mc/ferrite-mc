@@ -347,6 +347,38 @@ fn run_processor(
     }
 }
 
+/// The entities of `piece`'s templates that stand in chunk `(chunk_x, chunk_z)`, as saved NBT with
+/// an absolute `Pos` (`StructureTemplate.placeEntities`: only entities whose block lies in the
+/// writable area are created).
+pub(super) fn piece_entities(piece: &Piece, chunk_x: i32, chunk_z: i32) -> Vec<Compound> {
+    let rotation = Rotation::from_steps(piece.rotation);
+    let mut out = Vec::new();
+    for part in &piece.templates {
+        let Some(template) = template(&part.location) else {
+            continue;
+        };
+        for entity in template.place_entities(rotation, Mirror::None) {
+            let at = [
+                f64::from(piece.position[0]) + entity.pos[0],
+                f64::from(piece.position[1]) + entity.pos[1],
+                f64::from(piece.position[2]) + entity.pos[2],
+            ];
+            if (at[0].floor() as i32).div_euclid(16) != chunk_x
+                || (at[2].floor() as i32).div_euclid(16) != chunk_z
+            {
+                continue;
+            }
+            let mut nbt = entity.nbt;
+            nbt.insert(
+                "Pos".into(),
+                ferrite_nbt::Tag::List(ferrite_nbt::List::Double(at.to_vec())),
+            );
+            out.push(nbt);
+        }
+    }
+    out
+}
+
 /// The blocks of `piece` that fall inside `view`'s chunk.
 pub(super) fn piece_blocks(
     root: &Path,
@@ -504,6 +536,40 @@ mod tests {
         );
         let stone = ferrite_data::blocks::default_state("stone").unwrap();
         assert_eq!(waterlog(stone), stone);
+    }
+
+    #[test]
+    fn a_template_entity_is_placed_in_the_chunk_it_stands_in() {
+        if !crate::game::structure_template::available() {
+            return;
+        }
+        let piece = Piece {
+            templates: vec![super::super::assembly::PieceTemplate {
+                location: "minecraft:village/common/animals/cat_black".into(),
+                processors: Value::Null,
+                rigid: true,
+                ignore_air: true,
+            }],
+            position: [100, 70, 200],
+            rotation: 0,
+            bounds: [100, 70, 200, 100, 72, 200],
+            rigid: true,
+            ground_level_delta: 0,
+            junctions: Vec::new(),
+        };
+        // Block 100 is in chunk 6, block 200 in chunk 12.
+        let here = piece_entities(&piece, 6, 12);
+        assert_eq!(here.len(), 1);
+        assert!(
+            matches!(here[0].get("id"), Some(ferrite_nbt::Tag::String(id)) if id == "minecraft:cat")
+        );
+        match here[0].get("Pos") {
+            Some(ferrite_nbt::Tag::List(ferrite_nbt::List::Double(pos))) => {
+                assert!((pos[0] - 100.594).abs() < 0.01 && (pos[1] - 71.0).abs() < 1e-9);
+            }
+            other => panic!("no Pos: {other:?}"),
+        }
+        assert!(piece_entities(&piece, 7, 12).is_empty());
     }
 
     #[test]

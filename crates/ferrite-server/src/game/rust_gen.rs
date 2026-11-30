@@ -751,6 +751,8 @@ pub struct RustGenerator {
     deco: decorate::DecorationPalette,
     jigsaw: jigsaw::JigsawLibrary,
     assembly: assembly::Library,
+    /// Template entities of freshly generated chunks, until the world spawns them.
+    pending_entities: std::sync::Mutex<HashMap<(u8, i32, i32), Vec<Compound>>>,
 }
 
 impl RustGenerator {
@@ -1188,6 +1190,20 @@ impl RustGenerator {
                         continue;
                     };
                     for piece in &start.pieces {
+                        let spawned = structure_blocks::piece_entities(piece, x, z);
+                        if !spawned.is_empty() {
+                            let mut pending = self
+                                .pending_entities
+                                .lock()
+                                .unwrap_or_else(|e| e.into_inner());
+                            if pending.len() > 4096 {
+                                pending.clear();
+                            }
+                            pending
+                                .entry((dimension as u8, x, z))
+                                .or_default()
+                                .extend(spawned);
+                        }
                         let placed = {
                             let view = structure_blocks::ChunkView {
                                 blocks: raw_blocks,
@@ -1717,6 +1733,7 @@ impl RustGenerator {
             deco,
             jigsaw,
             assembly,
+            pending_entities: std::sync::Mutex::new(HashMap::new()),
         }
     }
 
@@ -2292,6 +2309,14 @@ impl ChunkGenerator for RustGenerator {
         });
 
         Ok(Generated { chunk, light })
+    }
+
+    fn take_structure_entities(&self, dimension: Dimension, x: i32, z: i32) -> Vec<Compound> {
+        self.pending_entities
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(&(dimension as u8, x, z))
+            .unwrap_or_default()
     }
 
     fn spawn_height(&self, dimension: Dimension, x: i32, z: i32) -> anyhow::Result<i32> {

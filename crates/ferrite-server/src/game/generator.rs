@@ -52,6 +52,17 @@ pub trait ChunkGenerator: Send + Sync {
     /// Generates the full column at chunk coordinates `(x, z)` for `dimension`.
     fn generate(&self, dimension: super::Dimension, x: i32, z: i32) -> anyhow::Result<Generated>;
 
+    /// The entities (saved NBT with `Pos`) that structure templates place in chunk `(x, z)`, once,
+    /// after the chunk was generated. Generators without structures answer none.
+    fn take_structure_entities(
+        &self,
+        _dimension: super::Dimension,
+        _x: i32,
+        _z: i32,
+    ) -> Vec<ferrite_nbt::Compound> {
+        Vec::new()
+    }
+
     /// The first free block above `dimension`'s generated surface at block `(x, z)`.
     fn spawn_height(&self, dimension: super::Dimension, x: i32, z: i32) -> anyhow::Result<i32>;
 

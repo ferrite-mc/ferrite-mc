@@ -1032,6 +1032,14 @@ impl AnvilChunkSource {
         }
         Some(self.gen_spawned.lock().unwrap().insert((cx, cz)))
     }
+    /// The entities structure templates placed in a chunk this server just generated, handed over
+    /// once (`StructureTemplate.placeEntities` during structure placement).
+    pub fn structure_entities(&self, cx: i32, cz: i32) -> Vec<ferrite_nbt::Compound> {
+        self.terrain
+            .as_ref()
+            .map(|terrain| terrain.take_structure_entities(self.dimension, cx, cz))
+            .unwrap_or_default()
+    }
     /// Y of the highest block a vanilla heightmap counts in a loaded column, from the chunk's
     /// stored heightmap. An uncounted column answers `min_y - 1`, like Paper.
     pub fn heightmap_y(&self, x: i32, z: i32, kind: ferrite_world::HeightmapKind) -> Option<i32> {
