@@ -65,8 +65,11 @@ locally with Vineflower; nothing from Mojang is committed.
   feature-seeded random (`stronghold` is surface structure #37, step 4; a sweep of the index 0..37
   confirms it: 7,480 wrong blocks at 37 against about 17,000 at every other index). The shapes match
   the seed-777 server. The brick variants are 83 % right: `generateBox` only draws a random number
-  for blocks that are not air, so the sequence needs the server's carved caves next to the
-  stronghold, which we do not have. Template-level `ChestCorridor` / `Library` chest loot seeds
+  for blocks that are not air. Around the start piece the server has air (cave_air) in a shell one
+  to two blocks outside the piece boxes (237 cells at distance 1 against 38 of ours, equal from
+  distance 3 on; our terrain without the Beardifier is solid there too, so it is not the bury
+  density and not a carver difference elsewhere in the chunk). The cause is not found yet; the
+  skipAir sequence of the neighbouring pieces depends on it. Template-level `ChestCorridor` / `Library` chest loot seeds
   follow from the same sequence.
 * Jigsaw structure blocks (villages, pillager outposts, bastions, ancient cities, trail ruins, trial
   chambers) are placed from the exact piece layout in every chunk a piece touches
