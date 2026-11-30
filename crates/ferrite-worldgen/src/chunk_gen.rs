@@ -177,11 +177,115 @@ pub struct NoiseGeneratorSettings {
     pub aquifer: Option<Arc<AquiferConfig>>,
     /// The carvers of the dimension's biomes, applied after the terrain fill.
     pub carvers: Vec<crate::carver::Carver>,
+    /// The compiled `material_rule` (bedrock, surface layers); `None` keeps the approximate pass.
+    pub material: Option<Arc<crate::material::MaterialSystem>>,
+    /// The unsmoothed `preliminary_surface_level` density (overworld `chunk_surface_level`).
+    pub preliminary_surface: Option<DensityFunction>,
+    /// The compiled `ore_vein` rules' density functions (overworld copper and iron veins).
+    pub ore_veins: Vec<crate::ore_vein::OreVeinFunctions>,
     pub climate: ClimateSampler,
     pub biome_source: MultiNoiseBiomeSource,
     pub end_biomes: Option<EndBiomeSource>,
     pub surface_biomes: SurfaceBiomeIds,
     pub palette: TerrainPalette,
+}
+
+/// The world access of the surface build: biomes from the climate sampler and the preliminary
+/// surface level of the chunk.
+struct GenSurfaceEnv<'a> {
+    generator: &'a NoiseChunkGenerator,
+    cache: &'a mut EvalCache,
+    biomes: std::collections::HashMap<(i32, i32, i32), u32>,
+    base_x: i32,
+    base_z: i32,
+    /// `chunk_surface_level` at the four chunk corners (`[x][z]`).
+    corners: Option<[[f32; 2]; 2]>,
+    min_quart_y: i32,
+    max_quart_y: i32,
+    veins: crate::ore_vein::VeinGrids,
+}
+
+impl GenSurfaceEnv<'_> {
+    fn vein_value(
+        &mut self,
+        vein: usize,
+        x: i32,
+        y: i32,
+        z: i32,
+        pick: fn(&crate::ore_vein::OreVeinFunctions) -> &DensityFunction,
+    ) -> f32 {
+        let generator = self.generator;
+        let Some(functions) = generator.settings.ore_veins.get(vein) else {
+            return 0.0;
+        };
+        let mut ctx = crate::ore_vein::VeinContext {
+            noises: &generator.noises,
+            cache: &mut *self.cache,
+            base_x: self.base_x,
+            base_z: self.base_z,
+            min_y: generator.settings.min_y,
+        };
+        crate::ore_vein::sample_block(&mut self.veins, &mut ctx, pick(functions), x, y, z)
+    }
+}
+
+impl crate::material::SurfaceEnv for GenSurfaceEnv<'_> {
+    fn noise_biome(&mut self, quart_x: i32, quart_y: i32, quart_z: i32) -> u32 {
+        let quart_y = quart_y.clamp(self.min_quart_y, self.max_quart_y);
+        if let Some(&biome) = self.biomes.get(&(quart_x, quart_y, quart_z)) {
+            return biome;
+        }
+        let (wx, wy, wz) = (quart_x << 2, quart_y << 2, quart_z << 2);
+        let target = self.generator.settings.climate.sample_cached(
+            FunctionContext::new(wx, wy, wz),
+            &self.generator.noises,
+            self.cache,
+        );
+        let biome = self.generator.biome_from_sample(wx, wz, target);
+        self.biomes.insert((quart_x, quart_y, quart_z), biome);
+        biome
+    }
+
+    fn vein_density(&mut self, vein: usize, x: i32, y: i32, z: i32) -> f32 {
+        self.vein_value(vein, x, y, z, |v| &v.density)
+    }
+
+    fn vein_richness(&mut self, vein: usize, x: i32, y: i32, z: i32) -> f32 {
+        self.vein_value(vein, x, y, z, |v| &v.richness)
+    }
+
+    fn vein_filler_gap(&mut self, vein: usize, x: i32, y: i32, z: i32) -> f32 {
+        self.vein_value(vein, x, y, z, |v| &v.filler_gap)
+    }
+
+    fn preliminary_surface(&mut self, block_x: i32, block_z: i32) -> f32 {
+        let Some(function) = &self.generator.settings.preliminary_surface else {
+            return 0.0;
+        };
+        let corners = *self.corners.get_or_insert_with(|| {
+            let mut c = [[0.0f32; 2]; 2];
+            for (ix, row) in c.iter_mut().enumerate() {
+                for (iz, value) in row.iter_mut().enumerate() {
+                    *value = function.compute_cached(
+                        FunctionContext::new(
+                            self.base_x + ix as i32 * 16,
+                            0,
+                            self.base_z + iz as i32 * 16,
+                        ),
+                        &self.generator.noises,
+                        self.cache,
+                    ) as f32;
+                }
+            }
+            c
+        });
+        let lerp = |a: f32, p0: f32, p1: f32| p0 + a * (p1 - p0);
+        let ax = (block_x - self.base_x) as f32 * (1.0 / 16.0);
+        let az = (block_z - self.base_z) as f32 * (1.0 / 16.0);
+        let v0 = lerp(az, corners[0][0], corners[0][1]);
+        let v1 = lerp(az, corners[1][0], corners[1][1]);
+        lerp(ax, v0, v1)
+    }
 }
 
 /// Vanilla-style noise chunk generator with cell density interpolation.
@@ -316,6 +420,9 @@ impl NoiseChunkGenerator {
                 final_density,
                 aquifer: None,
                 carvers: Vec::new(),
+                material: None,
+                preliminary_surface: None,
+                ore_veins: Vec::new(),
                 climate,
                 biome_source,
                 end_biomes: None,
@@ -409,6 +516,9 @@ impl NoiseChunkGenerator {
                 final_density,
                 aquifer: None,
                 carvers: Vec::new(),
+                material: None,
+                preliminary_surface: None,
+                ore_veins: Vec::new(),
                 climate,
                 biome_source,
                 end_biomes: None,
@@ -458,6 +568,9 @@ impl NoiseChunkGenerator {
                 final_density,
                 aquifer: None,
                 carvers: Vec::new(),
+                material: None,
+                preliminary_surface: None,
+                ore_veins: Vec::new(),
                 climate,
                 biome_source: MultiNoiseBiomeSource::new(Vec::new()),
                 end_biomes: Some(end_biomes),
@@ -825,7 +938,11 @@ impl NoiseChunkGenerator {
         });
         let bedrock_roof = (dim == DimensionKind::Nether)
             .then(|| GradientRandom::new(self.seed, true, "minecraft:bedrock_roof"));
+        let material_bedrock = self.settings.material.is_some();
         let is_bedrock = |wx: i32, wy: i32, wz: i32| -> bool {
+            if material_bedrock {
+                return false;
+            }
             if wy < min_y + 5
                 && bedrock_floor
                     .as_ref()
@@ -1140,57 +1257,6 @@ impl NoiseChunkGenerator {
                 }
             }
         }
-        // Carvers cut caves, rooms and ravines into the finished terrain; the aquifer (or the
-        // dimension's global fluid) decides what fills each carved block.
-        if carve && !self.settings.carvers.is_empty() {
-            let mask = crate::carver::carve_chunk(
-                &self.settings.carvers,
-                self.seed,
-                chunk_x,
-                chunk_z,
-                min_y,
-                gen_height,
-            );
-            if !mask.is_empty() {
-                for lz in 0..16usize {
-                    for lx in 0..16usize {
-                        let (wx, wz) = (base_x + lx as i32, base_z + lz as i32);
-                        for wy in (mask.min_y()..=mask.max_y()).rev() {
-                            if !mask.is_carved(lx, wy, lz) {
-                                continue;
-                            }
-                            let index = ((wy - min_y) as usize) * 256 + lz * 16 + lx;
-                            if blocks[index] == pal.bedrock {
-                                continue;
-                            }
-                            let state = match aquifer.as_mut() {
-                                Some(aq) => {
-                                    let substance = if wy > aquifer_skip_y {
-                                        Some(aq.global_fluid_at(wy))
-                                    } else {
-                                        aq.compute_substance(wx, wy, wz, 0.0)
-                                    };
-                                    substance.map(|fluid| match fluid {
-                                        Fluid::Water => pal.water,
-                                        Fluid::Lava => pal.lava,
-                                        Fluid::Air => pal.air,
-                                    })
-                                }
-                                None if dim == DimensionKind::Nether && wy < sea_level => {
-                                    Some(pal.lava)
-                                }
-                                None => Some(pal.air),
-                            };
-                            if let Some(state) = state {
-                                blocks[index] = state;
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        drop(aquifer);
         GEN_CORNERS.with(|cell| {
             let mut slot = cell.borrow_mut();
             if corners.capacity() > slot.capacity() {
@@ -1222,6 +1288,8 @@ impl NoiseChunkGenerator {
             }
         }
 
+        // The aquifer keeps the terrain cache borrowed until the carvers are done.
+        let mut surface_cache = take_eval_cache(self.cache_count);
         // Populate 4x4x4 biome cells (fast 2D path when climate does not depend on Y) and
         // capture 4x4 surface biome ids for biome-aware surface material placement.
         let sections = (chunk_height as usize) / 16;
@@ -1244,7 +1312,7 @@ impl NoiseChunkGenerator {
                     let target = self.settings.climate.sample_cached(
                         FunctionContext::new(wx, min_y + 64, wz),
                         &self.noises,
-                        &mut eval_cache,
+                        &mut surface_cache,
                     );
                     let biome_id = self.biome_from_sample(wx, wz, target);
                     surface_biomes_4x4[bz * 4 + bx] = biome_id;
@@ -1262,7 +1330,7 @@ impl NoiseChunkGenerator {
                     let base_2d = self.settings.climate.sample_2d_channels_cached(
                         FunctionContext::new(wx, sea_level + 4, wz),
                         &self.noises,
-                        &mut eval_cache,
+                        &mut surface_cache,
                     );
                     let col_zero = if self.settings.end_biomes.is_none() {
                         self.settings
@@ -1274,7 +1342,7 @@ impl NoiseChunkGenerator {
                     let surf_target = self.settings.climate.sample_depth_with_2d(
                         FunctionContext::new(wx, sea_level + 4, wz),
                         &self.noises,
-                        &mut eval_cache,
+                        &mut surface_cache,
                         base_2d,
                     );
                     let surf_biome = if let Some((zero_biome, zero_dist_sq)) = col_zero {
@@ -1303,7 +1371,7 @@ impl NoiseChunkGenerator {
                             let target = self.settings.climate.sample_depth_with_2d(
                                 FunctionContext::new(wx, wy + (by * 4) as i32, wz),
                                 &self.noises,
-                                &mut eval_cache,
+                                &mut surface_cache,
                                 base_2d,
                             );
                             let biome_id = if let Some((zero_biome, zero_dist_sq)) = col_zero {
@@ -1330,7 +1398,7 @@ impl NoiseChunkGenerator {
                     let surf_target = self.settings.climate.sample_cached(
                         FunctionContext::new(wx, sea_level + 4, wz),
                         &self.noises,
-                        &mut eval_cache,
+                        &mut surface_cache,
                     );
                     surface_biomes_4x4[bz * 4 + bx] = self.biome_from_sample(wx, wz, surf_target);
                     for (sy, sy_biomes) in section_biomes.iter_mut().enumerate() {
@@ -1339,7 +1407,7 @@ impl NoiseChunkGenerator {
                             let target = self.settings.climate.sample_cached(
                                 FunctionContext::new(wx, wy + (by * 4) as i32, wz),
                                 &self.noises,
-                                &mut eval_cache,
+                                &mut surface_cache,
                             );
                             let biome_id = self.biome_from_sample(wx, wz, target);
                             sy_biomes[(by * 4 + bz) * 4 + bx] = biome_id;
@@ -1362,7 +1430,10 @@ impl NoiseChunkGenerator {
 
         // Biome-aware top-down surface pass starting from each column's highest solid block.
         let sb = &self.settings.surface_biomes;
-        if dim == DimensionKind::Overworld {
+        let has_material = self.settings.material.is_some();
+        if has_material {
+            // The material rules replace the approximate passes below.
+        } else if dim == DimensionKind::Overworld {
             let mut surface_materials_4x4 = [(pal.grass_block, pal.dirt, false); 16];
             for (i, &biome) in surface_biomes_4x4.iter().enumerate() {
                 surface_materials_4x4[i] = if sb.badlands.contains(&biome) {
@@ -1471,6 +1542,119 @@ impl NoiseChunkGenerator {
                         let current = blocks[block_idx];
                         if current == pal.netherrack && blocks[block_idx + 256] == pal.air {
                             blocks[block_idx] = top_block;
+                        }
+                    }
+                }
+            }
+        }
+
+        // `MaterialSystem.buildSurface`: bedrock, surface layers and cave bands; it runs before the
+        // carvers, exactly like vanilla's status order.
+        let mut surface_env = GenSurfaceEnv {
+            generator: self,
+            cache: &mut surface_cache,
+            biomes: std::collections::HashMap::new(),
+            base_x,
+            base_z,
+            corners: None,
+            min_quart_y: min_y >> 2,
+            max_quart_y: ((min_y + chunk_height) >> 2) - 1,
+            veins: Default::default(),
+        };
+        let material = self.settings.material.as_deref();
+        let surface_heights = material.map(|material| {
+            material.build_surface(
+                &mut surface_env,
+                &mut crate::material::ChunkColumns {
+                    blocks: &mut blocks[..],
+                    chunk_x,
+                    chunk_z,
+                    min_y,
+                    height: chunk_height,
+                    min_gen_y: min_y,
+                    gen_depth: gen_height,
+                },
+            )
+        });
+
+        // Carvers cut caves, rooms and ravines into the finished terrain; the aquifer (or the
+        // dimension's global fluid) decides what fills each carved block.
+        if carve && !self.settings.carvers.is_empty() {
+            let mask = crate::carver::carve_chunk(
+                &self.settings.carvers,
+                self.seed,
+                chunk_x,
+                chunk_z,
+                min_y,
+                gen_height,
+            );
+            if !mask.is_empty() {
+                for lz in 0..16usize {
+                    for lx in 0..16usize {
+                        let (wx, wz) = (base_x + lx as i32, base_z + lz as i32);
+                        // `NoiseBasedChunkGenerator.carveColumn`: grass above a carved block
+                        // re-grasses the dirt below it.
+                        let mut has_grass = false;
+                        for wy in (mask.min_y()..=mask.max_y()).rev() {
+                            if !mask.is_carved(lx, wy, lz) {
+                                continue;
+                            }
+                            let index = ((wy - min_y) as usize) * 256 + lz * 16 + lx;
+                            if blocks[index] == pal.bedrock {
+                                continue;
+                            }
+                            if blocks[index] == pal.grass_block || blocks[index] == pal.mycelium {
+                                has_grass = true;
+                            }
+                            let state = match aquifer.as_mut() {
+                                Some(aq) => {
+                                    let substance = if wy > aquifer_skip_y {
+                                        Some(aq.global_fluid_at(wy))
+                                    } else {
+                                        aq.compute_substance(wx, wy, wz, 0.0)
+                                    };
+                                    substance.map(|fluid| match fluid {
+                                        Fluid::Water => pal.water,
+                                        Fluid::Lava => pal.lava,
+                                        Fluid::Air => pal.air,
+                                    })
+                                }
+                                None if dim == DimensionKind::Nether && wy < sea_level => {
+                                    Some(pal.lava)
+                                }
+                                None => Some(pal.air),
+                            };
+                            let Some(state) = state else {
+                                continue;
+                            };
+                            blocks[index] = state;
+                            if has_grass
+                                && wy > min_y
+                                && blocks[index - 256] == pal.dirt
+                                && let (Some(material), Some(heights)) =
+                                    (material, &surface_heights)
+                            {
+                                let top = material.top_material(
+                                    &mut surface_env,
+                                    &crate::material::ChunkColumns {
+                                        blocks: &mut [],
+                                        chunk_x,
+                                        chunk_z,
+                                        min_y,
+                                        height: chunk_height,
+                                        min_gen_y: min_y,
+                                        gen_depth: gen_height,
+                                    },
+                                    heights,
+                                    lx,
+                                    lz,
+                                    wy - 1,
+                                    state == pal.water || state == pal.lava,
+                                );
+                                if let Some(top) = top {
+                                    blocks[index - 256] = top;
+                                }
+                            }
                         }
                     }
                 }

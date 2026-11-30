@@ -1467,6 +1467,7 @@ dependencies = [
  "ferrite-world",
  "md-5",
  "serde_json",
+ "sha2",
  "thiserror 2.0.21",
  "tracing",
 ]

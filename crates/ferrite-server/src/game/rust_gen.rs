@@ -1144,9 +1144,6 @@ impl RustGenerator {
         z: i32,
     ) -> Option<ferrite_worldgen::beardifier::Beardifier> {
         use ferrite_worldgen::beardifier::{BeardPiece, TerrainAdjustment};
-        if dimension != Dimension::Overworld {
-            return None;
-        }
         let (min_x, min_z) = (x * 16, z * 16);
         let mut starts: Vec<(TerrainAdjustment, Vec<BeardPiece>)> = Vec::new();
         let mut seen: Vec<(&str, i32, i32)> = Vec::new();
@@ -1170,9 +1167,35 @@ impl RustGenerator {
                     }
                     seen.push((spec.id, scx, scz));
                     let short = spec.id.strip_prefix("minecraft:").unwrap_or(spec.id);
-                    let Some(start) = self.jigsaw_start(dimension, short, scx, scz) else {
-                        continue;
-                    };
+                    // Jigsaw structures keep their pool pieces; the others (nether fossil, stronghold)
+                    // are rigid template pieces.
+                    let pieces: Vec<BeardPiece> =
+                        match self.jigsaw_start(dimension, short, scx, scz) {
+                            Some(start) => start
+                                .pieces
+                                .iter()
+                                .map(|p| BeardPiece {
+                                    bounds: p.bounds,
+                                    rigid: p.rigid,
+                                    ground_level_delta: p.ground_level_delta,
+                                    junctions: p.junctions.clone(),
+                                    pool_element: true,
+                                })
+                                .collect(),
+                            None => match self.template_piece_boxes(dimension, short, scx, scz) {
+                                Some(boxes) => boxes
+                                    .into_iter()
+                                    .map(|bounds| BeardPiece {
+                                        bounds,
+                                        rigid: true,
+                                        ground_level_delta: 0,
+                                        junctions: Vec::new(),
+                                        pool_element: false,
+                                    })
+                                    .collect(),
+                                None => continue,
+                            },
+                        };
                     let present = self
                         .structure_starts(dimension, scx, scz)
                         .is_ok_and(|all| all.iter().any(|(id, _)| id == spec.id));
@@ -1180,33 +1203,22 @@ impl RustGenerator {
                         continue;
                     }
                     let mut overall = [i32::MAX, i32::MAX, i32::MIN, i32::MIN];
-                    for p in &start.pieces {
+                    for p in &pieces {
                         overall[0] = overall[0].min(p.bounds[0]);
                         overall[1] = overall[1].min(p.bounds[2]);
                         overall[2] = overall[2].max(p.bounds[3]);
                         overall[3] = overall[3].max(p.bounds[5]);
                     }
-                    if overall[0] > min_x + 15
-                        || overall[2] < min_x
-                        || overall[1] > min_z + 15
-                        || overall[3] < min_z
+                    // `Structure.adjustBoundingBox`: adapting structures reference every chunk
+                    // their box inflated by 12 touches.
+                    if overall[0] - 12 > min_x + 15
+                        || overall[2] + 12 < min_x
+                        || overall[1] - 12 > min_z + 15
+                        || overall[3] + 12 < min_z
                     {
                         continue;
                     }
-                    starts.push((
-                        adjustment,
-                        start
-                            .pieces
-                            .iter()
-                            .map(|p| BeardPiece {
-                                bounds: p.bounds,
-                                rigid: p.rigid,
-                                ground_level_delta: p.ground_level_delta,
-                                junctions: p.junctions.clone(),
-                                pool_element: true,
-                            })
-                            .collect(),
-                    ));
+                    starts.push((adjustment, pieces));
                 }
             }
         }
@@ -1485,6 +1497,30 @@ impl RustGenerator {
             NoiseChunkGenerator::overworld(seed, palette, overworld_biomes)
         });
         overworld.settings.surface_biomes = surface_biomes.clone();
+        let block_state = |name: &str| ferrite_data::blocks::default_state(name).unwrap_or(0);
+        let material_states = |default_block: &str| ferrite_worldgen::material::SurfaceStates {
+            air: state("minecraft:air"),
+            water: state("minecraft:water"),
+            lava: state("minecraft:lava"),
+            default_block: state(default_block),
+        };
+        overworld.settings.material = ferrite_worldgen::material::load_for_generator(
+            &worldgen_dir,
+            "overworld",
+            &overworld.noises,
+            &overworld
+                .settings
+                .ore_veins
+                .iter()
+                .map(|v| v.name.clone())
+                .collect::<Vec<_>>(),
+            seed,
+            overworld.settings.sea_level,
+            &resolve_biome,
+            &block_state,
+            material_states("minecraft:stone"),
+        )
+        .map(Arc::new);
 
         let nether_biomes = load_multi_noise_biomes(
             &vanilla_data.join("reports/biome_parameters/minecraft/nether.json"),
@@ -1497,6 +1533,23 @@ impl RustGenerator {
                 NoiseChunkGenerator::nether(seed, palette, nether_biomes)
             });
         nether.settings.surface_biomes = surface_biomes;
+        nether.settings.material = ferrite_worldgen::material::load_for_generator(
+            &worldgen_dir,
+            "nether",
+            &nether.noises,
+            &nether
+                .settings
+                .ore_veins
+                .iter()
+                .map(|v| v.name.clone())
+                .collect::<Vec<_>>(),
+            seed,
+            nether.settings.sea_level,
+            &resolve_biome,
+            &block_state,
+            material_states("minecraft:netherrack"),
+        )
+        .map(Arc::new);
 
         let end_biomes = EndBiomeSource {
             the_end: resolve_biome("minecraft:the_end"),
@@ -3413,6 +3466,419 @@ mod tests {
             exact * 100 >= chunks * 95,
             "only {exact}/{chunks} chunks match"
         );
+    }
+
+    #[test]
+    fn material_rules_load_for_the_overworld_and_the_nether() {
+        let base = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../vanilla/26.3/generated");
+        let registry = Arc::new(RuntimeRegistry::load(&base).unwrap());
+        let g = RustGenerator::with_vanilla_data(777, registry, &base);
+        assert!(g.overworld.settings.material.is_some());
+        assert!(g.nether.settings.material.is_some());
+    }
+
+    /// Diagnostic: positions of vein-only raw ore blocks in oracle chunks versus ours.
+    #[test]
+    #[ignore = "needs FERRITE_OVERWORLD_REGIONS from a vanilla server run"]
+    fn debug_overworld_veins() {
+        let files = std::env::var("FERRITE_OVERWORLD_REGIONS").unwrap();
+        let limit: usize = std::env::var("LIMIT")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(40);
+        let base = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../vanilla/26.3/generated");
+        let registry = Arc::new(RuntimeRegistry::load(&base).unwrap());
+        let g = RustGenerator::with_vanilla_data(777, Arc::clone(&registry), &base);
+        let raw = |c: &ferrite_world::Chunk, x: u8, y: i32, z: u8| {
+            c.block(x, y, z)
+                .and_then(|s| ferrite_data::blocks::state(s as u16))
+                .is_some_and(|(n, _)| {
+                    n == "minecraft:raw_iron_block" || n == "minecraft:raw_copper_block"
+                })
+        };
+        let (mut van_raw, mut our_raw, mut both, mut done) = (0usize, 0usize, 0usize, 0usize);
+        'outer: for file in files.split(',') {
+            let name = Path::new(file)
+                .file_name()
+                .unwrap()
+                .to_string_lossy()
+                .into_owned();
+            let parts: Vec<&str> = name.trim_end_matches(".mca").split('.').collect();
+            let (rx, rz): (i32, i32) = (parts[1].parse().unwrap(), parts[2].parse().unwrap());
+            let region = ferrite_world::RegionFile::open(Path::new(file), rx, rz).unwrap();
+            for lz in 0..32 {
+                for lx in 0..32 {
+                    let (cx, cz) = (rx * 32 + lx, rz * 32 + lz);
+                    let Ok(Some(bytes)) = region.read_chunk(cx, cz) else {
+                        continue;
+                    };
+                    let (_, tag) = ferrite_nbt::binary::read_named(&bytes).unwrap();
+                    let full = matches!(&tag, Tag::Compound(c)
+                        if matches!(c.get("Status"), Some(Tag::String(s)) if s.ends_with("full")));
+                    if !full {
+                        continue;
+                    }
+                    if done >= limit {
+                        break 'outer;
+                    }
+                    done += 1;
+                    let van =
+                        ferrite_world::chunk_from_nbt(&tag, -64, 384, registry.as_ref()).unwrap();
+                    let ours = g.generate(Dimension::Overworld, cx, cz).unwrap().chunk;
+                    for z in 0..16u8 {
+                        for x in 0..16u8 {
+                            for y in -64..64 {
+                                let (a, b) = (raw(&van, x, y, z), raw(&ours, x, y, z));
+                                van_raw += usize::from(a);
+                                our_raw += usize::from(b);
+                                both += usize::from(a && b);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        eprintln!("DBGVEIN chunks {done} vanilla_raw {van_raw} ours_raw {our_raw} both {both}");
+    }
+
+    /// Diagnostic: how the natural top layers of oracle overworld chunks compare with ours.
+    /// `FERRITE_OVERWORLD_REGIONS` lists `r.X.Z.mca` files (comma separated); `STRIDE` samples
+    /// every n-th generated chunk and `LIMIT` caps the total.
+    #[test]
+    #[ignore]
+    fn debug_overworld_surface() {
+        let files = std::env::var("FERRITE_OVERWORLD_REGIONS").unwrap();
+        let limit: usize = std::env::var("LIMIT")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(40);
+        let stride: usize = std::env::var("STRIDE")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(1);
+        let base = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../vanilla/26.3/generated");
+        let registry = Arc::new(RuntimeRegistry::load(&base).unwrap());
+        let g = RustGenerator::with_vanilla_data(777, Arc::clone(&registry), &base);
+        let natural = |n: &str| {
+            n.ends_with("terracotta")
+                || matches!(
+                    n,
+                    "minecraft:stone"
+                        | "minecraft:deepslate"
+                        | "minecraft:dirt"
+                        | "minecraft:grass_block"
+                        | "minecraft:coarse_dirt"
+                        | "minecraft:podzol"
+                        | "minecraft:mycelium"
+                        | "minecraft:sand"
+                        | "minecraft:red_sand"
+                        | "minecraft:sandstone"
+                        | "minecraft:red_sandstone"
+                        | "minecraft:gravel"
+                        | "minecraft:mud"
+                        | "minecraft:snow_block"
+                        | "minecraft:packed_ice"
+                        | "minecraft:ice"
+                        | "minecraft:powder_snow"
+                        | "minecraft:calcite"
+                )
+        };
+        let mut total = 0usize;
+        let mut equal = 0usize;
+        let mut kinds: std::collections::BTreeMap<String, usize> = Default::default();
+        let mut done = 0usize;
+        let mut seen = 0usize;
+        let mut samples = 0usize;
+        'outer: for file in files.split(',') {
+            let name = Path::new(file)
+                .file_name()
+                .unwrap()
+                .to_string_lossy()
+                .into_owned();
+            let parts: Vec<&str> = name.trim_end_matches(".mca").split('.').collect();
+            let (rx, rz): (i32, i32) = (parts[1].parse().unwrap(), parts[2].parse().unwrap());
+            let region = ferrite_world::RegionFile::open(Path::new(file), rx, rz).unwrap();
+            for lz in 0..32 {
+                for lx in 0..32 {
+                    let (cx, cz) = (rx * 32 + lx, rz * 32 + lz);
+                    let Ok(Some(bytes)) = region.read_chunk(cx, cz) else {
+                        continue;
+                    };
+                    let (_, tag) = ferrite_nbt::binary::read_named(&bytes).unwrap();
+                    let full = matches!(&tag, Tag::Compound(c)
+                        if matches!(c.get("Status"), Some(Tag::String(s)) if s.ends_with("full")));
+                    if !full {
+                        continue;
+                    }
+                    seen += 1;
+                    if !seen.is_multiple_of(stride) {
+                        continue;
+                    }
+                    if done >= limit {
+                        break 'outer;
+                    }
+                    done += 1;
+                    let van =
+                        ferrite_world::chunk_from_nbt(&tag, -64, 384, registry.as_ref()).unwrap();
+                    let ours = g.generate(Dimension::Overworld, cx, cz).unwrap().chunk;
+                    for z in 0..16u8 {
+                        for x in 0..16u8 {
+                            let layers = |c: &ferrite_world::Chunk| -> Vec<String> {
+                                let mut out = Vec::new();
+                                for y in (-64..320).rev() {
+                                    let Some(n) = c
+                                        .block(x, y, z)
+                                        .and_then(|s| ferrite_data::blocks::state(s as u16))
+                                        .map(|(n, _)| n)
+                                    else {
+                                        continue;
+                                    };
+                                    if natural(n) {
+                                        out.push(n.to_owned());
+                                        if out.len() == 6 {
+                                            break;
+                                        }
+                                    }
+                                }
+                                out
+                            };
+                            let (a, b) = (layers(&van), layers(&ours));
+                            let min_top: i32 = std::env::var("MINTOP")
+                                .ok()
+                                .and_then(|v| v.parse().ok())
+                                .unwrap_or(-64);
+                            let top_y = (-64..320)
+                                .rev()
+                                .find(|&y| {
+                                    van.block(x, y, z).is_some_and(|s| {
+                                        ferrite_data::blocks::state(s as u16)
+                                            .is_some_and(|(n, _)| natural(n))
+                                    })
+                                })
+                                .unwrap_or(-64);
+                            if top_y < min_top {
+                                continue;
+                            }
+                            total += 1;
+                            if a == b {
+                                equal += 1;
+                            } else if let Some(i) =
+                                (0..a.len().min(b.len())).find(|&i| a[i] != b[i])
+                            {
+                                if i == 0
+                                    && samples < 24
+                                    && a[0] == std::env::var("WANT").unwrap_or_default()
+                                {
+                                    samples += 1;
+                                    let top = (-64..320)
+                                        .rev()
+                                        .find(|&y| {
+                                            van.block(x, y, z).is_some_and(|s| {
+                                                ferrite_data::blocks::state(s as u16)
+                                                    .is_some_and(|(n, _)| natural(n))
+                                            })
+                                        })
+                                        .unwrap_or(0);
+                                    let sec = ((top + 64) / 16) as usize;
+                                    let q = (((top + 64) % 16) / 4) as usize * 16
+                                        + (z as usize / 4) * 4
+                                        + x as usize / 4;
+                                    let biome = van
+                                        .sections()
+                                        .get(sec)
+                                        .and_then(|s| s.biomes().get(q))
+                                        .and_then(|id| {
+                                            ferrite_world::BlockStateRegistry::biome_name(
+                                                registry.as_ref(),
+                                                id,
+                                            )
+                                        })
+                                        .unwrap_or("?");
+                                    eprintln!(
+                                        "DBGSURF sample ({},{}) y{top} biome {biome} van {:?} ours {:?}",
+                                        cx * 16 + i32::from(x),
+                                        cz * 16 + i32::from(z),
+                                        &a[..3.min(a.len())],
+                                        &b[..3.min(b.len())]
+                                    );
+                                }
+                                *kinds
+                                    .entry(format!("layer{i}: {} -> {}", a[i], b[i]))
+                                    .or_default() += 1;
+                            } else {
+                                *kinds
+                                    .entry(format!("length {} vs {}", a.len(), b.len()))
+                                    .or_default() += 1;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        eprintln!("DBGSURF {equal}/{total} columns identical in {done} chunks");
+        let mut list: Vec<_> = kinds.into_iter().collect();
+        list.sort_by_key(|(_, n)| std::cmp::Reverse(*n));
+        for (k, n) in list.iter().take(30) {
+            eprintln!("DBGSURF {n} x {k}");
+        }
+    }
+
+    /// Diagnostic: per-block-name count differences between a real nether chunk and ours.
+    #[test]
+    #[ignore]
+    fn debug_nether_histogram() {
+        let region = std::env::var("FERRITE_NETHER_REGION").unwrap();
+        let (cx, cz): (i32, i32) = (
+            std::env::var("CX").unwrap().parse().unwrap(),
+            std::env::var("CZ").unwrap().parse().unwrap(),
+        );
+        let base = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../vanilla/26.3/generated");
+        let registry = Arc::new(RuntimeRegistry::load(&base).unwrap());
+        let g = RustGenerator::with_vanilla_data(777, Arc::clone(&registry), &base);
+        eprintln!(
+            "DBG nether material loaded: {}",
+            g.nether.settings.material.is_some()
+        );
+        let region = ferrite_world::RegionFile::open(Path::new(&region), 0, 0).unwrap();
+        let bytes = region.read_chunk(cx, cz).unwrap().unwrap();
+        let (_, tag) = ferrite_nbt::binary::read_named(&bytes).unwrap();
+        let van = ferrite_world::chunk_from_nbt(&tag, 0, 256, registry.as_ref()).unwrap();
+        let ours = g.generate(Dimension::Nether, cx, cz).unwrap().chunk;
+        let mut biome_diff = 0;
+        let mut samples = Vec::new();
+        for (sy, (a, b)) in van
+            .sections()
+            .iter()
+            .zip(ours.sections().iter())
+            .enumerate()
+        {
+            for i in 0..64 {
+                let (va, vb) = (a.biomes().get(i), b.biomes().get(i));
+                if va != vb {
+                    biome_diff += 1;
+                    if samples.len() < 6 {
+                        samples.push((sy, i, va, vb));
+                    }
+                }
+            }
+        }
+        eprintln!("DBG stored biome cells differing: {biome_diff} samples {samples:?}");
+        let mut names: std::collections::BTreeMap<String, usize> = Default::default();
+        for sec in van.sections() {
+            for i in 0..64 {
+                let id = sec.biomes().get(i).unwrap_or(0);
+                let n = ferrite_world::BlockStateRegistry::biome_name(registry.as_ref(), id)
+                    .unwrap_or("?")
+                    .to_owned();
+                *names.entry(n).or_default() += 1;
+            }
+        }
+        eprintln!("DBG biomes {names:?}");
+        {
+            let code = |c: &ferrite_world::Chunk, x: u8, y: i32, z: u8| -> char {
+                match c
+                    .block(x, y, z)
+                    .and_then(|s| ferrite_data::blocks::state(s as u16))
+                    .map(|(n, _)| n)
+                    .unwrap_or("")
+                {
+                    "minecraft:air" => '.',
+                    "minecraft:lava" => 'L',
+                    "minecraft:netherrack" => 'n',
+                    "minecraft:nether_bricks" => 'B',
+                    "minecraft:soul_sand" => 's',
+                    "minecraft:soul_soil" => 'o',
+                    "minecraft:gravel" => 'g',
+                    "minecraft:blackstone" => 'k',
+                    "minecraft:bedrock" => 'X',
+                    "minecraft:nether_brick_fence" => 'F',
+                    "minecraft:nether_brick_stairs" => 'S',
+                    _ => '?',
+                }
+            };
+            let mut shown = 0;
+            for z in 0..16u8 {
+                for x in 0..16u8 {
+                    let v: String = (0..48).map(|y| code(&van, x, y, z)).collect();
+                    let o: String = (0..48).map(|y| code(&ours, x, y, z)).collect();
+                    if v.replace('?', "n") != o.replace('?', "n")
+                        && v.contains('B') != o.contains('B')
+                        || (v.matches('B').count() != o.matches('B').count() && shown < 14)
+                    {
+                        shown += 1;
+                        eprintln!("DBG col {x},{z}\nDBG  van {v}\nDBG  our {o}");
+                    }
+                }
+            }
+        }
+        let mut diff: std::collections::BTreeMap<String, (i64, i64)> = Default::default();
+        let mut by_y: std::collections::BTreeMap<(String, i32), i64> = Default::default();
+        for y in 0..128 {
+            for z in 0..16u8 {
+                for x in 0..16u8 {
+                    let name = |c: &ferrite_world::Chunk| {
+                        c.block(x, y, z)
+                            .and_then(|s| ferrite_data::blocks::state(s as u16))
+                            .map(|(n, _)| n.to_owned())
+                            .unwrap_or_default()
+                    };
+                    let (a, b) = (name(&van), name(&ours));
+                    diff.entry(a.clone()).or_default().0 += 1;
+                    diff.entry(b.clone()).or_default().1 += 1;
+                    if a != b {
+                        *by_y.entry((format!("{a}->{b}"), y)).or_default() += 1;
+                    }
+                }
+            }
+        }
+        for (name, (v, o)) in &diff {
+            if v != o {
+                eprintln!("DBG {name}: vanilla {v} ours {o}");
+            }
+        }
+        let mut totals: std::collections::BTreeMap<String, (i64, i32, i32)> = Default::default();
+        for ((k, y), n) in &by_y {
+            let e = totals.entry(k.clone()).or_insert((0, 999, -1));
+            e.0 += n;
+            e.1 = e.1.min(*y);
+            e.2 = e.2.max(*y);
+        }
+        let mut list: Vec<_> = totals.into_iter().collect();
+        list.sort_by_key(|(_, v)| -v.0);
+        for (k, (n, lo, hi)) in list.iter().take(25) {
+            eprintln!("DBG swap {k}: {n} (y {lo}..{hi})");
+        }
+    }
+
+    /// Diagnostic: every structure start recorded in the nether oracle region.
+    #[test]
+    #[ignore]
+    fn debug_nether_starts() {
+        let region = std::env::var("FERRITE_NETHER_REGION").unwrap();
+        let region = ferrite_world::RegionFile::open(Path::new(&region), 0, 0).unwrap();
+        for cz in 0..32 {
+            for cx in 0..32 {
+                let Ok(Some(bytes)) = region.read_chunk(cx, cz) else {
+                    continue;
+                };
+                let (_, tag) = ferrite_nbt::binary::read_named(&bytes).unwrap();
+                let Tag::Compound(root) = &tag else { continue };
+                let Some(Tag::Compound(structures)) = root.get("structures") else {
+                    continue;
+                };
+                let Some(Tag::Compound(starts)) = structures.get("starts") else {
+                    continue;
+                };
+                for (id, start) in starts {
+                    if let Tag::Compound(c) = start
+                        && c.get("id")
+                            .is_some_and(|i| matches!(i, Tag::String(s) if s != "INVALID"))
+                    {
+                        eprintln!("DBGSTART {id} at chunk {cx},{cz} {c:?}");
+                    }
+                }
+            }
+        }
     }
 
     #[test]

@@ -794,6 +794,8 @@ pub(super) fn fence_connects(neighbour: u16, direction: Dir) -> bool {
         | "minecraft:bedrock"
         | "minecraft:glowstone"
         | "minecraft:soul_soil"
+        | "minecraft:soul_sand"
+        | "minecraft:bone_block"
         | "minecraft:gravel"
         | "minecraft:magma_block"
         | "minecraft:basalt"

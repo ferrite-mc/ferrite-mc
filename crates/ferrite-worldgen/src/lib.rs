@@ -9,6 +9,8 @@ pub mod biome;
 pub mod carver;
 pub mod chunk_gen;
 pub mod density;
+pub mod material;
 pub mod noise;
+pub mod ore_vein;
 pub mod random;
 pub mod vanilla_loader;

@@ -283,6 +283,24 @@ pub fn load_dimension_generator(
     let erosion = resolve(&router["erosion"])?;
     let depth = resolve(&router["depth"])?;
     let weirdness = resolve(&router["ridges"])?;
+    let mut preliminary_surface = match router.get("chunk_surface_level") {
+        Some(value) => Some(resolve(value)?),
+        None => None,
+    };
+
+    let mut ore_veins = Vec::new();
+    for spec in crate::material::ore_vein_specs(&ns["material_rule"], worldgen_dir) {
+        let mut vein = crate::ore_vein::OreVeinFunctions {
+            density: resolve(&Value::String(spec.density.clone()))?,
+            richness: resolve(&Value::String(spec.richness))?,
+            filler_gap: resolve(&Value::String(spec.filler_gap))?,
+            name: spec.density,
+        };
+        vein.density.bind_noises(&noises);
+        vein.richness.bind_noises(&noises);
+        vein.filler_gap.bind_noises(&noises);
+        ore_veins.push(vein);
+    }
 
     let mut climate = ClimateSampler {
         temperature,
@@ -294,6 +312,9 @@ pub fn load_dimension_generator(
     };
     final_density.bind_noises(&noises);
     climate.bind_noises(&noises);
+    if let Some(function) = preliminary_surface.as_mut() {
+        function.bind_noises(&noises);
+    }
     if let Some(config) = aquifer.as_mut().and_then(Arc::get_mut) {
         config.bind_noises(&noises);
     }
@@ -322,6 +343,9 @@ pub fn load_dimension_generator(
                     "end"
                 },
             ),
+            material: None,
+            preliminary_surface,
+            ore_veins,
             climate,
             biome_source,
             end_biomes,

@@ -14,15 +14,29 @@
   test `terrain_around_a_village_matches_the_26_3_server` passes: 3839/3840 columns outside the
   village's own chunk. Regenerate with the ignored `dump_village_terrain_fixture`.
 
+## Material system and ore veins (added later the same day)
+
+- **`material.rs`** interprets the dimension's `material_rule` JSON (bedrock gradients, surface layers,
+  bandlands, the water/steep/hole/stone-depth conditions) exactly like `MaterialSystem.buildSurface`:
+  per-column surface depth noise, preliminary surface lookahead, fuzzy `BiomeManager` zoom
+  (SHA-256 obfuscated seed), then carvers with the `hasGrass` repaint. The nether surface (soul sand
+  valley, nylium, gravel, basalt layers) matches the oracle in the inspected columns.
+- **`ore_vein.rs`** samples the copper/iron vein density functions like vanilla's `float`
+  `InterpolatedFunction` (4x8x4 cells, lerp z, x, then y step). Oracle check
+  (`debug_overworld_veins`): 32 of 32 `raw_iron_block`/`raw_copper_block` positions in 120 chunks match.
+- **Nether fossil** (`beard_thin`, one piece) and every structure reference now use the +-12 box
+  inflation of `Structure.adjustBoundingBox`; the nether is fed to the Beardifier.
+- Fortress fences connect to soul sand and bone blocks.
+
 ## Not done
 
-- Beardifier for the Nether and for non-jigsaw structures (stronghold `bury`, nether fossil
-  `beard_thin`, trial chambers `encapsulate` when not assembled by `rust_jigsaw_exact`): only the
-  overworld jigsaw structures are fed to it.
+- Stronghold `bury` Beardifier: no piece boxes are available yet.
 - Placement-time y correction of single-piece structures (buried treasure, shipwreck, ocean ruin,
   swamp hut, pyramids, igloo): vanilla mutates the piece box when the first chunk containing it is
   decorated, so the result depends on chunk generation order and has no fixed oracle.
-- **Surface rules** (nether soul sand/soil, gravel, nylium, basalt; overworld biome surfaces) are
-  still the approximate decorate pass, and carved cave mouths do not get the `hasGrass` repaint.
+- Feature decoration (basalt blobs, disks, trees, ores) is not the vanilla pipeline, so overworld
+  parity is limited to terrain, surface, carvers and veins.
+- Not implemented in the material interpreter: the frozen-ocean surface extension and the
+  `temperature` condition (no vanilla rule uses it).
 - The village's own chunk is not terrain-exact because real village houses are not generated; the
-  placeholder shapes remain.
+  placeholder shapes remain. Chest loot seeds are not vanilla's.
