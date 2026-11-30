@@ -9,6 +9,7 @@ Current as of **2026-11-29**.
 - [`handoff/2026-11-29-current-state.md`](handoff/2026-11-29-current-state.md) — current-state
   handover: HEAD, the 2026-11-28 benchmark/regression work, verification status and next actions.
 - [`handoff/2026-11-30-worldgen-parity.md`](handoff/2026-11-30-worldgen-parity.md) — worldgen vanilla-parity state, every open mismatch and next steps
+- [`handoff/2026-11-30-worker-tasks.md`](handoff/2026-11-30-worker-tasks.md) — instructions for the delegated worldgen tasks A-K
 - [`BACKLOG.md`](BACKLOG.md) — the single list of open work.
 - [`COMMANDS-STATUS.md`](COMMANDS-STATUS.md) — command-tree parity and remaining command blockers.
 - Gameplay and world:
