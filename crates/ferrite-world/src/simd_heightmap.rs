@@ -62,6 +62,35 @@ pub fn scan_surface_heights_u16(blocks: &[u16], air_id: u16, surface_h: &mut [u1
     }
 }
 
+/// Like [`scan_surface_heights_u16`], with a second block that also counts as air (`cave_air`).
+pub fn scan_surface_heights_u16_air2(
+    blocks: &[u16],
+    air_id: u16,
+    cave_air_id: u16,
+    surface_h: &mut [u16; 256],
+) {
+    surface_h.fill(0);
+    let rows = blocks.len() / 256;
+    let mut remaining = 256usize;
+    for y in (0..rows).rev() {
+        let slice = &blocks[y * 256..(y + 1) * 256];
+        let arr: &[u16; 256] = slice.try_into().unwrap();
+        if row_is_all_u16(arr, air_id) {
+            continue;
+        }
+        let h = (y + 1) as u16;
+        for col in 0..256 {
+            if surface_h[col] == 0 && arr[col] != air_id && arr[col] != cave_air_id {
+                surface_h[col] = h;
+                remaining -= 1;
+            }
+        }
+        if remaining == 0 {
+            break;
+        }
+    }
+}
+
 /// [PATCH NOTE: AVX2-UNIFORM-SECTION] Checks if all 4,096 blocks in a 16x16x16 section equal
 /// `blocks[0]` using runtime-dispatched AVX2 16-lane comparisons (256 SIMD ops vs 4,096 branches).
 #[inline]

@@ -75,6 +75,8 @@ pub enum DimensionKind {
 #[derive(Debug, Clone, Copy, Default)]
 pub struct TerrainPalette {
     pub air: u16,
+    /// What the carvers leave behind; `0` (unset) falls back to `air`.
+    pub cave_air: u16,
     pub stone: u16,
     pub deepslate: u16,
     pub bedrock: u16,
@@ -1646,6 +1648,11 @@ impl NoiseChunkGenerator {
                             if blocks[index] == pal.grass_block || blocks[index] == pal.mycelium {
                                 has_grass = true;
                             }
+                            let carved_air = if pal.cave_air != 0 {
+                                pal.cave_air
+                            } else {
+                                pal.air
+                            };
                             let state = match aquifer.as_mut() {
                                 Some(aq) => {
                                     let substance = if wy > aquifer_skip_y {
@@ -1656,13 +1663,13 @@ impl NoiseChunkGenerator {
                                     substance.map(|fluid| match fluid {
                                         Fluid::Water => pal.water,
                                         Fluid::Lava => pal.lava,
-                                        Fluid::Air => pal.air,
+                                        Fluid::Air => carved_air,
                                     })
                                 }
                                 None if dim == DimensionKind::Nether && wy < sea_level => {
                                     Some(pal.lava)
                                 }
-                                None => Some(pal.air),
+                                None => Some(carved_air),
                             };
                             let Some(state) = state else {
                                 continue;

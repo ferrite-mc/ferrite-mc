@@ -17,6 +17,7 @@ fn palette() -> TerrainPalette {
     let state = |name: &str| ferrite_data::blocks::default_state(name).unwrap_or(0);
     TerrainPalette {
         air: state("minecraft:air"),
+        cave_air: state("minecraft:cave_air"),
         stone: state("minecraft:stone"),
         deepslate: state("minecraft:deepslate"),
         bedrock: state("minecraft:bedrock"),
