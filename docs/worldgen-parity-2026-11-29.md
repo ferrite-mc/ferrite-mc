@@ -61,7 +61,9 @@ locally with Vineflower; nothing from Mojang is committed.
   `BiomeManager.getBiome` lookup (`zoomed_quart`). The disk features of the step (`disk_clay`, `disk_sand`, `disk_gravel`, `disk_grass`: `heightmap`, `offset`,
   `block_predicate_filter`, rule-based state providers) run in the same engine; the 13 clay blocks of the
   oracle all match. Coal is the weakest ore (5,364 of 6,050) and the diffs cluster in the chunks of the
-  village (terrain under the village differs). Every other step (lakes, geodes, vegetation, trees,
+  village. Using the structure-adjusted heightmap of the neighbour chunks (any decoration order) gives
+  byte-identical results, so ore heights are not the cause; the village terrain itself (242/256 columns
+  match) is, because coal's air-exposure discard draws read the neighbouring blocks. Every other step (lakes, geodes, vegetation, trees,
   iceberg, ...) is still the approximate `rust_decorate.rs`.
 * Stronghold blocks are generated (`rust_stronghold_blocks.rs`): all 11 piece types, the filler corridor, doors,
   chests, the portal room frames and silverfish spawner, from the exact layout, with the chunk's
