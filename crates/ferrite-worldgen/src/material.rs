@@ -14,7 +14,7 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 
 use crate::density::NoiseMap;
-use crate::noise::NormalNoise;
+use crate::noise::{NormalNoise, SimplexNoise};
 use crate::random::{
     LegacyPositionalFactory, LegacyRandom, NoiseFactory, NoiseRandom, PositionalRandomFactory,
     XoroshiroRandom,
@@ -110,6 +110,58 @@ impl PosRandom {
             Self::Xoroshiro(r) => r.next_f32(),
             Self::Legacy(r) => r.next(24) as f32 / (1 << 24) as f32,
         }
+    }
+
+    fn next_int(&mut self, bound: i32) -> i32 {
+        match self {
+            Self::Xoroshiro(r) => r.next_i32_bound(bound),
+            Self::Legacy(r) => r.next_int_bounded(bound),
+        }
+    }
+
+    fn next_f64(&mut self) -> f64 {
+        match self {
+            Self::Xoroshiro(r) => r.next_f64(),
+            Self::Legacy(r) => r.next_f64(),
+        }
+    }
+}
+
+/// The three `iceberg_*` noises and the frozen ocean's temperature noises
+/// (`Biome.FROZEN_TEMPERATURE_NOISE` / `BIOME_INFO_NOISE`), for `frozenOceanExtension`.
+struct FrozenOcean {
+    pillar: Arc<NormalNoise>,
+    pillar_roof: Arc<NormalNoise>,
+    surface: Arc<NormalNoise>,
+    /// `(noise, frequency, amplitude)` of the `NoiseStack`.
+    frost: [(SimplexNoise, f64, f32); 3],
+    info: SimplexNoise,
+    frozen_ocean: u32,
+    deep_frozen_ocean: u32,
+    /// Base temperatures of `frozen_ocean` and `deep_frozen_ocean`.
+    base_temperature: [f32; 2],
+    snow_block: u16,
+    packed_ice: u16,
+}
+
+impl FrozenOcean {
+    /// `Biome.TemperatureModifier.FROZEN` at sea-level height, for the biome with base `temp`.
+    fn temperature(&self, x: i32, z: i32, temp: f32) -> f32 {
+        let (fx, fz) = (f64::from(x), f64::from(z));
+        let (ax, az) = (fx * 0.05, fz * 0.05);
+        let mut frost = 0.0f32;
+        for (noise, frequency, amplitude) in &self.frost {
+            frost += amplitude * noise.sample_2d(ax * frequency, az * frequency) as f32;
+        }
+        let frost = f64::from(frost * 7.0);
+        let info = f64::from(self.info.sample_2d(fx * 0.2, fz * 0.2) as f32);
+        if frost + info < 0.3 {
+            let detail = f64::from(self.info.sample_2d(fx * 0.09, fz * 0.09) as f32);
+            if detail < 0.8 {
+                return 0.2;
+            }
+        }
+        temp
     }
 }
 
@@ -279,6 +331,8 @@ pub struct MaterialSystem {
     biome_zoom_seed: i64,
     states: SurfaceStates,
     eroded_badlands: Option<u32>,
+    frozen_ocean: Option<FrozenOcean>,
+    sea_level: i32,
 }
 
 struct BadlandsNoises {
@@ -727,6 +781,43 @@ impl MaterialSystem {
             }),
             _ => None,
         };
+        let frozen_ocean = match (
+            noise_of("minecraft:iceberg_pillar"),
+            noise_of("minecraft:iceberg_pillar_roof"),
+            noise_of("minecraft:iceberg_surface"),
+        ) {
+            (Some(pillar), Some(pillar_roof), Some(surface)) => {
+                let base = |name: &str| {
+                    read_json(&r.worldgen_dir.join(format!("biome/{name}.json")))
+                        .and_then(|v| v["temperature"].as_f64())
+                        .map(|t| t as f32)
+                };
+                let mut stack_random = LegacyRandom::new(3456);
+                let mut layer = |frequency: f64, amplitude: f32| {
+                    (SimplexNoise::new(&mut stack_random), frequency, amplitude)
+                };
+                let frost = [
+                    layer(1.0, 0.142_857_15),
+                    layer(0.5, 0.285_714_3),
+                    layer(0.25, 0.571_428_6),
+                ];
+                base("frozen_ocean")
+                    .zip(base("deep_frozen_ocean"))
+                    .map(|(a, b)| FrozenOcean {
+                        pillar,
+                        pillar_roof,
+                        surface,
+                        frost,
+                        info: SimplexNoise::new(&mut LegacyRandom::new(2345)),
+                        frozen_ocean: (r.biome_id)("minecraft:frozen_ocean"),
+                        deep_frozen_ocean: (r.biome_id)("minecraft:deep_frozen_ocean"),
+                        base_temperature: [a, b],
+                        snow_block: (r.block_state)("minecraft:snow_block"),
+                        packed_ice: (r.block_state)("minecraft:packed_ice"),
+                    })
+            }
+            _ => None,
+        };
         Some(Self {
             rule: compiled,
             noise_names: compiler.noise_names,
@@ -742,6 +833,8 @@ impl MaterialSystem {
             biome_zoom_seed: obfuscate_seed(r.seed),
             states: r.states,
             eroded_badlands: Some((r.biome_id)("minecraft:eroded_badlands")),
+            frozen_ocean,
+            sea_level: r.sea_level,
         })
     }
 
@@ -901,6 +994,20 @@ impl MaterialSystem {
                         }
                     }
                 }
+                if let Some(frozen) = &self.frozen_ocean
+                    && (surface_biome == frozen.frozen_ocean
+                        || surface_biome == frozen.deep_frozen_ocean)
+                {
+                    let min_surface_level = ctx.min_surface_level();
+                    self.frozen_ocean_extension(
+                        frozen,
+                        surface_biome,
+                        chunk,
+                        col,
+                        (wx, wz),
+                        (min_surface_level, starting_height),
+                    );
+                }
             }
         }
         heights
@@ -964,6 +1071,77 @@ impl MaterialSystem {
     }
 
     /// `MaterialSystem.erodedBadlandsExtension`: the pillars of the eroded badlands.
+    /// `MaterialSystem.frozenOceanExtension`: icebergs of packed ice and snow.
+    fn frozen_ocean_extension(
+        &self,
+        frozen: &FrozenOcean,
+        biome: u32,
+        chunk: &mut ChunkColumns<'_>,
+        col: usize,
+        (x, z): (i32, i32),
+        (min_surface_level, height): (i32, i32),
+    ) {
+        let (fx, fz) = (f64::from(x), f64::from(z));
+        let sea = self.sea_level;
+        let surface = f64::from(frozen.surface.get_value(fx, 0.0, fz) as f32) * 8.25;
+        let pillar = f64::from(frozen.pillar.get_value(fx * 1.28, 0.0, fz * 1.28) as f32 * 15.0);
+        let d = surface.abs().min(pillar);
+        if d <= 1.8 {
+            return;
+        }
+        let roof =
+            (f64::from(frozen.pillar_roof.get_value(fx * 1.17, 0.0, fz * 1.17) as f32) * 1.5).abs();
+        let mut e = (d * d * 1.2).min((roof * 40.0).ceil() + 14.0);
+        let base = if biome == frozen.frozen_ocean {
+            frozen.base_temperature[0]
+        } else {
+            frozen.base_temperature[1]
+        };
+        if frozen.temperature(x, z, base) > 0.1 {
+            e -= 2.0;
+        }
+        if e <= 2.0 {
+            return;
+        }
+        let i = f64::from(sea) - e - 7.0;
+        let e = e + f64::from(sea);
+        let mut random = self.noise_random.at(x, 0, z);
+        let j = 2 + random.next_int(4);
+        let k = sea + 18 + random.next_int(10);
+        let mut l = 0;
+        let (min_y, max_y) = (chunk.min_y, chunk.min_y + chunk.height - 1);
+        let mut y = height.max(e as i32 + 1);
+        while y >= min_surface_level {
+            let in_range = (min_y..=max_y).contains(&y);
+            let block = if in_range {
+                chunk.blocks[((y - min_y) as usize) * 256 + col]
+            } else {
+                self.states.air
+            };
+            let place = if block == self.states.air && y < e as i32 {
+                random.next_f64() > 0.01
+            } else {
+                false
+            } || (block == self.states.water
+                && y > i as i32
+                && y < sea
+                && i != 0.0
+                && random.next_f64() > 0.15);
+            if place {
+                let state = if l <= j && y > k {
+                    l += 1;
+                    frozen.snow_block
+                } else {
+                    frozen.packed_ice
+                };
+                if in_range {
+                    chunk.blocks[((y - min_y) as usize) * 256 + col] = state;
+                }
+            }
+            y -= 1;
+        }
+    }
+
     fn eroded_badlands_extension(
         &self,
         chunk: &mut ChunkColumns<'_>,

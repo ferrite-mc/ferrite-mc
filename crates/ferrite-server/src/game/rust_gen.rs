@@ -3477,6 +3477,19 @@ mod tests {
         assert!(g.nether.settings.material.is_some());
     }
 
+    #[test]
+    #[ignore = "prints coordinates"]
+    fn debug_locate_biome() {
+        let target = std::env::var("BIOME").unwrap_or_else(|_| "minecraft:frozen_ocean".into());
+        let base = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../vanilla/26.3/generated");
+        let registry = Arc::new(RuntimeRegistry::load(&base).unwrap());
+        let g = RustGenerator::with_vanilla_data(777, Arc::clone(&registry), &base);
+        for (x, z) in [(0, 0), (4000, 0), (-4000, 0), (0, 4000), (0, -4000), (6000, 6000), (-6000, -6000)] {
+            let found = g.locate_biome(Dimension::Overworld, &target, x, z, 6000).unwrap();
+            eprintln!("DBGLOC from ({x},{z}): {found:?}");
+        }
+    }
+
     /// Diagnostic: positions of vein-only raw ore blocks in oracle chunks versus ours.
     #[test]
     #[ignore = "needs FERRITE_OVERWORLD_REGIONS from a vanilla server run"]
@@ -3489,12 +3502,20 @@ mod tests {
         let base = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../vanilla/26.3/generated");
         let registry = Arc::new(RuntimeRegistry::load(&base).unwrap());
         let g = RustGenerator::with_vanilla_data(777, Arc::clone(&registry), &base);
+        // `VEIN_BLOCKS` (comma separated) and `VEIN_TOP` retarget the comparison, e.g. to icebergs.
+        let wanted: Vec<String> = std::env::var("VEIN_BLOCKS")
+            .unwrap_or_else(|_| "minecraft:raw_iron_block,minecraft:raw_copper_block".into())
+            .split(',')
+            .map(str::to_owned)
+            .collect();
+        let top: i32 = std::env::var("VEIN_TOP")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(64);
         let raw = |c: &ferrite_world::Chunk, x: u8, y: i32, z: u8| {
             c.block(x, y, z)
                 .and_then(|s| ferrite_data::blocks::state(s as u16))
-                .is_some_and(|(n, _)| {
-                    n == "minecraft:raw_iron_block" || n == "minecraft:raw_copper_block"
-                })
+                .is_some_and(|(n, _)| wanted.iter().any(|w| w == n))
         };
         let (mut van_raw, mut our_raw, mut both, mut done) = (0usize, 0usize, 0usize, 0usize);
         'outer: for file in files.split(',') {
@@ -3527,7 +3548,7 @@ mod tests {
                     let ours = g.generate(Dimension::Overworld, cx, cz).unwrap().chunk;
                     for z in 0..16u8 {
                         for x in 0..16u8 {
-                            for y in -64..64 {
+                            for y in -64..top {
                                 let (a, b) = (raw(&van, x, y, z), raw(&ours, x, y, z));
                                 van_raw += usize::from(a);
                                 our_raw += usize::from(b);
