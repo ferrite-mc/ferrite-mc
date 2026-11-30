@@ -127,26 +127,73 @@ impl PosRandom {
     }
 }
 
-/// The three `iceberg_*` noises and the frozen ocean's temperature noises
-/// (`Biome.FROZEN_TEMPERATURE_NOISE` / `BIOME_INFO_NOISE`), for `frozenOceanExtension`.
+/// The three `iceberg_*` noises for `frozenOceanExtension`.
 struct FrozenOcean {
     pillar: Arc<NormalNoise>,
     pillar_roof: Arc<NormalNoise>,
     surface: Arc<NormalNoise>,
-    /// `(noise, frequency, amplitude)` of the `NoiseStack`.
-    frost: [(SimplexNoise, f64, f32); 3],
-    info: SimplexNoise,
     frozen_ocean: u32,
     deep_frozen_ocean: u32,
-    /// Base temperatures of `frozen_ocean` and `deep_frozen_ocean`.
-    base_temperature: [f32; 2],
     snow_block: u16,
     packed_ice: u16,
 }
 
-impl FrozenOcean {
-    /// `Biome.TemperatureModifier.FROZEN` at sea-level height, for the biome with base `temp`.
-    fn temperature(&self, x: i32, z: i32, temp: f32) -> f32 {
+/// `Biome.getTemperature`: the biome's base temperature, its `frozen` modifier and the height
+/// adjustment, with vanilla's `float` arithmetic.
+struct TemperatureModel {
+    /// `Biome.FROZEN_TEMPERATURE_NOISE`: `(noise, frequency, amplitude)` of the `NoiseStack`.
+    frost: [(SimplexNoise, f64, f32); 3],
+    /// `Biome.BIOME_INFO_NOISE`.
+    info: SimplexNoise,
+    /// `Biome.TEMPERATURE_NOISE`.
+    height_noise: SimplexNoise,
+    /// Per biome id: base temperature and whether the `frozen` modifier applies.
+    biomes: std::collections::HashMap<u32, (f32, bool)>,
+    sea_level: i32,
+}
+
+impl TemperatureModel {
+    fn load(r: &Resolver) -> Self {
+        let mut stack_random = LegacyRandom::new(3456);
+        let mut layer = |frequency: f64, amplitude: f32| {
+            (SimplexNoise::new(&mut stack_random), frequency, amplitude)
+        };
+        let frost = [
+            layer(1.0, 0.142_857_15),
+            layer(0.5, 0.285_714_3),
+            layer(0.25, 0.571_428_6),
+        ];
+        let mut biomes = std::collections::HashMap::new();
+        if let Ok(entries) = std::fs::read_dir(r.worldgen_dir.join("biome")) {
+            for entry in entries.flatten() {
+                let path = entry.path();
+                let Some(stem) = path.file_stem().and_then(|s| s.to_str()) else {
+                    continue;
+                };
+                let Some(json) = read_json(&path) else {
+                    continue;
+                };
+                let Some(temperature) = json["temperature"].as_f64() else {
+                    continue;
+                };
+                let frozen = json["temperature_modifier"].as_str() == Some("frozen");
+                biomes.insert(
+                    (r.biome_id)(&format!("minecraft:{stem}")),
+                    (temperature as f32, frozen),
+                );
+            }
+        }
+        Self {
+            frost,
+            info: SimplexNoise::new(&mut LegacyRandom::new(2345)),
+            height_noise: SimplexNoise::new(&mut LegacyRandom::new(1234)),
+            biomes,
+            sea_level: r.sea_level,
+        }
+    }
+
+    /// `TemperatureModifier.FROZEN.modifyTemperature`.
+    fn frozen(&self, x: i32, z: i32, temp: f32) -> f32 {
         let (fx, fz) = (f64::from(x), f64::from(z));
         let (ax, az) = (fx * 0.05, fz * 0.05);
         let mut frost = 0.0f32;
@@ -162,6 +209,26 @@ impl FrozenOcean {
             }
         }
         temp
+    }
+
+    /// `Biome.getTemperature(pos, seaLevel)`.
+    fn at(&self, biome: u32, x: i32, y: i32, z: i32) -> f32 {
+        let Some(&(base, frozen)) = self.biomes.get(&biome) else {
+            return 0.5;
+        };
+        let temp = if frozen {
+            self.frozen(x, z, base)
+        } else {
+            base
+        };
+        if self.sea_level + 17 > y {
+            return temp;
+        }
+        let noise =
+            self.height_noise
+                .sample_2d(f64::from(x as f32 / 8.0), f64::from(z as f32 / 8.0)) as f32
+                * 8.0;
+        temp - (noise + y as f32 - (self.sea_level + 17) as f32) * 0.05 / 40.0
     }
 }
 
@@ -194,6 +261,8 @@ pub enum Cond {
     Not(Box<Cond>),
     Hole,
     AbovePreliminarySurface,
+    /// `TemperatureCondition`: `Biome.coldEnoughToSnow` at the block.
+    Temperature,
     StoneDepth {
         offset: i32,
         add_surface_depth: bool,
@@ -332,6 +401,7 @@ pub struct MaterialSystem {
     states: SurfaceStates,
     eroded_badlands: Option<u32>,
     frozen_ocean: Option<FrozenOcean>,
+    temperature: TemperatureModel,
     sea_level: i32,
 }
 
@@ -488,6 +558,7 @@ fn compile_cond(value: &Value, r: &Resolver, c: &mut Compiler, depth: u32) -> Op
         "not" => Cond::Not(Box::new(compile_cond(&value["invert"], r, c, depth + 1)?)),
         "hole" => Cond::Hole,
         "above_preliminary_surface" => Cond::AbovePreliminarySurface,
+        "temperature" => Cond::Temperature,
         "stone_depth" => Cond::StoneDepth {
             offset: int("offset"),
             add_surface_depth: flag("add_surface_depth"),
@@ -642,6 +713,10 @@ impl Ctx<'_> {
             Cond::Not(inner) => !self.test(inner),
             Cond::Hole => self.surface_depth <= 0,
             Cond::AbovePreliminarySurface => self.y >= self.min_surface_level(),
+            Cond::Temperature => {
+                let biome = self.biome();
+                self.sys.temperature.at(biome, self.x, self.y, self.z) < 0.15
+            }
             Cond::StoneDepth {
                 offset,
                 add_surface_depth,
@@ -786,36 +861,15 @@ impl MaterialSystem {
             noise_of("minecraft:iceberg_pillar_roof"),
             noise_of("minecraft:iceberg_surface"),
         ) {
-            (Some(pillar), Some(pillar_roof), Some(surface)) => {
-                let base = |name: &str| {
-                    read_json(&r.worldgen_dir.join(format!("biome/{name}.json")))
-                        .and_then(|v| v["temperature"].as_f64())
-                        .map(|t| t as f32)
-                };
-                let mut stack_random = LegacyRandom::new(3456);
-                let mut layer = |frequency: f64, amplitude: f32| {
-                    (SimplexNoise::new(&mut stack_random), frequency, amplitude)
-                };
-                let frost = [
-                    layer(1.0, 0.142_857_15),
-                    layer(0.5, 0.285_714_3),
-                    layer(0.25, 0.571_428_6),
-                ];
-                base("frozen_ocean")
-                    .zip(base("deep_frozen_ocean"))
-                    .map(|(a, b)| FrozenOcean {
-                        pillar,
-                        pillar_roof,
-                        surface,
-                        frost,
-                        info: SimplexNoise::new(&mut LegacyRandom::new(2345)),
-                        frozen_ocean: (r.biome_id)("minecraft:frozen_ocean"),
-                        deep_frozen_ocean: (r.biome_id)("minecraft:deep_frozen_ocean"),
-                        base_temperature: [a, b],
-                        snow_block: (r.block_state)("minecraft:snow_block"),
-                        packed_ice: (r.block_state)("minecraft:packed_ice"),
-                    })
-            }
+            (Some(pillar), Some(pillar_roof), Some(surface)) => Some(FrozenOcean {
+                pillar,
+                pillar_roof,
+                surface,
+                frozen_ocean: (r.biome_id)("minecraft:frozen_ocean"),
+                deep_frozen_ocean: (r.biome_id)("minecraft:deep_frozen_ocean"),
+                snow_block: (r.block_state)("minecraft:snow_block"),
+                packed_ice: (r.block_state)("minecraft:packed_ice"),
+            }),
             _ => None,
         };
         Some(Self {
@@ -834,6 +888,7 @@ impl MaterialSystem {
             states: r.states,
             eroded_badlands: Some((r.biome_id)("minecraft:eroded_badlands")),
             frozen_ocean,
+            temperature: TemperatureModel::load(r),
             sea_level: r.sea_level,
         })
     }
@@ -1092,12 +1147,7 @@ impl MaterialSystem {
         let roof =
             (f64::from(frozen.pillar_roof.get_value(fx * 1.17, 0.0, fz * 1.17) as f32) * 1.5).abs();
         let mut e = (d * d * 1.2).min((roof * 40.0).ceil() + 14.0);
-        let base = if biome == frozen.frozen_ocean {
-            frozen.base_temperature[0]
-        } else {
-            frozen.base_temperature[1]
-        };
-        if frozen.temperature(x, z, base) > 0.1 {
+        if self.temperature.at(biome, x, sea, z) > 0.1 {
             e -= 2.0;
         }
         if e <= 2.0 {
@@ -1285,6 +1335,43 @@ pub fn load_for_generator(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn model(base: f32, frozen: bool) -> TemperatureModel {
+        let mut layers = LegacyRandom::new(3456);
+        let mut layer = |f: f64, a: f32| (SimplexNoise::new(&mut layers), f, a);
+        TemperatureModel {
+            frost: [
+                layer(1.0, 0.142_857_15),
+                layer(0.5, 0.285_714_3),
+                layer(0.25, 0.571_428_6),
+            ],
+            info: SimplexNoise::new(&mut LegacyRandom::new(2345)),
+            height_noise: SimplexNoise::new(&mut LegacyRandom::new(1234)),
+            biomes: [(1, (base, frozen))].into_iter().collect(),
+            sea_level: 63,
+        }
+    }
+
+    #[test]
+    fn temperature_drops_with_height_above_the_snow_line_only() {
+        let m = model(0.2, false);
+        assert_eq!(m.at(1, 10, 63, 10), 0.2);
+        assert_eq!(m.at(1, 10, 79, 10), 0.2);
+        assert!(m.at(1, 10, 300, 10) < m.at(1, 10, 100, 10));
+        assert!(
+            m.at(1, 10, 300, 10) < 0.15,
+            "high peaks are cold enough to snow"
+        );
+    }
+
+    #[test]
+    fn the_frozen_modifier_only_ever_returns_the_base_or_one_fifth() {
+        let m = model(0.0, true);
+        for i in 0..200 {
+            let t = m.at(1, i * 37, 63, i * 91);
+            assert!(t == 0.0 || t == 0.2, "{t}");
+        }
+    }
 
     #[test]
     fn obfuscated_seed_is_sha256_of_the_little_endian_seed() {
