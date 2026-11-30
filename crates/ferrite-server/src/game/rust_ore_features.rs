@@ -20,7 +20,7 @@ const STEP: usize = 6;
 /// What the features read from the world around the chunk.
 pub(super) trait Host {
     /// `Heightmap.Types.OCEAN_FLOOR_WG` of a column: the first free y.
-    fn ocean_floor(&self, x: i32, z: i32) -> i32;
+    fn ocean_floor(&self, origin: (i32, i32), x: i32, z: i32) -> i32;
     /// The terrain block of a position outside the chunk being written, if known.
     fn block(&self, x: i32, y: i32, z: i32) -> Option<u16>;
     /// The biome name at a block position.
@@ -59,6 +59,37 @@ enum Modifier {
     HeightRange(Height),
     Biome,
     Rarity(i32),
+    /// `heightmap` with `OCEAN_FLOOR_WG`.
+    OceanFloor,
+    Offset([i32; 3]),
+    Filter(Predicate),
+}
+
+/// A `BlockPredicate`, evaluated at a position plus its offset.
+enum Predicate {
+    Blocks(HashSet<String>, [i32; 3]),
+    Fluids(HashSet<String>, [i32; 3]),
+    Solid([i32; 3]),
+    Not(Box<Predicate>),
+    AnyOf(Vec<Predicate>),
+    AllOf(Vec<Predicate>),
+}
+
+enum StateProvider {
+    Simple(u16),
+    Rules(Vec<(Predicate, u16)>, u16),
+}
+
+struct Disk {
+    radius: IntProvider,
+    half_height: i32,
+    target: Predicate,
+    provider: StateProvider,
+}
+
+enum Kind {
+    Ore(Ore),
+    Disk(Disk),
 }
 
 enum Rule {
@@ -84,7 +115,7 @@ struct Entry {
     /// The index in the step's sorted feature list: it seeds the feature's random.
     index: usize,
     modifiers: Vec<Modifier>,
-    ore: Ore,
+    kind: Kind,
     /// The biomes with this feature; `None` when every biome of the dimension has it.
     biomes: Option<HashSet<String>>,
 }
@@ -124,11 +155,96 @@ fn anchor(value: &Value) -> Option<Anchor> {
         .map(|y| Anchor::BelowTop(y as i32))
 }
 
+fn name_set(value: &Value) -> Option<HashSet<String>> {
+    match value {
+        Value::String(one) => Some(HashSet::from([one.clone()])),
+        Value::Array(many) => many.iter().map(|v| v.as_str().map(str::to_owned)).collect(),
+        _ => None,
+    }
+}
+
+fn offset_of(value: &Value) -> [i32; 3] {
+    let mut out = [0; 3];
+    if let Some(list) = value["offset"].as_array() {
+        for (slot, v) in out.iter_mut().zip(list) {
+            *slot = v.as_i64().unwrap_or(0) as i32;
+        }
+    }
+    out
+}
+
+fn predicate(value: &Value) -> Option<Predicate> {
+    let list = |key: &str| -> Option<Vec<Predicate>> {
+        value[key].as_array()?.iter().map(predicate).collect()
+    };
+    match value["type"].as_str()?.trim_start_matches("minecraft:") {
+        "matching_blocks" => Some(Predicate::Blocks(
+            name_set(&value["blocks"])?,
+            offset_of(value),
+        )),
+        "matching_fluids" => Some(Predicate::Fluids(
+            name_set(&value["fluids"])?,
+            offset_of(value),
+        )),
+        "solid" => Some(Predicate::Solid(offset_of(value))),
+        "not" => Some(Predicate::Not(Box::new(predicate(&value["predicate"])?))),
+        "any_of" => Some(Predicate::AnyOf(list("predicates")?)),
+        "all_of" => Some(Predicate::AllOf(list("predicates")?)),
+        _ => None,
+    }
+}
+
+fn state_provider(value: &Value) -> Option<StateProvider> {
+    if value["type"].as_str().is_none() {
+        return Some(StateProvider::Simple(
+            super::structure_blocks::parse_state_json(value)?,
+        ));
+    }
+    if value["type"].as_str()?.trim_start_matches("minecraft:") != "rule_based" {
+        return None;
+    }
+    let rules = value["rules"]
+        .as_array()?
+        .iter()
+        .map(|r| {
+            Some((
+                predicate(&r["if_true"])?,
+                super::structure_blocks::parse_state_json(&r["then"])?,
+            ))
+        })
+        .collect::<Option<Vec<_>>>()?;
+    Some(StateProvider::Rules(
+        rules,
+        super::structure_blocks::parse_state_json(&value["fallback"])?,
+    ))
+}
+
+fn disk(value: &Value) -> Option<Disk> {
+    if value["type"].as_str()? != "minecraft:disk" {
+        return None;
+    }
+    Some(Disk {
+        radius: int_provider(&value["radius"])?,
+        half_height: value["half_height"].as_i64()? as i32,
+        target: predicate(&value["target"])?,
+        provider: state_provider(&value["state_provider"])?,
+    })
+}
+
 fn modifier(value: &Value) -> Option<Modifier> {
     match value["type"].as_str()?.trim_start_matches("minecraft:") {
         "count" => Some(Modifier::Count(int_provider(&value["count"])?)),
         "in_square" => Some(Modifier::InSquare),
         "biome" => Some(Modifier::Biome),
+        "heightmap" => {
+            (value["heightmap"].as_str()? == "OCEAN_FLOOR_WG").then_some(Modifier::OceanFloor)
+        }
+        "offset" => Some(Modifier::Offset([
+            value["x"].as_i64().unwrap_or(0) as i32,
+            value["y"].as_i64().unwrap_or(0) as i32,
+            value["z"].as_i64().unwrap_or(0) as i32,
+        ])),
+        "block_predicate_filter" => Some(Modifier::Filter(predicate(&value["predicate"])?)),
         "rarity_filter" => Some(Modifier::Rarity(value["chance"].as_i64()? as i32)),
         "height_range" => {
             let h = &value["height"];
@@ -386,7 +502,10 @@ impl OreFeatures {
                 ))),
                 inline => Some(inline.clone()),
             };
-            let Some(ore) = configured.as_ref().and_then(ore) else {
+            let Some(kind) = configured
+                .as_ref()
+                .and_then(|c| ore(c).map(Kind::Ore).or_else(|| disk(c).map(Kind::Disk)))
+            else {
                 continue;
             };
             let Some(modifiers) = placed["placement"]
@@ -400,7 +519,7 @@ impl OreFeatures {
             entries.push(Entry {
                 index,
                 modifiers,
-                ore,
+                kind,
                 biomes: have,
             });
         }
@@ -426,6 +545,7 @@ impl OreFeatures {
                         decoration_random(seed, ox, oz, entry.index as i64, STEP as i64);
                     let mut world = World {
                         chunk,
+                        origin: (ox, oz),
                         min_y,
                         depth,
                         blocks: &mut *blocks,
@@ -446,6 +566,8 @@ struct Scratch {
 
 struct World<'a> {
     chunk: (i32, i32),
+    /// The chunk the running feature started in.
+    origin: (i32, i32),
     min_y: i32,
     depth: i32,
     blocks: &'a mut [u16],
@@ -457,7 +579,10 @@ impl World<'_> {
     /// The depth-first walk of `FeaturePlacer.place` through the modifiers.
     fn run(&mut self, entry: &Entry, random: &mut WorldgenRandom, at: usize, pos: [i32; 3]) {
         let Some(modifier) = entry.modifiers.get(at) else {
-            self.place_ore(&entry.ore, random, pos);
+            match &entry.kind {
+                Kind::Ore(ore) => self.place_ore(ore, random, pos),
+                Kind::Disk(disk) => self.place_disk(disk, random, pos),
+            }
             return;
         };
         match modifier {
@@ -508,6 +633,21 @@ impl World<'_> {
                     Some(set) => set.contains(&self.host.biome(pos[0], pos[1], pos[2])),
                 };
                 if keep {
+                    self.run(entry, random, at + 1, pos);
+                }
+            }
+            Modifier::OceanFloor => {
+                let height = self.host.ocean_floor(self.origin, pos[0], pos[2]);
+                if height > self.min_y {
+                    self.run(entry, random, at + 1, [pos[0], height, pos[2]]);
+                }
+            }
+            Modifier::Offset(by) => {
+                let moved = [pos[0] + by[0], pos[1] + by[1], pos[2] + by[2]];
+                self.run(entry, random, at + 1, moved);
+            }
+            Modifier::Filter(filter) => {
+                if self.test(filter, pos) {
                     self.run(entry, random, at + 1, pos);
                 }
             }
@@ -563,6 +703,65 @@ impl World<'_> {
         })
     }
 
+    fn test(&self, predicate: &Predicate, pos: [i32; 3]) -> bool {
+        let name_at = |by: &[i32; 3]| {
+            self.block_at(pos[0] + by[0], pos[1] + by[1], pos[2] + by[2])
+                .and_then(ferrite_data::blocks::state)
+                .map(|(name, _)| name)
+        };
+        match predicate {
+            Predicate::Blocks(set, by) => name_at(by).is_some_and(|n| set.contains(n)),
+            Predicate::Fluids(set, by) => name_at(by).is_some_and(|n| set.contains(n)),
+            Predicate::Solid(by) => name_at(by).is_some_and(|n| {
+                !matches!(
+                    n,
+                    "minecraft:air"
+                        | "minecraft:cave_air"
+                        | "minecraft:void_air"
+                        | "minecraft:water"
+                        | "minecraft:lava"
+                )
+            }),
+            Predicate::Not(inner) => !self.test(inner, pos),
+            Predicate::AnyOf(list) => list.iter().any(|p| self.test(p, pos)),
+            Predicate::AllOf(list) => list.iter().all(|p| self.test(p, pos)),
+        }
+    }
+
+    /// `DiskFeature.place`.
+    fn place_disk(&mut self, disk: &Disk, random: &mut WorldgenRandom, origin: [i32; 3]) {
+        let top = origin[1] + disk.half_height;
+        let bottom = origin[1] - disk.half_height - 1;
+        let r = match disk.radius {
+            IntProvider::Constant(n) => n,
+            IntProvider::Uniform(lo, hi) => between(random, lo, hi),
+        };
+        for z in origin[2] - r..=origin[2] + r {
+            for x in origin[0] - r..=origin[0] + r {
+                let (xd, zd) = (x - origin[0], z - origin[2]);
+                if xd * xd + zd * zd > r * r {
+                    continue;
+                }
+                for y in (bottom + 1..=top).rev() {
+                    let pos = [x, y, z];
+                    if !self.test(&disk.target, pos) {
+                        continue;
+                    }
+                    let state = match &disk.provider {
+                        StateProvider::Simple(state) => *state,
+                        StateProvider::Rules(rules, fallback) => rules
+                            .iter()
+                            .find(|(p, _)| self.test(p, pos))
+                            .map_or(*fallback, |(_, state)| *state),
+                    };
+                    if let Some(at) = self.index(x, y, z) {
+                        self.blocks[at] = state;
+                    }
+                }
+            }
+        }
+    }
+
     /// `OreFeature.place`.
     fn place_ore(&mut self, ore: &Ore, random: &mut WorldgenRandom, origin: [i32; 3]) {
         let size = ore.size;
@@ -581,8 +780,10 @@ impl World<'_> {
         let z_start = origin[2] - spread_xy.ceil() as i32 - max_radius;
         let size_xz = 2 * (spread_xy.ceil() as i32 + max_radius);
         let size_y = 2 * (2 + max_radius);
-        let reachable = (x_start..=x_start + size_xz)
-            .any(|x| (z_start..=z_start + size_xz).any(|z| y_start <= self.host.ocean_floor(x, z)));
+        let reachable = (x_start..=x_start + size_xz).any(|x| {
+            (z_start..=z_start + size_xz)
+                .any(|z| y_start <= self.host.ocean_floor(self.origin, x, z))
+        });
         if !reachable {
             return;
         }

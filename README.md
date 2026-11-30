@@ -76,6 +76,8 @@
 ### 🌍 순수 Rust 병렬 월드젠 (`ferrite-worldgen`)
 별도 JVM 프로세스 없이 Overworld, Nether, End 지형과 바이옴, 동굴, 구조물(Jigsaw·장식)을 멀티코어로 직접 생성합니다(레거시 `ferrite-jvm` 호스트 제거 완료).
 
+**바닐라 패리티**: 시드 777 실서버와 블록 단위로 대조합니다. 지형·바이옴·동굴·Jigsaw 구조물 블록·스트롱홀드 배치는 일치하고, 광석/디스크 장식 단계(`underground_ores`)는 바닐라의 `FeatureSorter`·배치 수정자·`WorldgenRandom`(`next(bits)` 방식)으로 생성해 광석 계열 블록이 99% 이상 일치합니다. 나무·풀·빙산 등 나머지 장식 단계와 스트롱홀드 벽돌 변형은 아직 근사입니다([`docs/worldgen-parity-2026-11-29.md`](docs/worldgen-parity-2026-11-29.md)).
+
 ### 💡 ScalableLux 스타일 병렬 라이팅 풀 (`ferrite-light`)
 `--lighting-pool` 활성화 시 `(chunk_x, chunk_z)` 전역 락 순서와 워커별 로컬 엔진을 사용해 락 경합 없이 청크 조명을 병렬 재계산합니다. 12개 전체 높이(`-4..=19`) 작업 기준 **8워커 5.23x 가속**을 달성했고, `201,326,592`개 블록/종류 대조에서 오차 0건을 검증했습니다. [라이팅 벤치 →](docs/perf/2026-11-21/lighting-bench.md)
 

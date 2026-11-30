@@ -75,6 +75,8 @@ Splits active world areas into independent regions ticked in parallel, coordinat
 ### 🌍 Pure-Rust Parallel Worldgen (`ferrite-worldgen`)
 Generates Overworld, Nether, and End terrain, biomes, caves, and structures (including Jigsaw/decorators) natively across CPU cores without any JVM child process (the legacy `ferrite-jvm` host has been removed).
 
+**Vanilla parity**: output is compared block by block with a seed-777 vanilla server. Terrain, biomes, caves, jigsaw structure blocks and stronghold layout match; the `underground_ores` decoration step (ores, granite/diorite/andesite/tuff, dirt/gravel, clay/sand/gravel/grass disks) runs vanilla's `FeatureSorter`, placement modifiers and `WorldgenRandom` (`next(bits)` based) and agrees on over 99 % of the ore-class blocks. Trees, grass, icebergs and the other decoration steps, and the stronghold brick variants, are still approximations ([`docs/worldgen-parity-2026-11-29.md`](docs/worldgen-parity-2026-11-29.md)).
+
 ### 💡 ScalableLux-Style Lighting Worker Pool (`ferrite-light`)
 Enabled via `--lighting-pool`, `LightPool` uses per-chunk lock tokens in one global `(chunk_x, chunk_z)` order and worker-local light engines for lock-free propagation—scaling **5.23x on 8 workers** across 12 full-height (`-4..=19`) jobs with **0 mismatches** across 201,326,592 fixture block/kind checks. [Lighting Benchmark →](docs/perf/2026-11-21/lighting-bench.md)
 

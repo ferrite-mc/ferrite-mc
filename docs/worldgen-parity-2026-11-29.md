@@ -54,12 +54,15 @@ locally with Vineflower; nothing from Mojang is committed.
   `WorldgenRandom.setDecorationSeed` / `setFeatureSeed`. Vanilla's `WorldgenRandom` builds every draw
   on `next(bits)` (the high bits of one xoroshiro `nextLong`), not on xoroshiro's own `nextInt` /
   `nextFloat`; `WorldgenRandom` in that file does the same. Against the seed-777 server
-  (`debug_ore_blocks`, 49 chunks) 178,869 of 179,983 ore / granite / diorite / andesite / tuff /
+  (`debug_ore_blocks`, 49 chunks) about 178,900 of 179,983 ore / granite / diorite / andesite / tuff /
   gravel / dirt blocks agree (99.4 %). The 13 clay blocks the server has come from the
   `lush_caves_clay` / `disk_clay` features (other steps), not from `ore_clay`; the rest are veins that
   other chunks wrote into a neighbour first. Feature biome checks use vanilla's fiddled
-  `BiomeManager.getBiome` lookup (`zoomed_quart`). Every other step (lakes, geodes, disks,
-  vegetation, trees, iceberg, ...) is still the approximate `rust_decorate.rs`.
+  `BiomeManager.getBiome` lookup (`zoomed_quart`). The disk features of the step (`disk_clay`, `disk_sand`, `disk_gravel`, `disk_grass`: `heightmap`, `offset`,
+  `block_predicate_filter`, rule-based state providers) run in the same engine; the 13 clay blocks of the
+  oracle all match. Coal is the weakest ore (5,364 of 6,050) and the diffs cluster in the chunks of the
+  village (terrain under the village differs). Every other step (lakes, geodes, vegetation, trees,
+  iceberg, ...) is still the approximate `rust_decorate.rs`.
 * Stronghold blocks are generated (`rust_stronghold_blocks.rs`): all 11 piece types, the filler corridor, doors,
   chests, the portal room frames and silverfish spawner, from the exact layout, with the chunk's
   feature-seeded random (`stronghold` is surface structure #37, step 4; a sweep of the index 0..37

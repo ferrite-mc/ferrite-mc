@@ -116,13 +116,13 @@ struct Terrain {
     min_y: i32,
     blocks: Vec<u16>,
     floors: [i32; 256],
+    /// The heights once the chunk's own structures stand on it (the chunk's own decoration).
+    built_floors: [i32; 256],
 }
 
 /// The world around an overworld chunk as the ore features see it.
 struct OreHost<'a> {
     generator: &'a RustGenerator,
-    own: (i32, i32),
-    own_floors: &'a [i32; 256],
     seen: std::cell::RefCell<HashMap<(i32, i32), Arc<Terrain>>>,
 }
 
@@ -137,13 +137,17 @@ impl OreHost<'_> {
 }
 
 impl ore_features::Host for OreHost<'_> {
-    fn ocean_floor(&self, x: i32, z: i32) -> i32 {
+    fn ocean_floor(&self, origin: (i32, i32), x: i32, z: i32) -> i32 {
         let chunk = (x.div_euclid(16), z.div_euclid(16));
         let column = (z.rem_euclid(16) * 16 + x.rem_euclid(16)) as usize;
-        if chunk == self.own {
-            return self.own_floors[column];
+        let terrain = self.terrain(chunk);
+        // The origin chunk's structures are placed before its ores; a neighbour's only if it was
+        // decorated first, which is taken as not.
+        if chunk == origin {
+            terrain.built_floors[column]
+        } else {
+            terrain.floors[column]
         }
-        self.terrain(chunk).floors[column]
     }
 
     fn block(&self, x: i32, y: i32, z: i32) -> Option<u16> {
@@ -1873,19 +1877,29 @@ impl RustGenerator {
         }
     }
 
-    /// `Heightmap.OCEAN_FLOOR_WG` of every column of a chunk's raw terrain.
+    /// `Heightmap.OCEAN_FLOOR_WG` of every column of a chunk's raw terrain: the first free y above
+    /// the highest block of the `blocks_motion_in_heightmap` tag.
     fn ocean_floor_of(&self, blocks: &[u16], min_y: i32) -> [i32; 256] {
-        let (air, water, lava) = (
-            self.deco.air as u16,
-            self.deco.water as u16,
-            self.deco.lava as u16,
-        );
+        static BLOCKING: std::sync::OnceLock<Vec<bool>> = std::sync::OnceLock::new();
+        let blocking = BLOCKING.get_or_init(|| {
+            let members = super::block_tags::members("minecraft:blocks_motion_in_heightmap");
+            (0..ferrite_data::blocks::STATE_COUNT)
+                .map(|id| {
+                    members.as_ref().is_some_and(|set| {
+                        ferrite_data::blocks::state(id as u16).is_some_and(|(n, _)| set.contains(n))
+                    })
+                })
+                .collect()
+        });
         let layers = blocks.len() / 256;
         let mut out = [min_y; 256];
         for (column, slot) in out.iter_mut().enumerate() {
             for y in (0..layers).rev() {
-                let b = blocks[y * 256 + column];
-                if b != air && b != water && b != lava {
+                if blocking
+                    .get(usize::from(blocks[y * 256 + column]))
+                    .copied()
+                    .unwrap_or(false)
+                {
                     *slot = min_y + y as i32 + 1;
                     break;
                 }
@@ -1908,16 +1922,42 @@ impl RustGenerator {
             beardifier.as_ref(),
             true,
         );
-        let terrain = self.terrain_from(&buffer[..active * 4096], chunk.min_y());
+        let min_y = chunk.min_y();
+        let terrain_only = buffer[..active * 4096].to_vec();
+        let mut surface_h = [0u16; 256];
+        ferrite_world::simd_heightmap::scan_surface_heights_u16(
+            &terrain_only,
+            self.deco.air as u16,
+            &mut surface_h,
+        );
+        let height = chunk.height_blocks();
+        self.place_structure_blocks(
+            Dimension::Overworld,
+            x,
+            z,
+            min_y,
+            height,
+            &mut buffer,
+            &surface_h,
+        );
+        self.place_strongholds(x, z, min_y, height, &mut buffer);
+        let built_floors = self.ocean_floor_of(&buffer, min_y);
+        let terrain = self.terrain_from(&terrain_only, built_floors, min_y);
         self.remember_terrain(x, z, terrain.clone());
         terrain
     }
 
-    fn terrain_from(&self, blocks: &[u16], min_y: i32) -> Arc<Terrain> {
+    fn terrain_from(
+        &self,
+        terrain_only: &[u16],
+        built_floors: [i32; 256],
+        min_y: i32,
+    ) -> Arc<Terrain> {
         Arc::new(Terrain {
             min_y,
-            floors: self.ocean_floor_of(blocks, min_y),
-            blocks: blocks.to_vec(),
+            floors: self.ocean_floor_of(terrain_only, min_y),
+            built_floors,
+            blocks: terrain_only.to_vec(),
         })
     }
 
@@ -2336,11 +2376,7 @@ impl ChunkGenerator for RustGenerator {
         );
 
         let exact_ores = dimension == Dimension::Overworld && self.ore_features.is_some();
-        let own_terrain = exact_ores.then(|| {
-            let terrain = self.terrain_from(&raw_blocks[..active_sections * 4096], min_y);
-            self.remember_terrain(x, z, terrain.clone());
-            terrain
-        });
+        let terrain_only = exact_ores.then(|| raw_blocks[..active_sections * 4096].to_vec());
 
         let starts = self.structure_starts(dimension, x, z).unwrap_or_default();
         let assembled_structure: Option<Vec<([i32; 3], u32)>> =
@@ -2397,22 +2433,7 @@ impl ChunkGenerator for RustGenerator {
         );
         let stronghold_entities =
             self.place_strongholds(x, z, min_y, height_blocks, &mut raw_blocks);
-        if let (Some(ores), Some(own)) = (&self.ore_features, &own_terrain) {
-            let host = OreHost {
-                generator: self,
-                own: (x, z),
-                own_floors: &own.floors,
-                seen: std::cell::RefCell::new(HashMap::new()),
-            };
-            ores.apply(
-                self.seed,
-                (x, z),
-                min_y,
-                height_blocks as i32,
-                &mut raw_blocks,
-                &host,
-            );
-        }
+        let built_floors = exact_ores.then(|| self.ocean_floor_of(&raw_blocks, min_y));
         let starts: Vec<_> = starts
             .into_iter()
             .filter(|(id, _)| {
@@ -2441,6 +2462,25 @@ impl ChunkGenerator for RustGenerator {
             &mut raw_blocks,
         );
 
+        // The underground structures (mineshafts, dungeons) come before the ores in vanilla's
+        // step order, so the ores only fill the stone they left.
+        if let (Some(ores), Some(terrain_only), Some(built_floors)) =
+            (&self.ore_features, &terrain_only, built_floors)
+        {
+            self.remember_terrain(x, z, self.terrain_from(terrain_only, built_floors, min_y));
+            let host = OreHost {
+                generator: self,
+                seen: std::cell::RefCell::new(HashMap::new()),
+            };
+            ores.apply(
+                self.seed,
+                (x, z),
+                min_y,
+                height_blocks as i32,
+                &mut raw_blocks,
+                &host,
+            );
+        }
         for (pos, entity) in fortress_entities {
             deco_block_entities.push((
                 pos,
