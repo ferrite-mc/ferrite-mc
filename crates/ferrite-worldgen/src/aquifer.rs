@@ -224,7 +224,7 @@ impl<'a> Aquifer<'a> {
         self.global_fluid(y).at(y)
     }
 
-    fn sample(&mut self, which: Which, x: i32, y: i32, z: i32) -> f32 {
+    fn sample(&mut self, which: Which, x: i32, y: i32, z: i32) -> f64 {
         let function = match which {
             Which::Barrier => &self.config.barrier,
             Which::Floodedness => &self.config.fluid_level_floodedness,
@@ -239,7 +239,7 @@ impl<'a> Aquifer<'a> {
             self.cache,
             f64::NEG_INFINITY,
             f64::INFINITY,
-        ) as f32
+        )
     }
 
     fn surface_level(&mut self, block_x: i32, block_z: i32) -> i32 {
@@ -249,7 +249,7 @@ impl<'a> Aquifer<'a> {
         if let Some(level) = SURFACE_LEVELS.with(|c| c.borrow().get(&key).copied()) {
             return level;
         }
-        let level = f64::from(self.sample(Which::Surface, qx, 0, qz)).floor() as i32;
+        let level = self.sample(Which::Surface, qx, 0, qz).floor() as i32;
         SURFACE_LEVELS.with(|c| {
             let mut map = c.borrow_mut();
             if map.len() > 1 << 20 {
@@ -410,7 +410,7 @@ impl<'a> Aquifer<'a> {
         };
         let noise_value = if (-2.0..=2.0).contains(&gradient) {
             if barrier_noise.is_nan() {
-                *barrier_noise = f64::from(self.sample(Which::Barrier, x, y, z));
+                *barrier_noise = self.sample(Which::Barrier, x, y, z);
             }
             *barrier_noise
         } else {
@@ -499,7 +499,7 @@ impl<'a> Aquifer<'a> {
             } else {
                 0.0
             };
-            let noise = f64::from(self.sample(Which::Floodedness, x, y, z)).clamp(-1.0, 1.0);
+            let noise = self.sample(Which::Floodedness, x, y, z).clamp(-1.0, 1.0);
             let map = |value: f64, to_min: f64, to_max: f64| {
                 lerp(inverse_lerp(value, 1.0, 0.0), to_min, to_max)
             };
@@ -528,7 +528,7 @@ impl<'a> Aquifer<'a> {
         let cell_y = y.div_euclid(40);
         let cell_z = z.div_euclid(16);
         let middle_y = cell_y * 40 + 20;
-        let spread = f64::from(self.sample(Which::Spread, cell_x, cell_y, cell_z) * 10.0_f32);
+        let spread = self.sample(Which::Spread, cell_x, cell_y, cell_z) * 10.0;
         let quantized = (spread / 3.0).floor() as i32 * 3;
         lowest_surface_level.min(middle_y + quantized)
     }
@@ -552,7 +552,7 @@ impl<'a> Aquifer<'a> {
                 y.div_euclid(40),
                 z.div_euclid(64),
             );
-            if f64::from(lava).abs() > 0.3 {
+            if lava.abs() > 0.3 {
                 fluid = Fluid::Lava;
             }
         }
