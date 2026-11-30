@@ -64,7 +64,11 @@ fn parse_state_json(value: &Value) -> Option<u16> {
     match value {
         Value::String(text) => crate::game::structure_template::parse_state(text),
         Value::Object(map) => {
-            let name = map.get("Name").or_else(|| map.get("name"))?.as_str()?;
+            let name = map
+                .get("Name")
+                .or_else(|| map.get("name"))
+                .or_else(|| map.get("id"))?
+                .as_str()?;
             let props: Vec<(String, String)> = map
                 .get("Properties")
                 .or_else(|| map.get("properties"))
@@ -408,6 +412,18 @@ mod tests {
         );
         let stone = ferrite_data::blocks::default_state("stone").unwrap();
         assert_eq!(waterlog(stone), stone);
+    }
+
+    #[test]
+    fn output_states_accept_the_id_and_properties_spelling() {
+        let state = parse_state_json(&serde_json::json!({
+            "id": "minecraft:waxed_weathered_copper_bulb",
+            "properties": {"lit": "true", "powered": "false"}
+        }))
+        .unwrap();
+        let (name, props) = ferrite_data::blocks::state(state).unwrap();
+        assert!(name.ends_with("waxed_weathered_copper_bulb"));
+        assert!(props.contains(&("lit", "true")));
     }
 
     #[test]
