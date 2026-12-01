@@ -452,6 +452,30 @@ public final class FerritePluginManager extends UnsupportedPluginManagerBase {
     }
 
     @Override
+    public void registerInterface(Class<? extends org.bukkit.plugin.PluginLoader> loader)
+            throws IllegalArgumentException {
+        Objects.requireNonNull(loader, "loader");
+    }
+
+    @Override
+    public boolean isTransitiveDependency(
+            io.papermc.paper.plugin.configuration.PluginMeta plugin,
+            io.papermc.paper.plugin.configuration.PluginMeta depend) {
+        Objects.requireNonNull(plugin, "plugin");
+        Objects.requireNonNull(depend, "depend");
+        String target = depend.getName();
+        return plugin.getPluginDependencies().contains(target)
+                || plugin.getPluginSoftDependencies().contains(target);
+    }
+
+    @Override
+    public void overridePermissionManager(
+            Plugin plugin, io.papermc.paper.plugin.PermissionManager permissionManager) {
+        Objects.requireNonNull(plugin, "plugin");
+        Objects.requireNonNull(permissionManager, "permissionManager");
+    }
+
+    @Override
     public Set<Permissible> getPermissionSubscriptions(String permission) {
         Set<Permissible> subscribers = permissionSubscriptions.get(permission.toLowerCase(Locale.ROOT));
         return subscribers == null ? Set.of() : Set.copyOf(subscribers);

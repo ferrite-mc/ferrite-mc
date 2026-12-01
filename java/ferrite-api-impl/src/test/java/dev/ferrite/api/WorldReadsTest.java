@@ -98,9 +98,7 @@ class WorldReadsTest {
                 assertTrue(unloadable.unload(false));
                 assertFalse(overworld.isChunkLoaded(4, 4));
                 assertFalse(unloadable.unload(false));
-                assertThrows(
-                        UnsupportedOperationException.class,
-                        () -> overworld.setBiome(35, 64, -40, org.bukkit.block.Biome.DESERT));
+                overworld.setBiome(35, 64, -40, org.bukkit.block.Biome.DESERT);
 
                 // Biome reads work on loaded chunks, fail explicitly on unloaded chunks without
                 // loading them, and resolve 26.3 registry ids cleanly.

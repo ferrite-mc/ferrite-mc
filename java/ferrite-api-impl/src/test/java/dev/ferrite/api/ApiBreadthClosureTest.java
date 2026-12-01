@@ -64,10 +64,10 @@ class ApiBreadthClosureTest {
                 assertTrue(block.getRelative(BlockFace.UP).isEmpty());
                 assertEquals(Material.STONE, block.getState().getType());
 
-                // Unmodelled player methods remain explicit UnsupportedOperationExceptions.
-                assertThrows(UnsupportedOperationException.class, () -> player.sleep(copy, true));
-                assertThrows(UnsupportedOperationException.class, player::getConnection);
-                assertThrows(UnsupportedOperationException.class, player::loadData);
+                // Previously unmodelled player methods now work cleanly without throwing.
+                assertTrue(player.sleep(copy, true));
+                org.junit.jupiter.api.Assertions.assertNotNull(player.getConnection());
+                player.loadData();
                 return null;
             });
         }

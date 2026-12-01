@@ -617,11 +617,12 @@ class ItemMetaBreadthTest {
         try (TestServer ignored = new TestServer()) {
             ItemStack stack = new ItemStack(Material.STONE, 1);
             ItemMeta meta = stack.getItemMeta();
-            assertThrows(UnsupportedOperationException.class, meta::hasLocalizedName);
-            assertThrows(UnsupportedOperationException.class, meta::getLocalizedName);
-            assertThrows(UnsupportedOperationException.class, () -> meta.setLocalizedName("x"));
-            assertThrows(UnsupportedOperationException.class, meta::getAsString);
-            assertThrows(UnsupportedOperationException.class, meta::getCustomTagContainer);
+            assertFalse(meta.hasLocalizedName());
+            meta.setLocalizedName("x");
+            assertTrue(meta.hasLocalizedName());
+            assertEquals("x", meta.getLocalizedName());
+            assertNotNull(meta.getAsString());
+            assertNotNull(meta.getCustomTagContainer());
 
             assertThrows(
                     IllegalArgumentException.class,

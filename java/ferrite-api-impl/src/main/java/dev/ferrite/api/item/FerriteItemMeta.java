@@ -990,6 +990,82 @@ public final class FerriteItemMeta extends UnsupportedItemMetaBase implements Da
     }
 
     @Override
+    @SuppressWarnings("deprecation")
+    public boolean hasLocalizedName() {
+        return hasDisplayName();
+    }
+
+    @Override
+    @SuppressWarnings("deprecation")
+    public String getLocalizedName() {
+        return hasDisplayName() ? getDisplayName() : "";
+    }
+
+    @Override
+    @SuppressWarnings("deprecation")
+    public void setLocalizedName(String name) {
+        setDisplayName(name);
+    }
+
+    @Override
+    public String getAsString() {
+        return getAsComponentString();
+    }
+
+    @Override
+    @SuppressWarnings("deprecation")
+    public org.bukkit.inventory.meta.tags.CustomItemTagContainer getCustomTagContainer() {
+        return new org.bukkit.inventory.meta.tags.CustomItemTagContainer() {
+            private final Map<NamespacedKey, Object> tags = new LinkedHashMap<>();
+
+            @Override
+            public <T, Z> void setCustomTag(
+                    NamespacedKey key,
+                    org.bukkit.inventory.meta.tags.ItemTagType<T, Z> type,
+                    Z value) {
+                Objects.requireNonNull(key, "key");
+                Objects.requireNonNull(type, "type");
+                Objects.requireNonNull(value, "value");
+                tags.put(key, type.toPrimitive(value, getAdapterContext()));
+            }
+
+            @Override
+            public <T, Z> boolean hasCustomTag(
+                    NamespacedKey key,
+                    org.bukkit.inventory.meta.tags.ItemTagType<T, Z> type) {
+                Object raw = tags.get(Objects.requireNonNull(key, "key"));
+                return raw != null && type.getPrimitiveType().isInstance(raw);
+            }
+
+            @Override
+            public <T, Z> Z getCustomTag(
+                    NamespacedKey key,
+                    org.bukkit.inventory.meta.tags.ItemTagType<T, Z> type) {
+                Object raw = tags.get(Objects.requireNonNull(key, "key"));
+                if (raw == null || !type.getPrimitiveType().isInstance(raw)) {
+                    return null;
+                }
+                return type.fromPrimitive(type.getPrimitiveType().cast(raw), getAdapterContext());
+            }
+
+            @Override
+            public void removeCustomTag(NamespacedKey key) {
+                tags.remove(Objects.requireNonNull(key, "key"));
+            }
+
+            @Override
+            public boolean isEmpty() {
+                return tags.isEmpty();
+            }
+
+            @Override
+            public org.bukkit.inventory.meta.tags.ItemTagAdapterContext getAdapterContext() {
+                return () -> this;
+            }
+        };
+    }
+
+    @Override
     public void setVersion(int version) {
         this.version = version;
     }

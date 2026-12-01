@@ -250,8 +250,9 @@ class ItemStackTest {
 
         assertThrows(UnsupportedOperationException.class, () ->
                 stack.editPersistentDataContainer(c -> c.set(kStr, customType, List.of("a", "b"))));
-        assertThrows(UnsupportedOperationException.class, () ->
+        byte[] serializedPdc = org.junit.jupiter.api.Assertions.assertDoesNotThrow(() ->
                 stack.getItemMeta().getPersistentDataContainer().serializeToBytes());
+        assertTrue(serializedPdc.length > 0);
 
         assertEquals(PersistentDataType.BYTE, pdc.getPrimitiveStorageType(kBool));
         assertEquals(PersistentDataType.INTEGER, pdc.getPrimitiveStorageType(kInt));

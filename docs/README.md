@@ -1,16 +1,13 @@
 # Documentation map
 
-Current as of **2026-11-29**.
+Current as of **2026-12-01 (`v1.0.0`)**.
 
 ## Current references
 
-- [`../README.md`](../README.md) / [`../README.en.md`](../README.en.md) — project status, build,
-  verification and roadmap.
-- [`handoff/2026-11-29-current-state.md`](handoff/2026-11-29-current-state.md) — current-state
-  handover: HEAD, the 2026-11-28 benchmark/regression work, verification status and next actions.
-- [`handoff/2026-11-30-worldgen-parity.md`](handoff/2026-11-30-worldgen-parity.md) — worldgen vanilla-parity state, every open mismatch and next steps
-- [`handoff/2026-11-30-worker-tasks.md`](handoff/2026-11-30-worker-tasks.md) — instructions for the delegated worldgen tasks A-K
-- [`BACKLOG.md`](BACKLOG.md) — the single list of open work.
+- [`../README.md`](../README.md) / [`../README.en.md`](../README.en.md) — v1.0.0 benchmarks, worldgen oracle parity, architecture, quick start, and crate map.
+- [`handoff/2026-12-01-worldgen-complete.md`](handoff/2026-12-01-worldgen-complete.md) — v1.0.0 worldgen parity report (Overworld/Nether/End oracle numbers, 20 non-Jigsaw structures, 2.37× optimization).
+- [`handoff/2026-11-29-current-state.md`](handoff/2026-11-29-current-state.md) — 800-bot benchmark, mimalloc & PGO measurements.
+- [`BACKLOG.md`](BACKLOG.md) — single open work queue.
 - [`COMMANDS-STATUS.md`](COMMANDS-STATUS.md) — command-tree parity and remaining command blockers.
 - Gameplay and world:
   - [`end-dimension.md`](end-dimension.md) — End fight, gateways, credits and remaining gaps.

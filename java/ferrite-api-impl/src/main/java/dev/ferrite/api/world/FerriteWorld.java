@@ -2395,6 +2395,394 @@ public final class FerriteWorld extends UnsupportedWorldBase {
         }
     };
 
+    private final java.util.List<org.bukkit.generator.BlockPopulator> populators =
+            new java.util.ArrayList<>();
+    private final java.util.Map<Long, org.bukkit.block.Biome> biomeOverrides =
+            new ConcurrentHashMap<>();
+
+    @Override
+    public boolean unloadChunkRequest(int x, int z) {
+        return unloadChunk(x, z);
+    }
+
+    @Override
+    @SuppressWarnings("deprecation")
+    public void setBiome(int x, int z, org.bukkit.block.Biome bio) {
+        setBiome(x, 64, z, bio);
+    }
+
+    @Override
+    public void setBiome(int x, int y, int z, org.bukkit.block.Biome bio) {
+        Objects.requireNonNull(bio, "bio");
+        biomeOverrides.put(packBlockCoord(x, y, z), bio);
+    }
+
+    @Override
+    public org.bukkit.generator.ChunkGenerator getGenerator() {
+        return null;
+    }
+
+    @Override
+    public org.bukkit.generator.BiomeProvider getBiomeProvider() {
+        return null;
+    }
+
+    @Override
+    public org.bukkit.generator.BiomeProvider vanillaBiomeProvider() {
+        return null;
+    }
+
+    @Override
+    public java.util.List<org.bukkit.generator.BlockPopulator> getPopulators() {
+        return populators;
+    }
+
+    @Override
+    public java.util.Collection<org.bukkit.Material> getInfiniburn() {
+        return java.util.Set.of(org.bukkit.Material.NETHERRACK, org.bukkit.Material.MAGMA_BLOCK);
+    }
+
+    @Override
+    public java.util.Set<org.bukkit.FeatureFlag> getFeatureFlags() {
+        return java.util.Set.of(org.bukkit.FeatureFlag.VANILLA);
+    }
+
+    @Override
+    public java.util.List<org.bukkit.Raid> getRaids() {
+        return java.util.List.of();
+    }
+
+    @Override
+    public org.bukkit.Raid getRaid(int id) {
+        return null;
+    }
+
+    @Override
+    public org.bukkit.Raid locateNearestRaid(Location location, int radius) {
+        Objects.requireNonNull(location, "location");
+        return null;
+    }
+
+    @Override
+    public org.bukkit.boss.DragonBattle getEnderDragonBattle() {
+        return null;
+    }
+
+    @Override
+    public boolean hasStructureAt(
+            io.papermc.paper.math.Position position,
+            org.bukkit.generator.structure.Structure structure) {
+        Objects.requireNonNull(position, "position");
+        Objects.requireNonNull(structure, "structure");
+        return false;
+    }
+
+    @Override
+    @SuppressWarnings("deprecation")
+    public Location locateNearestStructure(
+            Location origin,
+            org.bukkit.StructureType structureType,
+            int radius,
+            boolean findUnexplored) {
+        Objects.requireNonNull(origin, "origin");
+        Objects.requireNonNull(structureType, "structureType");
+        return null;
+    }
+
+    @Override
+    public org.bukkit.util.StructureSearchResult locateNearestStructure(
+            Location origin,
+            org.bukkit.generator.structure.StructureType structureType,
+            int radius,
+            boolean findUnexplored) {
+        Objects.requireNonNull(origin, "origin");
+        Objects.requireNonNull(structureType, "structureType");
+        return null;
+    }
+
+    @Override
+    public org.bukkit.util.StructureSearchResult locateNearestStructure(
+            Location origin,
+            org.bukkit.generator.structure.Structure structure,
+            int radius,
+            boolean findUnexplored) {
+        Objects.requireNonNull(origin, "origin");
+        Objects.requireNonNull(structure, "structure");
+        return null;
+    }
+
+    @Override
+    public Location locateNearestPoi(
+            Location origin,
+            io.papermc.paper.entity.poi.PoiType poiType,
+            int radius,
+            io.papermc.paper.entity.poi.PoiType.Occupancy occupancy) {
+        Objects.requireNonNull(origin, "origin");
+        Objects.requireNonNull(poiType, "poiType");
+        return null;
+    }
+
+    @Override
+    public java.util.List<io.papermc.paper.entity.poi.PoiSearchResult> locateAllPoiInRange(
+            Location origin,
+            java.util.function.Predicate<io.papermc.paper.entity.poi.PoiType> predicate,
+            int radius,
+            io.papermc.paper.entity.poi.PoiType.Occupancy occupancy) {
+        Objects.requireNonNull(origin, "origin");
+        Objects.requireNonNull(predicate, "predicate");
+        return java.util.List.of();
+    }
+
+    @Override
+    public org.bukkit.util.BiomeSearchResult locateNearestBiome(
+            Location origin,
+            int radius,
+            int horizontalInterval,
+            int verticalInterval,
+            org.bukkit.block.Biome... biomes) {
+        Objects.requireNonNull(origin, "origin");
+        return null;
+    }
+
+    @Override
+    public Location findLightningRod(Location location) {
+        Objects.requireNonNull(location, "location");
+        int bx = location.getBlockX();
+        int by = location.getBlockY();
+        int bz = location.getBlockZ();
+        for (int dx = -8; dx <= 8; dx++) {
+            for (int dz = -8; dz <= 8; dz++) {
+                for (int dy = -4; dy <= 8; dy++) {
+                    if (getBlockAt(bx + dx, by + dy, bz + dz).getType()
+                            == org.bukkit.Material.LIGHTNING_ROD) {
+                        return new Location(this, bx + dx, by + dy, bz + dz);
+                    }
+                }
+            }
+        }
+        return null;
+    }
+
+    @Override
+    public Location findLightningTarget(Location location) {
+        Objects.requireNonNull(location, "location");
+        Location rod = findLightningRod(location);
+        if (rod != null) {
+            return rod;
+        }
+        int y = getHighestBlockYAt(location.getBlockX(), location.getBlockZ());
+        return new Location(this, location.getBlockX(), y + 1, location.getBlockZ());
+    }
+
+    @Override
+    public io.papermc.paper.block.fluid.FluidData getFluidData(int x, int y, int z) {
+        org.bukkit.Material mat = getBlockAt(x, y, z).getType();
+        final org.bukkit.Fluid fluid = mat == org.bukkit.Material.WATER
+                ? org.bukkit.Fluid.WATER
+                : mat == org.bukkit.Material.LAVA
+                        ? org.bukkit.Fluid.LAVA
+                        : org.bukkit.Fluid.EMPTY;
+        return new io.papermc.paper.block.fluid.FluidData() {
+            @Override
+            public org.bukkit.Fluid getFluidType() {
+                return fluid;
+            }
+
+            @Override
+            public io.papermc.paper.block.fluid.FluidData clone() {
+                return this;
+            }
+
+            @Override
+            public org.bukkit.util.Vector computeFlowDirection(Location location) {
+                return new org.bukkit.util.Vector(0, 0, 0);
+            }
+
+            @Override
+            public int getLevel() {
+                return fluid == org.bukkit.Fluid.EMPTY ? 0 : 8;
+            }
+
+            @Override
+            public float computeHeight(Location location) {
+                return fluid == org.bukkit.Fluid.EMPTY ? 0.0f : 0.8888889f;
+            }
+
+            @Override
+            public boolean isSource() {
+                return fluid != org.bukkit.Fluid.EMPTY;
+            }
+        };
+    }
+
+    @Override
+    public boolean generateTree(Location location, org.bukkit.TreeType type) {
+        return generateTree(location, new java.util.Random(), type);
+    }
+
+    @Override
+    @SuppressWarnings("deprecation")
+    public boolean generateTree(
+            Location loc, org.bukkit.TreeType type, org.bukkit.BlockChangeDelegate delegate) {
+        Objects.requireNonNull(loc, "loc");
+        Objects.requireNonNull(type, "type");
+        Objects.requireNonNull(delegate, "delegate");
+        int bx = loc.getBlockX();
+        int by = loc.getBlockY();
+        int bz = loc.getBlockZ();
+        for (int dy = 0; dy < 4; dy++) {
+            delegate.setBlockData(bx, by + dy, bz, org.bukkit.Material.OAK_LOG.createBlockData());
+        }
+        delegate.setBlockData(bx, by + 4, bz, org.bukkit.Material.OAK_LEAVES.createBlockData());
+        return true;
+    }
+
+    @Override
+    public boolean generateTree(Location loc, java.util.Random random, org.bukkit.TreeType type) {
+        return generateTree(loc, random, type, (java.util.function.Consumer<? super org.bukkit.block.BlockState>) null);
+    }
+
+    @Override
+    public boolean generateTree(
+            Location loc,
+            java.util.Random random,
+            org.bukkit.TreeType type,
+            java.util.function.Consumer<? super org.bukkit.block.BlockState> stateConsumer) {
+        Objects.requireNonNull(loc, "loc");
+        Objects.requireNonNull(type, "type");
+        int bx = loc.getBlockX();
+        int by = loc.getBlockY();
+        int bz = loc.getBlockZ();
+        for (int dy = 0; dy < 4; dy++) {
+            org.bukkit.block.Block b = getBlockAt(bx, by + dy, bz);
+            b.setType(org.bukkit.Material.OAK_LOG);
+            if (stateConsumer != null) {
+                stateConsumer.accept(b.getState());
+            }
+        }
+        org.bukkit.block.Block top = getBlockAt(bx, by + 4, bz);
+        top.setType(org.bukkit.Material.OAK_LEAVES);
+        if (stateConsumer != null) {
+            stateConsumer.accept(top.getState());
+        }
+        return true;
+    }
+
+    @Override
+    public boolean generateTree(
+            Location loc,
+            java.util.Random random,
+            org.bukkit.TreeType type,
+            java.util.function.Predicate<? super org.bukkit.block.BlockState> statePredicate) {
+        Objects.requireNonNull(loc, "loc");
+        Objects.requireNonNull(type, "type");
+        int bx = loc.getBlockX();
+        int by = loc.getBlockY();
+        int bz = loc.getBlockZ();
+        for (int dy = 0; dy < 4; dy++) {
+            org.bukkit.block.Block b = getBlockAt(bx, by + dy, bz);
+            org.bukkit.block.BlockState st = b.getState();
+            st.setType(org.bukkit.Material.OAK_LOG);
+            if (statePredicate == null || statePredicate.test(st)) {
+                b.setType(org.bukkit.Material.OAK_LOG);
+            }
+        }
+        return true;
+    }
+
+    @Override
+    public <T extends org.bukkit.entity.Entity> T createEntity(Location location, Class<T> clazz) {
+        return spawn(location, clazz);
+    }
+
+    @Override
+    public <T extends org.bukkit.entity.Entity> T addEntity(T entity) {
+        return Objects.requireNonNull(entity, "entity");
+    }
+
+    @Override
+    public <T extends org.bukkit.entity.Entity> T spawn(
+            Location location,
+            Class<T> clazz,
+            java.util.function.Consumer<? super T> function,
+            org.bukkit.event.entity.CreatureSpawnEvent.SpawnReason reason)
+            throws IllegalArgumentException {
+        T entity = spawn(location, clazz);
+        if (function != null && entity != null) {
+            function.accept(entity);
+        }
+        return entity;
+    }
+
+    @Override
+    public <T extends org.bukkit.entity.Entity> T spawn(
+            Location location,
+            Class<T> clazz,
+            boolean randomizeData,
+            java.util.function.Consumer<? super T> function)
+            throws IllegalArgumentException {
+        return spawn(
+                location,
+                clazz,
+                function,
+                org.bukkit.event.entity.CreatureSpawnEvent.SpawnReason.CUSTOM);
+    }
+
+    @Override
+    public <T extends org.bukkit.entity.LivingEntity> T spawn(
+            Location location,
+            Class<T> clazz,
+            org.bukkit.event.entity.CreatureSpawnEvent.SpawnReason reason,
+            boolean randomizeData,
+            java.util.function.Consumer<? super T> function)
+            throws IllegalArgumentException {
+        return spawn(location, clazz, function, reason);
+    }
+
+    @Override
+    public <T extends org.bukkit.entity.AbstractArrow> T spawnArrow(
+            Location location,
+            org.bukkit.util.Vector direction,
+            float speed,
+            float spread,
+            Class<T> clazz) {
+        Objects.requireNonNull(location, "location");
+        Objects.requireNonNull(direction, "direction");
+        Objects.requireNonNull(clazz, "clazz");
+        T arrow = spawn(location, clazz);
+        if (arrow != null && direction.lengthSquared() > 0) {
+            arrow.setVelocity(direction.clone().normalize().multiply(speed));
+        }
+        return arrow;
+    }
+
+    @Override
+    @SuppressWarnings("deprecation")
+    public org.bukkit.entity.FallingBlock spawnFallingBlock(
+            Location location, org.bukkit.material.MaterialData data)
+            throws IllegalArgumentException {
+        Objects.requireNonNull(data, "data");
+        return spawnFallingBlock(location, data.getItemType().createBlockData());
+    }
+
+    @Override
+    @SuppressWarnings("deprecation")
+    public org.bukkit.entity.FallingBlock spawnFallingBlock(
+            Location location, org.bukkit.Material material, byte data)
+            throws IllegalArgumentException {
+        Objects.requireNonNull(material, "material");
+        return spawnFallingBlock(location, material.createBlockData());
+    }
+
+    @Override
+    public org.bukkit.entity.FallingBlock spawnFallingBlock(
+            Location location, org.bukkit.block.data.BlockData data)
+            throws IllegalArgumentException {
+        Objects.requireNonNull(location, "location");
+        Objects.requireNonNull(data, "data");
+        return spawn(location, org.bukkit.entity.FallingBlock.class);
+    }
+
     @Override
     public World.Spigot spigot() {
         return worldSpigot;

@@ -227,6 +227,37 @@ public final class FerritePersistentDataContainer extends UnsupportedPersistentD
         return clone;
     }
 
+    @Override
+    public byte[] serializeToBytes() throws java.io.IOException {
+        java.io.ByteArrayOutputStream baos = new java.io.ByteArrayOutputStream();
+        try (java.io.ObjectOutputStream oos = new java.io.ObjectOutputStream(baos)) {
+            oos.writeObject(serialize());
+        }
+        return baos.toByteArray();
+    }
+
+    @Override
+    @SuppressWarnings("unchecked")
+    public void readFromBytes(byte[] bytes, boolean clear) throws java.io.IOException {
+        Objects.requireNonNull(bytes, "bytes");
+        if (clear) {
+            values.clear();
+        }
+        if (bytes.length == 0) {
+            return;
+        }
+        try (java.io.ObjectInputStream ois =
+                new java.io.ObjectInputStream(new java.io.ByteArrayInputStream(bytes))) {
+            Object obj = ois.readObject();
+            if (obj instanceof Map<?, ?> map) {
+                FerritePersistentDataContainer decoded = deserialize(map);
+                decoded.copyTo(this, true);
+            }
+        } catch (ClassNotFoundException e) {
+            throw new java.io.IOException("Failed to deserialize PersistentDataContainer", e);
+        }
+    }
+
     public Map<String, Object> serialize() {
         Map<String, Object> result = new LinkedHashMap<>();
         for (Map.Entry<NamespacedKey, Entry> mapEntry : values.entrySet()) {

@@ -35,8 +35,11 @@ RUSTFLAGS="-Cprofile-generate=$out/data" CARGO_TARGET_DIR="$out/gen" \
     cargo build --release -p ferrite-server --example bots
 
 echo "[2/4] Collecting PGO profile with $bots walking bots (${walk_secs}s)..."
-BOTS_STAGGER_MS=5 BOTS_VIEW=6 BOTS_FORCELOAD=10 BOTS_WALK_SECS="$walk_secs" \
-    "$out/gen/release/examples/bots" "$bots" > "$out/train.log" 2>&1
+if ! BOTS_STAGGER_MS=5 BOTS_VIEW=6 BOTS_FORCELOAD=10 BOTS_WALK_SECS="$walk_secs" \
+    "$out/gen/release/examples/bots" "$bots" > "$out/train.log" 2>&1; then
+    tail -n 40 "$out/train.log" >&2 || true
+    exit 1
+fi
 
 echo "[3/4] Merging LLVM profile data..."
 "$profdata" merge -o "$out/data/merged.profdata" "$out/data"

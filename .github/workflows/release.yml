@@ -98,6 +98,7 @@ jobs:
           RUSTUP_TOOLCHAIN: ${{ matrix.toolchain }}
         run: |
           pwsh -File tools/pgo-release.ps1 -OutDir target/pgo-release -TrainBots 200 -WalkSecs 20
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           New-Item -ItemType Directory -Force target/release | Out-Null
           Copy-Item -Force target/pgo-release/ferrite-server-pgo.exe target/release/ferrite-server.exe
 

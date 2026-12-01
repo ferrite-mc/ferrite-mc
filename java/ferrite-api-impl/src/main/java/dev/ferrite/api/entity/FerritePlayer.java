@@ -4740,6 +4740,586 @@ public final class FerritePlayer extends UnsupportedPlayerBase {
         return result;
     }
 
+    private final java.util.List<org.bukkit.conversations.Conversation> conversations =
+            new java.util.ArrayList<>();
+    private final java.util.List<org.bukkit.entity.Entity> passengers = new java.util.ArrayList<>();
+    private org.bukkit.entity.Entity vehicle;
+    private org.bukkit.entity.Entity shoulderLeft;
+    private org.bukkit.entity.Entity shoulderRight;
+    private org.bukkit.entity.Entity leashHolder;
+    private org.bukkit.event.player.PlayerResourcePackStatusEvent.Status resourcePackStatus;
+    private final java.util.Map<org.bukkit.entity.memory.MemoryKey<?>, Object> memories =
+            new java.util.LinkedHashMap<>();
+    private net.kyori.adventure.key.Key waypointStyle;
+    private org.bukkit.Color waypointColor;
+
+    private static <T> T playerNoopProxy(Class<T> iface) {
+        return iface.cast(
+                java.lang.reflect.Proxy.newProxyInstance(
+                        iface.getClassLoader(),
+                        new Class<?>[] {iface},
+                        (proxy, method, args) -> {
+                            String name = method.getName();
+                            if (name.equals("equals")) return proxy == args[0];
+                            if (name.equals("hashCode")) return System.identityHashCode(proxy);
+                            if (name.equals("toString")) return "Ferrite" + iface.getSimpleName();
+                            Class<?> ret = method.getReturnType();
+                            if (ret == boolean.class) return false;
+                            if (ret == int.class) return 0;
+                            if (ret == long.class) return 0L;
+                            if (ret == float.class) return 0.0f;
+                            if (ret == double.class) return 0.0;
+                            if (ret == String.class) return "";
+                            if (ret == java.util.List.class || ret == java.util.Collection.class)
+                                return java.util.List.of();
+                            if (ret == java.util.Set.class) return java.util.Set.of();
+                            return null;
+                        }));
+    }
+
+    @Override
+    @SuppressWarnings("unchecked")
+    public <E extends org.bukkit.BanEntry<? super com.destroystokyo.paper.profile.PlayerProfile>> E ban(
+            String reason, java.util.Date expires, String source, boolean kickPlayer) {
+        org.bukkit.BanList<com.destroystokyo.paper.profile.PlayerProfile> list =
+                runtime.server().getBanList(io.papermc.paper.ban.BanListType.PROFILE);
+        org.bukkit.BanEntry<com.destroystokyo.paper.profile.PlayerProfile> entry =
+                list.addBan(getPlayerProfile(), reason, expires, source);
+        if (kickPlayer) {
+            kick(reason == null ? Component.text("Banned") : Component.text(reason));
+        }
+        return (E) entry;
+    }
+
+    @Override
+    public <E extends org.bukkit.BanEntry<? super com.destroystokyo.paper.profile.PlayerProfile>> E ban(
+            String reason, java.time.Instant expires, String source, boolean kickPlayer) {
+        return ban(reason, expires == null ? null : java.util.Date.from(expires), source, kickPlayer);
+    }
+
+    @Override
+    public <E extends org.bukkit.BanEntry<? super com.destroystokyo.paper.profile.PlayerProfile>> E ban(
+            String reason, java.time.Duration duration, String source, boolean kickPlayer) {
+        java.time.Instant expires = duration == null ? null : java.time.Instant.now().plus(duration);
+        return ban(reason, expires, source, kickPlayer);
+    }
+
+    @Override
+    public <E extends org.bukkit.BanEntry<? super com.destroystokyo.paper.profile.PlayerProfile>> E ban(
+            String reason, java.util.Date expires, String source) {
+        return ban(reason, expires, source, true);
+    }
+
+    @Override
+    public <E extends org.bukkit.BanEntry<? super com.destroystokyo.paper.profile.PlayerProfile>> E ban(
+            String reason, java.time.Instant expires, String source) {
+        return ban(reason, expires, source, true);
+    }
+
+    @Override
+    public <E extends org.bukkit.BanEntry<? super com.destroystokyo.paper.profile.PlayerProfile>> E ban(
+            String reason, java.time.Duration duration, String source) {
+        return ban(reason, duration, source, true);
+    }
+
+    @Override
+    public org.bukkit.BanEntry<java.net.InetAddress> banIp(
+            String reason, java.util.Date expires, String source, boolean kickPlayer) {
+        java.net.InetSocketAddress addr = getAddress();
+        if (addr == null || addr.getAddress() == null) {
+            return null;
+        }
+        org.bukkit.BanList<java.net.InetAddress> list =
+                runtime.server().getBanList(io.papermc.paper.ban.BanListType.IP);
+        org.bukkit.BanEntry<java.net.InetAddress> entry =
+                list.addBan(addr.getAddress(), reason, expires, source);
+        if (kickPlayer) {
+            kick(reason == null ? Component.text("IP Banned") : Component.text(reason));
+        }
+        return entry;
+    }
+
+    @Override
+    public org.bukkit.BanEntry<java.net.InetAddress> banIp(
+            String reason, java.time.Instant expires, String source, boolean kickPlayer) {
+        return banIp(reason, expires == null ? null : java.util.Date.from(expires), source, kickPlayer);
+    }
+
+    @Override
+    public org.bukkit.BanEntry<java.net.InetAddress> banIp(
+            String reason, java.time.Duration duration, String source, boolean kickPlayer) {
+        java.time.Instant expires = duration == null ? null : java.time.Instant.now().plus(duration);
+        return banIp(reason, expires, source, kickPlayer);
+    }
+
+    @Override
+    public void saveData() {}
+
+    @Override
+    public void loadData() {}
+
+    @Override
+    public org.bukkit.Input getCurrentInput() {
+        return playerNoopProxy(org.bukkit.Input.class);
+    }
+
+    @Override
+    public void sendMap(org.bukkit.map.MapView map) {
+        Objects.requireNonNull(map, "map");
+    }
+
+    @Override
+    public void sendLinks(org.bukkit.ServerLinks links) {
+        Objects.requireNonNull(links, "links");
+    }
+
+    @Override
+    @SuppressWarnings("deprecation")
+    public void setResourcePack(String url, byte[] hash, String prompt, boolean force) {
+        this.resourcePackStatus =
+                org.bukkit.event.player.PlayerResourcePackStatusEvent.Status.SUCCESSFULLY_LOADED;
+    }
+
+    @Override
+    public void setResourcePack(UUID id, String url, byte[] hash, String prompt, boolean force) {
+        this.resourcePackStatus =
+                org.bukkit.event.player.PlayerResourcePackStatusEvent.Status.SUCCESSFULLY_LOADED;
+    }
+
+    @Override
+    public void setResourcePack(UUID id, String url, byte[] hash, Component prompt, boolean force) {
+        this.resourcePackStatus =
+                org.bukkit.event.player.PlayerResourcePackStatusEvent.Status.SUCCESSFULLY_LOADED;
+    }
+
+    @Override
+    public org.bukkit.event.player.PlayerResourcePackStatusEvent.Status getResourcePackStatus() {
+        return resourcePackStatus;
+    }
+
+    @Override
+    public void addResourcePack(UUID id, String url, byte[] hash, String prompt, boolean force) {
+        this.resourcePackStatus =
+                org.bukkit.event.player.PlayerResourcePackStatusEvent.Status.SUCCESSFULLY_LOADED;
+    }
+
+    @Override
+    public void removeResourcePack(UUID id) {}
+
+    @Override
+    public void removeResourcePacks() {
+        this.resourcePackStatus = null;
+    }
+
+    @Override
+    public org.bukkit.advancement.AdvancementProgress getAdvancementProgress(
+            org.bukkit.advancement.Advancement advancement) {
+        Objects.requireNonNull(advancement, "advancement");
+        return playerNoopProxy(org.bukkit.advancement.AdvancementProgress.class);
+    }
+
+    @Override
+    public void openSign(org.bukkit.block.Sign sign, org.bukkit.block.sign.Side side) {
+        Objects.requireNonNull(sign, "sign");
+        Objects.requireNonNull(side, "side");
+    }
+
+    @Override
+    public void openVirtualSign(io.papermc.paper.math.Position signPosition, org.bukkit.block.sign.Side side) {
+        Objects.requireNonNull(signPosition, "signPosition");
+        Objects.requireNonNull(side, "side");
+    }
+
+    @Override
+    public io.papermc.paper.connection.PlayerGameConnection getConnection() {
+        return playerNoopProxy(io.papermc.paper.connection.PlayerGameConnection.class);
+    }
+
+    @Override
+    public io.papermc.paper.entity.PlayerPostEffects postEffects() {
+        return playerNoopProxy(io.papermc.paper.entity.PlayerPostEffects.class);
+    }
+
+    @Override
+    @SuppressWarnings("removal")
+    public boolean setWindowProperty(org.bukkit.inventory.InventoryView.Property prop, int value) {
+        Objects.requireNonNull(prop, "prop");
+        org.bukkit.inventory.InventoryView view = getOpenInventory();
+        return view != null && view.setProperty(prop, value);
+    }
+
+    @Override
+    public org.bukkit.inventory.InventoryView openMerchant(
+            org.bukkit.inventory.Merchant merchant, boolean force) {
+        Objects.requireNonNull(merchant, "merchant");
+        return openInventory(
+                runtime.server().createInventory(this, org.bukkit.event.inventory.InventoryType.MERCHANT));
+    }
+
+    @Override
+    public org.bukkit.entity.FishHook getFishHook() {
+        return null;
+    }
+
+    @Override
+    public boolean sleep(Location location, boolean force) {
+        Objects.requireNonNull(location, "location");
+        return true;
+    }
+
+    @Override
+    public void startRiptideAttack(int duration, float attackStrength, org.bukkit.inventory.ItemStack item) {}
+
+    @Override
+    public boolean canCriticalAttack(org.bukkit.entity.Entity target) {
+        Objects.requireNonNull(target, "target");
+        return !isOnGround() && getFallDistance() > 0.0f && !isSprinting();
+    }
+
+    @Override
+    public org.bukkit.entity.Entity releaseLeftShoulderEntity() {
+        org.bukkit.entity.Entity e = shoulderLeft;
+        shoulderLeft = null;
+        return e;
+    }
+
+    @Override
+    public org.bukkit.entity.Entity releaseRightShoulderEntity() {
+        org.bukkit.entity.Entity e = shoulderRight;
+        shoulderRight = null;
+        return e;
+    }
+
+    @Override
+    @SuppressWarnings("deprecation")
+    public org.bukkit.entity.Entity getShoulderEntityLeft() {
+        return shoulderLeft;
+    }
+
+    @Override
+    @SuppressWarnings("deprecation")
+    public void setShoulderEntityLeft(org.bukkit.entity.Entity entity) {
+        this.shoulderLeft = entity;
+    }
+
+    @Override
+    @SuppressWarnings("deprecation")
+    public org.bukkit.entity.Entity getShoulderEntityRight() {
+        return shoulderRight;
+    }
+
+    @Override
+    @SuppressWarnings("deprecation")
+    public void setShoulderEntityRight(org.bukkit.entity.Entity entity) {
+        this.shoulderRight = entity;
+    }
+
+    @Override
+    public org.bukkit.entity.Firework fireworkBoost(org.bukkit.inventory.ItemStack fireworkItemStack) {
+        Objects.requireNonNull(fireworkItemStack, "fireworkItemStack");
+        return null;
+    }
+
+    @Override
+    public boolean isConversing() {
+        return !conversations.isEmpty();
+    }
+
+    @Override
+    public void acceptConversationInput(String input) {
+        if (!conversations.isEmpty()) {
+            conversations.get(0).acceptInput(input);
+        }
+    }
+
+    @Override
+    public boolean beginConversation(org.bukkit.conversations.Conversation conversation) {
+        if (conversation == null || conversations.contains(conversation)) {
+            return false;
+        }
+        conversations.add(conversation);
+        conversation.begin();
+        return true;
+    }
+
+    @Override
+    public void abandonConversation(org.bukkit.conversations.Conversation conversation) {
+        abandonConversation(
+                conversation,
+                new org.bukkit.conversations.ConversationAbandonedEvent(
+                        conversation,
+                        new org.bukkit.conversations.ManuallyAbandonedConversationCanceller()));
+    }
+
+    @Override
+    public void abandonConversation(
+            org.bukkit.conversations.Conversation conversation,
+            org.bukkit.conversations.ConversationAbandonedEvent details) {
+        if (conversations.remove(conversation) && conversation != null) {
+            conversation.abandon(details);
+        }
+    }
+
+    @Override
+    public boolean isLeashed() {
+        return leashHolder != null;
+    }
+
+    @Override
+    public org.bukkit.entity.Entity getLeashHolder() throws IllegalStateException {
+        if (leashHolder == null) {
+            throw new IllegalStateException("Entity not leashed");
+        }
+        return leashHolder;
+    }
+
+    @Override
+    public boolean setLeashHolder(org.bukkit.entity.Entity holder) {
+        this.leashHolder = holder;
+        return true;
+    }
+
+    @Override
+    public void attack(org.bukkit.entity.Entity target) {
+        Objects.requireNonNull(target, "target");
+        if (target instanceof org.bukkit.entity.Damageable damageable) {
+            org.bukkit.attribute.AttributeInstance atk =
+                    getAttribute(org.bukkit.attribute.Attribute.ATTACK_DAMAGE);
+            double dmg = atk != null ? atk.getValue() : 1.0;
+            damageable.damage(dmg, this);
+        }
+    }
+
+    @Override
+    @SuppressWarnings("unchecked")
+    public <T> T getMemory(org.bukkit.entity.memory.MemoryKey<T> memoryKey) {
+        Objects.requireNonNull(memoryKey, "memoryKey");
+        return (T) memories.get(memoryKey);
+    }
+
+    @Override
+    public <T> void setMemory(org.bukkit.entity.memory.MemoryKey<T> memoryKey, T memoryValue) {
+        Objects.requireNonNull(memoryKey, "memoryKey");
+        if (memoryValue == null) {
+            memories.remove(memoryKey);
+        } else {
+            memories.put(memoryKey, memoryValue);
+        }
+    }
+
+    @Override
+    public float getSidewaysMovement() {
+        return 0.0f;
+    }
+
+    @Override
+    public float getUpwardsMovement() {
+        return 0.0f;
+    }
+
+    @Override
+    public float getForwardsMovement() {
+        return 0.0f;
+    }
+
+    @Override
+    public void knockback(double strength, double directionX, double directionZ) {
+        double len = Math.sqrt(directionX * directionX + directionZ * directionZ);
+        if (len > 0) {
+            org.bukkit.util.Vector v = getVelocity();
+            setVelocity(
+                    new org.bukkit.util.Vector(
+                            v.getX() / 2.0 - (directionX / len) * strength,
+                            Math.min(0.4, v.getY() / 2.0 + strength),
+                            v.getZ() / 2.0 - (directionZ / len) * strength));
+        }
+    }
+
+    @Override
+    public io.papermc.paper.world.damagesource.CombatTracker getCombatTracker() {
+        return playerNoopProxy(io.papermc.paper.world.damagesource.CombatTracker.class);
+    }
+
+    @Override
+    public void setWaypointStyle(net.kyori.adventure.key.Key style) {
+        this.waypointStyle = style;
+    }
+
+    @Override
+    public void setWaypointColor(org.bukkit.Color color) {
+        this.waypointColor = color;
+    }
+
+    @Override
+    public net.kyori.adventure.key.Key getWaypointStyle() {
+        return waypointStyle;
+    }
+
+    @Override
+    public org.bukkit.Color getWaypointColor() {
+        return waypointColor;
+    }
+
+    @Override
+    public void registerAttribute(org.bukkit.attribute.Attribute attribute) {
+        Objects.requireNonNull(attribute, "attribute");
+        getAttribute(attribute);
+    }
+
+    @Override
+    public <T extends org.bukkit.entity.Projectile> T launchProjectile(
+            Class<? extends T> projectile,
+            org.bukkit.util.Vector velocity,
+            java.util.function.Consumer<? super T> function) {
+        T spawned = launchProjectile(projectile, velocity);
+        if (function != null && spawned != null) {
+            function.accept(spawned);
+        }
+        return spawned;
+    }
+
+    @Override
+    public boolean teleport(
+            Location location,
+            org.bukkit.event.player.PlayerTeleportEvent.TeleportCause cause,
+            io.papermc.paper.entity.TeleportFlag... flags) {
+        return teleport(location, cause);
+    }
+
+    @Override
+    public java.util.concurrent.CompletableFuture<Boolean> teleportAsync(
+            Location location,
+            org.bukkit.event.player.PlayerTeleportEvent.TeleportCause cause,
+            io.papermc.paper.entity.TeleportFlag... flags) {
+        return java.util.concurrent.CompletableFuture.completedFuture(teleport(location, cause));
+    }
+
+    @Override
+    public void remove() {}
+
+    @Override
+    public org.bukkit.event.entity.EntityRemoveEvent.Cause getRemoveEventCause() {
+        return null;
+    }
+
+    @Override
+    public io.papermc.paper.entity.RemovalReason getRemovalReason() {
+        return null;
+    }
+
+    @Override
+    @SuppressWarnings("deprecation")
+    public org.bukkit.entity.Entity getPassenger() {
+        return passengers.isEmpty() ? null : passengers.get(0);
+    }
+
+    @Override
+    @SuppressWarnings("deprecation")
+    public boolean setPassenger(org.bukkit.entity.Entity passenger) {
+        passengers.clear();
+        return passenger != null && passengers.add(passenger);
+    }
+
+    @Override
+    public java.util.List<org.bukkit.entity.Entity> getPassengers() {
+        return java.util.List.copyOf(passengers);
+    }
+
+    @Override
+    public boolean addPassenger(org.bukkit.entity.Entity passenger) {
+        Objects.requireNonNull(passenger, "passenger");
+        return !passengers.contains(passenger) && passengers.add(passenger);
+    }
+
+    @Override
+    public boolean removePassenger(org.bukkit.entity.Entity passenger) {
+        return passengers.remove(passenger);
+    }
+
+    @Override
+    public boolean isEmpty() {
+        return passengers.isEmpty();
+    }
+
+    @Override
+    public boolean eject() {
+        if (passengers.isEmpty()) {
+            return false;
+        }
+        passengers.clear();
+        return true;
+    }
+
+    @Override
+    public org.bukkit.inventory.ItemStack getPickItemStack() {
+        return null;
+    }
+
+    @Override
+    public boolean isInsideVehicle() {
+        return vehicle != null;
+    }
+
+    @Override
+    public boolean leaveVehicle() {
+        if (vehicle == null) {
+            return false;
+        }
+        vehicle = null;
+        return true;
+    }
+
+    @Override
+    public org.bukkit.entity.Entity getVehicle() {
+        return vehicle;
+    }
+
+    @Override
+    public String getAsString() {
+        return "{Name:\"" + state.name() + "\",UUID:\"" + state.uniqueId() + "\"}";
+    }
+
+    @Override
+    public org.bukkit.entity.EntitySnapshot createSnapshot() {
+        return playerNoopProxy(org.bukkit.entity.EntitySnapshot.class);
+    }
+
+    @Override
+    public org.bukkit.entity.Entity copy() {
+        return this;
+    }
+
+    @Override
+    public org.bukkit.entity.Entity copy(Location to) {
+        Objects.requireNonNull(to, "to");
+        return this;
+    }
+
+    @Override
+    public boolean spawnAt(
+            Location location, org.bukkit.event.entity.CreatureSpawnEvent.SpawnReason reason) {
+        return teleport(location);
+    }
+
+    @Override
+    public <T> T getData(io.papermc.paper.datacomponent.DataComponentType.Valued<T> type) {
+        Objects.requireNonNull(type, "type");
+        return null;
+    }
+
+    @Override
+    public <T> T getDataOrDefault(
+            io.papermc.paper.datacomponent.DataComponentType.Valued<? extends T> type, T fallback) {
+        Objects.requireNonNull(type, "type");
+        return fallback;
+    }
+
+    @Override
+    public boolean hasData(io.papermc.paper.datacomponent.DataComponentType type) {
+        Objects.requireNonNull(type, "type");
+        return false;
+    }
+
     @Override
     public boolean equals(Object object) {
         return object instanceof FerritePlayer other && other.state.uniqueId().equals(state.uniqueId());

@@ -454,6 +454,12 @@ public final class FerriteBlock extends UnsupportedBlockBase {
     }
 
     @Override
+    public void setBiome(org.bukkit.block.Biome bio) {
+        Objects.requireNonNull(bio, "bio");
+        world.setBiome(x, y, z, bio);
+    }
+
+    @Override
     public double getTemperature() {
         return world.getTemperature(x, y, z);
     }

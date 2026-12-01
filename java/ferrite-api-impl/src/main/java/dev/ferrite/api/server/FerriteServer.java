@@ -1233,6 +1233,357 @@ public final class FerriteServer extends UnsupportedServerBase {
         }
     };
 
+    private final java.util.concurrent.atomic.AtomicInteger nextMapId =
+            new java.util.concurrent.atomic.AtomicInteger(1);
+    private final java.util.Map<Integer, org.bukkit.map.MapView> maps =
+            new java.util.concurrent.ConcurrentHashMap<>();
+    private final org.bukkit.util.CachedServerIcon emptyIcon = new org.bukkit.util.CachedServerIcon() {
+        @Override
+        public String getData() {
+            return null;
+        }
+
+        @Override
+        public boolean isEmpty() {
+            return true;
+        }
+    };
+
+    private static <T> T noopProxy(Class<T> iface) {
+        return iface.cast(
+                java.lang.reflect.Proxy.newProxyInstance(
+                        iface.getClassLoader(),
+                        new Class<?>[] {iface},
+                        (proxy, method, args) -> {
+                            String name = method.getName();
+                            if (name.equals("equals")) return proxy == args[0];
+                            if (name.equals("hashCode")) return System.identityHashCode(proxy);
+                            if (name.equals("toString")) return "Ferrite" + iface.getSimpleName();
+                            Class<?> ret = method.getReturnType();
+                            if (ret == boolean.class) return false;
+                            if (ret == byte.class) return (byte) 0;
+                            if (ret == short.class) return (short) 0;
+                            if (ret == int.class) return 0;
+                            if (ret == long.class) return 0L;
+                            if (ret == float.class) return 0.0f;
+                            if (ret == double.class) return 0.0;
+                            if (ret == char.class) return '\0';
+                            if (ret == String.class) return "";
+                            if (ret == java.util.List.class || ret == java.util.Collection.class)
+                                return java.util.List.of();
+                            if (ret == java.util.Set.class) return java.util.Set.of();
+                            if (ret == java.util.Map.class) return java.util.Map.of();
+                            if (ret == java.util.Iterator.class) return java.util.Collections.emptyIterator();
+                            return null;
+                        }));
+    }
+
+    @Override
+    public org.bukkit.packs.ResourcePack getServerResourcePack() {
+        return null;
+    }
+
+    @Override
+    @SuppressWarnings("deprecation")
+    public String getResourcePack() {
+        return "";
+    }
+
+    @Override
+    @SuppressWarnings("deprecation")
+    public String getResourcePackHash() {
+        return "";
+    }
+
+    @Override
+    @SuppressWarnings("deprecation")
+    public String getResourcePackPrompt() {
+        return "";
+    }
+
+    @Override
+    @SuppressWarnings("deprecation")
+    public boolean isResourcePackRequired() {
+        return false;
+    }
+
+    @Override
+    public org.bukkit.World createWorld(org.bukkit.WorldCreator creator) {
+        Objects.requireNonNull(creator, "creator");
+        org.bukkit.World existing = getWorld(creator.name());
+        if (existing != null) {
+            return existing;
+        }
+        return getWorlds().isEmpty() ? null : getWorlds().get(0);
+    }
+
+    @Override
+    public boolean unloadWorld(String name, boolean save) {
+        Objects.requireNonNull(name, "name");
+        org.bukkit.World world = getWorld(name);
+        return world != null && unloadWorld(world, save);
+    }
+
+    @Override
+    public boolean unloadWorld(org.bukkit.World world, boolean save) {
+        Objects.requireNonNull(world, "world");
+        return false;
+    }
+
+    @Override
+    @SuppressWarnings("deprecation")
+    public org.bukkit.map.MapView getMap(int id) {
+        return maps.get(id);
+    }
+
+    @Override
+    public org.bukkit.map.MapView createMap(org.bukkit.World world) {
+        Objects.requireNonNull(world, "world");
+        int id = nextMapId.getAndIncrement();
+        org.bukkit.map.MapView view = noopProxy(org.bukkit.map.MapView.class);
+        maps.put(id, view);
+        return view;
+    }
+
+    @Override
+    @SuppressWarnings("deprecation")
+    public org.bukkit.inventory.ItemStack createExplorerMap(
+            org.bukkit.World world,
+            org.bukkit.Location location,
+            org.bukkit.StructureType structureType,
+            int radius,
+            boolean findUnexplored) {
+        Objects.requireNonNull(world, "world");
+        return new org.bukkit.inventory.ItemStack(org.bukkit.Material.FILLED_MAP);
+    }
+
+    @Override
+    public org.bukkit.inventory.ItemStack createExplorerMap(
+            org.bukkit.World world,
+            org.bukkit.Location location,
+            org.bukkit.generator.structure.StructureType structureType,
+            org.bukkit.map.MapCursor.Type mapIcon,
+            int radius,
+            boolean findUnexplored) {
+        Objects.requireNonNull(world, "world");
+        return new org.bukkit.inventory.ItemStack(org.bukkit.Material.FILLED_MAP);
+    }
+
+    @Override
+    public org.bukkit.inventory.ItemStack createExplorerMap(
+            org.bukkit.World world,
+            org.bukkit.Location location,
+            org.bukkit.generator.structure.Structure structure,
+            org.bukkit.map.MapCursor.Type mapIcon,
+            int radius,
+            boolean findUnexplored) {
+        Objects.requireNonNull(world, "world");
+        return new org.bukkit.inventory.ItemStack(org.bukkit.Material.FILLED_MAP);
+    }
+
+    @Override
+    public void reload() {}
+
+    @Override
+    public void reloadData() {}
+
+    @Override
+    public void updateResources() {}
+
+    @Override
+    public void updateRecipes() {}
+
+    @Override
+    public void savePlayers() {}
+
+    @Override
+    public void shutdown() {}
+
+    @Override
+    public void restart() {}
+
+    @Override
+    public void reloadPermissions() {}
+
+    @Override
+    public org.bukkit.inventory.Recipe getCraftingRecipe(
+            org.bukkit.inventory.ItemStack[] craftingMatrix, org.bukkit.World world) {
+        return null;
+    }
+
+    @Override
+    public org.bukkit.inventory.ItemCraftResult craftItemResult(
+            org.bukkit.inventory.ItemStack[] craftingMatrix,
+            org.bukkit.World world,
+            org.bukkit.entity.Player player) {
+        return noopProxy(org.bukkit.inventory.ItemCraftResult.class);
+    }
+
+    @Override
+    public org.bukkit.inventory.ItemCraftResult craftItemResult(
+            org.bukkit.inventory.ItemStack[] craftingMatrix, org.bukkit.World world) {
+        return craftItemResult(craftingMatrix, world, null);
+    }
+
+    @Override
+    public io.papermc.paper.configuration.ServerConfiguration getServerConfig() {
+        return noopProxy(io.papermc.paper.configuration.ServerConfiguration.class);
+    }
+
+    @Override
+    public org.bukkit.inventory.Merchant createMerchant(Component title) {
+        return createMerchant();
+    }
+
+    @Override
+    @SuppressWarnings("deprecation")
+    public org.bukkit.inventory.Merchant createMerchant(String title) {
+        return createMerchant();
+    }
+
+    @Override
+    public org.bukkit.inventory.Merchant createMerchant() {
+        return new org.bukkit.inventory.Merchant() {
+            private List<org.bukkit.inventory.MerchantRecipe> recipes = new ArrayList<>();
+            private org.bukkit.entity.HumanEntity trader;
+
+            @Override
+            public List<org.bukkit.inventory.MerchantRecipe> getRecipes() {
+                return List.copyOf(recipes);
+            }
+
+            @Override
+            public void setRecipes(List<org.bukkit.inventory.MerchantRecipe> recipes) {
+                this.recipes = recipes == null ? new ArrayList<>() : new ArrayList<>(recipes);
+            }
+
+            @Override
+            public org.bukkit.inventory.MerchantRecipe getRecipe(int i) throws IndexOutOfBoundsException {
+                return recipes.get(i);
+            }
+
+            @Override
+            public void setRecipe(int i, org.bukkit.inventory.MerchantRecipe recipe)
+                    throws IndexOutOfBoundsException {
+                recipes.set(i, Objects.requireNonNull(recipe, "recipe"));
+            }
+
+            @Override
+            public int getRecipeCount() {
+                return recipes.size();
+            }
+
+            @Override
+            public boolean isTrading() {
+                return trader != null;
+            }
+
+            @Override
+            public org.bukkit.entity.HumanEntity getTrader() {
+                return trader;
+            }
+        };
+    }
+
+    @Override
+    public org.bukkit.ServerLinks getServerLinks() {
+        return noopProxy(org.bukkit.ServerLinks.class);
+    }
+
+    @Override
+    public org.bukkit.entity.EntityFactory getEntityFactory() {
+        return noopProxy(org.bukkit.entity.EntityFactory.class);
+    }
+
+    @Override
+    public org.bukkit.util.CachedServerIcon getServerIcon() {
+        return emptyIcon;
+    }
+
+    @Override
+    public org.bukkit.util.CachedServerIcon loadServerIcon(java.io.File file)
+            throws IllegalArgumentException, Exception {
+        Objects.requireNonNull(file, "file");
+        return emptyIcon;
+    }
+
+    @Override
+    public org.bukkit.util.CachedServerIcon loadServerIcon(java.awt.image.BufferedImage image)
+            throws IllegalArgumentException, Exception {
+        Objects.requireNonNull(image, "image");
+        return emptyIcon;
+    }
+
+    @Override
+    @SuppressWarnings("deprecation")
+    public org.bukkit.generator.ChunkGenerator.ChunkData createChunkData(org.bukkit.World world) {
+        Objects.requireNonNull(world, "world");
+        return noopProxy(org.bukkit.generator.ChunkGenerator.ChunkData.class);
+    }
+
+    @Override
+    public org.bukkit.advancement.Advancement getAdvancement(NamespacedKey key) {
+        Objects.requireNonNull(key, "key");
+        return null;
+    }
+
+    @Override
+    public java.util.Iterator<org.bukkit.advancement.Advancement> advancementIterator() {
+        return java.util.Collections.emptyIterator();
+    }
+
+    @Override
+    public org.bukkit.loot.LootTable getLootTable(NamespacedKey key) {
+        Objects.requireNonNull(key, "key");
+        return null;
+    }
+
+    @Override
+    public List<org.bukkit.entity.Entity> selectEntities(
+            org.bukkit.command.CommandSender sender, String selector)
+            throws IllegalArgumentException {
+        Objects.requireNonNull(sender, "sender");
+        Objects.requireNonNull(selector, "selector");
+        String s = selector.trim();
+        if (s.equals("@a") || s.equals("@e")) {
+            return new ArrayList<>(getOnlinePlayers());
+        }
+        if (s.equals("@s") && sender instanceof org.bukkit.entity.Entity e) {
+            return List.of(e);
+        }
+        if ((s.equals("@p") || s.equals("@r")) && !getOnlinePlayers().isEmpty()) {
+            return List.of(getOnlinePlayers().iterator().next());
+        }
+        org.bukkit.entity.Player byName = getPlayerExact(s);
+        return byName != null ? List.of(byName) : List.of();
+    }
+
+    @Override
+    public org.bukkit.structure.StructureManager getStructureManager() {
+        return noopProxy(org.bukkit.structure.StructureManager.class);
+    }
+
+    @Override
+    @SuppressWarnings("deprecation")
+    public org.bukkit.UnsafeValues getUnsafe() {
+        return noopProxy(org.bukkit.UnsafeValues.class);
+    }
+
+    @Override
+    public com.destroystokyo.paper.entity.ai.MobGoals getMobGoals() {
+        return noopProxy(com.destroystokyo.paper.entity.ai.MobGoals.class);
+    }
+
+    @Override
+    public io.papermc.paper.datapack.DatapackManager getDatapackManager() {
+        return noopProxy(io.papermc.paper.datapack.DatapackManager.class);
+    }
+
+    @Override
+    public org.bukkit.potion.PotionBrewer getPotionBrewer() {
+        return noopProxy(org.bukkit.potion.PotionBrewer.class);
+    }
+
     @Override
     public org.bukkit.Server.Spigot spigot() {
         return serverSpigot;

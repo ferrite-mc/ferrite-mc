@@ -739,8 +739,21 @@ async fn main() {
         run_external(addr.parse().unwrap(), n).await;
         return;
     }
-    if !std::env::var("BOTS_ONLY_FIXTURE").is_ok_and(|v| v == "1") {
+    let fixture = std::path::PathBuf::from("vanilla/26.3/fixture-world/world");
+    let only_fixture = std::env::var("BOTS_ONLY_FIXTURE").is_ok_and(|v| v == "1");
+    let only_superflat = std::env::var("BOTS_ONLY_SUPERFLAT").is_ok_and(|v| v == "1");
+    if !only_fixture {
         run_world(None, n).await;
     }
-    run_world(Some("vanilla/26.3/fixture-world/world".into()), n).await;
+    if !only_superflat
+        && (only_fixture
+            || (fixture.exists() && std::path::Path::new("vanilla/26.3/generated").exists()))
+    {
+        run_world(Some(fixture), n).await;
+    } else if !only_superflat {
+        eprintln!(
+            "skipping fixture world benchmark ({} or vanilla/26.3/generated not found)",
+            fixture.display()
+        );
+    }
 }

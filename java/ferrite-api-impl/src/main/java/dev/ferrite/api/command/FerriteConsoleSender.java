@@ -16,9 +16,83 @@ import org.bukkit.permissions.PermissionAttachmentInfo;
 public final class FerriteConsoleSender extends UnsupportedConsoleCommandSenderBase {
 
     private final FerriteRuntime runtime;
+    private final java.util.List<org.bukkit.conversations.Conversation> conversations =
+            new java.util.ArrayList<>();
+    private final CommandSender.Spigot spigotDelegate = new CommandSender.Spigot() {
+        @Override
+        public void sendMessage(net.md_5.bungee.api.chat.BaseComponent component) {
+            if (component != null) {
+                FerriteConsoleSender.this.sendMessage(component.toPlainText());
+            }
+        }
+
+        @Override
+        public void sendMessage(net.md_5.bungee.api.chat.BaseComponent... components) {
+            if (components == null) {
+                return;
+            }
+            StringBuilder sb = new StringBuilder();
+            for (net.md_5.bungee.api.chat.BaseComponent c : components) {
+                if (c != null) {
+                    sb.append(c.toPlainText());
+                }
+            }
+            FerriteConsoleSender.this.sendMessage(sb.toString());
+        }
+    };
 
     public FerriteConsoleSender(FerriteRuntime runtime) {
         this.runtime = runtime;
+    }
+
+    @Override
+    public void sendRawMessage(String message) {
+        sendMessage(message);
+    }
+
+    @Override
+    public void sendRawMessage(UUID sender, String message) {
+        sendMessage(sender, message);
+    }
+
+    @Override
+    public boolean isConversing() {
+        return !conversations.isEmpty();
+    }
+
+    @Override
+    public void acceptConversationInput(String input) {
+        if (!conversations.isEmpty()) {
+            conversations.get(0).acceptInput(input);
+        }
+    }
+
+    @Override
+    public boolean beginConversation(org.bukkit.conversations.Conversation conversation) {
+        if (conversation == null || conversations.contains(conversation)) {
+            return false;
+        }
+        conversations.add(conversation);
+        conversation.begin();
+        return true;
+    }
+
+    @Override
+    public void abandonConversation(org.bukkit.conversations.Conversation conversation) {
+        abandonConversation(
+                conversation,
+                new org.bukkit.conversations.ConversationAbandonedEvent(
+                        conversation,
+                        new org.bukkit.conversations.ManuallyAbandonedConversationCanceller()));
+    }
+
+    @Override
+    public void abandonConversation(
+            org.bukkit.conversations.Conversation conversation,
+            org.bukkit.conversations.ConversationAbandonedEvent details) {
+        if (conversations.remove(conversation) && conversation != null) {
+            conversation.abandon(details);
+        }
     }
 
     @Override
@@ -60,8 +134,7 @@ public final class FerriteConsoleSender extends UnsupportedConsoleCommandSenderB
 
     @Override
     public CommandSender.Spigot spigot() {
-        // The Spigot delegate exposes NMS-only console internals the facade does not have.
-        throw Unsupported.exception("ConsoleCommandSender#spigot");
+        return spigotDelegate;
     }
 
     @Override
