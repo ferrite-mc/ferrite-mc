@@ -517,6 +517,30 @@ pub(super) fn place_desert_pyramid(
     p.create_chest(10, -11, 12, "north", "minecraft:chests/desert_pyramid");
     p.create_chest(8, -11, 10, "east", "minecraft:chests/desert_pyramid");
     p.create_chest(12, -11, 10, "west", "minecraft:chests/desert_pyramid");
+
+    // 1.20+ / 26.3 archaeology cellar room (`addCellar`: origin at (16, -4, 13))
+    let sand = st("minecraft:sand");
+    let suspicious_sand = st("minecraft:suspicious_sand[dusted=0]");
+    let stairs_w =
+        st("minecraft:sandstone_stairs[facing=west,half=bottom,shape=straight,waterlogged=false]");
+    p.fill_box(13, -4, 13, 19, -1, 19, cut, air);
+    p.fill_box(14, -4, 14, 18, -4, 18, sand, sand);
+    p.fill_box(14, -3, 14, 18, -2, 18, sand, sand);
+    // Stairway leading down into the cellar from (13, -1, 17)
+    p.place(stairs_w, 13, -1, 17);
+    p.place(stairs_w, 14, -2, 17);
+    p.place(stairs_w, 15, -3, 17);
+    p.fill_box(13, 0, 17, 15, 0, 17, air, air);
+    // Suspicious sand pockets in the cellar floor
+    for &(sx, sy, sz) in &[
+        (15, -3, 15),
+        (17, -3, 15),
+        (16, -3, 16),
+        (15, -3, 18),
+        (17, -3, 18),
+    ] {
+        p.place(suspicious_sand, sx, sy, sz);
+    }
 }
 
 /// `JungleTemplePiece.postProcess` (12×10×15).
@@ -610,6 +634,32 @@ pub(super) fn place_jungle_pyramid(
         -2,
         11,
     );
+    // Tripwire hooks, string, redstone dust, and sticky pistons
+    p.place(
+        st("minecraft:tripwire_hook[attached=true,facing=east,powered=false]"),
+        1,
+        -3,
+        8,
+    );
+    p.place(
+        st("minecraft:tripwire_hook[attached=true,facing=west,powered=false]"),
+        4,
+        -3,
+        8,
+    );
+    let wire = st(
+        "minecraft:tripwire[attached=true,disarmed=false,east=true,north=false,powered=false,south=false,west=true]",
+    );
+    p.place(wire, 2, -3, 8);
+    p.place(wire, 3, -3, 8);
+    let redstone = st("minecraft:redstone_wire");
+    p.fill_box(5, -3, 7, 5, -3, 9, redstone, redstone);
+    p.place(
+        st("minecraft:sticky_piston[extended=false,facing=up]"),
+        9,
+        -3,
+        3,
+    );
 
     // Main chest and hidden chest
     p.create_chest(8, -3, 3, "north", "minecraft:chests/jungle_temple");
@@ -696,6 +746,22 @@ pub(super) fn place_ocean_monument(
     p.place(lantern, 31, 10, 26);
     p.place(lantern, 26, 10, 31);
     p.place(lantern, 31, 10, 31);
+
+    // Interior room grid & colonnades across wings and central hall
+    for &rx in &[8, 16, 41, 49] {
+        for &rz in &[8, 16] {
+            p.fill_box(rx, 1, rz, rx + 1, 10, rz + 1, bricks, bricks);
+            p.place(lantern, rx, 6, rz);
+        }
+    }
+    for &rx in &[16, 24, 33, 41] {
+        for &rz in &[24, 33, 41] {
+            if !(25..=32).contains(&rx) || !(25..=32).contains(&rz) {
+                p.fill_box(rx, 4, rz, rx, 11, rz, dark, dark);
+                p.place(lantern, rx, 8, rz);
+            }
+        }
+    }
 
     // Underwater prismarine support stilts along the perimeter grid
     for x in (0..=57).step_by(7) {
@@ -795,6 +861,11 @@ mod tests {
         place_desert_pyramid(&mut chunk, &mut random, 777, 0, 0, 64);
         assert!(chunk.blocks.contains(&st("minecraft:sandstone")));
         assert!(chunk.blocks.contains(&st("minecraft:tnt[unstable=false]")));
+        assert!(
+            chunk
+                .blocks
+                .contains(&st("minecraft:suspicious_sand[dusted=0]"))
+        );
         assert_eq!(chunk.entities.len(), 4);
     }
 
@@ -812,6 +883,11 @@ mod tests {
         let mut random = super::super::ore_features::decoration_random(777, 0, 0, 0, 4);
         place_jungle_pyramid(&mut chunk, &mut random, 777, 0, 0, 64);
         assert!(chunk.blocks.contains(&st("minecraft:mossy_cobblestone")));
+        assert!(
+            chunk
+                .blocks
+                .contains(&st("minecraft:sticky_piston[extended=false,facing=up]"))
+        );
         assert_eq!(chunk.entities.len(), 2);
     }
 

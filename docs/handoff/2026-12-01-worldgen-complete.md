@@ -70,10 +70,10 @@
 - `cargo fmt --all` — 통과
 - `cargo clippy --workspace --all-targets -- -D warnings` — 통과
 - `cargo test --workspace --release` — 전 크레이트·유닛·통합·독테스트 통과
-- P1 최적화(`86fc14b3` + `MaterialSystem` 핫루프): 오라클 355청크 스위트 `61.23s → 29.48s → 26.99s` (**2.27× 가속**), 전 항목 패리티 0 회귀 (`BiomeSet` 비트마스크, 불필요한 컬럼 재스캔 제거, 스탬프 기반 2D/3D 노이즈 캐시, `GenSurfaceEnv` 플랫 배열 바이옴/컬럼 캐시, 모노모피제이션)
+- P1 최적화(`86fc14b3` + `MaterialSystem` 핫루프 + 전 차원 `Prebuilt` 스테이지 캐시): 오라클 355청크 스위트 `61.23s → 29.48s → 26.99s → 25.81s` (**2.37× 가속**), 전 항목 패리티 0 회귀 (`BiomeSet` 비트마스크, 불필요한 컬럼 재스캔 제거, 스탬프 기반 2D/3D 노이즈 캐시, `GenSurfaceEnv` 플랫 배열 바이옴/컬럼 캐시, 모노모피제이션, 오버월드·네더·엔드 `Prebuilt` 캐시 공유 및 한도 256)
 - P3 비-Jigsaw 구조물 실배치 전체 완료 (20종):
   - 바닐라 NBT 템플릿 15종 (`place_template_structures`): `ruined_portal*`(7종)·`nether_fossil`·`shipwreck*`(2종)·`igloo`·`ocean_ruin_*`(2종)·`mansion`·`end_city` (`Mirror::LeftRight`/`FrontBack` 및 피스·템플릿 캐시 포함)
-  - 절차적 구조물 5종 (`place_procedural_structures`, `rust_procedural_structures.rs`): `buried_treasure`·`swamp_hut`·`desert_pyramid`·`jungle_pyramid`·`monument` (루트 상자 포함)
+  - 절차적 구조물 5종 (`place_procedural_structures`, `rust_procedural_structures.rs`): `buried_treasure`·`swamp_hut`·`desert_pyramid`(고고학 지하실/`suspicious_sand` 포함)·`jungle_pyramid`(트립와이어·레드스톤·끈끈이 피스톤 포함)·`monument`(내부 회랑·기둥·금 블록 코어 포함) (루트 상자 포함)
 - P5 진단: `dandelion`/`poppy` 1개 패치 누락은 `flower_forest`에서 `trees_flower_forest`가 `flower_flower_forest`보다 선행할 때 인접 청크 나무 잎 오버행이 `MOTION_BLOCKING` 높이를 올려 발생하는 크로스청크 트리 경계 영향으로 확인
 
 ## 5. 향후 아키텍처 과제 (선택)

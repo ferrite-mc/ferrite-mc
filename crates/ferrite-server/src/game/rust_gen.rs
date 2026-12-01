@@ -268,10 +268,24 @@ impl DimHost<'_> {
             .generator
             .beardifier_for_chunk(self.dimension, chunk.0, chunk.1);
         let mut buf = Vec::new();
-        let (_c, _active) = self
+        let (c, active) = self
             .generator
             .generator_for(self.dimension)
             .generate_chunk_into_u16_with(chunk.0, chunk.1, &mut buf, beardifier.as_ref(), true);
+        {
+            let mut stash = self.generator.prebuilt.lock().unwrap();
+            if stash.len() >= 256 {
+                stash.clear();
+            }
+            stash.insert(
+                (self.dimension, chunk.0, chunk.1),
+                Prebuilt {
+                    chunk: c,
+                    active,
+                    blocks: buf.clone(),
+                },
+            );
+        }
         let arc = Arc::new(buf);
         if self.dimension == Dimension::Nether {
             let mut guard = self.generator.nether_terrain.lock().unwrap();
@@ -1058,7 +1072,7 @@ pub struct RustGenerator {
     /// `OCEAN_FLOOR_WG` heights (first free y) of overworld chunks, for the ore probes.
     floors: std::sync::Mutex<HashMap<(i32, i32), Arc<Terrain>>>,
     /// Terrain built for a neighbour's ore step, kept for the chunk's own `generate`.
-    prebuilt: std::sync::Mutex<HashMap<(i32, i32), Prebuilt>>,
+    prebuilt: std::sync::Mutex<HashMap<(Dimension, i32, i32), Prebuilt>>,
     /// Raw Nether terrain cache for 3×3 neighbour feature lookups (bounded to 2048 chunks).
     nether_terrain: std::sync::Mutex<ChunkBlocksCache>,
 }
@@ -2571,11 +2585,11 @@ impl RustGenerator {
         let structured = buffer[..active * 4096].to_vec();
         {
             let mut stash = self.prebuilt.lock().unwrap();
-            if stash.len() >= 96 {
+            if stash.len() >= 256 {
                 stash.clear();
             }
             stash.insert(
-                (x, z),
+                (Dimension::Overworld, x, z),
                 Prebuilt {
                     chunk,
                     active,
@@ -3030,9 +3044,7 @@ impl ChunkGenerator for RustGenerator {
             static RAW_BLOCKS: std::cell::RefCell<Vec<u16>> = const { std::cell::RefCell::new(Vec::new()) };
         }
         let mut raw_blocks = RAW_BLOCKS.with(|cell| std::mem::take(&mut *cell.borrow_mut()));
-        let prebuilt = (dimension == Dimension::Overworld)
-            .then(|| self.prebuilt.lock().unwrap().remove(&(x, z)))
-            .flatten();
+        let prebuilt = self.prebuilt.lock().unwrap().remove(&(dimension, x, z));
         let (mut chunk, active_sections) = if let Some(built) = prebuilt {
             raw_blocks = built.blocks;
             (built.chunk, built.active)
