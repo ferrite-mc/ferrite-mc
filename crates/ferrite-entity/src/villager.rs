@@ -235,6 +235,27 @@ impl VillagerType {
             _ => return None,
         })
     }
+
+    /// Vanilla `VillagerType.byBiome`: maps a biome id (`minecraft:` optional) to its villager type.
+    pub fn from_biome(biome: &str) -> Self {
+        let short = biome.strip_prefix("minecraft:").unwrap_or(biome);
+        match short {
+            "desert" | "badlands" | "eroded_badlands" | "wooded_badlands" => Self::Desert,
+            "jungle" | "bamboo_jungle" | "sparse_jungle" => Self::Jungle,
+            "savanna" | "savanna_plateau" | "windswept_savanna" => Self::Savanna,
+            "snowy_plains" | "ice_spikes" | "snowy_taiga" | "snowy_beach" | "snowy_slopes"
+            | "frozen_ocean" | "deep_frozen_ocean" | "frozen_river" | "frozen_peaks"
+            | "jagged_peaks" | "grove" => Self::Snow,
+            "swamp" | "mangrove_swamp" => Self::Swamp,
+            "taiga"
+            | "old_growth_pine_taiga"
+            | "old_growth_spruce_taiga"
+            | "windswept_hills"
+            | "windswept_gravelly_hills"
+            | "windswept_forest" => Self::Taiga,
+            _ => Self::Plains,
+        }
+    }
 }
 
 /// The activity a villager follows from its daily schedule.
@@ -906,6 +927,9 @@ pub fn tick(
     let before = (state.profession, state.level, state.villager_type);
     let day = day_time.div_euclid(24_000);
     if state.restock_day != day {
+        if state.restock_day >= 0 {
+            state.gossips.decay();
+        }
         state.restocks_today = 0;
         state.restock_day = day;
     }
@@ -1003,12 +1027,19 @@ pub fn tick(
         state.restocks_today = state.restocks_today.saturating_add(1);
     }
 
+    let sleeping =
+        activity == Activity::Rest && state.bed.is_some_and(|bed| workstation_reached(pos, bed));
     state.activity = activity;
     if let Some(data) = store.data_mut(key) {
         let identity_changed = before != (state.profession, state.level, state.villager_type);
         data.villager = Some(state.clone());
         if identity_changed {
             sync_metadata(&mut data.metadata, &state);
+        }
+        // Vanilla `Pose::SLEEPING = 2`, `Pose::STANDING = 0`.
+        let desired_pose = if sleeping { 2 } else { 0 };
+        if data.metadata.pose() != desired_pose {
+            data.metadata.set_pose(desired_pose);
         }
     }
 }
@@ -2197,5 +2228,65 @@ mod tests {
             assert!(pos.x.is_finite() && yaw.is_finite());
         }
         assert_eq!(store.len(), 200);
+    }
+
+    #[test]
+    fn villager_type_from_biome_and_daily_gossip_decay_and_sleeping_pose() {
+        assert_eq!(
+            VillagerType::from_biome("minecraft:desert"),
+            VillagerType::Desert
+        );
+        assert_eq!(
+            VillagerType::from_biome("minecraft:bamboo_jungle"),
+            VillagerType::Jungle
+        );
+        assert_eq!(
+            VillagerType::from_biome("minecraft:savanna_plateau"),
+            VillagerType::Savanna
+        );
+        assert_eq!(
+            VillagerType::from_biome("minecraft:snowy_plains"),
+            VillagerType::Snow
+        );
+        assert_eq!(
+            VillagerType::from_biome("minecraft:mangrove_swamp"),
+            VillagerType::Swamp
+        );
+        assert_eq!(
+            VillagerType::from_biome("minecraft:taiga"),
+            VillagerType::Taiga
+        );
+        assert_eq!(
+            VillagerType::from_biome("minecraft:forest"),
+            VillagerType::Plains
+        );
+
+        let mut store = EntityStore::default();
+        let mut rng = crate::rng::Rng::new(7);
+        let mut rec = crate::mob::new_mob(MobKind::Villager, Vec3::new(0.5, 64.0, 0.5), &mut rng);
+        let mut st = VillagerState::new(VillagerType::Desert, [0.5, 64.0, 0.5]);
+        let player = Uuid::from_u128(0xABCD);
+        st.gossips.set(player, GossipType::MinorNegative, 25);
+        let before_gossip = st.gossips.get(player, GossipType::MinorNegative);
+        assert!(before_gossip > 0);
+        st.bed = Some([0, 64, 0]);
+        rec.data.villager = Some(st);
+        let key = store.insert(rec);
+        let bed = Flat::with("red_bed", [0, 64, 0]);
+        // Nighttime at claimed bed -> Pose::Sleeping (2)
+        tick(&mut store, key, &bed, 13_000, 13_000);
+        assert_eq!(store.data(key).unwrap().metadata.pose(), 2);
+        // Next day morning -> Pose::Standing (0) and daily gossip decay fired
+        tick(&mut store, key, &bed, 25_000, 25_000);
+        assert_eq!(store.data(key).unwrap().metadata.pose(), 0);
+        let after_gossip = store
+            .data(key)
+            .unwrap()
+            .villager
+            .as_ref()
+            .unwrap()
+            .gossips
+            .get(player, GossipType::MinorNegative);
+        assert!(after_gossip < before_gossip);
     }
 }

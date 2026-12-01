@@ -29,9 +29,67 @@ pub const SPAWN_RADIUS: f64 = 32.0;
 /// Vanilla raids only happen in the Overworld.
 pub const RAID_DIMENSION: &str = "overworld";
 
+/// Vanilla 26.3 `Raid$RaiderType.spawnsPerWaveBeforeBonus` tables (index 1..=7 = waves 1..=7).
+const VINDICATOR_PER_WAVE: [u32; 8] = [0, 0, 2, 0, 1, 4, 2, 5];
+const EVOKER_PER_WAVE: [u32; 8] = [0, 0, 0, 0, 0, 1, 1, 2];
+const PILLAGER_PER_WAVE: [u32; 8] = [0, 4, 3, 3, 4, 4, 4, 2];
+const WITCH_PER_WAVE: [u32; 8] = [0, 0, 0, 0, 3, 0, 0, 1];
+const RAVAGER_PER_WAVE: [u32; 8] = [0, 0, 0, 1, 0, 1, 0, 2];
+
 /// Number of waves for a Bad Omen amplifier (level I is 3 waves, each extra level adds one).
 pub fn wave_count(bad_omen_amplifier: i32) -> u32 {
     3 + bad_omen_amplifier.clamp(0, 2) as u32
+}
+
+/// Vanilla 26.3 `Raid.getNumGroups(Difficulty)` plus the bonus wave when `bad_omen_amplifier >= 1`.
+/// `difficulty`: `1 = Easy (3)`, `2 = Normal (5)`, `3 = Hard (7)`.
+pub fn wave_count_for_difficulty(difficulty: i32, bad_omen_amplifier: i32) -> u32 {
+    let base = match difficulty {
+        1 => 3,
+        2 => 5,
+        3 => 7,
+        _ => 0,
+    };
+    if base == 0 {
+        0
+    } else if bad_omen_amplifier >= 1 {
+        base + 1
+    } else {
+        base
+    }
+}
+
+/// Vanilla 26.3 `Raid.getDefaultNumSpawns` for zero-based `wave` (`0..=6`) and `is_bonus`.
+///
+/// Matches `Raid$RaiderType.spawnsPerWaveBeforeBonus` with Pillager placed first so the wave-0
+/// captain is always a pillager.
+pub fn wave_raiders_for_difficulty(wave: u32, difficulty: i32, is_bonus: bool) -> Vec<MobKind> {
+    let base_waves = match difficulty {
+        1 => 3u32,
+        2 => 5u32,
+        3 => 7u32,
+        _ => return Vec::new(),
+    };
+    // Vanilla indexes `spawnsPerWaveBeforeBonus` by 1-based wave (`1..=7`); bonus wave reuses
+    // `numGroups` (the last regular wave index).
+    let idx = if is_bonus {
+        base_waves as usize
+    } else {
+        ((wave + 1) as usize).min(7)
+    };
+    let mut raiders = Vec::new();
+    for (kind, table) in [
+        (MobKind::Pillager, &PILLAGER_PER_WAVE),
+        (MobKind::Vindicator, &VINDICATOR_PER_WAVE),
+        (MobKind::Evoker, &EVOKER_PER_WAVE),
+        (MobKind::Witch, &WITCH_PER_WAVE),
+        (MobKind::Ravager, &RAVAGER_PER_WAVE),
+    ] {
+        for _ in 0..table[idx] {
+            raiders.push(kind);
+        }
+    }
+    raiders
 }
 
 /// The raiders of one wave, in spawn order. The first raider of the first wave is the captain,
@@ -94,6 +152,33 @@ mod tests {
         assert_eq!(wave_raiders(0)[0], MobKind::Pillager);
         assert!(wave_raiders(2).contains(&MobKind::Witch));
         assert_eq!(RAID_DIMENSION, "overworld");
+    }
+
+    #[test]
+    fn vanilla_raider_type_tables_match_26_3_waves() {
+        assert_eq!(wave_count_for_difficulty(0, 0), 0);
+        assert_eq!(wave_count_for_difficulty(1, 0), 3);
+        assert_eq!(wave_count_for_difficulty(2, 0), 5);
+        assert_eq!(wave_count_for_difficulty(3, 0), 7);
+        assert_eq!(wave_count_for_difficulty(3, 1), 8);
+
+        // Wave 1 (index 0): 4 pillagers
+        let w1 = wave_raiders_for_difficulty(0, 2, false);
+        assert_eq!(w1, vec![MobKind::Pillager; 4]);
+        // Wave 4 (index 3): 4 pillagers, 1 vindicator, 3 witches
+        let w4 = wave_raiders_for_difficulty(3, 2, false);
+        assert_eq!(w4.iter().filter(|&&k| k == MobKind::Pillager).count(), 4);
+        assert_eq!(w4.iter().filter(|&&k| k == MobKind::Vindicator).count(), 1);
+        assert_eq!(w4.iter().filter(|&&k| k == MobKind::Witch).count(), 3);
+        // Wave 7 (index 6): 2 pillagers, 5 vindicators, 2 evokers, 1 witch, 2 ravagers
+        let w7 = wave_raiders_for_difficulty(6, 3, false);
+        assert_eq!(w7.iter().filter(|&&k| k == MobKind::Pillager).count(), 2);
+        assert_eq!(w7.iter().filter(|&&k| k == MobKind::Vindicator).count(), 5);
+        assert_eq!(w7.iter().filter(|&&k| k == MobKind::Evoker).count(), 2);
+        assert_eq!(w7.iter().filter(|&&k| k == MobKind::Witch).count(), 1);
+        assert_eq!(w7.iter().filter(|&&k| k == MobKind::Ravager).count(), 2);
+        // Bonus wave on Hard reuses wave 7
+        assert_eq!(wave_raiders_for_difficulty(7, 3, true), w7);
     }
 }
 

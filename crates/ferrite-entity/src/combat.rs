@@ -93,10 +93,37 @@ pub fn damage_scale(strength: f64) -> f64 {
     0.2 + strength.clamp(0.0, 1.0).powi(2) * 0.8
 }
 
-/// Vanilla `Player.attack` critical condition: falling, not on the ground, not sprinting.
-/// Climbing, water and blindness are not modelled.
+/// Vanilla `Player.attack` critical condition: falling, not on the ground, not sprinting,
+/// not on a climbable block, not in water, not blinded, and not riding a vehicle.
+pub fn can_critical_full(
+    on_ground: bool,
+    fall_distance: f64,
+    sprinting: bool,
+    on_climbable: bool,
+    in_water: bool,
+    has_blindness: bool,
+    is_passenger: bool,
+) -> bool {
+    !on_ground
+        && fall_distance > 0.0
+        && !sprinting
+        && !on_climbable
+        && !in_water
+        && !has_blindness
+        && !is_passenger
+}
+
+/// Shorthand for [`can_critical_full`] when climbable/water/blindness/passenger are all false.
 pub fn can_critical(on_ground: bool, fall_distance: f64, sprinting: bool) -> bool {
-    !on_ground && fall_distance > 0.0 && !sprinting
+    can_critical_full(
+        on_ground,
+        fall_distance,
+        sprinting,
+        false,
+        false,
+        false,
+        false,
+    )
 }
 
 /// Vanilla sweep condition: a sword, a nearly full attack strength, on the ground and not
@@ -739,6 +766,21 @@ mod tests {
         assert!(!can_critical(true, 1.5, false));
         assert!(!can_critical(false, 0.0, false));
         assert!(!can_critical(false, 1.5, true));
+        assert!(can_critical_full(
+            false, 1.5, false, false, false, false, false
+        ));
+        assert!(!can_critical_full(
+            false, 1.5, false, true, false, false, false
+        ));
+        assert!(!can_critical_full(
+            false, 1.5, false, false, true, false, false
+        ));
+        assert!(!can_critical_full(
+            false, 1.5, false, false, false, true, false
+        ));
+        assert!(!can_critical_full(
+            false, 1.5, false, false, false, false, true
+        ));
         assert!(can_sweep(true, 0.95, true, false));
         assert!(!can_sweep(false, 0.95, true, false));
         assert!(!can_sweep(true, 0.5, true, false));

@@ -4614,12 +4614,25 @@ pub fn tick_full_with_scratch(
                 vel.y *= drag;
             }
         }
-        // `BOUNCINESS`: a bouncy cube rebounds off the ground instead of stopping.
-        if on_ground
+        // `SlimeBlock.updateEntityMovementAfterFallOn` / `SlimeBlock.fallOn`: landing on a slime
+        // block rebounds vertical velocity and suppresses fall damage.
+        let end = store.pos(key).unwrap_or_default();
+        let on_slime_block = on_ground
+            && ferrite_data::blocks::default_state("minecraft:slime_block").is_some_and(|slime| {
+                blocks.block_state(
+                    end.x.floor() as i32,
+                    (end.y - 0.2).floor() as i32,
+                    end.z.floor() as i32,
+                ) == Some(slime)
+            });
+        if on_slime_block && !in_water && fall_speed < -0.1 {
+            vel.y = (-fall_speed).min(1.0);
+        } else if on_ground
             && !in_water
             && fall_speed < -0.1
             && let Some(absorbed) = &sulfur
         {
+            // `BOUNCINESS`: a bouncy cube rebounds off the ground instead of stopping.
             let bounce = crate::sulfur::bounciness(absorbed);
             if bounce > 0.0 {
                 vel.y = (-fall_speed * bounce * 0.9).min(1.0);
@@ -4628,7 +4641,6 @@ pub fn tick_full_with_scratch(
         store.set_vel(key, vel);
 
         // Fall distance grows while airborne and hurts on the landing tick.
-        let end = store.pos(key).unwrap_or_default();
         let fallen = (start.y - end.y).max(0.0) as f32;
         let Some(state) = mob::state_mut(store, key) else {
             continue;
@@ -4636,7 +4648,7 @@ pub fn tick_full_with_scratch(
         if on_ground {
             let distance = state.fall_distance + fallen;
             state.fall_distance = 0.0;
-            if distance > 0.0 {
+            if distance > 0.0 && !on_slime_block {
                 mob::apply_fall_damage(store, key, distance);
             }
         } else {

@@ -4655,10 +4655,15 @@ impl Player {
         {
             self.survival.air = air_before;
         }
+        let on_slime_block = !self.sneaking
+            && ferrite_data::blocks::default_state("slime_block").is_some_and(|slime| {
+                blocks.block_state(feet[0], (self.pos[1] - 0.2).floor() as i32, feet[2])
+                    == Some(slime)
+            });
         for (kind, amount) in damage.into_iter().flatten() {
             if (fire_resistance && matches!(kind, DamageKind::Lava | DamageKind::Fire))
                 || (water_breathing && kind == DamageKind::Drown)
-                || (slow_falling && kind == DamageKind::Fall)
+                || ((slow_falling || on_slime_block) && kind == DamageKind::Fall)
                 || (!rules.fire_damage && matches!(kind, DamageKind::Lava | DamageKind::Fire))
                 || (!rules.drowning_damage && kind == DamageKind::Drown)
                 || (!rules.fall_damage && kind == DamageKind::Fall)
@@ -14590,7 +14595,47 @@ impl Region {
             let breach_level = combat::enchantment_level(&stack, "minecraft:breach");
             let bane_level = combat::enchantment_level(&stack, "minecraft:bane_of_arthropods");
             let mut damage = stats.attack_damage * combat::damage_scale(strength);
-            let critical = combat::can_critical(p.ground, fall_distance, p.survival.sprinting);
+            let feet_block = ctx.source.as_deref().and_then(|source| {
+                source
+                    .block(
+                        p.pos[0].floor() as i32,
+                        p.pos[1].floor() as i32,
+                        p.pos[2].floor() as i32,
+                    )
+                    .and_then(|s| u16::try_from(s).ok())
+            });
+            let on_climbable = feet_block.is_some_and(|st| {
+                ferrite_data::blocks::state(st).is_some_and(|(name, _)| {
+                    matches!(
+                        name.trim_start_matches("minecraft:"),
+                        "ladder"
+                            | "vine"
+                            | "weeping_vines"
+                            | "weeping_vines_plant"
+                            | "twisting_vines"
+                            | "twisting_vines_plant"
+                            | "scaffolding"
+                            | "cave_vines"
+                            | "cave_vines_plant"
+                    )
+                })
+            });
+            let in_water = feet_block.is_some_and(|st| {
+                ferrite_data::block_props::get(st)
+                    .fluid
+                    .is_some_and(|(kind, _, _)| kind == ferrite_data::block_props::FluidKind::Water)
+            });
+            let has_blindness = p.effects.has(ferrite_entity::effect::Effect::Blindness);
+            let is_passenger = super::ride::vehicle_of(p.uuid).is_some();
+            let critical = combat::can_critical_full(
+                p.ground,
+                fall_distance,
+                p.survival.sprinting,
+                on_climbable,
+                in_water,
+                has_blindness,
+                is_passenger,
+            );
             if critical {
                 damage *= combat::CRITICAL_MULTIPLIER;
             }
