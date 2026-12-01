@@ -17,6 +17,8 @@ set -euo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 out="${1:-$root/target/pgo-release}"
 bots="${PGO_TRAIN_BOTS:-300}"
+walk_secs="${PGO_WALK_SECS:-30}"
+rm -rf "$out/data"
 mkdir -p "$out/data"
 
 profdata="$(find "${RUSTUP_HOME:-$HOME/.rustup}/toolchains" -name 'llvm-profdata*' -type f | head -1)"
@@ -32,8 +34,8 @@ echo "[1/4] Building instrumented training binary (examples/bots)..."
 RUSTFLAGS="-Cprofile-generate=$out/data" CARGO_TARGET_DIR="$out/gen" \
     cargo build --release -p ferrite-server --example bots
 
-echo "[2/4] Collecting PGO profile with $bots walking bots..."
-BOTS_STAGGER_MS=5 BOTS_VIEW=6 BOTS_FORCELOAD=10 BOTS_WALK_SECS=30 \
+echo "[2/4] Collecting PGO profile with $bots walking bots (${walk_secs}s)..."
+BOTS_STAGGER_MS=5 BOTS_VIEW=6 BOTS_FORCELOAD=10 BOTS_WALK_SECS="$walk_secs" \
     "$out/gen/release/examples/bots" "$bots" > "$out/train.log" 2>&1
 
 echo "[3/4] Merging LLVM profile data..."
