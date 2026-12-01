@@ -1346,10 +1346,10 @@ impl NoiseChunkGenerator {
 
         if !climate_varies_y {
             let mut surf_sec = [0u32; 64];
-            for bz in 0..4 {
-                let wz = base_z + (bz * 4) as i32;
-                for bx in 0..4 {
-                    let wx = base_x + (bx * 4) as i32;
+            for bx in 0..4 {
+                let wx = base_x + (bx * 4) as i32;
+                for bz in 0..4 {
+                    let wz = base_z + (bz * 4) as i32;
                     let target = self.settings.climate.sample_cached(
                         FunctionContext::new(wx, min_y + 64, wz),
                         &self.noises,
@@ -1364,10 +1364,10 @@ impl NoiseChunkGenerator {
             }
             section_biomes.fill(surf_sec);
         } else if !self.settings.climate.horizontal_channels_depend_on_y() {
-            for bz in 0..4 {
-                let wz = base_z + (bz * 4) as i32;
-                for bx in 0..4 {
-                    let wx = base_x + (bx * 4) as i32;
+            for bx in 0..4 {
+                let wx = base_x + (bx * 4) as i32;
+                for bz in 0..4 {
+                    let wz = base_z + (bz * 4) as i32;
                     let base_2d = self.settings.climate.sample_2d_channels_cached(
                         FunctionContext::new(wx, sea_level + 4, wz),
                         &self.noises,

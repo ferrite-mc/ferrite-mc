@@ -3072,14 +3072,10 @@ impl World<'_> {
             }
             let lower = set_property(state, "half", "lower");
             let upper = set_property(state, "half", "upper");
-            if let Some(at) = self.index(pos[0], pos[1], pos[2]) {
-                self.blocks[at] = lower;
-            }
-            if let Some(at) = self.index(pos[0], pos[1] + 1, pos[2]) {
-                self.blocks[at] = upper;
-            }
-        } else if let Some(at) = self.index(pos[0], pos[1], pos[2]) {
-            self.blocks[at] = state;
+            self.set_world_block(pos[0], pos[1], pos[2], lower);
+            self.set_world_block(pos[0], pos[1] + 1, pos[2], upper);
+        } else {
+            self.set_world_block(pos[0], pos[1], pos[2], state);
         }
     }
 
@@ -6330,9 +6326,7 @@ impl World<'_> {
 
     fn iceberg_set(&mut self, overlay: &mut HashMap<[i32; 3], u16>, p: [i32; 3], state: u16) {
         overlay.insert(p, state);
-        if let Some(at) = self.index(p[0], p[1], p[2]) {
-            self.blocks[at] = state;
-        }
+        self.set_world_block(p[0], p[1], p[2], state);
     }
 
     #[allow(clippy::too_many_arguments)]

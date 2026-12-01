@@ -43,8 +43,11 @@ Added all remaining vanilla 26.3 decoration steps, placement modifiers (`count_o
 | `packed_ice` | 6,312 | 6,292 | 6,291 (99.67%) |
 | `blue_ice` | 101 | 100 | 100 (99.01%, 100% precision) |
 | `snow_block` | 420 | 420 | **420 (100.00%)** |
-| `ice` | 11,140 | 11,140 | **11,126 (99.87%)** |
+| `ice` | 11,140 | 11,129 | **11,129 (99.90% recall, 100.00% precision)** |
 | `snow` | 419 | 419 | **419 (100.00%)** |
+
+**Nether Biomes (225 chunks, 230,400 cells):**
+- **`0 / 230,400` diffs (100.0000% exact)** — achieved by matching vanilla's `LevelChunkSection.fillBiomesFromNoise` `(bx, bz)` loop order in `crates/ferrite-worldgen/src/chunk_gen.rs` together with `MultiNoiseBiomeSource` thread-local `lastResult` RTree tie-break hint (`biome.rs`).
 
 **Nether (`-3..=3, -3..=3`, 49 chunks):**
 | Block | Vanilla | Ours | Exact Match |
