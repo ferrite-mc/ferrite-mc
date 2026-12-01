@@ -219,6 +219,33 @@ pub trait DynamicHostBridge: Send + Sync {
     fn set_world_time(&self, _time: i64) {}
     /// Gives an item stack (`minecraft:diamond`, etc.) to a player.
     fn give_item(&self, _player: Uuid, _item: &str, _amount: u8) {}
+    /// Sets a player's experience level.
+    fn set_level(&self, _player: Uuid, _level: i32) {}
+    /// Applies a potion effect (`minecraft:speed`, etc.) to a player.
+    fn add_potion_effect(
+        &self,
+        _player: Uuid,
+        _effect: &str,
+        _duration_ticks: i32,
+        _amplifier: u8,
+    ) {
+    }
+    /// Spawns a particle burst visible to one player.
+    #[allow(clippy::too_many_arguments)]
+    fn spawn_particle(
+        &self,
+        _player: Uuid,
+        _particle: &str,
+        _x: f64,
+        _y: f64,
+        _z: f64,
+        _count: i32,
+    ) {
+    }
+    /// Returns whether `player` is an operator (`true` by default when no op provider overrides).
+    fn is_op(&self, _player: Uuid) -> bool {
+        true
+    }
 }
 
 static HOST_BRIDGE: RwLock<Option<Arc<dyn DynamicHostBridge>>> = RwLock::new(None);
@@ -308,6 +335,28 @@ pub struct FerriteHostCallbacks {
     /// Gives an item stack (`item_ptr`/`item_len`, `amount`) to one player.
     pub give_item:
         extern "C" fn(uuid_ptr: *const u8, item_ptr: *const u8, item_len: usize, amount: u8),
+    /// Sets a player's experience level.
+    pub set_level: extern "C" fn(uuid_ptr: *const u8, level: i32),
+    /// Applies a potion effect (`effect_ptr`/`effect_len`, `duration_ticks`, `amplifier`) to one player.
+    pub add_potion_effect: extern "C" fn(
+        uuid_ptr: *const u8,
+        effect_ptr: *const u8,
+        effect_len: usize,
+        duration_ticks: i32,
+        amplifier: u8,
+    ),
+    /// Spawns particles visible to one player at `(x, y, z)`.
+    pub spawn_particle: extern "C" fn(
+        uuid_ptr: *const u8,
+        particle_ptr: *const u8,
+        particle_len: usize,
+        x: f64,
+        y: f64,
+        z: f64,
+        count: i32,
+    ),
+    /// Checks whether a player is an operator (`1` = op, `0` = not op).
+    pub is_op: extern "C" fn(uuid_ptr: *const u8) -> u8,
 }
 
 unsafe impl Send for FerriteHostCallbacks {}
@@ -741,6 +790,88 @@ extern "C" fn host_callback_give_item(
     }
 }
 
+extern "C" fn host_callback_set_level(uuid_ptr: *const u8, level: i32) {
+    let Some(uuid) = read_uuid_ptr(uuid_ptr) else {
+        return;
+    };
+    let bridge = HOST_BRIDGE
+        .read()
+        .unwrap_or_else(|p| p.into_inner())
+        .clone();
+    if let Some(bridge) = bridge {
+        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            bridge.set_level(uuid, level);
+        }));
+    }
+}
+
+extern "C" fn host_callback_add_potion_effect(
+    uuid_ptr: *const u8,
+    effect_ptr: *const u8,
+    effect_len: usize,
+    duration_ticks: i32,
+    amplifier: u8,
+) {
+    let Some(uuid) = read_uuid_ptr(uuid_ptr) else {
+        return;
+    };
+    let Some(effect) = read_bounded_utf8(effect_ptr, effect_len, 256) else {
+        return;
+    };
+    let bridge = HOST_BRIDGE
+        .read()
+        .unwrap_or_else(|p| p.into_inner())
+        .clone();
+    if let Some(bridge) = bridge {
+        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            bridge.add_potion_effect(uuid, effect, duration_ticks, amplifier);
+        }));
+    }
+}
+
+extern "C" fn host_callback_spawn_particle(
+    uuid_ptr: *const u8,
+    particle_ptr: *const u8,
+    particle_len: usize,
+    x: f64,
+    y: f64,
+    z: f64,
+    count: i32,
+) {
+    let Some(uuid) = read_uuid_ptr(uuid_ptr) else {
+        return;
+    };
+    let Some(particle) = read_bounded_utf8(particle_ptr, particle_len, 256) else {
+        return;
+    };
+    let bridge = HOST_BRIDGE
+        .read()
+        .unwrap_or_else(|p| p.into_inner())
+        .clone();
+    if let Some(bridge) = bridge {
+        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            bridge.spawn_particle(uuid, particle, x, y, z, count);
+        }));
+    }
+}
+
+extern "C" fn host_callback_is_op(uuid_ptr: *const u8) -> u8 {
+    let Some(uuid) = read_uuid_ptr(uuid_ptr) else {
+        return 0;
+    };
+    let bridge = HOST_BRIDGE
+        .read()
+        .unwrap_or_else(|p| p.into_inner())
+        .clone();
+    let Some(bridge) = bridge else {
+        return 1;
+    };
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        u8::from(bridge.is_op(uuid))
+    }))
+    .unwrap_or(0)
+}
+
 static HOST_CALLBACKS: FerriteHostCallbacks = FerriteHostCallbacks {
     log: host_callback_log,
     send_message: host_callback_send_message,
@@ -759,6 +890,10 @@ static HOST_CALLBACKS: FerriteHostCallbacks = FerriteHostCallbacks {
     set_food: host_callback_set_food,
     set_world_time: host_callback_set_world_time,
     give_item: host_callback_give_item,
+    set_level: host_callback_set_level,
+    add_potion_effect: host_callback_add_potion_effect,
+    spawn_particle: host_callback_spawn_particle,
+    is_op: host_callback_is_op,
 };
 
 /// Metadata describing one loaded dynamic native plugin.

@@ -15,7 +15,11 @@
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-out="${1:-$root/target/pgo-release}"
+case "${1:-}" in
+    "") out="$root/target/pgo-release" ;;
+    /*) out="$1" ;;
+    *)  out="$root/$1" ;;
+esac
 bots="${PGO_TRAIN_BOTS:-300}"
 walk_secs="${PGO_WALK_SECS:-30}"
 rm -rf "$out/data"

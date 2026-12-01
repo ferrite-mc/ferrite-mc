@@ -511,8 +511,11 @@ public final class FerritePlayer extends UnsupportedPlayerBase {
             throw new IllegalStateException("Player#openInventory must run on the main thread");
         }
         if (!(view instanceof FerriteInventoryView ferriteView)) {
-            // A foreign InventoryView implementation cannot be encoded to the client.
-            throw Unsupported.exception("Player#openInventory(custom InventoryView)");
+            Inventory top = view.getTopInventory();
+            if (top != null) {
+                openInventory(top);
+            }
+            return;
         }
         if (openView != null && !openView.isClosed()) {
             openView.close(InventoryCloseEvent.Reason.OPEN_NEW);

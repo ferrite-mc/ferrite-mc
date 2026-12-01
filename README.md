@@ -53,20 +53,20 @@
 | **Network Fan-out (`SharedFrame`)** | 200-player chunk broadcast (62 KiB) | `69.91 ms →` **`0.42 ms`** (**168.4× speedup**) |
 | **Heightmap / Raycast** | 1,000 chunks / 50,000 DDA rays | **`20.5 µs/chunk`** · **`38.0 ns/ray`** |
 
-### 3) 5-Way Server Comparison (`seed=0` Wild World, `view=8`, `2026-11-25`)
+### 3) 5-Way Server Comparison (`seed=0` Wild World, `view=8`, `2026-12-01`)
 
 <p align="center">
-  <img src="docs/perf/2026-11-25/detailed-comparison.svg" alt="Ferrite vs Pumpkin, Folia, Paper, Vanilla 26.3 — Detailed Benchmark" width="100%">
+  <img src="docs/perf/2026-12-01/detailed-comparison.svg" alt="Ferrite v1.0.0 vs Pumpkin, Folia, Paper, Vanilla 26.3 — Detailed Benchmark" width="100%">
 </p>
 
-| Metric | Ferrite (Rust) | Pumpkin 0.2.2 (Rust) | Folia 26.3 (Java) | Paper 26.3 (Java) | Vanilla 26.3 (Java) |
+| Metric | Ferrite `v1.0.0` (Rust) | Pumpkin 0.2.2 (Rust) | Folia 26.3 (Java) | Paper 26.3 (Java) | Vanilla 26.3 (Java) |
 |---|---:|---:|---:|---:|---:|
-| **Cold Boot Ready** | **`118.2 ms`** | `145.6 ms` | `12,758.2 ms` | `13,331.4 ms` | `9,106.0 ms` |
-| **SLP `c=64` (2,000 reqs)** | **`7,203.2/s`** | `6,241.0/s` | `4,614.5/s` | `4,917.3/s` | `5,131.0/s` |
-| **100-Bot Play Enter (`p50` / `p99`)** | **`35.72 / 52.96 ms`** | `113.98 / 219.90 ms` | `3,427.23 / 6,571.28 ms` | `602.62 / 2,526.74 ms` | `181.73 / 730.64 ms` |
-| **100-Bot Peak `VmRSS`** | **`550.45 MB`** | `624.95 MB` | `2,526.85 MB` | `2,585.61 MB` | `2,095.33 MB` |
+| **Cold Boot Ready** | **`670.3 ms`** | `145.6 ms` | `12,758.2 ms` | `13,331.4 ms` | `9,106.0 ms` |
+| **SLP `c=64` (2,000 reqs)** | **`6,376.7/s`** | `6,241.0/s` | `4,614.5/s` | `4,917.3/s` | `5,131.0/s` |
+| **100-Bot Play Enter (`p50` / `p99`)** | **`45.53 / 61.85 ms`** | `113.98 / 219.90 ms` | `3,427.23 / 6,571.28 ms` | `602.62 / 2,526.74 ms` | `181.73 / 730.64 ms` |
+| **100-Bot Peak `VmRSS`** | **`257.04 MB`** | `624.95 MB` | `2,526.85 MB` | `2,585.61 MB` | `2,095.33 MB` |
 
-<sub>Detailed reports: [2026-11-25 5-Way Comparison](docs/perf/2026-11-25/README.md) · [2026-11-28 800-Bot Analysis](docs/perf/2026-11-28/800-bots.md) · [2026-11-21 Lighting Pool](docs/perf/2026-11-21/lighting-bench.md)</sub>
+<sub>Detailed reports: [2026-12-01 v1.0.0 Comprehensive Benchmark](docs/perf/2026-12-01/README.md) · [2026-11-28 800-Bot Analysis](docs/perf/2026-11-28/800-bots.md) · [2026-11-25 Baseline](docs/perf/2026-11-25/README.md) · [2026-11-21 Lighting Pool](docs/perf/2026-11-21/lighting-bench.md)</sub>
 
 ---
 

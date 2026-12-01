@@ -41,7 +41,19 @@ public final class HostRuntime {
             "inventory_drag",
             "mob_spawn",
             "fire_spread",
-            "entity_change_block");
+            "entity_change_block",
+            "player_teleport",
+            "player_drop_item",
+            "player_swap_hand",
+            "player_item_held",
+            "player_toggle_sneak",
+            "player_toggle_sprint",
+            "player_gamemode_change",
+            "food_level_change",
+            "sign_change",
+            "block_redstone",
+            "player_bed_enter",
+            "player_bed_leave");
 
     private static HostRuntime instance;
 

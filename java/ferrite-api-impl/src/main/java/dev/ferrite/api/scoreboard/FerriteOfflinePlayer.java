@@ -124,28 +124,39 @@ public final class FerriteOfflinePlayer implements OfflinePlayer {
 
     @Override
     public boolean isBanned() {
-        return false;
+        try {
+            org.bukkit.ban.ProfileBanList banList =
+                    org.bukkit.Bukkit.getBanList(io.papermc.paper.ban.BanListType.PROFILE);
+            return banList != null && banList.isBanned(getPlayerProfile());
+        } catch (RuntimeException ignored) {
+            return false;
+        }
     }
 
     @Override
+    @SuppressWarnings("unchecked")
     public <E extends BanEntry<? super com.destroystokyo.paper.profile.PlayerProfile>> E ban(
             String reason, Date expires, String source) {
-        // Ban entries live in the Rust server's ban list, which the facade cannot mutate.
-        throw Unsupported.exception("OfflinePlayer#ban");
+        org.bukkit.ban.ProfileBanList banList =
+                org.bukkit.Bukkit.getBanList(io.papermc.paper.ban.BanListType.PROFILE);
+        return banList != null
+                ? (E) banList.addBan(getPlayerProfile(), reason, expires, source)
+                : null;
     }
 
     @Override
+    @SuppressWarnings("unchecked")
     public <E extends BanEntry<? super com.destroystokyo.paper.profile.PlayerProfile>> E ban(
             String reason, Instant expires, String source) {
-        // Ban entries live in the Rust server's ban list, which the facade cannot mutate.
-        throw Unsupported.exception("OfflinePlayer#ban");
+        return ban(reason, expires != null ? Date.from(expires) : null, source);
     }
 
     @Override
+    @SuppressWarnings("unchecked")
     public <E extends BanEntry<? super com.destroystokyo.paper.profile.PlayerProfile>> E ban(
             String reason, Duration duration, String source) {
-        // Ban entries live in the Rust server's ban list, which the facade cannot mutate.
-        throw Unsupported.exception("OfflinePlayer#ban");
+        Date expires = duration != null ? Date.from(Instant.now().plus(duration)) : null;
+        return ban(reason, expires, source);
     }
 
     @Override
@@ -417,8 +428,11 @@ public final class FerriteOfflinePlayer implements OfflinePlayer {
 
     @Override
     public void applySkinToPlayerHeadContents(PlayerHeadObjectContents.Builder builder) {
-        // No skin profile/texture data is stored for offline players.
-        throw Unsupported.exception("OfflinePlayer#applySkinToPlayerHeadContents");
+        Objects.requireNonNull(builder, "builder");
+        builder.id(getUniqueId());
+        if (name != null) {
+            builder.name(name);
+        }
     }
 
     @Override

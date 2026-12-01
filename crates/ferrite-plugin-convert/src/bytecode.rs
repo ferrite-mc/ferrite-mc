@@ -80,6 +80,17 @@ pub enum HandlerAction {
         state_id: u32,
     },
     SetJoinQuitMessage(String),
+    RequireOp,
+    SetLevel(i32),
+    AddPotionEffect {
+        effect: String,
+        duration_ticks: i32,
+        amplifier: u8,
+    },
+    SpawnParticle {
+        particle: String,
+        count: i32,
+    },
 }
 
 /// One extracted event listener handler or `onCommand` body.
@@ -122,6 +133,7 @@ enum Cp {
     NameAndType(u16),
     FieldRef { class_idx: u16, nat_idx: u16 },
     MethodRef { class_idx: u16, nat_idx: u16 },
+    InvokeDynamic(u16),
     Other,
 }
 
@@ -327,11 +339,17 @@ pub fn extract_handlers_from_class_with_config(
                     nat_idx: n,
                 });
             }
-            17 | 18 => {
+            17 => {
                 if cur.skip(4).is_none() {
                     return Vec::new();
                 }
                 cp.push(Cp::Other);
+            }
+            18 => {
+                let (Some(bsm_idx), Some(_nat_idx)) = (cur.u16(), cur.u16()) else {
+                    return Vec::new();
+                };
+                cp.push(Cp::InvokeDynamic(bsm_idx));
             }
             10 | 11 => {
                 let (Some(c), Some(n)) = (cur.u16(), cur.u16()) else {
@@ -442,11 +460,11 @@ pub fn extract_handlers_from_class_with_config(
         }
     }
 
-    // Parse methods
+    // Parse methods first (collect Code slices so class-level BootstrapMethods can be read next)
     let Some(methods) = cur.u16().map(usize::from) else {
         return Vec::new();
     };
-    let mut out = Vec::new();
+    let mut pending: Vec<(Option<NativeEventKind>, bool, &[u8])> = Vec::new();
     for _ in 0..methods {
         let (Some(_acc), Some(name_idx), Some(desc_idx), Some(attrs)) =
             (cur.u16(), cur.u16(), cur.u16(), cur.u16())
@@ -461,10 +479,10 @@ pub fn extract_handlers_from_class_with_config(
         let mut code_bytes: Option<&[u8]> = None;
         for _ in 0..attrs {
             let (Some(attr_name_idx), Some(attr_len)) = (cur.u16(), cur.u32()) else {
-                return out;
+                break;
             };
             let Some(attr_data) = cur.slice(attr_len as usize) else {
-                return out;
+                break;
             };
             if utf8(attr_name_idx) == Some("Code") && attr_data.len() >= 8 {
                 let code_len =
@@ -479,42 +497,93 @@ pub fn extract_handlers_from_class_with_config(
         if (event.is_some() || is_command)
             && let Some(code) = code_bytes
         {
-            if is_command {
-                let buckets = decode_command_buckets(
-                    code,
-                    &string_lit,
-                    &num_lit,
-                    &method_ref,
-                    &field_ref,
-                    config_kv,
-                );
-                for (command_name, actions) in buckets {
-                    if !actions.is_empty() {
-                        out.push(ExtractedHandler {
-                            event: None,
-                            is_command: true,
-                            command_name,
-                            actions,
-                        });
+            pending.push((event, is_command, code));
+        }
+    }
+
+    // Parse class-level BootstrapMethods attribute for Java 9+ invokedynamic string concat recipes
+    let mut bsm_recipes: Vec<Option<String>> = Vec::new();
+    if let Some(class_attrs) = cur.u16().map(usize::from) {
+        for _ in 0..class_attrs {
+            let (Some(attr_name_idx), Some(attr_len)) = (cur.u16(), cur.u32()) else {
+                break;
+            };
+            let Some(attr_data) = cur.slice(attr_len as usize) else {
+                break;
+            };
+            if utf8(attr_name_idx) == Some("BootstrapMethods") && attr_data.len() >= 2 {
+                let mut bcur = ByteCur::new(attr_data);
+                if let Some(num_bsm) = bcur.u16().map(usize::from) {
+                    for _ in 0..num_bsm {
+                        let (Some(_bsm_ref), Some(num_args)) = (bcur.u16(), bcur.u16()) else {
+                            break;
+                        };
+                        let mut recipe = None;
+                        for _ in 0..num_args {
+                            let Some(arg_idx) = bcur.u16() else {
+                                break;
+                            };
+                            if recipe.is_none()
+                                && let Some(s) = string_lit(arg_idx)
+                            {
+                                recipe = Some(s.to_owned());
+                            }
+                        }
+                        bsm_recipes.push(recipe);
                     }
                 }
-            } else {
-                let actions = decode_actions(
-                    code,
-                    &string_lit,
-                    &num_lit,
-                    &method_ref,
-                    &field_ref,
-                    config_kv,
-                );
+            }
+        }
+    }
+
+    let indy_recipe = |idx: u16| -> Option<&str> {
+        let Some(Cp::InvokeDynamic(bsm_idx)) = cp.get(usize::from(idx)) else {
+            return None;
+        };
+        bsm_recipes
+            .get(usize::from(*bsm_idx))
+            .and_then(|opt| opt.as_deref())
+    };
+
+    let mut out = Vec::new();
+    for (event, is_command, code) in pending {
+        if is_command {
+            let buckets = decode_command_buckets(
+                code,
+                &string_lit,
+                &num_lit,
+                &method_ref,
+                &field_ref,
+                &indy_recipe,
+                config_kv,
+            );
+            for (command_name, actions) in buckets {
                 if !actions.is_empty() {
                     out.push(ExtractedHandler {
-                        event,
-                        is_command: false,
-                        command_name: None,
+                        event: None,
+                        is_command: true,
+                        command_name,
                         actions,
                     });
                 }
+            }
+        } else {
+            let actions = decode_actions(
+                code,
+                &string_lit,
+                &num_lit,
+                &method_ref,
+                &field_ref,
+                &indy_recipe,
+                config_kv,
+            );
+            if !actions.is_empty() {
+                out.push(ExtractedHandler {
+                    event,
+                    is_command: false,
+                    command_name: None,
+                    actions,
+                });
             }
         }
     }
@@ -645,10 +714,18 @@ fn decode_command_buckets<'a>(
     num_lit: &impl Fn(u16) -> Option<f64>,
     method_ref: &impl Fn(u16) -> Option<(&'a str, &'a str)>,
     field_ref: &impl Fn(u16) -> Option<(&'a str, &'a str)>,
+    indy_recipe: &impl Fn(u16) -> Option<&'a str>,
     config_kv: &std::collections::HashMap<String, String>,
 ) -> Vec<(Option<String>, Vec<HandlerAction>)> {
     decode_actions_inner(
-        code, string_lit, num_lit, method_ref, field_ref, config_kv, true,
+        code,
+        string_lit,
+        num_lit,
+        method_ref,
+        field_ref,
+        indy_recipe,
+        config_kv,
+        true,
     )
 }
 
@@ -658,22 +735,32 @@ fn decode_actions<'a>(
     num_lit: &impl Fn(u16) -> Option<f64>,
     method_ref: &impl Fn(u16) -> Option<(&'a str, &'a str)>,
     field_ref: &impl Fn(u16) -> Option<(&'a str, &'a str)>,
+    indy_recipe: &impl Fn(u16) -> Option<&'a str>,
     config_kv: &std::collections::HashMap<String, String>,
 ) -> Vec<HandlerAction> {
     decode_actions_inner(
-        code, string_lit, num_lit, method_ref, field_ref, config_kv, false,
+        code,
+        string_lit,
+        num_lit,
+        method_ref,
+        field_ref,
+        indy_recipe,
+        config_kv,
+        false,
     )
     .into_iter()
     .flat_map(|(_, acts)| acts)
     .collect()
 }
 
+#[allow(clippy::too_many_arguments)]
 fn decode_actions_inner<'a>(
     code: &[u8],
     string_lit: &impl Fn(u16) -> Option<&'a str>,
     num_lit: &impl Fn(u16) -> Option<f64>,
     method_ref: &impl Fn(u16) -> Option<(&'a str, &'a str)>,
     field_ref: &impl Fn(u16) -> Option<(&'a str, &'a str)>,
+    indy_recipe: &impl Fn(u16) -> Option<&'a str>,
     config_kv: &std::collections::HashMap<String, String>,
     split_commands: bool,
 ) -> Vec<(Option<String>, Vec<HandlerAction>)> {
@@ -684,6 +771,8 @@ fn decode_actions_inner<'a>(
     let mut last_bool: Option<bool> = None;
     let mut last_gamemode: Option<u8> = None;
     let mut last_material: Option<String> = None;
+    let mut last_potion: Option<String> = None;
+    let mut last_particle: Option<String> = None;
     let mut last_world: String = "world".to_owned();
     let mut last_location: Option<(String, f64, f64, f64, f32, f32)> = None;
     let mut pc = 0usize;
@@ -770,6 +859,14 @@ fn decode_actions_inner<'a>(
                                     "minecraft:{}",
                                     other.to_ascii_lowercase().replace('_', ".")
                                 ));
+                            }
+                            other if owner.contains("PotionEffectType") => {
+                                last_potion =
+                                    Some(format!("minecraft:{}", other.to_ascii_lowercase()));
+                            }
+                            other if owner.contains("Particle") => {
+                                last_particle =
+                                    Some(format!("minecraft:{}", other.to_ascii_lowercase()));
                             }
                             other
                                 if !is_non_material_enum(owner, other)
@@ -1065,7 +1162,73 @@ fn decode_actions_inner<'a>(
                                     );
                                 }
                             }
+                            "isOp" => {
+                                push_action(&mut buckets, cur_bucket, HandlerAction::RequireOp);
+                            }
+                            "setLevel" | "giveExpLevels" => {
+                                let lvl = num_stack.pop().unwrap_or(1.0).round() as i32;
+                                push_action(&mut buckets, cur_bucket, HandlerAction::SetLevel(lvl));
+                            }
+                            "addPotionEffect" => {
+                                if let Some(effect) = last_potion.take() {
+                                    let amplifier =
+                                        num_stack.pop().unwrap_or(0.0).round().clamp(0.0, 255.0)
+                                            as u8;
+                                    let duration_ticks =
+                                        num_stack.pop().unwrap_or(200.0).round().max(20.0) as i32;
+                                    push_action(
+                                        &mut buckets,
+                                        cur_bucket,
+                                        HandlerAction::AddPotionEffect {
+                                            effect,
+                                            duration_ticks,
+                                            amplifier,
+                                        },
+                                    );
+                                }
+                            }
+                            "spawnParticle" => {
+                                if let Some(particle) = last_particle.take() {
+                                    let count =
+                                        num_stack.pop().unwrap_or(10.0).round().clamp(1.0, 256.0)
+                                            as i32;
+                                    push_action(
+                                        &mut buckets,
+                                        cur_bucket,
+                                        HandlerAction::SpawnParticle { particle, count },
+                                    );
+                                }
+                            }
                             _ => {}
+                        }
+                    }
+                }
+            }
+            0xba => {
+                // invokedynamic: resolve Java 9+ StringConcatFactory.makeConcatWithConstants recipe
+                if pc + 4 <= code.len() {
+                    let idx = u16::from_be_bytes([code[pc], code[pc + 1]]);
+                    pc += 4;
+                    if let Some(recipe) = indy_recipe(idx) {
+                        let slot_count = recipe.chars().filter(|&c| c == '\u{0001}').count();
+                        let mut args = Vec::with_capacity(slot_count);
+                        for _ in 0..slot_count {
+                            args.push(str_stack.pop().unwrap_or_else(|| "{player}".to_owned()));
+                        }
+                        args.reverse();
+                        let mut rendered = String::with_capacity(recipe.len() + 16);
+                        let mut arg_iter = args.into_iter();
+                        for ch in recipe.chars() {
+                            if ch == '\u{0001}' {
+                                if let Some(a) = arg_iter.next() {
+                                    rendered.push_str(&a);
+                                }
+                            } else {
+                                rendered.push(ch);
+                            }
+                        }
+                        if !rendered.is_empty() {
+                            str_stack.push(rendered);
                         }
                     }
                 }
@@ -1124,7 +1287,7 @@ fn decode_actions_inner<'a>(
                 pc = pc.saturating_add(2)
             }
             0xc5 => pc = pc.saturating_add(3),
-            0xba | 0xc8 | 0xc9 => pc = pc.saturating_add(4),
+            0xc8 | 0xc9 => pc = pc.saturating_add(4),
             _ => {}
         }
     }
@@ -1279,6 +1442,30 @@ fn emit_actions_rs(actions: &[HandlerAction], has_player: bool) -> String {
             HandlerAction::SetJoinQuitMessage(msg) => {
                 out.push_str(&format!(
                     "        if let Some(cb) = HOST_CB.get() {{ let m = {msg:?}; (cb.broadcast)(m.as_ptr(), m.len()); }}\n"
+                ));
+            }
+            HandlerAction::RequireOp if has_player => {
+                out.push_str(
+                    "        if let Some(cb) = HOST_CB.get() { if (cb.is_op)(uuid_ptr) == 0 { let deny = \"Operator required\"; (cb.send_message)(uuid_ptr, deny.as_ptr(), deny.len()); return Default::default(); } }\n",
+                );
+            }
+            HandlerAction::SetLevel(lvl) if has_player => {
+                out.push_str(&format!(
+                    "        if let Some(cb) = HOST_CB.get() {{ (cb.set_level)(uuid_ptr, {lvl}); }}\n"
+                ));
+            }
+            HandlerAction::AddPotionEffect {
+                effect,
+                duration_ticks,
+                amplifier,
+            } if has_player => {
+                out.push_str(&format!(
+                    "        if let Some(cb) = HOST_CB.get() {{ let ef = {effect:?}; (cb.add_potion_effect)(uuid_ptr, ef.as_ptr(), ef.len(), {duration_ticks}, {amplifier}); }}\n"
+                ));
+            }
+            HandlerAction::SpawnParticle { particle, count } if has_player => {
+                out.push_str(&format!(
+                    "        if let Some(cb) = HOST_CB.get() {{ let p = {particle:?}; (cb.spawn_particle)(uuid_ptr, p.as_ptr(), p.len(), 0.0, 0.0, 0.0, {count}); }}\n"
                 ));
             }
             _ => {}
@@ -1653,6 +1840,10 @@ pub struct FerriteHostCallbacks {{
     pub set_food: extern "C" fn(*const u8, u8),
     pub set_world_time: extern "C" fn(i64),
     pub give_item: extern "C" fn(*const u8, *const u8, usize, u8),
+    pub set_level: extern "C" fn(*const u8, i32),
+    pub add_potion_effect: extern "C" fn(*const u8, *const u8, usize, i32, u8),
+    pub spawn_particle: extern "C" fn(*const u8, *const u8, usize, f64, f64, f64, i32),
+    pub is_op: extern "C" fn(*const u8) -> u8,
 }}
 unsafe impl Send for FerriteHostCallbacks {{}}
 unsafe impl Sync for FerriteHostCallbacks {{}}
@@ -1816,4 +2007,68 @@ pub fn auto_build_native_plugin(
             "rustc unavailable: {err}"
         ))),
     }
+}
+
+/// Summary row for one `.jar` processed by [`scan_and_convert_dir`].
+#[derive(Debug, Clone)]
+pub struct BatchConvertEntry {
+    pub jar_path: PathBuf,
+    pub plugin_name: String,
+    pub verdict: CompatVerdict,
+    pub class_files: usize,
+    pub handlers_extracted: usize,
+    pub outcome: AutoBuildOutcome,
+}
+
+/// Scans `plugins_dir` for `*.jar` archives, analyzes each one, and auto-builds every eligible
+/// plugin into `out_native_dir`.
+pub fn scan_and_convert_dir(
+    plugins_dir: &Path,
+    out_native_dir: &Path,
+) -> Result<Vec<BatchConvertEntry>, ConvertError> {
+    let mut jars = Vec::new();
+    for entry in std::fs::read_dir(plugins_dir)? {
+        let entry = entry?;
+        let path = entry.path();
+        if path
+            .extension()
+            .and_then(|e| e.to_str())
+            .is_some_and(|e| e.eq_ignore_ascii_case("jar"))
+        {
+            jars.push(path);
+        }
+    }
+    jars.sort();
+
+    let mut results = Vec::with_capacity(jars.len());
+    for jar_path in jars {
+        let plan = match analyze_jar_for_auto_convert(&jar_path) {
+            Ok(plan) => plan,
+            Err(err) => {
+                results.push(BatchConvertEntry {
+                    plugin_name: jar_path
+                        .file_stem()
+                        .and_then(|s| s.to_str())
+                        .unwrap_or("unknown")
+                        .to_owned(),
+                    jar_path,
+                    verdict: CompatVerdict::NeedsVerification,
+                    class_files: 0,
+                    handlers_extracted: 0,
+                    outcome: AutoBuildOutcome::FallbackToJvm(err.to_string()),
+                });
+                continue;
+            }
+        };
+        let outcome = auto_build_native_plugin(&jar_path, out_native_dir)?;
+        results.push(BatchConvertEntry {
+            jar_path,
+            plugin_name: plan.meta.name,
+            verdict: plan.report.verdict,
+            class_files: plan.report.class_files_scanned,
+            handlers_extracted: plan.handlers.len(),
+            outcome,
+        });
+    }
+    Ok(results)
 }

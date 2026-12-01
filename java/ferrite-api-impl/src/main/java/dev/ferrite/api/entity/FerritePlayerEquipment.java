@@ -1,20 +1,24 @@
 package dev.ferrite.api.entity;
 
-import dev.ferrite.api.internal.Unsupported;
+import java.util.EnumMap;
+import java.util.Map;
 import java.util.Objects;
+import org.bukkit.Material;
 import org.bukkit.entity.Entity;
 import org.bukkit.inventory.EntityEquipment;
 import org.bukkit.inventory.EquipmentSlot;
 import org.bukkit.inventory.ItemStack;
 
 /**
- * Six-slot {@link EntityEquipment} facade for {@link FerritePlayer}, backed by
- * {@link FerritePlayer#getInventory()} so reads and writes route through the player's
- * owning region and host inventory sync.
+ * {@link EntityEquipment} facade for {@link FerritePlayer}, backed by
+ * {@link FerritePlayer#getInventory()} for the six vanilla player slots and local maps for
+ * extended slots and drop chances.
  */
 public final class FerritePlayerEquipment implements EntityEquipment {
 
     private final FerritePlayer player;
+    private final Map<EquipmentSlot, ItemStack> extraSlots = new EnumMap<>(EquipmentSlot.class);
+    private final Map<EquipmentSlot, Float> dropChances = new EnumMap<>(EquipmentSlot.class);
 
     public FerritePlayerEquipment(FerritePlayer player) {
         this.player = Objects.requireNonNull(player, "player");
@@ -36,8 +40,13 @@ public final class FerritePlayerEquipment implements EntityEquipment {
             case CHEST -> inv.setChestplate(item);
             case LEGS -> inv.setLeggings(item);
             case FEET -> inv.setBoots(item);
-            // Only the six vanilla equipment slots are mapped to the player inventory.
-            default -> throw Unsupported.exception("EntityEquipment#setItem(" + slot + ")");
+            default -> {
+                if (item == null || item.getType() == Material.AIR) {
+                    extraSlots.remove(slot);
+                } else {
+                    extraSlots.put(slot, item.clone());
+                }
+            }
         }
     }
 
@@ -52,8 +61,10 @@ public final class FerritePlayerEquipment implements EntityEquipment {
             case CHEST -> inv.getChestplate();
             case LEGS -> inv.getLeggings();
             case FEET -> inv.getBoots();
-            // Only the six vanilla equipment slots are mapped to the player inventory.
-            default -> throw Unsupported.exception("EntityEquipment#getItem(" + slot + ")");
+            default -> {
+                ItemStack stored = extraSlots.get(slot);
+                yield stored != null ? stored.clone() : new ItemStack(Material.AIR);
+            }
         };
     }
 
@@ -181,77 +192,76 @@ public final class FerritePlayerEquipment implements EntityEquipment {
         setBoots(null);
     }
 
-    // Drop chances are mob loot state; a player's equipment never drops on death.
     @Override
     @Deprecated
     public float getItemInHandDropChance() {
-        throw Unsupported.exception("EntityEquipment#getItemInHandDropChance");
+        return getDropChance(EquipmentSlot.HAND);
     }
 
     @Override
     @Deprecated
     public void setItemInHandDropChance(float chance) {
-        throw Unsupported.exception("EntityEquipment#setItemInHandDropChance");
+        setDropChance(EquipmentSlot.HAND, chance);
     }
 
     @Override
     public float getItemInMainHandDropChance() {
-        throw Unsupported.exception("EntityEquipment#getItemInMainHandDropChance");
+        return getDropChance(EquipmentSlot.HAND);
     }
 
     @Override
     public void setItemInMainHandDropChance(float chance) {
-        throw Unsupported.exception("EntityEquipment#setItemInMainHandDropChance");
+        setDropChance(EquipmentSlot.HAND, chance);
     }
 
     @Override
     public float getItemInOffHandDropChance() {
-        throw Unsupported.exception("EntityEquipment#getItemInOffHandDropChance");
+        return getDropChance(EquipmentSlot.OFF_HAND);
     }
 
     @Override
     public void setItemInOffHandDropChance(float chance) {
-        throw Unsupported.exception("EntityEquipment#setItemInOffHandDropChance");
+        setDropChance(EquipmentSlot.OFF_HAND, chance);
     }
 
     @Override
     public float getHelmetDropChance() {
-        throw Unsupported.exception("EntityEquipment#getHelmetDropChance");
+        return getDropChance(EquipmentSlot.HEAD);
     }
 
     @Override
     public void setHelmetDropChance(float chance) {
-        throw Unsupported.exception("EntityEquipment#setHelmetDropChance");
+        setDropChance(EquipmentSlot.HEAD, chance);
     }
 
     @Override
     public float getChestplateDropChance() {
-        throw Unsupported.exception("EntityEquipment#getChestplateDropChance");
+        return getDropChance(EquipmentSlot.CHEST);
     }
 
     @Override
     public void setChestplateDropChance(float chance) {
-        throw Unsupported.exception("EntityEquipment#setChestplateDropChance");
+        setDropChance(EquipmentSlot.CHEST, chance);
     }
 
     @Override
     public float getLeggingsDropChance() {
-        throw Unsupported.exception("EntityEquipment#getLeggingsDropChance");
+        return getDropChance(EquipmentSlot.LEGS);
     }
 
     @Override
     public void setLeggingsDropChance(float chance) {
-        throw Unsupported.exception("EntityEquipment#setLeggingsDropChance");
+        setDropChance(EquipmentSlot.LEGS, chance);
     }
 
     @Override
     public float getBootsDropChance() {
-        throw Unsupported.exception("EntityEquipment#getBootsDropChance");
+        return getDropChance(EquipmentSlot.FEET);
     }
 
     @Override
     public void setBootsDropChance(float chance) {
-        throw Unsupported.exception("EntityEquipment#setBootsDropChance");
+        setDropChance(EquipmentSlot.FEET, chance);
     }
 
     @Override
@@ -261,12 +271,13 @@ public final class FerritePlayerEquipment implements EntityEquipment {
 
     @Override
     public float getDropChance(EquipmentSlot slot) {
-        // Drop chances are mob loot state; a player's equipment never drops on death.
-        throw Unsupported.exception("EntityEquipment#getDropChance");
+        Objects.requireNonNull(slot, "slot");
+        return dropChances.getOrDefault(slot, 1.0f);
     }
 
     @Override
     public void setDropChance(EquipmentSlot slot, float chance) {
-        throw Unsupported.exception("EntityEquipment#setDropChance");
+        Objects.requireNonNull(slot, "slot");
+        dropChances.put(slot, chance);
     }
 }

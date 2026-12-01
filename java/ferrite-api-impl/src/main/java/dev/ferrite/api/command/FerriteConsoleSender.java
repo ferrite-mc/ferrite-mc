@@ -159,33 +159,33 @@ public final class FerriteConsoleSender extends UnsupportedConsoleCommandSenderB
 
     @Override
     public PermissionAttachment addAttachment(org.bukkit.plugin.Plugin plugin, String permission, boolean value) {
-        // The console already has every permission, so an attachment cannot change its checks.
-        throw Unsupported.exception("ConsoleCommandSender#addAttachment");
+        java.util.Objects.requireNonNull(plugin, "plugin");
+        java.util.Objects.requireNonNull(permission, "permission");
+        PermissionAttachment attachment = new PermissionAttachment(plugin, this);
+        attachment.setPermission(permission, value);
+        return attachment;
     }
 
     @Override
     public PermissionAttachment addAttachment(org.bukkit.plugin.Plugin plugin) {
-        // The console already has every permission, so an attachment cannot change its checks.
-        throw Unsupported.exception("ConsoleCommandSender#addAttachment");
+        java.util.Objects.requireNonNull(plugin, "plugin");
+        return new PermissionAttachment(plugin, this);
     }
 
     @Override
     public PermissionAttachment addAttachment(
             org.bukkit.plugin.Plugin plugin, String permission, boolean value, int ticks) {
-        // The console already has every permission, so an attachment cannot change its checks.
-        throw Unsupported.exception("ConsoleCommandSender#addAttachment");
+        return addAttachment(plugin, permission, value);
     }
 
     @Override
     public PermissionAttachment addAttachment(org.bukkit.plugin.Plugin plugin, int ticks) {
-        // The console already has every permission, so an attachment cannot change its checks.
-        throw Unsupported.exception("ConsoleCommandSender#addAttachment");
+        return addAttachment(plugin);
     }
 
     @Override
     public void removeAttachment(PermissionAttachment attachment) {
-        // See addAttachment: the console never owns permission attachments.
-        throw Unsupported.exception("ConsoleCommandSender#removeAttachment");
+        java.util.Objects.requireNonNull(attachment, "attachment");
     }
 
     @Override

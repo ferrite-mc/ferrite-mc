@@ -206,8 +206,98 @@ impl DynamicPluginHooks {
                 )),
                 None => Some(format!("Dynamic plugin '{name}' is not loaded.")),
             },
+            ["convert", jar_path] => {
+                let out_dir = self
+                    .manager
+                    .watch_dir()
+                    .unwrap_or_else(|| PathBuf::from("plugins/native"));
+                match ferrite_plugin_convert::auto_build_native_plugin(Path::new(jar_path), &out_dir)
+                {
+                    Ok(ferrite_plugin_convert::AutoBuildOutcome::Built(lib_path)) => {
+                        match self.manager.load_library(&lib_path) {
+                            Ok(meta) => {
+                                self.broadcast_update_commands();
+                                Some(format!(
+                                    "Converted & hot-loaded {} v{} at {}",
+                                    meta.name,
+                                    meta.version,
+                                    meta.path.display()
+                                ))
+                            }
+                            Err(err) => Some(format!(
+                                "Converted to {}, but hot-load failed: {err}",
+                                lib_path.display()
+                            )),
+                        }
+                    }
+                    Ok(ferrite_plugin_convert::AutoBuildOutcome::FallbackToJvm(reason)) => {
+                        Some(format!("Not auto-convertible (use JVM host): {reason}"))
+                    }
+                    Err(err) => Some(format!("Conversion failed: {err}")),
+                }
+            }
+            ["convert-dir", dir_path] => {
+                let out_dir = self
+                    .manager
+                    .watch_dir()
+                    .unwrap_or_else(|| PathBuf::from("plugins/native"));
+                match ferrite_plugin_convert::scan_and_convert_dir(Path::new(dir_path), &out_dir) {
+                    Ok(entries) => {
+                        let mut built = 0usize;
+                        let mut loaded = 0usize;
+                        for entry in &entries {
+                            if let ferrite_plugin_convert::AutoBuildOutcome::Built(ref lib) =
+                                entry.outcome
+                            {
+                                built += 1;
+                                if self.manager.load_library(lib).is_ok() {
+                                    loaded += 1;
+                                }
+                            }
+                        }
+                        if loaded > 0 {
+                            self.broadcast_update_commands();
+                        }
+                        Some(format!(
+                            "Scanned {} jar(s): built={} native, hot-loaded={}, jvm-fallback={}",
+                            entries.len(),
+                            built,
+                            loaded,
+                            entries.len().saturating_sub(built)
+                        ))
+                    }
+                    Err(err) => Some(format!("Batch conversion failed: {err}")),
+                }
+            }
+            ["profile"] => {
+                let loaded = self.manager.loaded_plugins();
+                if loaded.is_empty() {
+                    Some("No dynamic native plugins loaded to profile.".to_owned())
+                } else {
+                    let lines: Vec<String> = loaded
+                        .iter()
+                        .map(|p| match self.manager.plugin_info(&p.name) {
+                            Some(info) => format!(
+                                "{} v{} (ABI {}, {} hooks: {})",
+                                info.name,
+                                info.version,
+                                if info.abi_v2 { "v2" } else { "v1" },
+                                info.hooks.len(),
+                                info.hooks.join(",")
+                            ),
+                            None => format!("{} v{}", p.name, p.version),
+                        })
+                        .collect();
+                    Some(format!(
+                        "Native plugin profile ({} loaded):\n{}",
+                        lines.len(),
+                        lines.join("\n")
+                    ))
+                }
+            }
             _ => Some(
-                "Usage: /dynplugins <list|info <name>|reload|load <path>|unload <name>>".to_owned(),
+                "Usage: /dynplugins <list|info <name>|profile|reload|load <path>|unload <name>|convert <jar>|convert-dir <dir>>"
+                    .to_owned(),
             ),
         }
     }
@@ -505,6 +595,37 @@ impl DynamicHostBridge for DynamicPluginHooks {
             });
         }
     }
+
+    fn set_level(&self, player: Uuid, level: i32) {
+        self.perform_command(player, &format!("xp set @s {} levels", level.max(0)));
+    }
+
+    fn add_potion_effect(&self, player: Uuid, effect: &str, duration_ticks: i32, amplifier: u8) {
+        let secs = (duration_ticks.max(20) + 19) / 20;
+        let key = if effect.contains(':') {
+            effect.to_ascii_lowercase()
+        } else {
+            format!("minecraft:{}", effect.to_ascii_lowercase())
+        };
+        self.perform_command(player, &format!("effect give @s {key} {secs} {amplifier}"));
+    }
+
+    fn spawn_particle(&self, player: Uuid, particle: &str, x: f64, y: f64, z: f64, count: i32) {
+        let key = if particle.contains(':') {
+            particle.to_ascii_lowercase()
+        } else {
+            format!("minecraft:{}", particle.to_ascii_lowercase())
+        };
+        let n = count.clamp(1, 256);
+        self.perform_command(
+            player,
+            &format!("particle {key} {x:.2} {y:.2} {z:.2} 0.2 0.2 0.2 0.05 {n}"),
+        );
+    }
+
+    fn is_op(&self, player: Uuid) -> bool {
+        self.has_permission(player, "ferrite.op")
+    }
 }
 
 impl ServerHooks for DynamicPluginHooks {
@@ -675,7 +796,8 @@ impl ServerHooks for DynamicPluginHooks {
             aliases: vec!["dp".to_owned()],
             permission: Some("ferrite.native.admin".to_owned()),
             usage: Some(
-                "/dynplugins <list|info <name>|reload|load <path>|unload <name>>".to_owned(),
+                "/dynplugins <list|info <name>|profile|reload|load <path>|unload <name>|convert <jar>|convert-dir <dir>>"
+                    .to_owned(),
             ),
         }])
     }

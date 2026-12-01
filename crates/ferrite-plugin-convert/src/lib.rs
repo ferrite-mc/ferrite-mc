@@ -6,9 +6,9 @@ pub mod compat;
 pub mod scaffold;
 
 pub use bytecode::{
-    AutoBuildOutcome, AutoConvertPlan, ExtractedHandler, HandlerAction, NativeEventKind,
-    analyze_jar_for_auto_convert, auto_build_native_plugin, extract_handlers_from_class,
-    generate_standalone_cdylib_rs,
+    AutoBuildOutcome, AutoConvertPlan, BatchConvertEntry, ExtractedHandler, HandlerAction,
+    NativeEventKind, analyze_jar_for_auto_convert, auto_build_native_plugin,
+    extract_handlers_from_class, generate_standalone_cdylib_rs, scan_and_convert_dir,
 };
 pub use compat::{CompatReport, CompatVerdict, ConvertError, inspect_jar};
 pub use scaffold::generate_scaffold;

@@ -252,6 +252,42 @@ public final class FerritePluginManager extends UnsupportedPluginManagerBase {
         if (hasListeners(org.bukkit.event.entity.EntityChangeBlockEvent.getHandlerList())) {
             mask |= 1L << 26;
         }
+        if (hasListeners(org.bukkit.event.player.PlayerTeleportEvent.getHandlerList())) {
+            mask |= 1L << 27;
+        }
+        if (hasListeners(org.bukkit.event.player.PlayerDropItemEvent.getHandlerList())) {
+            mask |= 1L << 28;
+        }
+        if (hasListeners(org.bukkit.event.player.PlayerSwapHandItemsEvent.getHandlerList())) {
+            mask |= 1L << 29;
+        }
+        if (hasListeners(org.bukkit.event.player.PlayerItemHeldEvent.getHandlerList())) {
+            mask |= 1L << 30;
+        }
+        if (hasListeners(org.bukkit.event.player.PlayerToggleSneakEvent.getHandlerList())) {
+            mask |= 1L << 31;
+        }
+        if (hasListeners(org.bukkit.event.player.PlayerToggleSprintEvent.getHandlerList())) {
+            mask |= 1L << 32;
+        }
+        if (hasListeners(org.bukkit.event.player.PlayerGameModeChangeEvent.getHandlerList())) {
+            mask |= 1L << 33;
+        }
+        if (hasListeners(org.bukkit.event.entity.FoodLevelChangeEvent.getHandlerList())) {
+            mask |= 1L << 34;
+        }
+        if (hasListeners(org.bukkit.event.block.SignChangeEvent.getHandlerList())) {
+            mask |= 1L << 35;
+        }
+        if (hasListeners(org.bukkit.event.block.BlockRedstoneEvent.getHandlerList())) {
+            mask |= 1L << 36;
+        }
+        if (hasListeners(org.bukkit.event.player.PlayerBedEnterEvent.getHandlerList())) {
+            mask |= 1L << 37;
+        }
+        if (hasListeners(org.bukkit.event.player.PlayerBedLeaveEvent.getHandlerList())) {
+            mask |= 1L << 38;
+        }
         try {
             dev.ferrite.host.Bootstrap.eventMaskSync(mask);
         } catch (Throwable ignored) {

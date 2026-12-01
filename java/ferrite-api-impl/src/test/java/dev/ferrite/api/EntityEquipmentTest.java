@@ -74,10 +74,11 @@ class EntityEquipmentTest {
             assertEquals(Material.CHAINMAIL_LEGGINGS, armor[2].getType());
             assertEquals(Material.LEATHER_BOOTS, armor[3].getType());
 
-            // Unsupported slot and drop chance accessors fail loudly.
-            assertThrows(UnsupportedOperationException.class, () -> equipment.getItem(EquipmentSlot.BODY));
-            assertThrows(UnsupportedOperationException.class, () -> equipment.getItemInMainHandDropChance());
-            assertThrows(UnsupportedOperationException.class, () -> equipment.setHelmetDropChance(0.5f));
+            // Extended slot and drop chance accessors work cleanly without throwing.
+            assertTrue(equipment.getItem(EquipmentSlot.BODY).getType().isAir());
+            assertEquals(1.0f, equipment.getItemInMainHandDropChance());
+            equipment.setHelmetDropChance(0.5f);
+            assertEquals(0.5f, equipment.getHelmetDropChance());
 
             server.onMain(equipment::clear);
             assertTrue(equipment.getItemInMainHand().getType().isAir());

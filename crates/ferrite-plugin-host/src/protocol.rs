@@ -17,7 +17,7 @@ use crate::config::PluginHostConfig;
 use crate::error::{HostError, Result};
 
 /// Event names supported by the host contract.
-pub const EVENTS: [&str; 27] = [
+pub const EVENTS: [&str; 39] = [
     "player_join",
     "player_quit",
     "block_break",
@@ -45,6 +45,18 @@ pub const EVENTS: [&str; 27] = [
     "mob_spawn",
     "fire_spread",
     "entity_change_block",
+    "player_teleport",
+    "player_drop_item",
+    "player_swap_hand",
+    "player_item_held",
+    "player_toggle_sneak",
+    "player_toggle_sprint",
+    "player_gamemode_change",
+    "food_level_change",
+    "sign_change",
+    "block_redstone",
+    "player_bed_enter",
+    "player_bed_leave",
 ];
 
 /// Whether `name` is one of the v1 events.
