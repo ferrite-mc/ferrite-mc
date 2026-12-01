@@ -232,10 +232,41 @@ impl TemperatureModel {
     }
 }
 
+/// Fast biome membership test: O(1) bitmask for standard biome IDs `< 128`, with Vec fallback.
+#[derive(Clone, Debug)]
+pub struct BiomeSet {
+    mask: u128,
+    extra: Vec<u32>,
+}
+
+impl BiomeSet {
+    fn from_ids(ids: Vec<u32>) -> Self {
+        let mut mask = 0u128;
+        let mut extra = Vec::new();
+        for id in ids {
+            if id < 128 {
+                mask |= 1u128 << id;
+            } else {
+                extra.push(id);
+            }
+        }
+        Self { mask, extra }
+    }
+
+    #[inline(always)]
+    fn contains(&self, id: u32) -> bool {
+        if id < 128 {
+            (self.mask & (1u128 << id)) != 0
+        } else {
+            self.extra.contains(&id)
+        }
+    }
+}
+
 /// `MaterialCondition`, compiled.
 #[derive(Clone, Debug)]
 pub enum Cond {
-    Biome(Vec<u32>),
+    Biome(BiomeSet),
     Noise {
         noise: usize,
         min: f64,
@@ -531,7 +562,7 @@ fn compile_cond(value: &Value, r: &Resolver, c: &mut Compiler, depth: u32) -> Op
                     .collect(),
                 _ => return None,
             };
-            Cond::Biome(ids)
+            Cond::Biome(BiomeSet::from_ids(ids))
         }
         "noise_threshold" => Cond::Noise {
             noise: c.noise(value["noise"].as_str()?),
@@ -575,11 +606,12 @@ fn floor(value: f64) -> i32 {
 }
 
 /// Per-column and per-block state the conditions read (`MaterialRuleContext`).
-struct Ctx<'a> {
+struct Ctx<'a, E: SurfaceEnv + ?Sized> {
     sys: &'a MaterialSystem,
-    env: &'a mut dyn SurfaceEnv,
+    env: &'a mut E,
     min_gen_y: i32,
     gen_depth: i32,
+    col_stamp: i32,
     x: i32,
     y: i32,
     z: i32,
@@ -592,11 +624,12 @@ struct Ctx<'a> {
     secondary: Option<f64>,
     min_surface_level: Option<i32>,
     biome: Option<u32>,
-    noise_2d: Vec<Option<f64>>,
-    noise_3d: Vec<Option<f64>>,
+    noise_2d: Vec<(i32, f64)>,
+    noise_3d: Vec<(i64, f64)>,
 }
 
-impl Ctx<'_> {
+impl<E: SurfaceEnv + ?Sized> Ctx<'_, E> {
+    #[inline]
     fn biome(&mut self) -> u32 {
         if let Some(b) = self.biome {
             return b;
@@ -606,6 +639,7 @@ impl Ctx<'_> {
         b
     }
 
+    #[inline]
     fn secondary(&mut self) -> f64 {
         if let Some(v) = self.secondary {
             return v;
@@ -618,6 +652,7 @@ impl Ctx<'_> {
         v
     }
 
+    #[inline]
     fn min_surface_level(&mut self) -> i32 {
         if let Some(v) = self.min_surface_level {
             return v;
@@ -628,30 +663,38 @@ impl Ctx<'_> {
         v
     }
 
+    #[inline]
     fn noise(&mut self, index: usize, is_3d: bool) -> f64 {
-        let slot = if is_3d {
-            &mut self.noise_3d[index]
-        } else {
-            &mut self.noise_2d[index]
-        };
-        if let Some(v) = *slot {
-            return v;
-        }
-        let y = if is_3d { f64::from(self.y) } else { 0.0 };
-        let v = self.sys.noises[index].get_value(f64::from(self.x), y, f64::from(self.z));
         if is_3d {
-            self.noise_3d[index] = Some(v);
+            let key = ((self.col_stamp as i64) << 32) | (self.y as u32 as i64);
+            let (stamp, val) = self.noise_3d[index];
+            if stamp == key {
+                return val;
+            }
+            let v = self.sys.noises[index].get_value(
+                f64::from(self.x),
+                f64::from(self.y),
+                f64::from(self.z),
+            );
+            self.noise_3d[index] = (key, v);
+            v
         } else {
-            self.noise_2d[index] = Some(v);
+            let (stamp, val) = self.noise_2d[index];
+            if stamp == self.col_stamp {
+                return val;
+            }
+            let v = self.sys.noises[index].get_value(f64::from(self.x), 0.0, f64::from(self.z));
+            self.noise_2d[index] = (self.col_stamp, v);
+            v
         }
-        v
     }
 
+    #[inline]
     fn test(&mut self, cond: &Cond) -> bool {
         match cond {
             Cond::Biome(ids) => {
                 let biome = self.biome();
-                ids.contains(&biome)
+                ids.contains(biome)
             }
             Cond::Noise {
                 noise,
@@ -786,6 +829,7 @@ impl Ctx<'_> {
 }
 
 /// `LinearCongruentialGenerator.next`.
+#[inline(always)]
 fn lcg_next(rval: i64, c: i64) -> i64 {
     rval.wrapping_mul(
         rval.wrapping_mul(6_364_136_223_846_793_005)
@@ -794,10 +838,12 @@ fn lcg_next(rval: i64, c: i64) -> i64 {
     .wrapping_add(c)
 }
 
+#[inline(always)]
 fn fiddle(rval: i64) -> f64 {
-    ((rval >> 24).rem_euclid(1024) as f64 / 1024.0 - 0.5) * 0.9
+    (((rval >> 24) & 1023) as f64 / 1024.0 - 0.5) * 0.9
 }
 
+#[inline(always)]
 fn fiddled_distance(seed: i64, x: i32, y: i32, z: i32, dx: f64, dy: f64, dz: f64) -> f64 {
     let mut r = lcg_next(seed, i64::from(x));
     r = lcg_next(r, i64::from(y));
@@ -894,7 +940,8 @@ impl MaterialSystem {
     }
 
     /// `BiomeManager.getBiome(x, y, z)`: the fuzzy block-resolution biome.
-    pub fn biome_at(&self, env: &mut dyn SurfaceEnv, x: i32, y: i32, z: i32) -> u32 {
+    #[inline]
+    pub fn biome_at<E: SurfaceEnv + ?Sized>(&self, env: &mut E, x: i32, y: i32, z: i32) -> u32 {
         let (abs_x, abs_y, abs_z) = (x - 2, y - 2, z - 2);
         let (px, py, pz) = (abs_x >> 2, abs_y >> 2, abs_z >> 2);
         let (fx, fy, fz) = (
@@ -946,9 +993,9 @@ impl MaterialSystem {
     }
 
     /// `MaterialSystem.buildSurface`: applies the rule to every block column of the chunk.
-    pub fn build_surface(
+    pub fn build_surface<E: SurfaceEnv + ?Sized>(
         &self,
-        env: &mut dyn SurfaceEnv,
+        env: &mut E,
         chunk: &mut ChunkColumns<'_>,
     ) -> [i32; 256] {
         let (min_y, height) = (chunk.min_y, chunk.height);
@@ -981,11 +1028,8 @@ impl MaterialSystem {
                 let (wx, wz) = (base_x + lx as i32, base_z + lz as i32);
                 let starting_height = heights[col] + 1;
                 let surface_biome = self.biome_at(ctx.env, wx, starting_height, wz);
-                if Some(surface_biome) == self.eroded_badlands {
+                let height_now = if Some(surface_biome) == self.eroded_badlands {
                     self.eroded_badlands_extension(chunk, col, wx, wz, starting_height);
-                }
-                let height_now = {
-                    // The extension may have raised the column.
                     let mut h = heights[col];
                     for y in (min_y..=max_y).rev() {
                         if chunk.blocks[index(y, col)] != air {
@@ -994,6 +1038,8 @@ impl MaterialSystem {
                         }
                     }
                     h
+                } else {
+                    heights[col]
                 };
                 let top = height_now + 1;
                 heights[col] = height_now;
@@ -1001,6 +1047,7 @@ impl MaterialSystem {
                     heights[lz * 16 + (lx + 1).min(15)] - heights[lz * 16 + lx.saturating_sub(1)];
                 let gz =
                     heights[(lz + 1).min(15) * 16 + lx] - heights[lz.saturating_sub(1) * 16 + lx];
+                ctx.col_stamp = col as i32;
                 ctx.x = wx;
                 ctx.z = wz;
                 ctx.gradient_x = gx;
@@ -1008,7 +1055,6 @@ impl MaterialSystem {
                 ctx.surface_depth = self.surface_depth(wx, wz);
                 ctx.secondary = None;
                 ctx.min_surface_level = None;
-                ctx.noise_2d.iter_mut().for_each(|n| *n = None);
                 let mut stone_above = 0;
                 let mut water_height = i32::MIN;
                 let mut next_ceiling_stone_y = i32::MAX;
@@ -1040,7 +1086,6 @@ impl MaterialSystem {
                         ctx.stone_below = y.wrapping_sub(next_ceiling_stone_y).wrapping_add(1);
                         ctx.water_height = water_height;
                         ctx.biome = None;
-                        ctx.noise_3d.iter_mut().for_each(|n| *n = None);
                         if y >= min_y
                             && y <= max_y
                             && let Some(state) = ctx.apply(&self.rule)
@@ -1068,17 +1113,18 @@ impl MaterialSystem {
         heights
     }
 
-    fn new_ctx<'a>(
+    fn new_ctx<'a, E: SurfaceEnv + ?Sized>(
         &'a self,
-        env: &'a mut dyn SurfaceEnv,
+        env: &'a mut E,
         min_gen_y: i32,
         gen_depth: i32,
-    ) -> Ctx<'a> {
+    ) -> Ctx<'a, E> {
         Ctx {
             sys: self,
             env,
             min_gen_y,
             gen_depth,
+            col_stamp: 0,
             x: 0,
             y: 0,
             z: 0,
@@ -1091,8 +1137,8 @@ impl MaterialSystem {
             secondary: None,
             min_surface_level: None,
             biome: None,
-            noise_2d: vec![None; self.noises.len()],
-            noise_3d: vec![None; self.noises.len()],
+            noise_2d: vec![(i32::MIN, 0.0); self.noises.len()],
+            noise_3d: vec![(i64::MIN, 0.0); self.noises.len()],
         }
     }
 
@@ -1100,9 +1146,9 @@ impl MaterialSystem {
     /// the top of its column (used to re-grass dirt that a carver exposes). `heights` are the
     /// `WORLD_SURFACE_WG` heights `build_surface` returned.
     #[allow(clippy::too_many_arguments)]
-    pub fn top_material(
+    pub fn top_material<E: SurfaceEnv + ?Sized>(
         &self,
-        env: &mut dyn SurfaceEnv,
+        env: &mut E,
         chunk: &ChunkColumns<'_>,
         heights: &[i32; 256],
         lx: usize,

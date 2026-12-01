@@ -200,11 +200,17 @@ type QuartColumn = ([f32; 6], Option<(u32, i64)>);
 struct GenSurfaceEnv<'a> {
     generator: &'a NoiseChunkGenerator,
     cache: &'a mut EvalCache,
-    biomes: std::collections::HashMap<(i32, i32, i32), u32>,
-    /// Per quart column: the 2D climate channels and the best `depth == 0` biome.
-    columns: std::collections::HashMap<(i32, i32), QuartColumn>,
+    /// Flat `6 x 6 x quart_height` biome cache (`u32::MAX` = uncomputed) for the chunk's quart range.
+    biomes_grid: Vec<u32>,
+    /// Flat `6 x 6` per-quart-column 2D climate cache.
+    columns_grid: [Option<QuartColumn>; 36],
+    /// Fallback maps for any out-of-range quart coordinates.
+    biomes_extra: std::collections::HashMap<(i32, i32, i32), u32>,
+    columns_extra: std::collections::HashMap<(i32, i32), QuartColumn>,
     base_x: i32,
     base_z: i32,
+    min_quart_x: i32,
+    min_quart_z: i32,
     /// `chunk_surface_level` at the four chunk corners (`[x][z]`).
     corners: Option<[[f32; 2]; 2]>,
     min_quart_y: i32,
@@ -237,11 +243,26 @@ impl GenSurfaceEnv<'_> {
 }
 
 impl crate::material::SurfaceEnv for GenSurfaceEnv<'_> {
+    #[inline]
     fn noise_biome(&mut self, quart_x: i32, quart_y: i32, quart_z: i32) -> u32 {
         let quart_y = quart_y.clamp(self.min_quart_y, self.max_quart_y);
-        if let Some(&biome) = self.biomes.get(&(quart_x, quart_y, quart_z)) {
-            return biome;
-        }
+        let dx = quart_x - self.min_quart_x;
+        let dz = quart_z - self.min_quart_z;
+        let in_grid = (0..6).contains(&dx) && (0..6).contains(&dz);
+        let grid_idx = if in_grid {
+            let dy = (quart_y - self.min_quart_y) as usize;
+            let idx = (dy * 6 + dz as usize) * 6 + dx as usize;
+            let cached = self.biomes_grid[idx];
+            if cached != u32::MAX {
+                return cached;
+            }
+            Some(idx)
+        } else {
+            if let Some(&biome) = self.biomes_extra.get(&(quart_x, quart_y, quart_z)) {
+                return biome;
+            }
+            None
+        };
         let (wx, wy, wz) = (quart_x << 2, quart_y << 2, quart_z << 2);
         let generator = self.generator;
         let settings = &generator.settings;
@@ -251,18 +272,39 @@ impl crate::material::SurfaceEnv for GenSurfaceEnv<'_> {
             // The same column shortcut as the chunk's biome grid: one R-tree search per column
             // finds the best `depth == 0` biome, and only cave biomes are tested per height.
             let ctx_2d = FunctionContext::new(wx, settings.sea_level + 4, wz);
-            let (base_2d, col_zero) =
-                *self.columns.entry((quart_x, quart_z)).or_insert_with(|| {
+            let (base_2d, col_zero) = if in_grid {
+                let col_idx = dz as usize * 6 + dx as usize;
+                if let Some(entry) = self.columns_grid[col_idx] {
+                    entry
+                } else {
                     let base_2d = settings.climate.sample_2d_channels_cached(
                         ctx_2d,
                         &generator.noises,
                         self.cache,
                     );
-                    (
+                    let entry = (
                         base_2d,
                         settings.biome_source.find_zero_depth_column_biome(base_2d),
-                    )
-                });
+                    );
+                    self.columns_grid[col_idx] = Some(entry);
+                    entry
+                }
+            } else {
+                *self
+                    .columns_extra
+                    .entry((quart_x, quart_z))
+                    .or_insert_with(|| {
+                        let base_2d = settings.climate.sample_2d_channels_cached(
+                            ctx_2d,
+                            &generator.noises,
+                            self.cache,
+                        );
+                        (
+                            base_2d,
+                            settings.biome_source.find_zero_depth_column_biome(base_2d),
+                        )
+                    })
+            };
             let target = settings.climate.sample_depth_with_2d(
                 FunctionContext::new(wx, wy, wz),
                 &generator.noises,
@@ -283,7 +325,11 @@ impl crate::material::SurfaceEnv for GenSurfaceEnv<'_> {
             );
             generator.biome_from_sample(wx, wz, target)
         };
-        self.biomes.insert((quart_x, quart_y, quart_z), biome);
+        if let Some(idx) = grid_idx {
+            self.biomes_grid[idx] = biome;
+        } else {
+            self.biomes_extra.insert((quart_x, quart_y, quart_z), biome);
+        }
         biome
     }
 
@@ -1591,16 +1637,23 @@ impl NoiseChunkGenerator {
 
         // `MaterialSystem.buildSurface`: bedrock, surface layers and cave bands; it runs before the
         // carvers, exactly like vanilla's status order.
+        let min_quart_y = min_y >> 2;
+        let max_quart_y = ((min_y + chunk_height) >> 2) - 1;
+        let quart_height = (max_quart_y - min_quart_y + 1).max(0) as usize;
         let mut surface_env = GenSurfaceEnv {
             generator: self,
             cache: &mut surface_cache,
-            biomes: std::collections::HashMap::new(),
-            columns: std::collections::HashMap::new(),
+            biomes_grid: vec![u32::MAX; quart_height * 36],
+            columns_grid: [None; 36],
+            biomes_extra: std::collections::HashMap::new(),
+            columns_extra: std::collections::HashMap::new(),
             base_x,
             base_z,
+            min_quart_x: (base_x - 2) >> 2,
+            min_quart_z: (base_z - 2) >> 2,
             corners: None,
-            min_quart_y: min_y >> 2,
-            max_quart_y: ((min_y + chunk_height) >> 2) - 1,
+            min_quart_y,
+            max_quart_y,
             veins: Default::default(),
         };
         let material = self.settings.material.as_deref();

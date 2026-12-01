@@ -42,6 +42,8 @@ mod ore_features;
 mod pieces;
 #[path = "rust_placement.rs"]
 mod placement;
+#[path = "rust_procedural_structures.rs"]
+mod procedural_structures;
 #[path = "rust_stronghold.rs"]
 mod stronghold;
 #[path = "rust_stronghold_blocks.rs"]
@@ -1695,6 +1697,146 @@ impl RustGenerator {
         }
     }
 
+    /// Places the 5 procedural overworld structures (`buried_treasure`, `swamp_hut`,
+    /// `desert_pyramid`, `jungle_pyramid`, `monument`) overlapping chunk `(x, z)`.
+    fn place_procedural_structures(
+        &self,
+        dimension: Dimension,
+        x: i32,
+        z: i32,
+        min_y: i32,
+        height_blocks: u32,
+        raw_blocks: &mut [u16],
+    ) -> Vec<((u8, i32, u8), decorate::DecoratedBlockEntity)> {
+        if dimension != Dimension::Overworld {
+            return Vec::new();
+        }
+        let mut chunk = stronghold_blocks::Chunk {
+            blocks: &mut raw_blocks[..height_blocks as usize * 256],
+            min_y,
+            chunk_x: x,
+            chunk_z: z,
+            max_written_y: min_y - 1,
+            entities: Vec::new(),
+        };
+        let mut seen: Vec<(&str, i32, i32)> = Vec::new();
+        for spec in STRUCTURE_SPECS
+            .iter()
+            .filter(|s| s.dimension == Dimension::Overworld)
+        {
+            let short = spec.id.strip_prefix("minecraft:").unwrap_or(spec.id);
+            if !procedural_structures::has_procedural_structure(short) {
+                continue;
+            }
+            let max_chunk_dist = if short == "monument" {
+                4
+            } else if short == "buried_treasure" {
+                0
+            } else {
+                2
+            };
+            let (rx, rz) = (x.div_euclid(spec.spacing), z.div_euclid(spec.spacing));
+            let reach = (max_chunk_dist * 16) / (spec.spacing * 16).max(1) + 1;
+            for dz in -reach..=reach {
+                for dx in -reach..=reach {
+                    let Some((scx, scz)) = self.spec_start_chunk(spec, rx + dx, rz + dz) else {
+                        continue;
+                    };
+                    if (scx - x).abs() > max_chunk_dist
+                        || (scz - z).abs() > max_chunk_dist
+                        || seen.contains(&(spec.id, scx, scz))
+                    {
+                        continue;
+                    }
+                    seen.push((spec.id, scx, scz));
+                    let Ok(starts) = self.structure_starts(Dimension::Overworld, scx, scz) else {
+                        continue;
+                    };
+                    if !starts.iter().any(|(id, _)| id == spec.id) {
+                        continue;
+                    }
+                    let mut random = ore_features::decoration_random(self.seed, x, z, 0, 4);
+                    match short {
+                        "buried_treasure" => {
+                            let ocean_y = self.base_height(
+                                Dimension::Overworld,
+                                scx * 16 + 9,
+                                scz * 16 + 9,
+                                true,
+                            );
+                            procedural_structures::place_buried_treasure(
+                                &mut chunk,
+                                &mut random,
+                                scx,
+                                scz,
+                                ocean_y,
+                            );
+                        }
+                        "swamp_hut" => {
+                            let gy = self.base_height(
+                                Dimension::Overworld,
+                                scx * 16 + 3,
+                                scz * 16 + 4,
+                                false,
+                            );
+                            procedural_structures::place_swamp_hut(
+                                &mut chunk,
+                                &mut random,
+                                self.seed,
+                                scx,
+                                scz,
+                                gy,
+                            );
+                        }
+                        "desert_pyramid" => {
+                            let gy = self.base_height(
+                                Dimension::Overworld,
+                                scx * 16 + 10,
+                                scz * 16 + 10,
+                                false,
+                            );
+                            procedural_structures::place_desert_pyramid(
+                                &mut chunk,
+                                &mut random,
+                                self.seed,
+                                scx,
+                                scz,
+                                gy,
+                            );
+                        }
+                        "jungle_pyramid" => {
+                            let gy = self.base_height(
+                                Dimension::Overworld,
+                                scx * 16 + 6,
+                                scz * 16 + 7,
+                                false,
+                            );
+                            procedural_structures::place_jungle_pyramid(
+                                &mut chunk,
+                                &mut random,
+                                self.seed,
+                                scx,
+                                scz,
+                                gy,
+                            );
+                        }
+                        "monument" => {
+                            procedural_structures::place_ocean_monument(
+                                &mut chunk,
+                                &mut random,
+                                self.seed,
+                                scx,
+                                scz,
+                            );
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        }
+        chunk.entities
+    }
+
     /// Mineshaft blocks (`underground_structures` step) of every mineshaft reaching this chunk.
     #[allow(clippy::too_many_arguments)]
     fn place_mineshafts(
@@ -3058,6 +3200,14 @@ impl ChunkGenerator for RustGenerator {
             &surface_h,
         );
         self.place_template_structures(dimension, x, z, min_y, height_blocks, &mut raw_blocks);
+        let procedural_entities = self.place_procedural_structures(
+            dimension,
+            x,
+            z,
+            min_y,
+            height_blocks,
+            &mut raw_blocks,
+        );
         let stronghold_entities =
             self.place_strongholds(x, z, min_y, height_blocks, &mut raw_blocks);
         let built_floors = exact_ores.then(|| self.ocean_floor_of(&raw_blocks, min_y));
@@ -3069,6 +3219,7 @@ impl ChunkGenerator for RustGenerator {
                     && id != "minecraft:stronghold"
                     && !self.assembly.knows(short)
                     && !pieces::has_template_pieces(short)
+                    && !procedural_structures::has_procedural_structure(short)
             })
             .collect();
         let (max_deco_y, mut deco_block_entities) = decorate::decorate_chunk_u16(
@@ -3258,6 +3409,7 @@ impl ChunkGenerator for RustGenerator {
                 ((wx.rem_euclid(16) as u8, wy, wz.rem_euclid(16) as u8), e)
             }),
         );
+        deco_block_entities.extend(procedural_entities);
         deco_block_entities.extend(stronghold_entities);
         deco_block_entities.extend(mineshaft_entities);
         for (pos, entity) in structure_entities {

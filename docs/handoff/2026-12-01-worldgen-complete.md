@@ -70,15 +70,13 @@
 - `cargo fmt --all` — 통과
 - `cargo clippy --workspace --all-targets -- -D warnings` — 통과
 - `cargo test --workspace --release` — 전 크레이트·유닛·통합·독테스트 통과
-- P1 최적화(`86fc14b3`): 오라클 355청크 스위트 `61.23s → 29.48s` (**2.08× 가속**), `ferrite-server` 유닛 테스트 `82.81s → 73.83s`
-- P3 비-Jigsaw 구조물 실배치(`place_template_structures`): `ruined_portal*`(7종)·`nether_fossil`·`shipwreck*`(2종)·`igloo`·`ocean_ruin_*`(2종)·`mansion`·`end_city` 총 15종 바닐라 NBT 템플릿 배치 연결 (`Mirror::LeftRight`/`FrontBack` 및 피스·템플릿 캐시 포함)
+- P1 최적화(`86fc14b3` + `MaterialSystem` 핫루프): 오라클 355청크 스위트 `61.23s → 29.48s → 26.99s` (**2.27× 가속**), 전 항목 패리티 0 회귀 (`BiomeSet` 비트마스크, 불필요한 컬럼 재스캔 제거, 스탬프 기반 2D/3D 노이즈 캐시, `GenSurfaceEnv` 플랫 배열 바이옴/컬럼 캐시, 모노모피제이션)
+- P3 비-Jigsaw 구조물 실배치 전체 완료 (20종):
+  - 바닐라 NBT 템플릿 15종 (`place_template_structures`): `ruined_portal*`(7종)·`nether_fossil`·`shipwreck*`(2종)·`igloo`·`ocean_ruin_*`(2종)·`mansion`·`end_city` (`Mirror::LeftRight`/`FrontBack` 및 피스·템플릿 캐시 포함)
+  - 절차적 구조물 5종 (`place_procedural_structures`, `rust_procedural_structures.rs`): `buried_treasure`·`swamp_hut`·`desert_pyramid`·`jungle_pyramid`·`monument` (루트 상자 포함)
+- P5 진단: `dandelion`/`poppy` 1개 패치 누락은 `flower_forest`에서 `trees_flower_forest`가 `flower_flower_forest`보다 선행할 때 인접 청크 나무 잎 오버행이 `MOTION_BLOCKING` 높이를 올려 발생하는 크로스청크 트리 경계 영향으로 확인
 
-## 5. 남은 작업 (우선순위 순)
+## 5. 향후 아키텍처 과제 (선택)
 
-1. **P1-후속. `MaterialSystem` 핫루프 & 스테이지드 리전 버퍼 최적화**
-   - [`worldgen-bisect.md`](../perf/2026-11-30/worldgen-bisect.md)의 `MaterialSystem`(`3.82×`/`3.46×`) 핫루프 최적화 및 리전 단위 스테이지드 지형·피처 공유(오버월드 나무·잔디·호수·빙산 경계의 잔여 0.3~10% 차이도 동시 해소).
-2. **P3-후속. 나머지 절차적 비-Jigsaw 구조물 5종 블록 배치**
-   - `desert_pyramid`, `jungle_temple`, `swamp_hut`, `ocean_monument`, `buried_treasure`.
-3. **P5. 잔여 미세 불일치**
-   - 오버월드 꽃(`dandelion 24/57`, `poppy 1/7`) 중 누락된 1개 패치 좌표·원인 특정.
-   - 오버월드 비마을 지표면 1/3,840 컬럼 부동소수점 경계(`ferrite-worldgen`).
+1. **스테이지드 리전 단위 청크 파이프라인**
+   - 청크 독립 생성 모델에서 리전 단위 스테이지드 버퍼 공유로 전환 시, 오버월드 나무·잔디·꽃·호수·빙산의 크로스청크 경계 잔여 차이와 지표면 1/3,840 컬럼 경계를 아키텍처 수준에서 해소 가능.
