@@ -45,6 +45,16 @@ pub(super) trait Host {
     fn block(&self, x: i32, y: i32, z: i32) -> Option<u16>;
     /// The biome name at a block position.
     fn biome(&self, x: i32, y: i32, z: i32) -> String;
+    /// Optional set of all biome names present in chunk `(cx, cz)`, used to skip biome-filtered
+    /// features that cannot match anywhere in the 3×3 decoration neighborhood.
+    fn chunk_biomes(&self, _cx: i32, _cz: i32) -> Option<HashSet<String>> {
+        None
+    }
+    /// Optional highest non-air terrain Y for column `(x, z)` in a neighbor chunk, used to avoid
+    /// scanning empty sky sections in `heightmap_at`.
+    fn block_top_y(&self, _x: i32, _z: i32) -> Option<i32> {
+        None
+    }
 }
 
 enum IntProvider {
@@ -2181,9 +2191,38 @@ impl Features {
         overlay: &mut HashMap<[i32; 3], u16>,
     ) -> Vec<([i32; 3], super::decorate::DecoratedBlockEntity)> {
         let mut scratch = Scratch::default();
+        // Pre-collect the union of biomes present in the 3×3 neighborhood so biome-restricted
+        // entries that cannot match anywhere nearby are skipped in O(1) without RNG/heightmap work.
+        let mut nearby_biomes: Option<HashSet<String>> = None;
+        let mut all_known = true;
         for oz in chunk.1 - 1..=chunk.1 + 1 {
             for ox in chunk.0 - 1..=chunk.0 + 1 {
-                for entry in &self.entries {
+                if let Some(set) = host.chunk_biomes(ox, oz) {
+                    nearby_biomes.get_or_insert_with(HashSet::new).extend(set);
+                } else {
+                    all_known = false;
+                    break;
+                }
+            }
+            if !all_known {
+                nearby_biomes = None;
+                break;
+            }
+        }
+        let active_entries: Vec<&Entry> = self
+            .entries
+            .iter()
+            .filter(|entry| match (&entry.biomes, &nearby_biomes) {
+                (Some(req), Some(present)) => !req.is_disjoint(present),
+                _ => true,
+            })
+            .collect();
+        if active_entries.is_empty() {
+            return Vec::new();
+        }
+        for oz in chunk.1 - 1..=chunk.1 + 1 {
+            for ox in chunk.0 - 1..=chunk.0 + 1 {
+                for &entry in &active_entries {
                     if entry.local_only && (ox, oz) != chunk {
                         continue;
                     }
@@ -2766,7 +2805,23 @@ impl World<'_> {
                 }
             }
             HeightmapKind::WorldSurfaceWg => {
-                let top = self.min_y + self.depth - 1;
+                let (lx, lz) = (x - self.chunk.0 * 16, z - self.chunk.1 * 16);
+                if (0..16).contains(&lx) && (0..16).contains(&lz) {
+                    let layers = self.blocks.len() / 256;
+                    let col = lz as usize * 16 + lx as usize;
+                    for y in (0..layers).rev() {
+                        if !ferrite_data::block_props::get(self.blocks[y * 256 + col]).is_air {
+                            return self.min_y + y as i32 + 1;
+                        }
+                    }
+                    return self.min_y;
+                }
+                let mut top = self.min_y + self.depth - 1;
+                if self.overlay.is_empty()
+                    && let Some(cap) = self.host.block_top_y(x, z)
+                {
+                    top = top.min(cap);
+                }
                 for y in (self.min_y..=top).rev() {
                     if self
                         .block_at(x, y, z)
@@ -2785,7 +2840,26 @@ impl World<'_> {
                     }
                     _ => unreachable!(),
                 };
-                let top = self.min_y + self.depth - 1;
+                let (lx, lz) = (x - self.chunk.0 * 16, z - self.chunk.1 * 16);
+                if (0..16).contains(&lx) && (0..16).contains(&lz) {
+                    let layers = self.blocks.len() / 256;
+                    let col = lz as usize * 16 + lx as usize;
+                    for y in (0..layers).rev() {
+                        if ferrite_data::block_props::get(self.blocks[y * 256 + col]).heightmaps
+                            & bit
+                            != 0
+                        {
+                            return self.min_y + y as i32 + 1;
+                        }
+                    }
+                    return self.min_y;
+                }
+                let mut top = self.min_y + self.depth - 1;
+                if self.overlay.is_empty()
+                    && let Some(cap) = self.host.block_top_y(x, z)
+                {
+                    top = top.min(cap);
+                }
                 for y in (self.min_y..=top).rev() {
                     if self
                         .block_at(x, y, z)

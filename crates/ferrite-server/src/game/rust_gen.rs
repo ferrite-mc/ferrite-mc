@@ -218,37 +218,68 @@ impl ore_features::Host for OreHost<'_> {
             .biome_at(Dimension::Overworld, quart.0 * 4, quart.1 * 4, quart.2 * 4)
             .unwrap_or_default()
     }
+
+    fn chunk_biomes(&self, cx: i32, cz: i32) -> Option<std::collections::HashSet<String>> {
+        let terrain = self.terrain((cx, cz));
+        let mut seen_ids = std::collections::HashSet::new();
+        let mut names = std::collections::HashSet::new();
+        for &id in &terrain.biomes {
+            if seen_ids.insert(id) {
+                names.insert(self.generator.biome_name_of(id));
+            }
+        }
+        Some(names)
+    }
+
+    fn block_top_y(&self, x: i32, z: i32) -> Option<i32> {
+        let chunk = (x.div_euclid(16), z.div_euclid(16));
+        let terrain = self.terrain(chunk);
+        let layers = (terrain.blocks.len() / 256) as i32;
+        Some(terrain.min_y + layers - 1)
+    }
 }
 
+type ChunkBlocksCache = HashMap<(i32, i32), Arc<Vec<u16>>>;
+
 /// `ore_features::Host` for Nether and End dimensions: generates neighbour raw terrain on demand
-/// and caches it for the 3×3 decoration neighbourhood of one chunk.
+/// and caches it across chunks on `RustGenerator` (Nether) or locally (End).
 struct DimHost<'a> {
     generator: &'a RustGenerator,
     dimension: Dimension,
     min_y: i32,
-    seen: std::cell::RefCell<HashMap<(i32, i32), Vec<u16>>>,
+    seen: std::cell::RefCell<ChunkBlocksCache>,
 }
 
 impl DimHost<'_> {
-    fn chunk_blocks(&self, chunk: (i32, i32)) -> std::cell::Ref<'_, HashMap<(i32, i32), Vec<u16>>> {
-        if !self.seen.borrow().contains_key(&chunk) {
-            let beardifier = self
-                .generator
-                .beardifier_for_chunk(self.dimension, chunk.0, chunk.1);
-            let mut buf = Vec::new();
-            let (_c, _active) = self
-                .generator
-                .generator_for(self.dimension)
-                .generate_chunk_into_u16_with(
-                    chunk.0,
-                    chunk.1,
-                    &mut buf,
-                    beardifier.as_ref(),
-                    true,
-                );
-            self.seen.borrow_mut().insert(chunk, buf);
+    fn chunk_blocks(&self, chunk: (i32, i32)) -> Arc<Vec<u16>> {
+        if let Some(cached) = self.seen.borrow().get(&chunk) {
+            return cached.clone();
         }
-        self.seen.borrow()
+        if self.dimension == Dimension::Nether
+            && let Some(shared) = self.generator.nether_terrain.lock().unwrap().get(&chunk)
+        {
+            let arc = shared.clone();
+            self.seen.borrow_mut().insert(chunk, arc.clone());
+            return arc;
+        }
+        let beardifier = self
+            .generator
+            .beardifier_for_chunk(self.dimension, chunk.0, chunk.1);
+        let mut buf = Vec::new();
+        let (_c, _active) = self
+            .generator
+            .generator_for(self.dimension)
+            .generate_chunk_into_u16_with(chunk.0, chunk.1, &mut buf, beardifier.as_ref(), true);
+        let arc = Arc::new(buf);
+        if self.dimension == Dimension::Nether {
+            let mut guard = self.generator.nether_terrain.lock().unwrap();
+            if guard.len() > 2048 {
+                guard.clear();
+            }
+            guard.insert(chunk, arc.clone());
+        }
+        self.seen.borrow_mut().insert(chunk, arc.clone());
+        arc
     }
 }
 
@@ -256,10 +287,7 @@ impl ore_features::Host for DimHost<'_> {
     fn ocean_floor(&self, _origin: (i32, i32), x: i32, z: i32) -> i32 {
         let chunk = (x.div_euclid(16), z.div_euclid(16));
         let col = (z.rem_euclid(16) * 16 + x.rem_euclid(16)) as usize;
-        let map = self.chunk_blocks(chunk);
-        let Some(blocks) = map.get(&chunk) else {
-            return self.min_y;
-        };
+        let blocks = self.chunk_blocks(chunk);
         let height = (blocks.len() / 256) as i32;
         for y in (0..height).rev() {
             let st = blocks[y as usize * 256 + col];
@@ -274,8 +302,7 @@ impl ore_features::Host for DimHost<'_> {
         let chunk = (x.div_euclid(16), z.div_euclid(16));
         let layer = usize::try_from(y - self.min_y).ok()?;
         let col = (z.rem_euclid(16) * 16 + x.rem_euclid(16)) as usize;
-        let map = self.chunk_blocks(chunk);
-        let blocks = map.get(&chunk)?;
+        let blocks = self.chunk_blocks(chunk);
         Some(
             blocks
                 .get(layer * 256 + col)
@@ -1030,6 +1057,8 @@ pub struct RustGenerator {
     floors: std::sync::Mutex<HashMap<(i32, i32), Arc<Terrain>>>,
     /// Terrain built for a neighbour's ore step, kept for the chunk's own `generate`.
     prebuilt: std::sync::Mutex<HashMap<(i32, i32), Prebuilt>>,
+    /// Raw Nether terrain cache for 3×3 neighbour feature lookups (bounded to 2048 chunks).
+    nether_terrain: std::sync::Mutex<ChunkBlocksCache>,
 }
 
 impl RustGenerator {
@@ -2190,6 +2219,7 @@ impl RustGenerator {
             },
             floors: std::sync::Mutex::new(HashMap::new()),
             prebuilt: std::sync::Mutex::new(HashMap::new()),
+            nether_terrain: std::sync::Mutex::new(HashMap::new()),
             zoom_seed: zoom_seed_of(seed),
         }
     }
@@ -2755,17 +2785,28 @@ impl ChunkGenerator for RustGenerator {
         // the result does not depend on which chunk was generated first.
         let mut feature_entities = Vec::new();
         let mut cross_chunk_overlay = HashMap::new();
-        if exact_ores
+        let shared_ore_host = exact_ores.then(|| {
+            let mut seen = HashMap::new();
+            if let (Some(blocks_snap), Some(floors), Some(biomes)) =
+                (&terrain_only, &terrain_floors, &own_biomes)
+            {
+                seen.insert(
+                    (x, z),
+                    self.terrain_from(blocks_snap.clone(), *floors, *floors, min_y, biomes.clone()),
+                );
+            }
+            OreHost {
+                generator: self,
+                seen: std::cell::RefCell::new(seen),
+                last: std::cell::RefCell::new(None),
+            }
+        });
+        if let Some(host) = &shared_ore_host
             && (self.lake_features.is_some()
                 || self.geode_features.is_some()
                 || self.underground_structure_features.is_some()
                 || self.surface_structure_features.is_some())
         {
-            let host = OreHost {
-                generator: self,
-                seen: std::cell::RefCell::new(HashMap::new()),
-                last: std::cell::RefCell::new(None),
-            };
             if let Some(lakes) = &self.lake_features {
                 feature_entities.extend(lakes.apply_with_overlay(
                     self.seed,
@@ -2773,7 +2814,7 @@ impl ChunkGenerator for RustGenerator {
                     min_y,
                     height_blocks as i32,
                     &mut raw_blocks,
-                    &host,
+                    host,
                     &mut cross_chunk_overlay,
                 ));
             }
@@ -2784,7 +2825,7 @@ impl ChunkGenerator for RustGenerator {
                     min_y,
                     height_blocks as i32,
                     &mut raw_blocks,
-                    &host,
+                    host,
                     &mut cross_chunk_overlay,
                 ));
             }
@@ -2795,7 +2836,7 @@ impl ChunkGenerator for RustGenerator {
                     min_y,
                     height_blocks as i32,
                     &mut raw_blocks,
-                    &host,
+                    host,
                     &mut cross_chunk_overlay,
                 ));
             }
@@ -2806,7 +2847,7 @@ impl ChunkGenerator for RustGenerator {
                     min_y,
                     height_blocks as i32,
                     &mut raw_blocks,
-                    &host,
+                    host,
                     &mut cross_chunk_overlay,
                 ));
             }
@@ -2921,23 +2962,18 @@ impl ChunkGenerator for RustGenerator {
             built_floors,
             own_biomes,
         ) {
-            self.remember_terrain(
-                x,
-                z,
-                self.terrain_from(terrain_only, floors, built_floors, min_y, own_biomes),
-            );
-            let host = OreHost {
-                generator: self,
-                seen: std::cell::RefCell::new(HashMap::new()),
-                last: std::cell::RefCell::new(None),
-            };
+            let own_terrain =
+                self.terrain_from(terrain_only, floors, built_floors, min_y, own_biomes);
+            self.remember_terrain(x, z, own_terrain.clone());
+            let host = shared_ore_host.as_ref().unwrap();
+            host.seen.borrow_mut().insert((x, z), own_terrain);
             ores.apply_with_overlay(
                 self.seed,
                 (x, z),
                 min_y,
                 height_blocks as i32,
                 &mut raw_blocks,
-                &host,
+                host,
                 &mut cross_chunk_overlay,
             );
             if let Some(ug_deco) = &self.underground_decoration_features {
@@ -2947,7 +2983,7 @@ impl ChunkGenerator for RustGenerator {
                     min_y,
                     height_blocks as i32,
                     &mut raw_blocks,
-                    &host,
+                    host,
                     &mut cross_chunk_overlay,
                 );
             }
@@ -2960,7 +2996,7 @@ impl ChunkGenerator for RustGenerator {
                     min_y,
                     height_blocks as i32,
                     &mut raw_blocks,
-                    &host,
+                    host,
                     &mut cross_chunk_overlay,
                 );
             }
@@ -2971,7 +3007,7 @@ impl ChunkGenerator for RustGenerator {
                     min_y,
                     height_blocks as i32,
                     &mut raw_blocks,
-                    &host,
+                    host,
                     &mut cross_chunk_overlay,
                 );
             }
@@ -2982,7 +3018,7 @@ impl ChunkGenerator for RustGenerator {
                     min_y,
                     height_blocks as i32,
                     &mut raw_blocks,
-                    &host,
+                    host,
                     &mut cross_chunk_overlay,
                 );
             }
