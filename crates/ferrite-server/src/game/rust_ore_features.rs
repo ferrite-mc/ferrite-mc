@@ -561,9 +561,10 @@ struct SingleBlockPillar {
 
 struct ProjectedPatchySquare {
     block: StateProvider,
+    rule_predicate: Option<Predicate>,
     project_through: Predicate,
     max_projection_height: i32,
-    size: i32,
+    size: IntProvider,
 }
 
 struct FossilCfg {
@@ -1747,21 +1748,24 @@ fn parse_kind(data_root: &Path, value: &Value) -> Option<Kind> {
         }))),
         "projected_random_patchy_square" => {
             let block_val = &value["block"];
-            let block = if block_val["type"].as_str() == Some("minecraft:rule_based") {
-                // Extract the first rule's `then` state provider
-                let first_then = block_val["rules"].as_array()?.first()?.get("then")?;
-                state_provider(Some(data_root), first_then)?
-            } else {
-                state_provider(Some(data_root), block_val)?
-            };
+            let (block, rule_predicate) =
+                if block_val["type"].as_str() == Some("minecraft:rule_based") {
+                    let first = block_val["rules"].as_array()?.first()?;
+                    let then_p = state_provider(Some(data_root), first.get("then")?)?;
+                    let cond = first.get("if_true").and_then(predicate);
+                    (then_p, cond)
+                } else {
+                    (state_provider(Some(data_root), block_val)?, None)
+                };
             Some(Kind::ProjectedPatchySquare(Box::new(
                 ProjectedPatchySquare {
                     block,
+                    rule_predicate,
                     project_through: predicate(&value["project_through"])
                         .unwrap_or(Predicate::True),
                     max_projection_height: value["max_projection_height"].as_i64().unwrap_or(3)
                         as i32,
-                    size: value["size"].as_i64().unwrap_or(3) as i32,
+                    size: int_provider(&value["size"]).unwrap_or(IntProvider::Constant(3)),
                 },
             )))
         }
@@ -2146,8 +2150,9 @@ impl Features {
         })
     }
 
-    /// Places the veins of the 3x3 chunks around `chunk` into its `blocks` (`min_y` is the lowest
-    /// block, `depth` the world height).
+    /// Places the features of the 3x3 chunks around `chunk` into its `blocks` (`min_y` is the
+    /// lowest block, `depth` the world height), using a fresh per-step cross-chunk overlay.
+    #[allow(dead_code)]
     pub(super) fn apply(
         &self,
         seed: u64,
@@ -2156,6 +2161,24 @@ impl Features {
         depth: i32,
         blocks: &mut [u16],
         host: &dyn Host,
+    ) -> Vec<([i32; 3], super::decorate::DecoratedBlockEntity)> {
+        let mut overlay = HashMap::new();
+        self.apply_with_overlay(seed, chunk, min_y, depth, blocks, host, &mut overlay)
+    }
+
+    /// Like [`Self::apply`], sharing a caller-owned `overlay` of neighbor-chunk writes across
+    /// consecutive decoration steps so later steps see earlier steps' neighbor blocks while
+    /// remaining 100% independent of chunk generation order.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn apply_with_overlay(
+        &self,
+        seed: u64,
+        chunk: (i32, i32),
+        min_y: i32,
+        depth: i32,
+        blocks: &mut [u16],
+        host: &dyn Host,
+        overlay: &mut HashMap<[i32; 3], u16>,
     ) -> Vec<([i32; 3], super::decorate::DecoratedBlockEntity)> {
         let mut scratch = Scratch::default();
         for oz in chunk.1 - 1..=chunk.1 + 1 {
@@ -2176,6 +2199,7 @@ impl Features {
                         host,
                         scratch: &mut scratch,
                         climates: &self.climates,
+                        overlay,
                     };
                     world.run(entry, &mut random, 0, [ox * 16, min_y, oz * 16]);
                 }
@@ -2205,6 +2229,7 @@ struct World<'a> {
     host: &'a dyn Host,
     scratch: &'a mut Scratch,
     climates: &'a HashMap<String, BiomeClimate>,
+    overlay: &'a mut HashMap<[i32; 3], u16>,
 }
 
 fn temperature_noise() -> &'static ferrite_worldgen::noise::SimplexNoise {
@@ -2632,11 +2657,26 @@ impl World<'_> {
         }
     }
 
-    /// The block at a position: the chunk being written, else its neighbours' terrain.
+    /// The block at a position: the chunk being written, else the cross-step neighbor overlay,
+    /// else its neighbours' raw terrain.
     fn block_at(&self, x: i32, y: i32, z: i32) -> Option<u16> {
         match self.index(x, y, z) {
             Some(i) => Some(self.blocks[i]),
-            None => self.host.block(x, y, z),
+            None => self
+                .overlay
+                .get(&[x, y, z])
+                .copied()
+                .or_else(|| self.host.block(x, y, z)),
+        }
+    }
+
+    /// Writes a block into this chunk if inside bounds, or records it into the cross-step
+    /// neighbor overlay so subsequent steps in the 3×3 neighborhood observe it.
+    fn set_world_block(&mut self, x: i32, y: i32, z: i32, state: u16) {
+        if let Some(at) = self.index(x, y, z) {
+            self.blocks[at] = state;
+        } else if y >= self.min_y && y < self.min_y + self.depth {
+            self.overlay.insert([x, y, z], state);
         }
     }
 
@@ -3354,9 +3394,7 @@ impl World<'_> {
             });
             if adj_blue {
                 overlay.insert(p, blue_ice);
-                if let Some(at) = self.index(p[0], p[1], p[2]) {
-                    self.blocks[at] = blue_ice;
-                }
+                self.set_world_block(p[0], p[1], p[2], blue_ice);
             }
         }
     }
@@ -4437,9 +4475,7 @@ impl World<'_> {
             && cursor[1] < max_y
         {
             let st = self.sample_provider(&cfg.block, random, cursor);
-            if let Some(at) = self.index(cursor[0], cursor[1], cursor[2]) {
-                self.blocks[at] = st;
-            }
+            self.set_world_block(cursor[0], cursor[1], cursor[2], st);
             cursor[1] += cfg.direction;
         }
         cursor[1] -= cfg.direction;
@@ -4448,33 +4484,39 @@ impl World<'_> {
         }
     }
 
-    /// `ProjectedRandomPatchySquareFeature.place`: patchy square cap at the bottom of
-    /// `basalt_pillar`.
+    /// `ProjectedRandomPatchySquare.place`: exact 26.3 bytecode (`-r..=r`,
+    /// `nextInt(r*r+1) < (r*r+1) - |dx|*|dz|`, project down while `project_through(p.below())`,
+    /// then evaluate `rule_predicate` at `p`).
     fn place_projected_patchy_square(
         &mut self,
         cfg: &ProjectedPatchySquare,
         random: &mut WorldgenRandom,
         origin: [i32; 3],
     ) {
-        let half = cfg.size / 2;
-        for dx in -half..=half {
-            for dz in -half..=half {
-                let mut p = [origin[0] + dx, origin[1], origin[2] + dz];
-                let mut steps = 0;
-                while steps < cfg.max_projection_height && self.test(&cfg.project_through, p) {
-                    p[1] -= 1;
-                    steps += 1;
+        let r = cfg.size.sample(random);
+        let bound = r * r + 1;
+        for dx in -r..=r {
+            for dz in -r..=r {
+                let prod = dx.abs() * dz.abs();
+                if random.next_i32_bound(bound) >= bound - prod {
+                    continue;
                 }
-                p[1] += 1;
-                if self
-                    .block_at(p[0], p[1] - 1, p[2])
-                    .is_some_and(|s| !ferrite_data::block_props::get(s).is_air)
-                {
-                    let st = self.sample_provider(&cfg.block, random, p);
-                    if let Some(at) = self.index(p[0], p[1], p[2]) {
-                        self.blocks[at] = st;
+                let mut p = [origin[0] + dx, origin[1], origin[2] + dz];
+                let mut steps = cfg.max_projection_height;
+                while self.test(&cfg.project_through, [p[0], p[1] - 1, p[2]]) {
+                    p[1] -= 1;
+                    steps -= 1;
+                    if steps <= 0 {
+                        break;
                     }
                 }
+                if let Some(pred) = &cfg.rule_predicate
+                    && !self.test(pred, p)
+                {
+                    continue;
+                }
+                let st = self.sample_provider(&cfg.block, random, p);
+                self.set_world_block(p[0], p[1], p[2], st);
             }
         }
     }
@@ -7153,6 +7195,7 @@ mod tests {
             host: &host,
             scratch: &mut scratch,
             climates: &HashMap::new(),
+            overlay: &mut HashMap::new(),
         };
         let mut rng = WorldgenRandom::new(12345);
         world.place_iceberg(packed_ice, &mut rng, [8, 0, 8]);
@@ -7275,6 +7318,7 @@ mod tests {
             host: &host,
             scratch: &mut scratch,
             climates: &HashMap::new(),
+            overlay: &mut HashMap::new(),
         };
         let mut rng = WorldgenRandom::new(42);
         world.place_lake(&cfg, &mut rng, [8, 16, 8]);
@@ -7304,6 +7348,7 @@ mod tests {
             host: &host,
             scratch: &mut scratch,
             climates: &HashMap::new(),
+            overlay: &mut HashMap::new(),
         };
         let mut rng2 = WorldgenRandom::new(42);
         world2.place_lake(&cfg, &mut rng2, [8, 16, 8]);
@@ -7364,6 +7409,7 @@ mod tests {
             host: &host,
             scratch: &mut scratch,
             climates: &HashMap::new(),
+            overlay: &mut HashMap::new(),
         };
         let mut rng = WorldgenRandom::new(1);
         world.place_simple_block(&StateProvider::Simple(short_grass), &mut rng, [4, 10, 4]);
@@ -7457,6 +7503,7 @@ mod tests {
                 host: &host,
                 scratch: &mut scratch,
                 climates: &HashMap::new(),
+                overlay: &mut HashMap::new(),
             };
             let mut rng = WorldgenRandom::new(99);
             world.place_tree(&tree, &mut rng, [8, 10, 8]);

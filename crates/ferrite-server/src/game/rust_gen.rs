@@ -2754,6 +2754,7 @@ impl ChunkGenerator for RustGenerator {
         // read is the snapshot before both (`terrain_of` cannot place them without recursing), so
         // the result does not depend on which chunk was generated first.
         let mut feature_entities = Vec::new();
+        let mut cross_chunk_overlay = HashMap::new();
         if exact_ores
             && (self.lake_features.is_some()
                 || self.geode_features.is_some()
@@ -2766,43 +2767,47 @@ impl ChunkGenerator for RustGenerator {
                 last: std::cell::RefCell::new(None),
             };
             if let Some(lakes) = &self.lake_features {
-                feature_entities.extend(lakes.apply(
+                feature_entities.extend(lakes.apply_with_overlay(
                     self.seed,
                     (x, z),
                     min_y,
                     height_blocks as i32,
                     &mut raw_blocks,
                     &host,
+                    &mut cross_chunk_overlay,
                 ));
             }
             if let Some(geodes) = &self.geode_features {
-                feature_entities.extend(geodes.apply(
+                feature_entities.extend(geodes.apply_with_overlay(
                     self.seed,
                     (x, z),
                     min_y,
                     height_blocks as i32,
                     &mut raw_blocks,
                     &host,
+                    &mut cross_chunk_overlay,
                 ));
             }
             if let Some(ug_structs) = &self.underground_structure_features {
-                feature_entities.extend(ug_structs.apply(
+                feature_entities.extend(ug_structs.apply_with_overlay(
                     self.seed,
                     (x, z),
                     min_y,
                     height_blocks as i32,
                     &mut raw_blocks,
                     &host,
+                    &mut cross_chunk_overlay,
                 ));
             }
             if let Some(surf_structs) = &self.surface_structure_features {
-                feature_entities.extend(surf_structs.apply(
+                feature_entities.extend(surf_structs.apply_with_overlay(
                     self.seed,
                     (x, z),
                     min_y,
                     height_blocks as i32,
                     &mut raw_blocks,
                     &host,
+                    &mut cross_chunk_overlay,
                 ));
             }
         }
@@ -2926,54 +2931,59 @@ impl ChunkGenerator for RustGenerator {
                 seen: std::cell::RefCell::new(HashMap::new()),
                 last: std::cell::RefCell::new(None),
             };
-            ores.apply(
+            ores.apply_with_overlay(
                 self.seed,
                 (x, z),
                 min_y,
                 height_blocks as i32,
                 &mut raw_blocks,
                 &host,
+                &mut cross_chunk_overlay,
             );
             if let Some(ug_deco) = &self.underground_decoration_features {
-                ug_deco.apply(
+                ug_deco.apply_with_overlay(
                     self.seed,
                     (x, z),
                     min_y,
                     height_blocks as i32,
                     &mut raw_blocks,
                     &host,
+                    &mut cross_chunk_overlay,
                 );
             }
             // `fluid_springs` runs after `underground_ores`: a spring only fills the stone the
             // ores left, and it is read back from the blocks already written above.
             if let Some(springs) = &self.spring_features {
-                springs.apply(
+                springs.apply_with_overlay(
                     self.seed,
                     (x, z),
                     min_y,
                     height_blocks as i32,
                     &mut raw_blocks,
                     &host,
+                    &mut cross_chunk_overlay,
                 );
             }
             if let Some(vegetation) = &self.vegetation_features {
-                vegetation.apply(
+                vegetation.apply_with_overlay(
                     self.seed,
                     (x, z),
                     min_y,
                     height_blocks as i32,
                     &mut raw_blocks,
                     &host,
+                    &mut cross_chunk_overlay,
                 );
             }
             if let Some(top_layer) = &self.top_layer_features {
-                top_layer.apply(
+                top_layer.apply_with_overlay(
                     self.seed,
                     (x, z),
                     min_y,
                     height_blocks as i32,
                     &mut raw_blocks,
                     &host,
+                    &mut cross_chunk_overlay,
                 );
             }
         } else if dimension == Dimension::Nether && !self.nether_features.is_empty() {
@@ -2986,7 +2996,15 @@ impl ChunkGenerator for RustGenerator {
             // Vanilla Nether `noise_settings` has height 128 (0..127); `below_top` anchors are
             // relative to the 128-block Nether generation depth, not the 256-block chunk container.
             for step_feats in &self.nether_features {
-                step_feats.apply(self.seed, (x, z), min_y, 128, &mut raw_blocks, &host);
+                step_feats.apply_with_overlay(
+                    self.seed,
+                    (x, z),
+                    min_y,
+                    128,
+                    &mut raw_blocks,
+                    &host,
+                    &mut cross_chunk_overlay,
+                );
             }
         } else if dimension == Dimension::End && !self.end_features.is_empty() {
             let host = DimHost {
@@ -2996,13 +3014,14 @@ impl ChunkGenerator for RustGenerator {
                 seen: std::cell::RefCell::new(HashMap::new()),
             };
             for step_feats in &self.end_features {
-                step_feats.apply(
+                step_feats.apply_with_overlay(
                     self.seed,
                     (x, z),
                     min_y,
                     height_blocks as i32,
                     &mut raw_blocks,
                     &host,
+                    &mut cross_chunk_overlay,
                 );
             }
         }

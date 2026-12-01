@@ -220,7 +220,7 @@ impl RTreeNode {
         d0 * d0 + d1 * d1 + d2 * d2 + d3 * d3 + d4 * d4 + d5 * d5 + d6 * d6
     }
 
-    fn search(&self, target: [i64; 6], best: &mut (u32, i64, bool)) {
+    fn search(&self, target: [i64; 6], best: &mut (u32, i64, bool, Option<ParameterPoint>)) {
         if self.min_dist(target) >= best.1 {
             return;
         }
@@ -230,7 +230,7 @@ impl RTreeNode {
                     let d = point.fitness(target);
                     if d < best.1 {
                         let is_zero_depth = point.depth.min == 0.0 && point.depth.max == 0.0;
-                        *best = (id, d, is_zero_depth);
+                        *best = (id, d, is_zero_depth, Some(point));
                     }
                 }
             }
@@ -365,8 +365,13 @@ impl MultiNoiseBiomeSource {
         }
         base_2d[4] = 0.0;
         let tree = self.zero_depth_tree.as_ref()?;
-        let mut best = (0u32, i64::MAX, true);
-        tree.search(quantize_target(base_2d), &mut best);
+        let q = quantize_target(base_2d);
+        let key = std::ptr::from_ref(tree.as_ref()) as usize;
+        let mut best = last_rtree_hint(key, q, true);
+        tree.search(q, &mut best);
+        if let Some(pt) = best.3 {
+            store_rtree_hint(key, pt, best.0);
+        }
         Some((best.0, best.1))
     }
 
@@ -388,7 +393,7 @@ impl MultiNoiseBiomeSource {
         let Some(cave_tree) = &self.non_zero_depth_tree else {
             return zero_biome;
         };
-        let mut best = (zero_biome, zero_dist_sq_5d + d * d, true);
+        let mut best = (zero_biome, zero_dist_sq_5d + d * d, true, None);
         cave_tree.search(q, &mut best);
         best.0
     }
@@ -400,8 +405,12 @@ impl MultiNoiseBiomeSource {
     pub fn find_biome_with_zero_depth_flag(&self, target: [f32; 6]) -> (u32, bool) {
         let q = quantize_target(target);
         if let Some(tree) = &self.tree {
-            let mut best = (0u32, i64::MAX, false);
+            let key = std::ptr::from_ref(tree.as_ref()) as usize;
+            let mut best = last_rtree_hint(key, q, false);
             tree.search(q, &mut best);
+            if let Some(pt) = best.3 {
+                store_rtree_hint(key, pt, best.0);
+            }
             return (best.0, self.zero_depth_invariant && best.2);
         }
         let mut best_id = 0u32;
@@ -417,6 +426,33 @@ impl MultiNoiseBiomeSource {
         }
         (best_id, self.zero_depth_invariant && best_zero)
     }
+}
+
+thread_local! {
+    /// Vanilla `Climate.RTree.lastResult`: thread-local hint used to seed each nearest-neighbor
+    /// search so exact distance ties keep the previous winning leaf.
+    static RTREE_LAST: std::cell::Cell<Option<(usize, ParameterPoint, u32)>> =
+        const { std::cell::Cell::new(None) };
+}
+
+#[inline]
+fn last_rtree_hint(
+    key: usize,
+    target: [i64; 6],
+    default_zero: bool,
+) -> (u32, i64, bool, Option<ParameterPoint>) {
+    if let Some((k, pt, id)) = RTREE_LAST.with(std::cell::Cell::get)
+        && k == key
+    {
+        let is_zero = pt.depth.min == 0.0 && pt.depth.max == 0.0;
+        return (id, pt.fitness(target), is_zero, Some(pt));
+    }
+    (0u32, i64::MAX, default_zero, None)
+}
+
+#[inline]
+fn store_rtree_hint(key: usize, pt: ParameterPoint, id: u32) {
+    RTREE_LAST.with(|c| c.set(Some((key, pt, id))));
 }
 
 /// Vanilla End biome selection (`TheEndBiomeSource` thresholds on `erosion` / `end/islands`).

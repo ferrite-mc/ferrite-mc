@@ -54,11 +54,13 @@ Added all remaining vanilla 26.3 decoration steps, placement modifiers (`count_o
 | `ancient_debris` | 63 | 64 | **63 (100.00% recall)** |
 | `glowstone` | 126 | 126 | **126 (100.00% exact)** |
 | `blackstone` | 8,151 | 8,155 | **8,151 (100.00% recall)** |
-| `basalt` | 177 | 175 | **117** (up from 10 after exact `SingleBlockPillar` + `ProjectedRandomPatchySquare`) |
+| `basalt` | 177 | 172 | **172 (97.18% recall, 100.00% precision)** — exact `ProjectedRandomPatchySquare` + `RuleBasedStateProvider` + cross-step overlay |
 
-Additional exact features completed in the follow-up commit:
-- `SingleBlockPillar` (`direction`, `chance_to_continue`, `cap_feature`) + `ProjectedRandomPatchySquare`
+Additional exact features completed in the follow-up commits:
+- `SingleBlockPillar` (`direction`, `chance_to_continue`, `cap_feature`) + exact `ProjectedRandomPatchySquare` (`-r..=r`, `nextInt(r^2+1) < (r^2+1) - |dx||dz|`, `p.below()` projection, `RuleBased` predicate)
+- Cross-step 3×3 `overlay` shared across decoration steps 1..10 (100% independent of chunk generation order)
 - `Fossil` (`fossil_lower`, `fossil_upper`, with exact `min(OCEAN_FLOOR_WG) - 15 - nextInt(10)` underground clamping)
 - `Template` (`desert_well`, `sulfur_spring`)
 - `EndSpike` (10 deterministic End obsidian pillars + iron bars cages + bedrock caps)
 - `RootSystem` (`level_test_distance` + `max_level_deviation` + `below().isSolid()` flatness check)
+- `ferrite-worldgen` `MultiNoiseBiomeSource` thread-local `lastResult` RTree tie-break hint (`biome.rs`)
