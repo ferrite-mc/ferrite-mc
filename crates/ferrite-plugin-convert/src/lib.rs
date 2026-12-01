@@ -425,4 +425,263 @@ mod tests {
             }
         }
     }
+
+    #[test]
+    fn recognizes_full_non_nms_paper_and_bukkit_surface_as_ready() {
+        let dir = tempfile::tempdir().unwrap();
+        let jar = dir.path().join("modern.jar");
+        write_test_jar(
+            &jar,
+            "name: ModernPaper\nversion: 2.0.0\nmain: example.ModernPaper\napi-version: '1.21'\n",
+            None,
+            &[
+                "org/bukkit/plugin/java/JavaPlugin",
+                "org/bukkit/potion/PotionEffect",
+                "org/bukkit/attribute/Attribute",
+                "org/bukkit/enchantments/Enchantment",
+                "org/bukkit/advancement/Advancement",
+                "org/bukkit/structure/StructureManager",
+                "io/papermc/paper/command/brigadier/Commands",
+                "io/papermc/paper/dialog/Dialog",
+                "com/destroystokyo/paper/event/entity/EntityAddToWorldEvent",
+            ],
+        );
+        let (_, _, report) = inspect_jar(&jar).unwrap();
+        assert_eq!(report.verdict, CompatVerdict::ReadyForJvmHost);
+        assert!(report.unverified_apis.is_empty());
+        assert!(report.blockers.is_empty());
+    }
+
+    #[test]
+    fn transpiles_lifecycle_damage_fire_teleport_nested_config_and_multi_commands() {
+        let mut cp: Vec<Vec<u8>> = Vec::new();
+        let add_utf8 = |cp: &mut Vec<Vec<u8>>, s: &str| -> u16 {
+            let mut b = vec![1];
+            b.extend_from_slice(&(s.len() as u16).to_be_bytes());
+            b.extend_from_slice(s.as_bytes());
+            cp.push(b);
+            cp.len() as u16
+        };
+        let add_class = |cp: &mut Vec<Vec<u8>>, u: u16| -> u16 {
+            let mut b = vec![7];
+            b.extend_from_slice(&u.to_be_bytes());
+            cp.push(b);
+            cp.len() as u16
+        };
+        let add_str = |cp: &mut Vec<Vec<u8>>, u: u16| -> u16 {
+            let mut b = vec![8];
+            b.extend_from_slice(&u.to_be_bytes());
+            cp.push(b);
+            cp.len() as u16
+        };
+        let add_double = |cp: &mut Vec<Vec<u8>>, v: f64| -> u16 {
+            let mut b = vec![6];
+            b.extend_from_slice(&v.to_bits().to_be_bytes());
+            cp.push(b);
+            let idx = cp.len() as u16;
+            cp.push(Vec::new()); // 2-slot entry placeholder
+            idx
+        };
+        let add_mref = |cp: &mut Vec<Vec<u8>>, owner: u16, name: &str, desc: &str| -> u16 {
+            let nu = add_utf8(cp, name);
+            let du = add_utf8(cp, desc);
+            let mut nat = vec![12];
+            nat.extend_from_slice(&nu.to_be_bytes());
+            nat.extend_from_slice(&du.to_be_bytes());
+            cp.push(nat);
+            let nat_idx = cp.len() as u16;
+            let mut mr = vec![10];
+            mr.extend_from_slice(&owner.to_be_bytes());
+            mr.extend_from_slice(&nat_idx.to_be_bytes());
+            cp.push(mr);
+            cp.len() as u16
+        };
+
+        let this_u = add_utf8(&mut cp, "example/RichPlugin");
+        let this_c = add_class(&mut cp, this_u);
+        let obj_u = add_utf8(&mut cp, "java/lang/Object");
+        let obj_c = add_class(&mut cp, obj_u);
+        let loc_u = add_utf8(&mut cp, "org/bukkit/Location");
+        let loc_c = add_class(&mut cp, loc_u);
+        let code_u = add_utf8(&mut cp, "Code");
+
+        let on_enable_u = add_utf8(&mut cp, "onEnable");
+        let void_desc_u = add_utf8(&mut cp, "()V");
+        let cfg_key_u = add_utf8(&mut cp, "messages.startup");
+        let cfg_key_s = add_str(&mut cp, cfg_key_u);
+        let get_str_m = add_mref(
+            &mut cp,
+            this_c,
+            "getString",
+            "(Ljava/lang/String;)Ljava/lang/String;",
+        );
+        let info_m = add_mref(&mut cp, this_c, "info", "(Ljava/lang/String;)V");
+
+        let on_dmg_u = add_utf8(&mut cp, "onDamage");
+        let on_dmg_desc = add_utf8(&mut cp, "(Lorg/bukkit/event/entity/EntityDamageEvent;)V");
+        let dmg_val = add_double(&mut cp, 2.5);
+        let set_dmg_m = add_mref(&mut cp, this_c, "setDamage", "(D)V");
+
+        let on_fire_u = add_utf8(&mut cp, "onFire");
+        let on_fire_desc = add_utf8(&mut cp, "(Lorg/bukkit/event/block/BlockBurnEvent;)V");
+        let set_cancel_m = add_mref(&mut cp, this_c, "setCancelled", "(Z)V");
+
+        let on_cmd_u = add_utf8(&mut cp, "onCommand");
+        let on_cmd_desc = add_utf8(&mut cp, "(Ljava/lang/String;)Z");
+        let heal_u = add_utf8(&mut cp, "heal");
+        let heal_s = add_str(&mut cp, heal_u);
+        let spawn_u = add_utf8(&mut cp, "spawn");
+        let spawn_s = add_str(&mut cp, spawn_u);
+        let healed_u = add_utf8(&mut cp, "Healed!");
+        let healed_s = add_str(&mut cp, healed_u);
+        let eq_m = add_mref(&mut cp, this_c, "equalsIgnoreCase", "(Ljava/lang/String;)Z");
+        let send_m = add_mref(&mut cp, this_c, "sendMessage", "(Ljava/lang/String;)V");
+        let loc_init_m = add_mref(&mut cp, loc_c, "<init>", "(Lorg/bukkit/World;DDD)V");
+        let tp_m = add_mref(&mut cp, this_c, "teleport", "(Lorg/bukkit/Location;)Z");
+        let y64 = add_double(&mut cp, 64.0);
+
+        let mut buf = Vec::new();
+        buf.extend_from_slice(&0xCAFE_BABEu32.to_be_bytes());
+        buf.extend_from_slice(&0u16.to_be_bytes());
+        buf.extend_from_slice(&65u16.to_be_bytes());
+        buf.extend_from_slice(&((cp.len() + 1) as u16).to_be_bytes());
+        for entry in &cp {
+            buf.extend_from_slice(entry);
+        }
+        buf.extend_from_slice(&0x0021u16.to_be_bytes());
+        buf.extend_from_slice(&this_c.to_be_bytes());
+        buf.extend_from_slice(&obj_c.to_be_bytes());
+        buf.extend_from_slice(&0u16.to_be_bytes()); // interfaces
+        buf.extend_from_slice(&0u16.to_be_bytes()); // fields
+        buf.extend_from_slice(&4u16.to_be_bytes()); // 4 methods
+
+        let push_method = |buf: &mut Vec<u8>, name_idx: u16, desc_idx: u16, code: &[u8]| {
+            buf.extend_from_slice(&0x0001u16.to_be_bytes());
+            buf.extend_from_slice(&name_idx.to_be_bytes());
+            buf.extend_from_slice(&desc_idx.to_be_bytes());
+            buf.extend_from_slice(&1u16.to_be_bytes());
+            let mut attr = Vec::new();
+            attr.extend_from_slice(&4u16.to_be_bytes());
+            attr.extend_from_slice(&4u16.to_be_bytes());
+            attr.extend_from_slice(&(code.len() as u32).to_be_bytes());
+            attr.extend_from_slice(code);
+            attr.extend_from_slice(&0u16.to_be_bytes());
+            attr.extend_from_slice(&0u16.to_be_bytes());
+            buf.extend_from_slice(&code_u.to_be_bytes());
+            buf.extend_from_slice(&(attr.len() as u32).to_be_bytes());
+            buf.extend_from_slice(&attr);
+        };
+
+        // 1. onEnable(): getLogger().info(getConfig().getString("messages.startup"))
+        let c1 = vec![
+            0x13,
+            (cfg_key_s >> 8) as u8,
+            cfg_key_s as u8,
+            0xb6,
+            (get_str_m >> 8) as u8,
+            get_str_m as u8,
+            0xb6,
+            (info_m >> 8) as u8,
+            info_m as u8,
+            0xb1,
+        ];
+        push_method(&mut buf, on_enable_u, void_desc_u, &c1);
+
+        // 2. onDamage(EntityDamageEvent): event.setDamage(2.5)
+        let c2 = vec![
+            0x14,
+            (dmg_val >> 8) as u8,
+            dmg_val as u8,
+            0xb6,
+            (set_dmg_m >> 8) as u8,
+            set_dmg_m as u8,
+            0xb1,
+        ];
+        push_method(&mut buf, on_dmg_u, on_dmg_desc, &c2);
+
+        // 3. onFire(BlockBurnEvent): event.setCancelled(true)
+        let c3 = vec![
+            0x04,
+            0xb6,
+            (set_cancel_m >> 8) as u8,
+            set_cancel_m as u8,
+            0xb1,
+        ];
+        push_method(&mut buf, on_fire_u, on_fire_desc, &c3);
+
+        // 4. onCommand: if ("heal") sendMessage("Healed!") else if ("spawn") teleport(new Location(w, 0.0, 64.0, 0.0))
+        let c4 = vec![
+            0x13,
+            (heal_s >> 8) as u8,
+            heal_s as u8,
+            0xb6,
+            (eq_m >> 8) as u8,
+            eq_m as u8,
+            0x13,
+            (healed_s >> 8) as u8,
+            healed_s as u8,
+            0xb6,
+            (send_m >> 8) as u8,
+            send_m as u8,
+            0x13,
+            (spawn_s >> 8) as u8,
+            spawn_s as u8,
+            0xb6,
+            (eq_m >> 8) as u8,
+            eq_m as u8,
+            0x0e, // dconst_0 (x=0.0)
+            0x14,
+            (y64 >> 8) as u8,
+            y64 as u8, // ldc2_w 64.0 (y=64.0)
+            0x0e,      // dconst_0 (z=0.0)
+            0xb7,
+            (loc_init_m >> 8) as u8,
+            loc_init_m as u8,
+            0xb6,
+            (tp_m >> 8) as u8,
+            tp_m as u8,
+            0x04,
+            0xac,
+        ];
+        push_method(&mut buf, on_cmd_u, on_cmd_desc, &c4);
+
+        let dir = tempfile::tempdir().unwrap();
+        let jar = dir.path().join("rich.jar");
+        {
+            let f = std::fs::File::create(&jar).unwrap();
+            let mut zip = zip::ZipWriter::new(f);
+            let opts = SimpleFileOptions::default();
+            zip.start_file("plugin.yml", opts).unwrap();
+            zip.write_all(
+                b"name: RichPlugin\nversion: 1.0.0\nmain: example.RichPlugin\ncommands:\n  heal:\n    aliases: [h]\n  spawn:\n    aliases: [hub]\n",
+            )
+            .unwrap();
+            zip.start_file("config.yml", opts).unwrap();
+            zip.write_all(b"messages:\n  startup: \"RichPlugin ready!\"\n")
+                .unwrap();
+            zip.start_file("example/RichPlugin.class", opts).unwrap();
+            zip.write_all(&buf).unwrap();
+            zip.finish().unwrap();
+        }
+
+        let plan = analyze_jar_for_auto_convert(&jar).unwrap();
+        assert!(plan.auto_convertible, "{:?}", plan.fallback_reason);
+        let rs = generate_standalone_cdylib_rs(&plan);
+        assert!(rs.contains("on_enable: Some(abi_on_enable)"));
+        assert!(rs.contains("RichPlugin ready!"));
+        assert!(rs.contains("on_entity_damage: Some(abi_on_entity_damage)"));
+        assert!(rs.contains("2.5"));
+        assert!(rs.contains("on_fire_spread: Some(abi_on_fire_spread)"));
+        assert!(rs.contains("\"heal\" | \"h\""));
+        assert!(rs.contains("\"spawn\" | \"hub\""));
+        assert!(rs.contains("(cb.teleport)"));
+
+        let out_native = dir.path().join("native");
+        match auto_build_native_plugin(&jar, &out_native).unwrap() {
+            AutoBuildOutcome::Built(lib_path) => assert!(lib_path.is_file()),
+            AutoBuildOutcome::FallbackToJvm(reason) => {
+                panic!("expected cdylib build, got: {reason}")
+            }
+        }
+    }
 }

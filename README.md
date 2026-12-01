@@ -2,8 +2,8 @@
 
 # Ferrite `v1.0.0`
 
-**Folia 스타일 리전 멀티스레딩 기반 순수 Rust Minecraft Java 26.3 서버**  
-<sub>단일 틱 루프 병목을 없애고, 바닐라 26.3 코어·월드젠·라이팅·스토리지·플러그인 호스트를 네이티브 Rust 병렬 아키텍처로 구현했습니다.</sub>
+**A Pure-Rust Minecraft Java 26.3 Server with Folia-Style Regionized Multithreading**  
+<sub>Eliminating the single-threaded tick bottleneck with a parallel native Rust core, worldgen, lighting pool, `.fworld` storage, and plugin host.</sub>
 
 <p>
   <img src="https://img.shields.io/badge/Release-v1.0.0-ef4444?style=flat-square" alt="Release v1.0.0">
@@ -15,146 +15,145 @@
 </p>
 
 <p>
-  <a href="#-v100-최종-벤치마크">벤치마크</a> ·
-  <a href="#-바닐라-263-월드젠-오라클-패리티">월드젠 패리티</a> ·
-  <a href="#-핵심-아키텍처--기능">핵심 기능</a> ·
-  <a href="#-빠른-시작">빠른 시작</a> ·
-  <a href="#-구현-상태">구현 상태</a> ·
-  <a href="#-크레이트-구조">크레이트</a> ·
-  <a href="docs/README.md">문서 안내</a> ·
-  <a href="README.en.md">English</a>
+  <a href="#-v100-final-benchmarks">Benchmarks</a> ·
+  <a href="#-vanilla-263-worldgen-oracle-parity">Worldgen Parity</a> ·
+  <a href="#-core-architecture--features">Features</a> ·
+  <a href="#-quick-start">Quick Start</a> ·
+  <a href="#-implementation-status">Status</a> ·
+  <a href="#-crates">Crates</a> ·
+  <a href="docs/README.md">Docs</a> ·
+  <a href="README.ko.md">한국어</a>
 </p>
 
 </div>
 
 ---
 
-## ⚡ v1.0.0 최종 벤치마크
+## ⚡ v1.0.0 Final Benchmarks
 
-> 측정 환경: 12-vCPU Intel Xeon Platinum 8358 (`2.60GHz`), 62 GiB RAM, Linux, OpenJDK `25.0.5.1`, `rustc` Edition 2024 (`release`, `lto = "fat"`, `mimalloc`).
+> Host: 12-vCPU Intel Xeon Platinum 8358 (`2.60GHz`), 62 GiB RAM, Linux, OpenJDK `25.0.5.1`, `rustc` Edition 2024 (`release`, `lto = "fat"`, `mimalloc`).
 
-### 1) `v1.0.0` 동시 접속 E2E 부하 테스트 (`bots`, `view=10`, 30초 주행, `2026-12-01` 실측)
+### 1) `v1.0.0` E2E Concurrency (`bots`, `view=10`, 30 s walk, `2026-12-01`)
 
-| 워크로드 / 동시 봇 | 접속 / 완주 | 평균 MSPT (`p50` / `p99`) | RSS | 캐시 히트율 | 처리량 |
+| Workload / Bots | Joined / Walked | Avg MSPT (`p50` / `p99`) | RSS | Cache Hit | Throughput |
 |---|---:|---:|---:|---:|---:|
-| **`superflat` 400봇** | **400 / 400** | **`1.912 ms`** *(1.910 / 2.580 ms)* | **335.6 MiB** | **99.9%** | `32.52 MiB/s` |
-| **`fixture` 400봇** | **400 / 400** | **`4.434 ms`** *(3.966 / 11.599 ms)* | **602.4 MiB** | **99.8%** | `36.45 MiB/s` |
+| **`superflat` 400 Bots** | **400 / 400** | **`1.912 ms`** *(1.910 / 2.580 ms)* | **335.6 MiB** | **99.9%** | `32.52 MiB/s` |
+| **`fixture` 400 Bots** | **400 / 400** | **`4.434 ms`** *(3.966 / 11.599 ms)* | **602.4 MiB** | **99.8%** | `36.45 MiB/s` |
 
-- **800봇 대규모 실측 (`2026-11-29`, `view=10`, `mimalloc`)**: `superflat` **`4.848 ms`** / `fixture` **`4.893 ms`** 평균 (800/800 완주). PGO 빌드 시 평균 MSPT 추가 **`-12.4% ~ -13.1%`** 개선([상세](docs/handoff/2026-11-29-current-state.md)).
+- **800-bot scale (`2026-11-29`, `view=10`, `mimalloc`)**: `superflat` **`4.848 ms`** / `fixture` **`4.893 ms`** avg (800/800 joined). PGO release builds cut mean MSPT by an additional **`-12.4% ~ -13.1%`** ([details](docs/handoff/2026-11-29-current-state.md)).
 
-### 2) `v1.0.0` 순수 Rust 월드젠 & 엔진 핫패스 (`2026-12-01` 실측)
+### 2) `v1.0.0` Pure-Rust Worldgen & Engine Hotpaths (`2026-12-01`)
 
-| 영역 | 워크로드 | 측정 결과 |
+| Area | Workload | Measured Result |
 |---|---|---|
-| **Overworld 월드젠** *(전 피처 + 20종 구조물)* | `1T → 4T → 12T` (256청크×5) | `23.4/s → 86.1/s (91.8% 효율) →` **`125.0 chunks/s`** *(5.33×)* |
-| **Nether 월드젠** *(전 피처 포함)* | `1T → 4T → 12T` (128청크×3) | `52.9/s → 154.5/s →` **`235.8 chunks/s`** *(4.24 ms/chunk)* |
-| **End 월드젠** *(100% 바닐라 일치)* | `1T → 4T → 12T` (128청크×3) | `369.5/s → 1,168.0/s →` **`1,518.0 chunks/s`** *(0.66 ms/chunk)* |
-| **`.fworld` (`FWRD` v3 LZ4)** | 64청크 풀 저장 / 증분 / 콜드 로드 | **`4.80 ms`** *(2.30× vs 직렬 Anvil)* · 증분 **`1.50 ms`** · 로드 **`0.18 ms`** |
-| **네트워크 팬아웃 (`SharedFrame`)** | 200인 청크 브로드캐스트 (62 KiB) | `69.91 ms →` **`0.42 ms`** (**168.4× 가속**) |
-| **하이트맵 / 레이캐스트** | 1,000청크 재계산 / 50,000회 DDA | **`20.5 µs/chunk`** · **`38.0 ns/ray`** |
+| **Overworld Worldgen** *(full features + 20 structures)* | `1T → 4T → 12T` (256 chunks × 5) | `23.4/s → 86.1/s (91.8% eff.) →` **`125.0 chunks/s`** *(5.33×)* |
+| **Nether Worldgen** *(full features)* | `1T → 4T → 12T` (128 chunks × 3) | `52.9/s → 154.5/s →` **`235.8 chunks/s`** *(4.24 ms/chunk)* |
+| **End Worldgen** *(100% vanilla exact)* | `1T → 4T → 12T` (128 chunks × 3) | `369.5/s → 1,168.0/s →` **`1,518.0 chunks/s`** *(0.66 ms/chunk)* |
+| **`.fworld` (`FWRD` v3 LZ4)** | 64-chunk full / incr / cold load | **`4.80 ms`** *(2.30× vs serial Anvil)* · incr **`1.50 ms`** · load **`0.18 ms`** |
+| **Network Fan-out (`SharedFrame`)** | 200-player chunk broadcast (62 KiB) | `69.91 ms →` **`0.42 ms`** (**168.4× speedup**) |
+| **Heightmap / Raycast** | 1,000 chunks / 50,000 DDA rays | **`20.5 µs/chunk`** · **`38.0 ns/ray`** |
 
-### 3) 5종 서버 비교 (`seed=0` 야생 월드, `view=8`, `2026-11-25` 실측)
+### 3) 5-Way Server Comparison (`seed=0` Wild World, `view=8`, `2026-11-25`)
 
 <p align="center">
   <img src="docs/perf/2026-11-25/detailed-comparison.svg" alt="Ferrite vs Pumpkin, Folia, Paper, Vanilla 26.3 — Detailed Benchmark" width="100%">
 </p>
 
-| 측정 항목 | Ferrite (Rust) | Pumpkin 0.2.2 (Rust) | Folia 26.3 (Java) | Paper 26.3 (Java) | Vanilla 26.3 (Java) |
+| Metric | Ferrite (Rust) | Pumpkin 0.2.2 (Rust) | Folia 26.3 (Java) | Paper 26.3 (Java) | Vanilla 26.3 (Java) |
 |---|---:|---:|---:|---:|---:|
-| **콜드 부팅 준비 시간** | **`118.2 ms`** | `145.6 ms` | `12,758.2 ms` | `13,331.4 ms` | `9,106.0 ms` |
-| **SLP `c=64` (2,000회)** | **`7,203.2/s`** | `6,241.0/s` | `4,614.5/s` | `4,917.3/s` | `5,131.0/s` |
-| **100명 Play 진입 (`p50` / `p99`)** | **`35.72 / 52.96 ms`** | `113.98 / 219.90 ms` | `3,427.23 / 6,571.28 ms` | `602.62 / 2,526.74 ms` | `181.73 / 730.64 ms` |
-| **100명 피크 `VmRSS`** | **`550.45 MB`** | `624.95 MB` | `2,526.85 MB` | `2,585.61 MB` | `2,095.33 MB` |
+| **Cold Boot Ready** | **`118.2 ms`** | `145.6 ms` | `12,758.2 ms` | `13,331.4 ms` | `9,106.0 ms` |
+| **SLP `c=64` (2,000 reqs)** | **`7,203.2/s`** | `6,241.0/s` | `4,614.5/s` | `4,917.3/s` | `5,131.0/s` |
+| **100-Bot Play Enter (`p50` / `p99`)** | **`35.72 / 52.96 ms`** | `113.98 / 219.90 ms` | `3,427.23 / 6,571.28 ms` | `602.62 / 2,526.74 ms` | `181.73 / 730.64 ms` |
+| **100-Bot Peak `VmRSS`** | **`550.45 MB`** | `624.95 MB` | `2,526.85 MB` | `2,585.61 MB` | `2,095.33 MB` |
 
-<sub>상세 리포트: [2026-11-25 5종 비교](docs/perf/2026-11-25/README.md) · [2026-11-28 800봇 분석](docs/perf/2026-11-28/800-bots.md) · [2026-11-21 라이팅 풀](docs/perf/2026-11-21/lighting-bench.md)</sub>
+<sub>Detailed reports: [2026-11-25 5-Way Comparison](docs/perf/2026-11-25/README.md) · [2026-11-28 800-Bot Analysis](docs/perf/2026-11-28/800-bots.md) · [2026-11-21 Lighting Pool](docs/perf/2026-11-21/lighting-bench.md)</sub>
 
 ---
 
-## 🌍 바닐라 26.3 월드젠 오라클 패리티 (`2026-12-01`)
+## 🌍 Vanilla 26.3 Worldgen Oracle Parity (`2026-12-01`)
 
-시드 `777` 바닐라 `26.3` 서버 오라클 월드와 블록·바이옴 단위로 직접 대조한 결과입니다([상세 보고서](docs/handoff/2026-12-01-worldgen-complete.md)).
+Block-by-block and biome-by-biome verification against a real seed-`777` vanilla `26.3` server oracle ([full report](docs/handoff/2026-12-01-worldgen-complete.md)).
 
-| 차원 / 영역 | 검증 항목 | Vanilla | Ferrite | 정확 일치율 |
+| Dimension / Area | Verified Target | Vanilla | Ferrite | Exact Match |
 |---|---|---:|---:|---:|
-| **End (106청크)** | `end_stone` / `obsidian` / `iron_bars` / `bedrock` | 821,337 | 821,337 | **100.0000% (0 diffs)** |
-| **Nether Biomes (225청크)** | 230,400 바이옴 셀 | 230,400 | 230,400 | **100.0000% (0 diffs)** |
-| **Nether Blocks (49청크)** | `glowstone` / 광석류(`quartz`, `gold`, `debris`, `blackstone`) | 15,446 | 15,456 | **100.00% recall** |
-| **Frozen Ocean (81청크)** | `snow` / `snow_block` / `ice` / `blue_ice` / `packed_ice` | 18,392 | 18,360 | **99.67% ~ 100.00%** |
-| **Overworld 지표면 (15청크)** | 비마을 3,840 컬럼 | 3,840 | 3,840 | **99.974% (1열 차이)** |
-| **구조물 실배치** | Jigsaw + 비-Jigsaw **20종 전량** (NBT 15종 + 절차적 5종) | — | **52/52** | **완료** |
+| **End (106 chunks)** | `end_stone`, `obsidian`, `iron_bars`, `bedrock` | 821,337 | 821,337 | **100.0000% (0 diffs)** |
+| **Nether Biomes (225 chunks)** | 230,400 biome cells | 230,400 | 230,400 | **100.0000% (0 diffs)** |
+| **Nether Blocks (49 chunks)** | `glowstone`, `quartz`, `gold`, `debris`, `blackstone` | 15,446 | 15,456 | **100.00% recall** |
+| **Frozen Ocean (81 chunks)** | `snow`, `snow_block`, `ice`, `blue_ice`, `packed_ice` | 18,392 | 18,360 | **99.67% – 100.00%** |
+| **Overworld Surface (15 chunks)** | 3,840 non-village columns | 3,840 | 3,840 | **99.974% (1 col diff)** |
+| **Structures** | Jigsaw + all **20 non-Jigsaw** (15 NBT + 5 procedural) | — | **52/52** | **Complete** |
 
 ---
 
-## ✨ 핵심 아키텍처 & 기능
+## ✨ Core Architecture & Features
 
-- **🔀 Folia 스타일 리전 멀티스레딩 (`ferrite-region`)**  
-  활성 구역을 독립 리전으로 분할해 병렬 틱 처리하며, 리전 분할·병합 및 크로스 리전 엔티티·레드스톤·포탈 이동을 소유권 이전 프로토콜로 안전하게 조율합니다.
-- **💡 ScalableLux 스타일 병렬 라이팅 풀 (`ferrite-light`)**  
-  `--lighting-pool` 활성화 시 전역 `(chunk_x, chunk_z)` 락 순서와 워커별 로컬 엔진으로 8워커 **5.23× 가속**, `201,326,592`개 블록 대조 오차 0건을 검증했습니다.
-- **💾 `.fworld` (`FWRD` v3) & Anvil 스토리지 (`ferrite-world`)**  
-  청크별 독립 압축 레코드와 멀티코어 병렬 NBT 직렬화, `xxh32` 무결성 검증을 지원하는 기본 `.fworld` 백엔드와 표준 Anvil(`.mca`) 백엔드, `ferrite-convert` CLI(`anvil-to-fworld`, `fworld-to-anvil`, `snapshot`, `verify`, `recompress`)를 제공합니다.
-- **🧩 플러그인 생태계: Paper/Spigot/Folia + C-ABI v2 네이티브 (`ferrite-plugin-host`, `ferrite-dynamic-plugins`, `ferrite-plugin-convert`)**  
-  - **Paper/Spigot/Folia `.jar` 호스트**: 10개 핵심 API 클래스(`Player`, `World`, `Server`, `ItemMeta`, `Block`, `PlayerInventory`, `PluginManager`, `ConsoleCommandSender`, `PersistentDataContainer` 등)의 비-NMS 메서드를 **100% 커버**합니다.
-  - **C-ABI v2 네이티브 플러그인 & 바이트코드 자동 변환기**: `ferrite-plugin-convert auto-build`로 단순 `.jar`를 무의존성 Rust `cdylib`로 자동 변환하며, 복잡한 플러그인은 JVM 호스트로 안전 폴백합니다.
-- **🎮 바닐라 26.3 게임플레이 100% 레지스트리 커버리지 (`ferrite-entity`, `ferrite-command`)**  
-  생존 몹 **90/90**, 전체 엔티티 **161/161**, 블록 엔티티 **49/49**, 인챈트 **43/43**, 상태효과 **40/40**, 구조물 **52/52**, 바닐라 명령 루트 **94/94** (`91/94` 트리 완전 일치, [명령어 현황](docs/COMMANDS-STATUS.md)). `tools/wirecheck` 90종 전 몹 메타데이터 `ok=200 bad=0`.
+- **🔀 Folia-Style Regionized Multithreading (`ferrite-region`)**  
+  Splits active world areas into independent regions ticked in parallel with explicit ownership transfer across region splits, merges, entities, redstone, and portals.
+- **💡 ScalableLux-Style Lighting Worker Pool (`ferrite-light`)**  
+  `--lighting-pool` scales **5.23× on 8 workers** across full-height jobs with **0 mismatches** across `201,326,592` fixture block/kind checks.
+- **💾 `.fworld` (`FWRD` v3) & Anvil Storage (`ferrite-world`)**  
+  Default `.fworld` backend with per-chunk compressed records, parallel NBT encode/decode, and `xxh32` checksums, plus standard Anvil (`.mca`) and the `ferrite-convert` CLI (`anvil-to-fworld`, `fworld-to-anvil`, `snapshot`, `verify`, `recompress`).
+- **🧩 Plugin Ecosystem: Paper/Spigot/Folia + C-ABI v2 Native (`ferrite-plugin-host`, `ferrite-dynamic-plugins`, `ferrite-plugin-convert`)**  
+  - **Paper/Spigot/Folia `.jar` host**: **100% coverage** of non-NMS methods across all 10 core Bukkit/Paper API classes (`Player`, `World`, `Server`, `ItemMeta`, `Block`, `PlayerInventory`, `PluginManager`, `ConsoleCommandSender`, `PersistentDataContainer`, etc.).
+  - **C-ABI v2 Native & Bytecode Converter**: `ferrite-plugin-convert auto-build` recognizes the full non-NMS Paper/Spigot/Bukkit API surface, handles up to 64 classes per `.jar`, resolves nested `config.yml` keys, routes multi-command `onCommand` handlers, and auto-transpiles **19 C-ABI v1/v2 hooks** (`onEnable`/`onDisable`, movement, damage, fire spread, tick, teleport, logging, block updates, etc.) into dependency-free Rust `cdylib`s (with automatic JVM-host fallback for complex plugins).
+- **🎮 100% Vanilla 26.3 Registry Coverage (`ferrite-entity`, `ferrite-command`)**  
+  **90/90** living mobs, **161/161** entities, **49/49** block entities, **43/43** enchantments, **40/40** status effects, **52/52** structures, and **94/94** vanilla command roots (`91/94` exact tree parity, [Command Status](docs/COMMANDS-STATUS.md)). `tools/wirecheck` passes `ok=200 bad=0` across all 90 mobs.
 
 ---
 
-## 🚀 빠른 시작
+## 🚀 Quick Start
 
-필요: **Rust stable**, **Python 3**, 최초 1회 바닐라 데이터 추출용 **Java 25** (Windows GUI는 Edge WebView2 Runtime 필요).
+Requires **Rust stable**, **Python 3**, and **Java 25** (for the one-time local `vanilla/` data extraction). The Windows GUI also requires Microsoft Edge WebView2 Runtime.
 
 ```sh
 source tools/env.sh                        # Linux / Git Bash (PowerShell: . .\tools\env.ps1)
-python tools/fetch_vanilla.py              # 공식 26.3 데이터 로컬 추출 (최초 1회)
+python tools/fetch_vanilla.py              # extract vanilla 26.3 data locally (first run only)
 cargo run --release -p ferrite-server -- --headless --storage fworld --lighting-pool
 ```
 
-첫 실행 시 `eula.txt`를 생성하고 종료합니다. [Minecraft EULA](https://aka.ms/MinecraftEULA)에 동의하면 `eula=true`로 수정 후 다시 실행하세요.  
-Windows에서는 인자 없이 `ferrite-server.exe`를 실행하면 **Tauri 2 GUI** 콘솔이 열립니다([콘솔/GUI 안내](docs/windows-console.md) · [설정 가이드](docs/CONFIG.md)).
+On first run, Ferrite writes `eula.txt` and exits. Read the [Minecraft EULA](https://aka.ms/MinecraftEULA), set `eula=true` if you agree, and start again. Launching `ferrite-server.exe` without `--headless` on Windows opens the **Tauri 2 GUI** ([Console & GUI Docs](docs/windows-console.md) · [Config Guide](docs/CONFIG.md)).
 
-### 빌드 · PGO · 테스트
+### Build · PGO · Verification
 
 ```sh
 cargo test --workspace --release
 cargo clippy --workspace --all-targets -- -D warnings
 cargo fmt --all --check
 
-# PGO 최적화 서버 빌드 (Ubuntu / Windows)
+# PGO-optimized server build (Ubuntu / Windows)
 bash tools/pgo-release.sh
 # pwsh -File tools/pgo-release.ps1
 ```
 
 ---
 
-## 📊 구현 상태
+## 📊 Implementation Status
 
-| 구분 | 내용 |
+| Area | Details |
 |---|---|
-| ✅ **완료 (자동 테스트·오라클·봇 검증)** | 프로토콜 26.3(777)·암호화·서명 채팅·Velocity/Bungee, 리전 멀티스레딩, `.fworld`/Anvil IO, 병렬 라이팅 풀, 순수 Rust 전 차원 월드젠(**52/52 구조물**), **90/90 몹 · 161/161 엔티티 · 49/49 블록 엔티티 · 43/43 인챈트 · 40/40 상태효과**, 레드스톤·피스톤·호퍼·양조·비컨, 네더·엔드 드래곤 전투/게이트웨이, 바닐라 94개 명령 루트, 비-NMS Paper/Bukkit 핵심 API 100% 커버, Ubuntu/Windows PGO 릴리스 파이프라인 |
-| ⛔ **수동 검증 대기** | **실제 Minecraft 26.3 클라이언트 화면/UI 수동 검증** ([`docs/manual-checklist.md`](docs/manual-checklist.md)) 및 Windows 실기 Tauri GUI 확인 |
+| ✅ **Complete (bot, oracle & test verified)** | Protocol 26.3 (777), encryption, signed chat, Velocity/Bungee, region multithreading, `.fworld`/Anvil IO, parallel lighting pool, pure-Rust all-dimension worldgen (**52/52 structures**), **90/90 mobs · 161/161 entities · 49/49 block entities · 43/43 enchantments · 40/40 status effects**, redstone/pistons/hoppers/brewing/beacons, Nether & End dragon fight/gateways, all 94 command roots, 100% non-NMS core Paper/Bukkit API coverage, Ubuntu & Windows PGO release pipeline |
+| ⛔ **Manual checks pending** | **Real Minecraft 26.3 client visual/UI verification** ([`docs/manual-checklist.md`](docs/manual-checklist.md)) and Windows Tauri GUI check |
 
-전체 작업 이력과 세부 백로그는 [`docs/BACKLOG.md`](docs/BACKLOG.md)에서 관리합니다.
+All open work and history are tracked in [`docs/BACKLOG.md`](docs/BACKLOG.md).
 
 ---
 
-## 📦 크레이트 구조
+## 📦 Crates
 
-| 크레이트 | 역할 |
+| Crate | Responsibility |
 |---|---|
-| `ferrite-protocol`, `ferrite-net` | 패킷 코덱(26.3/777), TCP 프레이밍, 암호화, 압축·배치 오프로드, 속도 제한 |
-| `ferrite-region` | Folia 스타일 리전라이저 및 리전 스케줄러 |
-| `ferrite-world`, `ferrite-light`, `ferrite-worldgen`, `ferrite-nbt` | 청크·`.fworld`/Anvil IO, ScalableLux 병렬 라이팅 풀, 순수 Rust 월드젠, NBT |
-| `ferrite-entity`, `ferrite-fluid`, `ferrite-inventory`, `ferrite-item`, `ferrite-recipe`, `ferrite-loot` | 엔티티·몹 AI, 유체, 메뉴·아이템·레시피·전리품 |
-| `ferrite-command`, `ferrite-admin`, `ferrite-profiler` | 명령 디스패처, 게임룰·권한, `/tps`·`/mspt`·`/profile` |
-| `ferrite-plugin-host`, `ferrite-dynamic-plugins`, `ferrite-plugin-convert` | Paper/Spigot JVM 호스트(`java/`), C-ABI v2 네이티브 플러그인 로더, `.jar` 바이트코드 변환기 |
-| `ferrite-data`, `ferrite-text`, `ferrite-math`, `ferrite-config`, `ferrite-console` | 바닐라 데이터 테이블, 텍스트 컴포넌트, 수학, 설정, 콘솔 |
-| `ferrite-server` | 서버 바이너리: CLI/Tauri GUI, 설정, 월드 루프 배선 |
+| `ferrite-protocol`, `ferrite-net` | Packet codecs (26.3/777), framing, encryption, compression/offload, rate limits |
+| `ferrite-region` | Folia-style regionizer and region schedulers |
+| `ferrite-world`, `ferrite-light`, `ferrite-worldgen`, `ferrite-nbt` | Chunks, `.fworld`/Anvil IO, ScalableLux lighting pool, pure-Rust worldgen, NBT |
+| `ferrite-entity`, `ferrite-fluid`, `ferrite-inventory`, `ferrite-item`, `ferrite-recipe`, `ferrite-loot` | Entities/mobs, fluids, menus, items, recipes, loot |
+| `ferrite-command`, `ferrite-admin`, `ferrite-profiler` | Command dispatcher, game rules/permissions, `/tps`, `/mspt`, `/profile` |
+| `ferrite-plugin-host`, `ferrite-dynamic-plugins`, `ferrite-plugin-convert` | Paper/Spigot JVM host (`java/`), C-ABI v2 native loader, `.jar` bytecode converter |
+| `ferrite-data`, `ferrite-text`, `ferrite-math`, `ferrite-config`, `ferrite-console` | Vanilla data tables, text components, math, config, console |
+| `ferrite-server` | Binary: CLI/Tauri GUI, config, world loop wiring |
 
 ---
 
-## ⚖️ 법적 고지 및 라이선스
+## ⚖️ Legal Notice & License
 
-- 이 저장소는 **Mojang의 코드나 에셋을 배포하지 않습니다.** 바닐라 데이터는 사용자 환경에서 공식 서버 jar로부터 로컬 추출(`vanilla/`, gitignore)됩니다. Minecraft는 Mojang Studios의 상표이며, 이 프로젝트는 Mojang·Microsoft와 무관한 비공식 프로젝트입니다.
-- **라이선스**: **GPL-3.0-or-later** ([`LICENSE`](LICENSE)). 출처 및 고지는 [`NOTICE.md`](NOTICE.md)에 명시되어 있습니다.
+- This repository **does not distribute Mojang code or assets.** Vanilla data is extracted locally from the official server jar into `vanilla/` (gitignored). Minecraft is a trademark of Mojang Studios; Ferrite is unofficial and not affiliated with Mojang or Microsoft.
+- **License**: **GPL-3.0-or-later** ([`LICENSE`](LICENSE)). Attributions are listed in [`NOTICE.md`](NOTICE.md).

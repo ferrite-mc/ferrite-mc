@@ -230,7 +230,7 @@ uuid = {{ version = "1", features = ["v4", "serde"] }}
                 "",
                 "plugin.on_player_quit(Uuid::nil(), \"TestPlayer\");".to_owned(),
             ),
-            "AsyncPlayerChatEvent" | "AsyncChatEvent" => (
+            "AsyncPlayerChatEvent" | "AsyncChatEvent" | "PlayerChatEvent" => (
                 "on_player_chat".to_owned(),
                 "(&self, _player: Uuid, message: &str) -> Option<String>".to_owned(),
                 "Some(message.to_owned())",
@@ -251,14 +251,14 @@ uuid = {{ version = "1", features = ["v4", "serde"] }}
                 "assert!(plugin.on_block_place(Uuid::nil(), [0, 64, 0], \"minecraft:stone\"));"
                     .to_owned(),
             ),
-            "PlayerMoveEvent" => (
+            "PlayerMoveEvent" | "PlayerTeleportEvent" => (
                 "on_player_move".to_owned(),
                 "(&self, _player: Uuid, _from: [f64; 3], _to: [f64; 3]) -> bool".to_owned(),
                 "true",
                 "assert!(plugin.on_player_move(Uuid::nil(), [0.0, 64.0, 0.0], [1.0, 64.0, 0.0]));"
                     .to_owned(),
             ),
-            "PlayerInteractEvent" => (
+            "PlayerInteractEvent" | "PlayerInteractEntityEvent" | "PlayerInteractAtEntityEvent" => (
                 "on_player_interact".to_owned(),
                 "(&self, _player: Uuid, _pos: [i32; 3]) -> bool".to_owned(),
                 "true",
@@ -275,6 +275,48 @@ uuid = {{ version = "1", features = ["v4", "serde"] }}
                 "(&self, _player: Uuid, spawn: [f64; 3]) -> [f64; 3]".to_owned(),
                 "spawn",
                 "assert_eq!(plugin.on_player_respawn(Uuid::nil(), [0.0, 64.0, 0.0]), [0.0, 64.0, 0.0]);".to_owned(),
+            ),
+            "PlayerDeathEvent" => (
+                "on_player_death".to_owned(),
+                "(&self, _player: Uuid) -> bool".to_owned(),
+                "false",
+                "assert!(!plugin.on_player_death(Uuid::nil()));".to_owned(),
+            ),
+            "InventoryClickEvent" => (
+                "on_inventory_click".to_owned(),
+                "(&self, _player: Uuid, _slot: i32) -> bool".to_owned(),
+                "true",
+                "assert!(plugin.on_inventory_click(Uuid::nil(), 0));".to_owned(),
+            ),
+            "PlayerCommandPreprocessEvent" => (
+                "on_player_command".to_owned(),
+                "(&self, _player: Uuid, _command: &str) -> bool".to_owned(),
+                "true",
+                "assert!(plugin.on_player_command(Uuid::nil(), \"/help\"));".to_owned(),
+            ),
+            "CreatureSpawnEvent" | "EntitySpawnEvent" => (
+                "on_mob_spawn".to_owned(),
+                "(&self, _pos: [i32; 3]) -> bool".to_owned(),
+                "true",
+                "assert!(plugin.on_mob_spawn([0, 64, 0]));".to_owned(),
+            ),
+            "BlockBurnEvent" | "BlockIgniteEvent" | "BlockSpreadEvent" => (
+                "on_fire_spread".to_owned(),
+                "(&self, _pos: [i32; 3]) -> bool".to_owned(),
+                "true",
+                "assert!(plugin.on_fire_spread([0, 64, 0]));".to_owned(),
+            ),
+            "WeatherChangeEvent" | "ThunderChangeEvent" => (
+                "on_weather_change".to_owned(),
+                "(&self, _raining: bool) -> bool".to_owned(),
+                "true",
+                "assert!(plugin.on_weather_change(true));".to_owned(),
+            ),
+            "ChunkLoadEvent" | "ChunkPopulateEvent" => (
+                "on_chunk_load".to_owned(),
+                "(&self, _cx: i32, _cz: i32, _is_new: bool)".to_owned(),
+                "",
+                "plugin.on_chunk_load(0, 0, true);".to_owned(),
             ),
             _ => {
                 let name = format!("on_{}", to_snake_case(short));
