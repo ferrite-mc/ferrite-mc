@@ -2718,6 +2718,8 @@ impl ChunkGenerator for RustGenerator {
                 exact_lakes: dimension == Dimension::Overworld && self.lake_features.is_some(),
                 exact_vegetation: dimension == Dimension::Overworld
                     && self.vegetation_features.is_some(),
+                exact_trees: dimension == Dimension::Overworld
+                    && self.vegetation_features.is_some(),
             },
             &mut raw_blocks,
         );

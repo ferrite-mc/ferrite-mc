@@ -292,6 +292,8 @@ pub(super) struct DecorateSpec<'a> {
     pub exact_lakes: bool,
     /// The exact `vegetal_decoration` grass/flower/patch step will run: skip approximate flora.
     pub exact_vegetation: bool,
+    /// The exact `vegetal_decoration` tree features will run: skip approximate trees.
+    pub exact_trees: bool,
 }
 
 #[inline(always)]
@@ -353,6 +355,7 @@ pub(super) fn decorate_chunk_u16(
         exact_ores,
         exact_lakes,
         exact_vegetation,
+        exact_trees,
     } = spec;
     let mut max_written_y = min_y - 1;
     let mut block_entities = Vec::new();
@@ -552,6 +555,7 @@ pub(super) fn decorate_chunk_u16(
             center_biome,
             pal,
             exact_vegetation,
+            exact_trees,
         );
 
         // 3b. Biome surface features: desert wells, mushroom-island huge mushrooms, surface ponds.
@@ -1114,6 +1118,7 @@ fn place_overworld_vegetation(
     biome_name: &str,
     pal: &DecorationPalette,
     exact_vegetation: bool,
+    exact_trees: bool,
 ) {
     let short = biome_name.strip_prefix("minecraft:").unwrap_or(biome_name);
     let (tree_mod, max_trees, shape, log, leaves, desert_like) =
@@ -1235,7 +1240,8 @@ fn place_overworld_vegetation(
             // Roll the cheap RNG/cap gates first so we skip the 10-block clearance check on ~95%
             // of columns.
             let tree_soil = ground == pal.grass_block || ground == pal.podzol;
-            if placed_trees < max_trees
+            if !exact_trees
+                && placed_trees < max_trees
                 && tree_mod > 0
                 && log != 0
                 && leaves != 0
@@ -2280,6 +2286,7 @@ mod tests {
                 exact_ores: false,
                 exact_lakes: false,
                 exact_vegetation: false,
+                exact_trees: false,
             },
             &mut ow_blocks,
         );
@@ -2323,6 +2330,7 @@ mod tests {
                 exact_ores: false,
                 exact_lakes: false,
                 exact_vegetation: false,
+                exact_trees: false,
             },
             &mut n_blocks,
         );
@@ -2366,6 +2374,7 @@ mod tests {
                 exact_ores: false,
                 exact_lakes: false,
                 exact_vegetation: false,
+                exact_trees: false,
             },
             &mut e_blocks,
         );
