@@ -10,7 +10,8 @@ pub(super) struct TemplatePiece {
     pub(super) location: String,
     pub(super) origin: [i32; 3],
     pub(super) rotation: u8,
-    pub(super) front_back: bool,
+    /// `0 = None`, `1 = LeftRight` (mirror Z), `2 = FrontBack` (mirror X).
+    pub(super) mirror: u8,
     pub(super) pivot: [i32; 2],
     pub(super) bounds: [i32; 6],
     /// When `true`, `origin[1]` is pre-placement `90` and should be projected to terrain/ocean floor.
@@ -28,14 +29,19 @@ pub(super) fn has_template_pieces(short: &str) -> bool {
             | "igloo"
             | "ocean_ruin_cold"
             | "ocean_ruin_warm"
+            | "mansion"
+            | "end_city"
     ) || short.starts_with("ruined_portal")
 }
 
-/// `StructureTemplate.transform` for the mirror `NONE` / `FRONT_BACK` and the four rotations.
-pub(super) fn transform(p: [i32; 3], front_back: bool, rotation: u8, pivot: [i32; 2]) -> [i32; 3] {
-    let (mut x, y, z) = (p[0], p[1], p[2]);
-    if front_back {
-        x = -x;
+/// `StructureTemplate.transform` for mirror (`0 = NONE`, `1 = LEFT_RIGHT`, `2 = FRONT_BACK`)
+/// and the four rotations.
+pub(super) fn transform(p: [i32; 3], mirror: u8, rotation: u8, pivot: [i32; 2]) -> [i32; 3] {
+    let (mut x, y, mut z) = (p[0], p[1], p[2]);
+    match mirror {
+        1 => z = -z,
+        2 => x = -x,
+        _ => {}
     }
     let [px, pz] = pivot;
     match rotation & 3 {
@@ -54,13 +60,13 @@ fn template_box(
     size: [i32; 3],
     position: [i32; 3],
     rotation: u8,
-    front_back: bool,
+    mirror: u8,
     pivot: [i32; 2],
 ) -> [i32; 6] {
-    let a = transform([0, 0, 0], front_back, rotation, pivot);
+    let a = transform([0, 0, 0], mirror, rotation, pivot);
     let b = transform(
         [size[0] - 1, size[1] - 1, size[2] - 1],
-        front_back,
+        mirror,
         rotation,
         pivot,
     );
@@ -150,12 +156,12 @@ impl RustGenerator {
         let location = format!("nether_fossils/fossil_{fossil}");
         let size = self.assembly.template_size(&location)?;
         let position = [x, y, z];
-        let bounds = template_box(size, position, rotation, false, [0, 0]);
+        let bounds = template_box(size, position, rotation, 0, [0, 0]);
         Some(TemplatePiece {
             location,
             origin: position,
             rotation,
-            front_back: false,
+            mirror: 0,
             pivot: [0, 0],
             bounds,
             snap_to_surface: false,
@@ -235,10 +241,10 @@ impl RustGenerator {
         };
         let size = self.assembly.template_size(&template)?;
         let rotation = random.next_int(4) as u8;
-        let front_back = random.next_float() >= 0.5;
+        let mirror = if random.next_float() >= 0.5 { 2 } else { 0 };
         let pivot = [size[0] / 2, size[2] / 2];
         let base = [cx * 16, 0, cz * 16];
-        let bounds = template_box(size, base, rotation, front_back, pivot);
+        let bounds = template_box(size, base, rotation, mirror, pivot);
         let center_x = bounds[0] + (bounds[3] - bounds[0] + 1) / 2;
         let center_z = bounds[2] + (bounds[5] - bounds[2] + 1) / 2;
         let ocean_floor = setup.placement == "on_ocean_floor";
@@ -297,12 +303,12 @@ impl RustGenerator {
         }
         let projected = found.unwrap_or(y);
         let origin = [base[0], projected, base[2]];
-        let bounds = template_box(size, origin, rotation, front_back, pivot);
+        let bounds = template_box(size, origin, rotation, mirror, pivot);
         Some(TemplatePiece {
             location: template,
             origin,
             rotation,
-            front_back,
+            mirror,
             pivot,
             bounds,
             snap_to_surface: false,
@@ -327,6 +333,9 @@ impl RustGenerator {
                 .ruined_portal_piece(dimension, short, cx, cz)
                 .map(|p| vec![p]);
         }
+        if dimension == Dimension::End && short == "end_city" {
+            return self.end_city_pieces(cx, cz);
+        }
         if dimension != Dimension::Overworld {
             return None;
         }
@@ -338,6 +347,7 @@ impl RustGenerator {
             "ocean_ruin_cold" | "ocean_ruin_warm" => {
                 self.ocean_ruin_pieces(short == "ocean_ruin_cold", cx, cz)
             }
+            "mansion" => self.mansion_pieces(cx, cz),
             _ => None,
         }
     }
@@ -423,7 +433,7 @@ impl RustGenerator {
         let position = [cx * 16, 90, cz * 16];
         self.ocean_ruin_piece(cold, is_large, position, rotation, &mut random, &mut pieces)?;
         if is_large && random.next_float() <= cluster_probability {
-            let corner = transform([15, 0, 15], false, rotation, [0, 0]);
+            let corner = transform([15, 0, 15], 0, rotation, [0, 0]);
             let corner = [
                 corner[0] + position[0],
                 corner[1] + position[1],
@@ -479,7 +489,7 @@ impl RustGenerator {
                 let index = random.next_int(positions.len() as i32) as usize;
                 let at = positions.remove(index);
                 let next_rotation = random.next_int(4) as u8;
-                let next = transform([5, 0, 6], false, next_rotation, [0, 0]);
+                let next = transform([5, 0, 6], 0, next_rotation, [0, 0]);
                 let next = [next[0] + at[0], next[2] + at[2]];
                 let (lo_x, hi_x) = (at[0].min(next[0]), at[0].max(next[0]));
                 let (lo_z, hi_z) = (at[2].min(next[1]), at[2].max(next[1]));
@@ -534,12 +544,12 @@ impl RustGenerator {
         };
         for name in names {
             let size = self.assembly.template_size(&name)?;
-            let bounds = template_box(size, position, rotation, false, [0, 0]);
+            let bounds = template_box(size, position, rotation, 0, [0, 0]);
             pieces.push(TemplatePiece {
                 location: name,
                 origin: position,
                 rotation,
-                front_back: false,
+                mirror: 0,
                 pivot: [0, 0],
                 bounds,
                 snap_to_surface: true,
@@ -598,12 +608,12 @@ impl RustGenerator {
         let location = format!("shipwreck/{name}");
         let size = self.assembly.template_size(&location)?;
         let origin = [cx * 16, 90, cz * 16];
-        let bounds = template_box(size, origin, rotation, false, [4, 15]);
+        let bounds = template_box(size, origin, rotation, 0, [4, 15]);
         Some(TemplatePiece {
             location,
             origin,
             rotation,
-            front_back: false,
+            mirror: 0,
             pivot: [4, 15],
             bounds,
             snap_to_surface: true,
@@ -629,12 +639,12 @@ impl RustGenerator {
                 base[1] + offset[1] - depth,
                 base[2] + offset[2],
             ];
-            let bounds = template_box(size, origin, rotation, false, pivot);
+            let bounds = template_box(size, origin, rotation, 0, pivot);
             Some(TemplatePiece {
                 location,
                 origin,
                 rotation,
-                front_back: false,
+                mirror: 0,
                 pivot,
                 bounds,
                 snap_to_surface: true,

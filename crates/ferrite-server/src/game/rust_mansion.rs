@@ -518,7 +518,7 @@ impl Floor {
 struct Placer<'a> {
     generator: &'a RustGenerator,
     random: Legacy,
-    pieces: Vec<[i32; 6]>,
+    pieces: Vec<super::pieces::TemplatePiece>,
     missing: bool,
     start_x: i32,
     start_y: i32,
@@ -527,11 +527,8 @@ struct Placer<'a> {
 impl Placer<'_> {
     /// `new WoodlandMansionPiece(...)`: the template's bounding box at the position.
     fn add(&mut self, name: &str, pos: Pos, rotation: u8, mirror: u8) {
-        let Some(size) = self
-            .generator
-            .assembly
-            .template_size(&format!("woodland_mansion/{name}"))
-        else {
+        let location = format!("woodland_mansion/{name}");
+        let Some(size) = self.generator.assembly.template_size(&location) else {
             self.missing = true;
             return;
         };
@@ -547,14 +544,24 @@ impl Placer<'_> {
         };
         let a = transform([0, 0, 0]);
         let b = transform([size[0] - 1, size[1] - 1, size[2] - 1]);
-        self.pieces.push([
+        let bounds = [
             a[0].min(b[0]) + pos[0],
             a[1].min(b[1]) + pos[1],
             a[2].min(b[2]) + pos[2],
             a[0].max(b[0]) + pos[0],
             a[1].max(b[1]) + pos[1],
             a[2].max(b[2]) + pos[2],
-        ]);
+        ];
+        self.pieces.push(super::pieces::TemplatePiece {
+            location,
+            origin: pos,
+            rotation,
+            mirror,
+            pivot: [0, 0],
+            bounds,
+            snap_to_surface: false,
+            ocean_floor: false,
+        });
     }
 
     fn piece(&mut self, name: &str, pos: Pos, rotation: u8) {
@@ -1138,6 +1145,16 @@ impl Placer<'_> {
 impl RustGenerator {
     /// The piece boxes of the woodland mansion starting in chunk `(cx, cz)`.
     pub(super) fn mansion(&self, cx: i32, cz: i32) -> Option<Vec<[i32; 6]>> {
+        self.mansion_pieces(cx, cz)
+            .map(|ps| ps.into_iter().map(|p| p.bounds).collect())
+    }
+
+    /// The placed template pieces of the woodland mansion starting in chunk `(cx, cz)`.
+    pub(super) fn mansion_pieces(
+        &self,
+        cx: i32,
+        cz: i32,
+    ) -> Option<Vec<super::pieces::TemplatePiece>> {
         let (x, y, z) = self.generation_point(Dimension::Overworld, "mansion", cx, cz)?;
         let mut random = Legacy::large_feature_seed(self.seed as i64, cx, cz);
         let rotation = random.next_int(4) as u8;

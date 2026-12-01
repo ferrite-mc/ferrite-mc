@@ -1545,7 +1545,8 @@ impl RustGenerator {
     }
 
     /// Stamps real vanilla NBT template pieces (`ruined_portal*`, `nether_fossil`, `shipwreck*`,
-    /// `igloo`, `ocean_ruin_*`) overlapping chunk `(x, z)` directly into `raw_blocks`.
+    /// `igloo`, `ocean_ruin_*`, `mansion`, `end_city`) overlapping chunk `(x, z)` directly into
+    /// `raw_blocks`.
     fn place_template_structures(
         &self,
         dimension: Dimension,
@@ -1556,6 +1557,13 @@ impl RustGenerator {
         raw_blocks: &mut [u16],
     ) {
         use super::structure_template::{Mirror, Rotation, Template, transform_state};
+        type PiecesCache = std::sync::Mutex<
+            HashMap<(u64, u8, &'static str, i32, i32), Option<Arc<Vec<pieces::TemplatePiece>>>>,
+        >;
+        type TemplateCache = std::sync::Mutex<HashMap<String, Option<Arc<Template>>>>;
+        static PIECES_CACHE: std::sync::OnceLock<PiecesCache> = std::sync::OnceLock::new();
+        static TEMPLATE_CACHE: std::sync::OnceLock<TemplateCache> = std::sync::OnceLock::new();
+
         let max_y = min_y + height_blocks as i32 - 1;
         let (base_x, base_z) = (x * 16, z * 16);
         let structure_void = ferrite_data::blocks::default_state("minecraft:structure_void");
@@ -1567,14 +1575,14 @@ impl RustGenerator {
                 continue;
             }
             let (rx, rz) = (x.div_euclid(spec.spacing), z.div_euclid(spec.spacing));
-            let reach = 96 / (spec.spacing * 16) + 1;
+            let reach = 160 / (spec.spacing * 16) + 1;
             for dz in -reach..=reach {
                 for dx in -reach..=reach {
                     let Some((scx, scz)) = self.spec_start_chunk(spec, rx + dx, rz + dz) else {
                         continue;
                     };
-                    if (scx - x).abs() > 4
-                        || (scz - z).abs() > 4
+                    if (scx - x).abs() > 8
+                        || (scz - z).abs() > 8
                         || seen.contains(&(spec.id, scx, scz))
                     {
                         continue;
@@ -1586,10 +1594,34 @@ impl RustGenerator {
                     if !starts.iter().any(|(id, _)| id == spec.id) {
                         continue;
                     }
-                    let Some(tpl_pieces) = self.template_pieces(dimension, short, scx, scz) else {
+                    let key = (self.seed, dimension as u8, spec.id, scx, scz);
+                    let cached = PIECES_CACHE
+                        .get_or_init(Default::default)
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .get(&key)
+                        .cloned();
+                    let tpl_pieces = match cached {
+                        Some(hit) => hit,
+                        None => {
+                            let built = self
+                                .template_pieces(dimension, short, scx, scz)
+                                .map(Arc::new);
+                            let mut guard = PIECES_CACHE
+                                .get_or_init(Default::default)
+                                .lock()
+                                .unwrap_or_else(|e| e.into_inner());
+                            if guard.len() >= 64 {
+                                guard.clear();
+                            }
+                            guard.insert(key, built.clone());
+                            built
+                        }
+                    };
+                    let Some(tpl_pieces) = tpl_pieces else {
                         continue;
                     };
-                    for piece in &tpl_pieces {
+                    for piece in tpl_pieces.iter() {
                         if piece.bounds[3] < base_x
                             || piece.bounds[0] > base_x + 15
                             || piece.bounds[5] < base_z
@@ -1597,7 +1629,28 @@ impl RustGenerator {
                         {
                             continue;
                         }
-                        let Some(tpl) = Template::load(&piece.location) else {
+                        let cached_tpl = TEMPLATE_CACHE
+                            .get_or_init(Default::default)
+                            .lock()
+                            .unwrap_or_else(|e| e.into_inner())
+                            .get(&piece.location)
+                            .cloned();
+                        let tpl = match cached_tpl {
+                            Some(hit) => hit,
+                            None => {
+                                let loaded = Template::load(&piece.location).map(Arc::new);
+                                let mut guard = TEMPLATE_CACHE
+                                    .get_or_init(Default::default)
+                                    .lock()
+                                    .unwrap_or_else(|e| e.into_inner());
+                                if guard.len() >= 128 {
+                                    guard.clear();
+                                }
+                                guard.insert(piece.location.clone(), loaded.clone());
+                                loaded
+                            }
+                        };
+                        let Some(tpl) = tpl else {
                             continue;
                         };
                         let y_shift = if piece.snap_to_surface {
@@ -1608,21 +1661,17 @@ impl RustGenerator {
                             0
                         };
                         let rot = Rotation::from_steps(piece.rotation);
-                        let mirror = if piece.front_back {
-                            Mirror::FrontBack
-                        } else {
-                            Mirror::None
+                        let mirror = match piece.mirror {
+                            1 => Mirror::LeftRight,
+                            2 => Mirror::FrontBack,
+                            _ => Mirror::None,
                         };
                         for (rel, st, _) in tpl.raw_blocks() {
                             if Some(st) == structure_void || Some(st) == jigsaw_block {
                                 continue;
                             }
-                            let tr = pieces::transform(
-                                rel,
-                                piece.front_back,
-                                piece.rotation,
-                                piece.pivot,
-                            );
+                            let tr =
+                                pieces::transform(rel, piece.mirror, piece.rotation, piece.pivot);
                             let wx = piece.origin[0] + tr[0];
                             let wy = piece.origin[1] + tr[1] + y_shift;
                             let wz = piece.origin[2] + tr[2];

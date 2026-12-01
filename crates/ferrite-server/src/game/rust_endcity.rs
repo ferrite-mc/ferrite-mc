@@ -13,6 +13,7 @@ const CCW90: u8 = 3;
 
 #[derive(Clone)]
 struct Piece {
+    location: String,
     position: Pos,
     rotation: u8,
     bounds: [i32; 6],
@@ -43,10 +44,11 @@ struct Builder<'a> {
 impl Builder<'_> {
     /// `new EndCityPiece(...)`: the template's box at `position` (rotation pivot at the origin).
     fn piece(&mut self, name: &str, position: Pos, rotation: u8) -> Piece {
+        let location = format!("end_city/{name}");
         let size = self
             .generator
             .assembly
-            .template_size(&format!("end_city/{name}"))
+            .template_size(&location)
             .unwrap_or_else(|| {
                 self.missing = true;
                 [1, 1, 1]
@@ -54,6 +56,7 @@ impl Builder<'_> {
         let a = rotate_pos([0, 0, 0], rotation);
         let b = rotate_pos([size[0] - 1, size[1] - 1, size[2] - 1], rotation);
         Piece {
+            location,
             position,
             rotation,
             bounds: [
@@ -332,6 +335,16 @@ enum Section {
 impl RustGenerator {
     /// The piece boxes of the end city starting in chunk `(cx, cz)`.
     pub(super) fn end_city(&self, cx: i32, cz: i32) -> Option<Vec<[i32; 6]>> {
+        self.end_city_pieces(cx, cz)
+            .map(|ps| ps.into_iter().map(|p| p.bounds).collect())
+    }
+
+    /// The placed template pieces of the end city starting in chunk `(cx, cz)`.
+    pub(super) fn end_city_pieces(
+        &self,
+        cx: i32,
+        cz: i32,
+    ) -> Option<Vec<super::pieces::TemplatePiece>> {
         let (x, y, z) = self.generation_point(Dimension::End, "end_city", cx, cz)?;
         let mut random = Legacy::large_feature_seed(self.seed as i64, cx, cz);
         let rotation = random.next_int(4) as u8;
@@ -348,6 +361,20 @@ impl RustGenerator {
         last = builder.push(&mut pieces, &last, [-1, 4, -1], "third_floor_1", rotation);
         last = builder.push(&mut pieces, &last, [-1, 8, -1], "third_roof", rotation);
         builder.recursive_children(Section::Tower, 1, &last, &mut pieces);
-        (!builder.missing).then(|| pieces.into_iter().map(|p| p.bounds).collect())
+        (!builder.missing).then(|| {
+            pieces
+                .into_iter()
+                .map(|p| super::pieces::TemplatePiece {
+                    location: p.location,
+                    origin: p.position,
+                    rotation: p.rotation,
+                    mirror: 0,
+                    pivot: [0, 0],
+                    bounds: p.bounds,
+                    snap_to_surface: false,
+                    ocean_floor: false,
+                })
+                .collect()
+        })
     }
 }
