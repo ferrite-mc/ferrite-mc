@@ -294,6 +294,12 @@ pub(super) struct DecorateSpec<'a> {
     pub exact_vegetation: bool,
     /// The exact `vegetal_decoration` tree features will run: skip approximate trees.
     pub exact_trees: bool,
+    /// The exact `underground_structures` step already ran: skip synthetic `% 24` dungeons.
+    pub exact_underground_structures: bool,
+    /// Exact Nether feature steps will run: skip approximate Nether ores/fungi/glowstone.
+    pub exact_nether_features: bool,
+    /// Exact End feature steps will run: skip approximate End chorus/islands.
+    pub exact_end_features: bool,
 }
 
 #[inline(always)]
@@ -356,21 +362,26 @@ pub(super) fn decorate_chunk_u16(
         exact_lakes,
         exact_vegetation,
         exact_trees,
+        exact_underground_structures,
+        exact_nether_features,
+        exact_end_features,
     } = spec;
     let mut max_written_y = min_y - 1;
     let mut block_entities = Vec::new();
     if dimension == Dimension::End {
-        decorate_outer_end(
-            seed,
-            chunk_x,
-            chunk_z,
-            min_y,
-            height_blocks,
-            surface_h,
-            blocks,
-            &mut max_written_y,
-            pal,
-        );
+        if !exact_end_features {
+            decorate_outer_end(
+                seed,
+                chunk_x,
+                chunk_z,
+                min_y,
+                height_blocks,
+                surface_h,
+                blocks,
+                &mut max_written_y,
+                pal,
+            );
+        }
         if structure_starts.is_empty() {
             return (max_written_y, block_entities);
         }
@@ -572,7 +583,7 @@ pub(super) fn decorate_chunk_u16(
         );
 
         // 3c. Occasional underground monster room (dungeon) with spawner + 2 loot chests.
-        if next_u32(&mut rng).is_multiple_of(24) {
+        if !exact_underground_structures && next_u32(&mut rng).is_multiple_of(24) {
             place_underground_dungeon(
                 &mut rng,
                 blocks,
@@ -582,7 +593,7 @@ pub(super) fn decorate_chunk_u16(
                 &mut block_entities,
             );
         }
-    } else if dimension == Dimension::Nether {
+    } else if dimension == Dimension::Nether && !exact_nether_features {
         let netherrack_u16 = pal.netherrack as u16;
         for (ore, lo, hi, attempts, size) in [
             (pal.nether_quartz_ore, 10, 114, 14, 6),
@@ -2287,6 +2298,9 @@ mod tests {
                 exact_lakes: false,
                 exact_vegetation: false,
                 exact_trees: false,
+                exact_underground_structures: false,
+                exact_nether_features: false,
+                exact_end_features: false,
             },
             &mut ow_blocks,
         );
@@ -2331,6 +2345,9 @@ mod tests {
                 exact_lakes: false,
                 exact_vegetation: false,
                 exact_trees: false,
+                exact_underground_structures: false,
+                exact_nether_features: false,
+                exact_end_features: false,
             },
             &mut n_blocks,
         );
@@ -2375,6 +2392,9 @@ mod tests {
                 exact_lakes: false,
                 exact_vegetation: false,
                 exact_trees: false,
+                exact_underground_structures: false,
+                exact_nether_features: false,
+                exact_end_features: false,
             },
             &mut e_blocks,
         );

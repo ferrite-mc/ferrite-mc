@@ -28,3 +28,30 @@
 - `blue_ice` 101칸(`frozen_ocean`): 별도 피처 `minecraft:blue_ice`(`BlueIceFeature`, 단계 2) 미구현.
 - 꽃(`dandelion` 24/57) 일부·나무 잎 일부: `flower_plain` 등의 `NormalNoise`와 `FallenTree`/트리 데코레이터 세부 난수(예: `leave_vine`, `shelf_mushroom`) 차이.
 - 광석 합계(`38,22` 반경 3): `179,979 / 180,209 / 178,284` (석탄 `6,110 / 6,016 / 5,271`, 동굴·대수층 전반 정확도는 코디네이터 범위).
+
+---
+
+## Follow-up Parity Expansion (Overworld Steps 3/4/7/10 + Nether + End)
+
+Added all remaining vanilla 26.3 decoration steps, placement modifiers (`count_on_every_layer`, `fixed_placement`, `randomly_selected`), `"block_match"` ore target rule, and feature kinds (`freeze_top_layer`, `blue_ice`, `spike`, `monster_room` with `simple_dungeon` loot chest + mob spawner block entities, `underwater_magma`, `block_blob`, `bamboo`, `vines`, `multiface_growth`, `sequence`, `overlay`, `sculk_patch`, `speleothem_cluster`, `large_dripstone`, `root_system`, `netherrack_replace_blobs`, `scattered_ore`, `random_neighbor_spread`, `delta_feature`, `huge_fungus`, `single_block_pillar`, `end_island`, `end_gateway`, `chorus_plant`, `end_platform`), and wired exact Overworld (steps 1, 2, 3, 4, 6, 7, 8, 9, 10), Nether (steps 2, 4, 7, 9 with 128-block Nether generation depth), and End (steps 0, 4, 9, 10) into `RustGenerator`.
+
+### Verified Oracle Numbers (seed 777, vanilla 26.3)
+
+**Frozen Ocean (`-12,86` r=4, 81 chunks):**
+| Block | Vanilla | Ours | Exact Match |
+|---|---:|---:|---:|
+| `packed_ice` | 6,312 | 6,292 | 6,291 (99.67%) |
+| `blue_ice` | 101 | 100 | 100 (99.01%, 100% precision) |
+| `snow_block` | 420 | 420 | **420 (100.00%)** |
+| `ice` | 11,140 | 11,140 | **11,126 (99.87%)** |
+| `snow` | 419 | 419 | **419 (100.00%)** |
+
+**Nether (`-3..=3, -3..=3`, 49 chunks):**
+| Block | Vanilla | Ours | Exact Match |
+|---|---:|---:|---:|
+| `nether_quartz_ore` | 5,315 | 5,319 | **5,315 (100.00% recall)** |
+| `nether_gold_ore` | 1,791 | 1,792 | **1,791 (100.00% recall)** |
+| `ancient_debris` | 63 | 64 | **63 (100.00% recall)** |
+| `glowstone` | 126 | 126 | **126 (100.00% exact)** |
+| `blackstone` | 8,151 | 8,155 | **8,151 (100.00% recall)** |
+| `basalt` | 177 | 11 | 10 |
