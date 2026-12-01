@@ -16,10 +16,12 @@ use std::sync::Arc;
 use ferrite_worldgen::random::XoroshiroRandom;
 use serde_json::Value;
 
-/// `GenerationStep.Decoration.UNDERGROUND_ORES`.
-pub(super) const ORE_STEP: usize = 6;
+/// `GenerationStep.Decoration.LAKES`.
+pub(super) const LAKES_STEP: usize = 1;
 /// `GenerationStep.Decoration.LOCAL_MODIFICATIONS` (the amethyst geodes).
 pub(super) const LOCAL_MODIFICATIONS_STEP: usize = 2;
+/// `GenerationStep.Decoration.UNDERGROUND_ORES`.
+pub(super) const ORE_STEP: usize = 6;
 /// `GenerationStep.Decoration.FLUID_SPRINGS`.
 pub(super) const SPRING_STEP: usize = 8;
 
@@ -60,23 +62,44 @@ enum Height {
     VeryBiasedToBottom(Anchor, Anchor, i32),
 }
 
+#[derive(Clone, Copy)]
+enum HeightmapKind {
+    OceanFloorWg,
+    WorldSurfaceWg,
+}
+
 enum Modifier {
     Count(IntProvider),
     InSquare,
     HeightRange(Height),
     Biome,
     Rarity(i32),
-    /// `heightmap` with `OCEAN_FLOOR_WG`.
-    OceanFloor,
+    /// `heightmap` (`OCEAN_FLOOR_WG` or `WORLD_SURFACE_WG`).
+    Heightmap(HeightmapKind),
     Offset([i32; 3]),
     Filter(Predicate),
+    EnvironmentScan {
+        /// `+1` for `up`, `-1` for `down`.
+        direction: i32,
+        target: Predicate,
+        allowed: Option<Predicate>,
+        max_steps: i32,
+    },
+    SurfaceRelativeThreshold {
+        heightmap: HeightmapKind,
+        min_inclusive: i32,
+        max_inclusive: i32,
+    },
 }
 
 /// A `BlockPredicate`, evaluated at a position plus its offset.
 enum Predicate {
+    True,
     Blocks(HashSet<String>, [i32; 3]),
+    BlockTag(Arc<Vec<bool>>, [i32; 3]),
     Fluids(HashSet<String>, [i32; 3]),
     Solid([i32; 3]),
+    InsideWorldBounds([i32; 3]),
     Not(Box<Predicate>),
     AnyOf(Vec<Predicate>),
     AllOf(Vec<Predicate>),
@@ -145,11 +168,21 @@ impl Spring {
     }
 }
 
+/// A `LakeFeature` (`minecraft:lake`) configuration.
+struct Lake {
+    fluid: u16,
+    barrier: u16,
+    can_place_feature: Predicate,
+    can_replace_with_air_or_fluid: Predicate,
+    can_replace_with_barrier: Predicate,
+}
+
 enum Kind {
     Ore(Ore),
     Disk(Disk),
     Geode(Box<Geode>),
     Spring(Spring),
+    Lake(Box<Lake>),
 }
 
 enum Rule {
@@ -269,8 +302,13 @@ fn predicate(value: &Value) -> Option<Predicate> {
         value[key].as_array()?.iter().map(predicate).collect()
     };
     match value["type"].as_str()?.trim_start_matches("minecraft:") {
+        "true" => Some(Predicate::True),
         "matching_blocks" => Some(Predicate::Blocks(
             name_set(&value["blocks"])?,
+            offset_of(value),
+        )),
+        "matching_block_tag" => Some(Predicate::BlockTag(
+            tag_bitmap(value["tag"].as_str()?)?,
             offset_of(value),
         )),
         "matching_fluids" => Some(Predicate::Fluids(
@@ -278,6 +316,7 @@ fn predicate(value: &Value) -> Option<Predicate> {
             offset_of(value),
         )),
         "solid" => Some(Predicate::Solid(offset_of(value))),
+        "inside_world_bounds" => Some(Predicate::InsideWorldBounds(offset_of(value))),
         "not" => Some(Predicate::Not(Box::new(predicate(&value["predicate"])?))),
         "any_of" => Some(Predicate::AnyOf(list("predicates")?)),
         "all_of" => Some(Predicate::AllOf(list("predicates")?)),
@@ -322,14 +361,22 @@ fn disk(value: &Value) -> Option<Disk> {
     })
 }
 
+fn heightmap_kind(name: &str) -> Option<HeightmapKind> {
+    match name {
+        "OCEAN_FLOOR_WG" => Some(HeightmapKind::OceanFloorWg),
+        "WORLD_SURFACE_WG" => Some(HeightmapKind::WorldSurfaceWg),
+        _ => None,
+    }
+}
+
 fn modifier(value: &Value) -> Option<Modifier> {
     match value["type"].as_str()?.trim_start_matches("minecraft:") {
         "count" => Some(Modifier::Count(int_provider(&value["count"])?)),
         "in_square" => Some(Modifier::InSquare),
         "biome" => Some(Modifier::Biome),
-        "heightmap" => {
-            (value["heightmap"].as_str()? == "OCEAN_FLOOR_WG").then_some(Modifier::OceanFloor)
-        }
+        "heightmap" => Some(Modifier::Heightmap(heightmap_kind(
+            value["heightmap"].as_str()?,
+        )?)),
         "offset" => Some(Modifier::Offset([
             value["x"].as_i64().unwrap_or(0) as i32,
             value["y"].as_i64().unwrap_or(0) as i32,
@@ -337,6 +384,35 @@ fn modifier(value: &Value) -> Option<Modifier> {
         ])),
         "block_predicate_filter" => Some(Modifier::Filter(predicate(&value["predicate"])?)),
         "rarity_filter" => Some(Modifier::Rarity(value["chance"].as_i64()? as i32)),
+        "environment_scan" => {
+            let direction = match value["direction_of_search"].as_str()? {
+                "up" => 1,
+                "down" => -1,
+                _ => return None,
+            };
+            let target = predicate(&value["target_condition"])?;
+            let allowed = if value["allowed_search_condition"].is_null() {
+                None
+            } else {
+                Some(predicate(&value["allowed_search_condition"])?)
+            };
+            let max_steps = value["max_steps"].as_i64()? as i32;
+            Some(Modifier::EnvironmentScan {
+                direction,
+                target,
+                allowed,
+                max_steps,
+            })
+        }
+        "surface_relative_threshold_filter" => Some(Modifier::SurfaceRelativeThreshold {
+            heightmap: heightmap_kind(value["heightmap"].as_str()?)?,
+            min_inclusive: value["min_inclusive"]
+                .as_i64()
+                .map_or(i32::MIN, |v| v as i32),
+            max_inclusive: value["max_inclusive"]
+                .as_i64()
+                .map_or(i32::MAX, |v| v as i32),
+        }),
         "height_range" => {
             let h = &value["height"];
             let min = anchor(&h["min_inclusive"])?;
@@ -480,6 +556,29 @@ fn spring_state(value: &Value) -> Option<u16> {
         .or_else(|| value["name"].as_str())
         .or_else(|| value["id"].as_str())?;
     ferrite_data::blocks::state_id(name, &[])
+}
+
+fn simple_state_provider(value: &Value) -> Option<u16> {
+    if value["type"]
+        .as_str()
+        .is_some_and(|t| t.trim_start_matches("minecraft:") == "simple_state_provider")
+    {
+        return super::structure_blocks::parse_state_json(&value["state"]);
+    }
+    super::structure_blocks::parse_state_json(value)
+}
+
+fn lake(value: &Value) -> Option<Lake> {
+    if value["type"].as_str()? != "minecraft:lake" {
+        return None;
+    }
+    Some(Lake {
+        fluid: simple_state_provider(&value["fluid"])?,
+        barrier: simple_state_provider(&value["barrier"])?,
+        can_place_feature: predicate(&value["can_place_feature"])?,
+        can_replace_with_air_or_fluid: predicate(&value["can_replace_with_air_or_fluid"])?,
+        can_replace_with_barrier: predicate(&value["can_replace_with_barrier"])?,
+    })
 }
 
 fn spring(value: &Value) -> Option<Spring> {
@@ -793,6 +892,7 @@ impl Features {
                     .or_else(|| disk(c).map(Kind::Disk))
                     .or_else(|| geode(c).map(|g| Kind::Geode(Box::new(g))))
                     .or_else(|| spring(c).map(Kind::Spring))
+                    .or_else(|| lake(c).map(|l| Kind::Lake(Box::new(l))))
             }) else {
                 continue;
             };
@@ -881,6 +981,7 @@ impl World<'_> {
                 Kind::Disk(disk) => self.place_disk(disk, random, pos),
                 Kind::Geode(geode) => self.place_geode(geode, random, pos),
                 Kind::Spring(spring) => self.place_spring(spring, pos),
+                Kind::Lake(lake) => self.place_lake(lake, random, pos),
             }
             return;
         };
@@ -912,8 +1013,8 @@ impl World<'_> {
                     self.run(entry, random, at + 1, pos);
                 }
             }
-            Modifier::OceanFloor => {
-                let height = self.host.ocean_floor(self.origin, pos[0], pos[2]);
+            Modifier::Heightmap(kind) => {
+                let height = self.heightmap_at(*kind, pos[0], pos[2]);
                 if height > self.min_y {
                     self.run(entry, random, at + 1, [pos[0], height, pos[2]]);
                 }
@@ -929,6 +1030,49 @@ impl World<'_> {
             }
             Modifier::Rarity(chance) => {
                 if random.next_f32() < 1.0 / *chance as f32 {
+                    self.run(entry, random, at + 1, pos);
+                }
+            }
+            Modifier::EnvironmentScan {
+                direction,
+                target,
+                allowed,
+                max_steps,
+            } => {
+                let mut cursor = pos;
+                if let Some(allow) = allowed
+                    && !self.test(allow, cursor)
+                {
+                    return;
+                }
+                let max_y = self.min_y + self.depth;
+                for _ in 0..*max_steps {
+                    if self.test(target, cursor) {
+                        self.run(entry, random, at + 1, cursor);
+                        return;
+                    }
+                    cursor[1] += *direction;
+                    if cursor[1] < self.min_y || cursor[1] >= max_y {
+                        return;
+                    }
+                    if let Some(allow) = allowed
+                        && !self.test(allow, cursor)
+                    {
+                        break;
+                    }
+                }
+                if self.test(target, cursor) {
+                    self.run(entry, random, at + 1, cursor);
+                }
+            }
+            Modifier::SurfaceRelativeThreshold {
+                heightmap,
+                min_inclusive,
+                max_inclusive,
+            } => {
+                let h = i64::from(self.heightmap_at(*heightmap, pos[0], pos[2]));
+                let y = i64::from(pos[1]);
+                if h + i64::from(*min_inclusive) <= y && y <= h + i64::from(*max_inclusive) {
                     self.run(entry, random, at + 1, pos);
                 }
             }
@@ -1016,6 +1160,56 @@ impl World<'_> {
         }
     }
 
+    fn heightmap_at(&self, kind: HeightmapKind, x: i32, z: i32) -> i32 {
+        match kind {
+            HeightmapKind::OceanFloorWg => {
+                let (lx, lz) = (x - self.chunk.0 * 16, z - self.chunk.1 * 16);
+                if (0..16).contains(&lx) && (0..16).contains(&lz) {
+                    static BLOCKING: std::sync::OnceLock<Vec<bool>> = std::sync::OnceLock::new();
+                    let blocking = BLOCKING.get_or_init(|| {
+                        let members = crate::game::block_tags::members(
+                            "minecraft:blocks_motion_in_heightmap",
+                        );
+                        (0..ferrite_data::blocks::STATE_COUNT)
+                            .map(|id| {
+                                members.as_ref().is_some_and(|set| {
+                                    ferrite_data::blocks::state(id as u16)
+                                        .is_some_and(|(n, _)| set.contains(n))
+                                })
+                            })
+                            .collect()
+                    });
+                    let layers = self.blocks.len() / 256;
+                    let col = lz as usize * 16 + lx as usize;
+                    for y in (0..layers).rev() {
+                        if blocking
+                            .get(usize::from(self.blocks[y * 256 + col]))
+                            .copied()
+                            .unwrap_or(false)
+                        {
+                            return self.min_y + y as i32 + 1;
+                        }
+                    }
+                    self.min_y
+                } else {
+                    self.host.ocean_floor(self.origin, x, z)
+                }
+            }
+            HeightmapKind::WorldSurfaceWg => {
+                let top = self.min_y + self.depth - 1;
+                for y in (self.min_y..=top).rev() {
+                    if self
+                        .block_at(x, y, z)
+                        .is_some_and(|s| !ferrite_data::block_props::get(s).is_air)
+                    {
+                        return y + 1;
+                    }
+                }
+                self.min_y
+            }
+        }
+    }
+
     fn test(&self, predicate: &Predicate, pos: [i32; 3]) -> bool {
         let name_at = |by: &[i32; 3]| {
             self.block_at(pos[0] + by[0], pos[1] + by[1], pos[2] + by[2])
@@ -1023,7 +1217,11 @@ impl World<'_> {
                 .map(|(name, _)| name)
         };
         match predicate {
+            Predicate::True => true,
             Predicate::Blocks(set, by) => name_at(by).is_some_and(|n| set.contains(n)),
+            Predicate::BlockTag(set, by) => self
+                .block_at(pos[0] + by[0], pos[1] + by[1], pos[2] + by[2])
+                .is_some_and(|s| set.get(usize::from(s)).copied().unwrap_or(false)),
             Predicate::Fluids(set, by) => name_at(by).is_some_and(|n| set.contains(n)),
             Predicate::Solid(by) => name_at(by).is_some_and(|n| {
                 !matches!(
@@ -1035,6 +1233,10 @@ impl World<'_> {
                         | "minecraft:lava"
                 )
             }),
+            Predicate::InsideWorldBounds(by) => {
+                let y = pos[1] + by[1];
+                y >= self.min_y && y < self.min_y + self.depth
+            }
             Predicate::Not(inner) => !self.test(inner, pos),
             Predicate::AnyOf(list) => list.iter().any(|p| self.test(p, pos)),
             Predicate::AllOf(list) => list.iter().all(|p| self.test(p, pos)),
@@ -1246,6 +1448,138 @@ impl World<'_> {
 
     fn air_state(&self) -> u16 {
         ferrite_data::blocks::default_state("minecraft:air").unwrap_or(0)
+    }
+
+    fn cave_air_state(&self) -> u16 {
+        ferrite_data::blocks::default_state("minecraft:cave_air")
+            .unwrap_or_else(|| self.air_state())
+    }
+
+    /// `LakeFeature.place`: union of 4..=7 random ellipsoids in a 16x8x16 box, boundary check
+    /// against liquids above and non-solid/non-fluid below, carving to `cave_air` / `fluid`, and
+    /// lining the shell with `barrier`.
+    fn place_lake(&mut self, lake: &Lake, random: &mut WorldgenRandom, pos: [i32; 3]) {
+        if pos[1] <= self.min_y + 4 {
+            return;
+        }
+        let origin = [pos[0] - 8, pos[1] - 4, pos[2] - 8];
+        let mut grid = [false; 2048];
+        let blobs = random.next_i32_bound(4) + 4;
+        for _ in 0..blobs {
+            let xr = random.next_f64() * 6.0 + 3.0;
+            let yr = random.next_f64() * 4.0 + 2.0;
+            let zr = random.next_f64() * 6.0 + 3.0;
+            let xp = random.next_f64() * (16.0 - xr - 2.0) + 1.0 + xr / 2.0;
+            let yp = random.next_f64() * (8.0 - yr - 4.0) + 2.0 + yr / 2.0;
+            let zp = random.next_f64() * (16.0 - zr - 2.0) + 1.0 + zr / 2.0;
+            for x in 1..15usize {
+                for z in 1..15usize {
+                    for y in 1..7usize {
+                        let xd = (x as f64 - xp) / (xr / 2.0);
+                        let yd = (y as f64 - yp) / (yr / 2.0);
+                        let zd = (z as f64 - zp) / (zr / 2.0);
+                        if xd * xd + yd * yd + zd * zd < 1.0 {
+                            grid[(x * 16 + z) * 8 + y] = true;
+                        }
+                    }
+                }
+            }
+        }
+        let is_border = |grid: &[bool; 2048], x: usize, z: usize, y: usize| {
+            !grid[(x * 16 + z) * 8 + y]
+                && ((x < 15 && grid[((x + 1) * 16 + z) * 8 + y])
+                    || (x > 0 && grid[((x - 1) * 16 + z) * 8 + y])
+                    || (z < 15 && grid[(x * 16 + (z + 1)) * 8 + y])
+                    || (z > 0 && grid[(x * 16 + (z - 1)) * 8 + y])
+                    || (y < 7 && grid[(x * 16 + z) * 8 + (y + 1)])
+                    || (y > 0 && grid[(x * 16 + z) * 8 + (y - 1)]))
+        };
+        let is_liquid = |state: u16| {
+            ferrite_data::blocks::state(state).is_some_and(|(name, _)| {
+                matches!(
+                    name,
+                    "minecraft:water" | "minecraft:lava" | "minecraft:bubble_column"
+                )
+            })
+        };
+        let fluid = lake.fluid;
+        for x in 0..16usize {
+            for z in 0..16usize {
+                for y in 0..8usize {
+                    if !is_border(&grid, x, z, y) {
+                        continue;
+                    }
+                    let p = [
+                        origin[0] + x as i32,
+                        origin[1] + y as i32,
+                        origin[2] + z as i32,
+                    ];
+                    let Some(state) = self.block_at(p[0], p[1], p[2]) else {
+                        return;
+                    };
+                    if y >= 4 && is_liquid(state) {
+                        return;
+                    }
+                    if y < 4
+                        && !ferrite_data::block_props::get(state).blocks_motion
+                        && state != fluid
+                    {
+                        return;
+                    }
+                    if !self.test(&lake.can_place_feature, p) {
+                        return;
+                    }
+                }
+            }
+        }
+        let cave_air = self.cave_air_state();
+        for x in 0..16usize {
+            for z in 0..16usize {
+                for y in 0..8usize {
+                    if !grid[(x * 16 + z) * 8 + y] {
+                        continue;
+                    }
+                    let p = [
+                        origin[0] + x as i32,
+                        origin[1] + y as i32,
+                        origin[2] + z as i32,
+                    ];
+                    if !self.test(&lake.can_replace_with_air_or_fluid, p) {
+                        continue;
+                    }
+                    if let Some(at) = self.index(p[0], p[1], p[2]) {
+                        self.blocks[at] = if y >= 4 { cave_air } else { fluid };
+                    }
+                }
+            }
+        }
+        let barrier = lake.barrier;
+        if !ferrite_data::block_props::get(barrier).is_air {
+            for x in 0..16usize {
+                for z in 0..16usize {
+                    for y in 0..8usize {
+                        if !is_border(&grid, x, z, y) {
+                            continue;
+                        }
+                        if y >= 4 && random.next_i32_bound(2) == 0 {
+                            continue;
+                        }
+                        let p = [
+                            origin[0] + x as i32,
+                            origin[1] + y as i32,
+                            origin[2] + z as i32,
+                        ];
+                        if let Some(state) = self.block_at(p[0], p[1], p[2])
+                            && ferrite_data::block_props::get(state).blocks_motion
+                            && self.test(&lake.can_replace_with_barrier, p)
+                            && let Some(at) = self.index(p[0], p[1], p[2])
+                        {
+                            self.blocks[at] = barrier;
+                        }
+                    }
+                }
+            }
+        }
     }
 
     /// `GeodeFeature.safeSetBlock`: only into the chunk being written, and not over
@@ -1568,5 +1902,143 @@ mod tests {
             |e| matches!(&e.kind, Kind::Geode(g) if g.outer_wall_distance == (4, 6)
                     && g.distribution_points == (3, 4))
         ));
+    }
+
+    #[test]
+    fn the_lakes_step_loads_surface_and_underground_lava_lakes() {
+        let data = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../vanilla/26.3/generated");
+        let root = data.join("data/minecraft");
+        let report = data.join("reports/biome_parameters/minecraft/overworld.json");
+        if !report.exists() {
+            return;
+        }
+        let lakes = Features::load(&root, &report, LAKES_STEP).expect("lakes step loads");
+        assert_eq!(
+            lakes.entries.len(),
+            2,
+            "lake_lava_underground and lake_lava_surface"
+        );
+        assert!(
+            lakes
+                .entries
+                .iter()
+                .all(|e| matches!(e.kind, Kind::Lake(_)))
+        );
+        assert!(lakes.entries[0].index < lakes.entries[1].index);
+    }
+
+    #[test]
+    fn lake_modifiers_and_predicates_parse_and_place_carves_and_aborts() {
+        let scan = serde_json::json!({
+            "type": "minecraft:environment_scan",
+            "direction_of_search": "down",
+            "max_steps": 32,
+            "target_condition": {
+                "type": "minecraft:all_of",
+                "predicates": [
+                    {"type": "minecraft:not", "predicate": {"type": "minecraft:matching_block_tag", "tag": "minecraft:air"}},
+                    {"type": "minecraft:inside_world_bounds", "offset": [0, -5, 0]}
+                ]
+            }
+        });
+        assert!(matches!(
+            modifier(&scan),
+            Some(Modifier::EnvironmentScan {
+                direction: -1,
+                max_steps: 32,
+                allowed: None,
+                ..
+            })
+        ));
+        let rel = serde_json::json!({
+            "type": "minecraft:surface_relative_threshold_filter",
+            "heightmap": "OCEAN_FLOOR_WG",
+            "max_inclusive": -5
+        });
+        assert!(matches!(
+            modifier(&rel),
+            Some(Modifier::SurfaceRelativeThreshold {
+                heightmap: HeightmapKind::OceanFloorWg,
+                min_inclusive: i32::MIN,
+                max_inclusive: -5,
+            })
+        ));
+        let hm =
+            serde_json::json!({"type": "minecraft:heightmap", "heightmap": "WORLD_SURFACE_WG"});
+        assert!(matches!(
+            modifier(&hm),
+            Some(Modifier::Heightmap(HeightmapKind::WorldSurfaceWg))
+        ));
+
+        let dirt = ferrite_data::blocks::default_state("minecraft:dirt").unwrap();
+        let lava = ferrite_data::blocks::default_state("minecraft:lava").unwrap();
+        let stone = ferrite_data::blocks::default_state("minecraft:stone").unwrap();
+        let cave_air = ferrite_data::blocks::default_state("minecraft:cave_air").unwrap();
+        let water = ferrite_data::blocks::default_state("minecraft:water").unwrap();
+
+        struct SolidHost(u16);
+        impl Host for SolidHost {
+            fn ocean_floor(&self, _: (i32, i32), _: i32, _: i32) -> i32 {
+                64
+            }
+            fn block(&self, _: i32, _: i32, _: i32) -> Option<u16> {
+                Some(self.0)
+            }
+            fn biome(&self, _: i32, _: i32, _: i32) -> String {
+                "minecraft:plains".to_owned()
+            }
+        }
+
+        let cfg = Lake {
+            fluid: lava,
+            barrier: stone,
+            can_place_feature: Predicate::True,
+            can_replace_with_air_or_fluid: Predicate::True,
+            can_replace_with_barrier: Predicate::True,
+        };
+        let mut blocks = vec![dirt; 32 * 256];
+        let host = SolidHost(dirt);
+        let mut scratch = Scratch::default();
+        let mut world = World {
+            seed: 777,
+            chunk: (0, 0),
+            origin: (0, 0),
+            min_y: 0,
+            depth: 32,
+            blocks: &mut blocks,
+            host: &host,
+            scratch: &mut scratch,
+        };
+        let mut rng = WorldgenRandom::new(42);
+        world.place_lake(&cfg, &mut rng, [8, 16, 8]);
+        let lava_count = blocks.iter().filter(|&&b| b == lava).count();
+        let air_count = blocks.iter().filter(|&&b| b == cave_air).count();
+        let rim_count = blocks.iter().filter(|&&b| b == stone).count();
+        assert!(lava_count > 0, "expected lava basin");
+        assert!(air_count > 0, "expected cave_air dome above lava");
+        assert!(rim_count > 0, "expected stone barrier around lake");
+
+        // Water touching the upper half must abort placement completely.
+        let mut blocks_water = vec![dirt; 32 * 256];
+        for y in 16..20usize {
+            for z in 0..16usize {
+                for x in 0..16usize {
+                    blocks_water[y * 256 + z * 16 + x] = water;
+                }
+            }
+        }
+        let mut world2 = World {
+            seed: 777,
+            chunk: (0, 0),
+            origin: (0, 0),
+            min_y: 0,
+            depth: 32,
+            blocks: &mut blocks_water,
+            host: &host,
+            scratch: &mut scratch,
+        };
+        let mut rng2 = WorldgenRandom::new(42);
+        world2.place_lake(&cfg, &mut rng2, [8, 16, 8]);
+        assert_eq!(blocks_water.iter().filter(|&&b| b == lava).count(), 0);
     }
 }

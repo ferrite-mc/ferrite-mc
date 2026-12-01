@@ -288,6 +288,8 @@ pub(super) struct DecorateSpec<'a> {
     pub center_biome: &'a str,
     /// The exact `underground_ores` step already ran: skip the approximate ore bands.
     pub exact_ores: bool,
+    /// The exact `lakes` step already ran: skip the approximate surface ponds.
+    pub exact_lakes: bool,
 }
 
 #[inline(always)]
@@ -347,6 +349,7 @@ pub(super) fn decorate_chunk_u16(
         assembled_structure,
         center_biome,
         exact_ores,
+        exact_lakes,
     } = spec;
     let mut max_written_y = min_y - 1;
     let mut block_entities = Vec::new();
@@ -557,6 +560,7 @@ pub(super) fn decorate_chunk_u16(
             &surface_ys,
             center_biome,
             pal,
+            exact_lakes,
         );
 
         // 3c. Occasional underground monster room (dungeon) with spawner + 2 loot chests.
@@ -1803,6 +1807,7 @@ fn place_overworld_biome_features(
     surface_ys: &[i32; 256],
     biome_name: &str,
     pal: &DecorationPalette,
+    exact_lakes: bool,
 ) {
     let short = biome_name.strip_prefix("minecraft:").unwrap_or(biome_name);
 
@@ -1942,6 +1947,10 @@ fn place_overworld_biome_features(
             );
             return;
         }
+    }
+
+    if exact_lakes {
+        return;
     }
 
     // 3. Occasional natural surface water or lava pond (3x3 basin safely inside 5..=10).
@@ -2260,6 +2269,7 @@ mod tests {
                 assembled_structure: None,
                 center_biome: "minecraft:plains",
                 exact_ores: false,
+                exact_lakes: false,
             },
             &mut ow_blocks,
         );
@@ -2301,6 +2311,7 @@ mod tests {
                 assembled_structure: None,
                 center_biome: "minecraft:nether_wastes",
                 exact_ores: false,
+                exact_lakes: false,
             },
             &mut n_blocks,
         );
@@ -2342,6 +2353,7 @@ mod tests {
                 assembled_structure: None,
                 center_biome: "minecraft:end_highlands",
                 exact_ores: false,
+                exact_lakes: false,
             },
             &mut e_blocks,
         );

@@ -930,10 +930,12 @@ pub struct RustGenerator {
     assembly: assembly::Library,
     /// Template entities of freshly generated chunks, until the world spawns them.
     pending_entities: std::sync::Mutex<HashMap<(u8, i32, i32), Vec<Compound>>>,
-    /// The exact `underground_ores` step of the overworld, when the vanilla data is present.
-    ore_features: Option<ore_features::Features>,
+    /// The exact `lakes` step of the overworld, when the vanilla data is present.
+    lake_features: Option<ore_features::Features>,
     /// The `local_modifications` step (the amethyst geodes).
     geode_features: Option<ore_features::Features>,
+    /// The exact `underground_ores` step of the overworld, when the vanilla data is present.
+    ore_features: Option<ore_features::Features>,
     /// The exact `fluid_springs` step of the overworld, when the vanilla data is present.
     spring_features: Option<ore_features::Features>,
     /// `BiomeManager.obfuscateSeed` of the world seed, for the fiddled biome lookups of features.
@@ -2013,6 +2015,11 @@ impl RustGenerator {
             jigsaw,
             assembly,
             pending_entities: std::sync::Mutex::new(HashMap::new()),
+            lake_features: ore_features::Features::load(
+                &vanilla_data.join("data/minecraft"),
+                &vanilla_data.join("reports/biome_parameters/minecraft/overworld.json"),
+                ore_features::LAKES_STEP,
+            ),
             ore_features: ore_features::Features::load(
                 &vanilla_data.join("data/minecraft"),
                 &vanilla_data.join("reports/biome_parameters/minecraft/overworld.json"),
@@ -2590,23 +2597,35 @@ impl ChunkGenerator for RustGenerator {
                 self.place_mineshafts(x, z, min_y, height_blocks, &mut raw_blocks, &floors, biomes);
         }
         let terrain_only = exact_ores.then(|| raw_blocks[..active_sections * 4096].to_vec());
-        // The geodes (`local_modifications`). The terrain the neighbours read is the one without
-        // them (`terrain_of` cannot place them without recursing), so the result does not depend on
-        // which chunk was generated first; a geode and a mineshaft rarely overlap.
-        if exact_ores && let Some(geodes) = &self.geode_features {
+        // `lakes` (step 1) and `local_modifications` (step 2, geodes). The terrain the neighbours
+        // read is the snapshot before both (`terrain_of` cannot place them without recursing), so
+        // the result does not depend on which chunk was generated first.
+        if exact_ores && (self.lake_features.is_some() || self.geode_features.is_some()) {
             let host = OreHost {
                 generator: self,
                 seen: std::cell::RefCell::new(HashMap::new()),
                 last: std::cell::RefCell::new(None),
             };
-            geodes.apply(
-                self.seed,
-                (x, z),
-                min_y,
-                height_blocks as i32,
-                &mut raw_blocks,
-                &host,
-            );
+            if let Some(lakes) = &self.lake_features {
+                lakes.apply(
+                    self.seed,
+                    (x, z),
+                    min_y,
+                    height_blocks as i32,
+                    &mut raw_blocks,
+                    &host,
+                );
+            }
+            if let Some(geodes) = &self.geode_features {
+                geodes.apply(
+                    self.seed,
+                    (x, z),
+                    min_y,
+                    height_blocks as i32,
+                    &mut raw_blocks,
+                    &host,
+                );
+            }
         }
 
         let starts = self.structure_starts(dimension, x, z).unwrap_or_default();
@@ -2689,6 +2708,7 @@ impl ChunkGenerator for RustGenerator {
                 assembled_structure: assembled_structure.as_deref(),
                 center_biome,
                 exact_ores,
+                exact_lakes: dimension == Dimension::Overworld && self.lake_features.is_some(),
             },
             &mut raw_blocks,
         );
@@ -4561,6 +4581,150 @@ mod tests {
             eprintln!("SPRING {name:8} local-same {same_area:5} placed {placed:5}");
         }
         eprintln!("SPRING chunks {chunks}");
+    }
+
+    #[test]
+    #[ignore = "needs an oracle world"]
+    fn debug_lake_blocks() {
+        let files = std::env::var("FERRITE_OVERWORLD_REGIONS").unwrap();
+        let base = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../vanilla/26.3/generated");
+        let registry = Arc::new(RuntimeRegistry::load(&base).unwrap());
+        let g = RustGenerator::with_vanilla_data(777, Arc::clone(&registry), &base);
+        let mut regions = HashMap::new();
+        for file in files.split(',') {
+            let name = Path::new(file)
+                .file_name()
+                .unwrap()
+                .to_string_lossy()
+                .into_owned();
+            let parts: Vec<&str> = name.trim_end_matches(".mca").split('.').collect();
+            let (rx, rz): (i32, i32) = (parts[1].parse().unwrap(), parts[2].parse().unwrap());
+            regions.insert(
+                (rx, rz),
+                ferrite_world::RegionFile::open(Path::new(file), rx, rz).unwrap(),
+            );
+        }
+        let coords: Vec<(i32, i32)> = if let Ok(at) = std::env::var("LAKE_CHUNK") {
+            let radius: i32 = std::env::var("LAKE_RADIUS")
+                .ok()
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(3);
+            let mut it = at.split(',').map(|v| v.parse::<i32>().unwrap());
+            let (sx, sz) = (it.next().unwrap(), it.next().unwrap());
+            (sz - radius..=sz + radius)
+                .flat_map(|cz| (sx - radius..=sx + radius).map(move |cx| (cx, cz)))
+                .collect()
+        } else {
+            let mut keys: Vec<_> = regions.keys().copied().collect();
+            keys.sort();
+            keys.into_iter()
+                .flat_map(|(rx, rz)| {
+                    (0..32).flat_map(move |lz| (0..32).map(move |lx| (rx * 32 + lx, rz * 32 + lz)))
+                })
+                .collect()
+        };
+        let is_lava = |c: &ferrite_world::Chunk, x: u8, y: i32, z: u8| {
+            c.block(x, y, z)
+                .and_then(|s| ferrite_data::blocks::state(s as u16))
+                .is_some_and(|(n, _)| n == "minecraft:lava")
+        };
+        let is_stone = |c: &ferrite_world::Chunk, x: u8, y: i32, z: u8| {
+            c.block(x, y, z)
+                .and_then(|s| ferrite_data::blocks::state(s as u16))
+                .is_some_and(|(n, _)| n == "minecraft:stone")
+        };
+        let adj_lava = |c: &ferrite_world::Chunk, x: u8, y: i32, z: u8| {
+            [
+                (i32::from(x) - 1, y, i32::from(z)),
+                (i32::from(x) + 1, y, i32::from(z)),
+                (i32::from(x), y - 1, i32::from(z)),
+                (i32::from(x), y + 1, i32::from(z)),
+                (i32::from(x), y, i32::from(z) - 1),
+                (i32::from(x), y, i32::from(z) + 1),
+            ]
+            .iter()
+            .any(|&(nx, ny, nz)| {
+                (0..16).contains(&nx) && (0..16).contains(&nz) && is_lava(c, nx as u8, ny, nz as u8)
+            })
+        };
+        let mut chunks = 0usize;
+        let mut lava_totals = (0usize, 0usize, 0usize);
+        let mut rim_totals = (0usize, 0usize, 0usize);
+        for (cx, cz) in coords {
+            let Some(region) = regions.get(&(cx.div_euclid(32), cz.div_euclid(32))) else {
+                continue;
+            };
+            let Ok(Some(bytes)) = region.read_chunk(cx, cz) else {
+                continue;
+            };
+            let (_, tag) = ferrite_nbt::binary::read_named(&bytes).unwrap();
+            if !matches!(&tag, Tag::Compound(c)
+                if matches!(c.get("Status"), Some(Tag::String(s)) if s.ends_with("full")))
+            {
+                continue;
+            }
+            chunks += 1;
+            let van = ferrite_world::chunk_from_nbt(&tag, -64, 384, registry.as_ref()).unwrap();
+            // Quick scan: only generate chunks that might have lava above deep aquifer y=-54, or
+            // always generate when a small window was requested.
+            let mut van_has_lake = false;
+            'scan: for y in -53..van.min_y() + 320 {
+                for z in 0..16u8 {
+                    for x in 0..16u8 {
+                        if is_lava(&van, x, y, z) && adj_lava(&van, x, y, z) {
+                            van_has_lake = true;
+                            break 'scan;
+                        }
+                    }
+                }
+            }
+            if !van_has_lake
+                && std::env::var("LAKE_CHUNK").is_err()
+                && std::env::var("LAKE_ALL").is_err()
+            {
+                continue;
+            }
+            let ours = g.generate(Dimension::Overworld, cx, cz).unwrap().chunk;
+            let mut c_lava = (0usize, 0usize, 0usize);
+            let mut c_rim = (0usize, 0usize, 0usize);
+            for y in -53..van.min_y() + 320 {
+                for z in 0..16u8 {
+                    for x in 0..16u8 {
+                        let vl = is_lava(&van, x, y, z) && adj_lava(&van, x, y, z);
+                        let ol = is_lava(&ours, x, y, z) && adj_lava(&ours, x, y, z);
+                        c_lava.0 += usize::from(vl);
+                        c_lava.1 += usize::from(ol);
+                        c_lava.2 += usize::from(vl && ol);
+                        let vr = !vl && adj_lava(&van, x, y, z) && is_stone(&van, x, y, z);
+                        let or = !ol && adj_lava(&ours, x, y, z) && is_stone(&ours, x, y, z);
+                        c_rim.0 += usize::from(vr);
+                        c_rim.1 += usize::from(or);
+                        c_rim.2 += usize::from(vr && or);
+                    }
+                }
+            }
+            lava_totals.0 += c_lava.0;
+            lava_totals.1 += c_lava.1;
+            lava_totals.2 += c_lava.2;
+            rim_totals.0 += c_rim.0;
+            rim_totals.1 += c_rim.1;
+            rim_totals.2 += c_rim.2;
+            if c_lava.0 > 0 || c_lava.1 > 0 {
+                eprintln!(
+                    "LAKE chunk ({cx:4},{cz:4}) lava {}/{}/{} stone_rim {}/{}/{}",
+                    c_lava.0, c_lava.1, c_lava.2, c_rim.0, c_rim.1, c_rim.2
+                );
+            }
+        }
+        eprintln!(
+            "LAKE lava      vanilla {:6} ours {:6} same {:6}",
+            lava_totals.0, lava_totals.1, lava_totals.2
+        );
+        eprintln!(
+            "LAKE stone_rim vanilla {:6} ours {:6} same {:6}",
+            rim_totals.0, rim_totals.1, rim_totals.2
+        );
+        eprintln!("LAKE chunks {chunks}");
     }
 
     /// Compares the jigsaw structure blocks of the start at `STRUCTURE_CHUNK=cx,cz`
