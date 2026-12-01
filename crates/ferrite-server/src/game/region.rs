@@ -9501,6 +9501,21 @@ impl Region {
                     record.data.metadata.clear_dirty();
                 }
             }
+            if matches!(kind, Some(MobKind::Villager | MobKind::ZombieVillager))
+                && let Some(source) = ctx.source.as_ref()
+                && let Some(biome) = source.biome_name(
+                    record.pos.x.floor() as i32,
+                    record.pos.y.floor() as i32,
+                    record.pos.z.floor() as i32,
+                )
+            {
+                let vtype = ferrite_entity::villager::VillagerType::from_biome(&biome);
+                if let Some(villager) = record.data.villager.as_mut() {
+                    villager.villager_type = vtype;
+                }
+                ferrite_entity::mob::sync_state_metadata(&mut record.data);
+                record.data.metadata.clear_dirty();
+            }
             let is_monster = kind.and_then(ferrite_entity::natural::category_of)
                 == Some(ferrite_entity::natural::Category::Monster);
             if !is_monster {
@@ -19239,7 +19254,7 @@ impl Region {
 
     /// Ticks every fishing bobber. One whose owner left, died, is more than 32 blocks away or no
     /// longer holds a rod is discarded (`FishingHook.shouldStopFishing`).
-    fn tick_bobbers(&mut self, blocks: &TickBlocks) {
+    fn tick_bobbers(&mut self, blocks: &TickBlocks, raining: bool) {
         let keys: Vec<_> = self
             .entities
             .keys()
@@ -19267,7 +19282,7 @@ impl Region {
                 bobber::discard(&mut self.entities, key);
                 continue;
             }
-            bobber::tick(&mut self.entities, key, blocks, &mut self.rng);
+            bobber::tick_with_weather(&mut self.entities, key, blocks, raining, &mut self.rng);
         }
     }
 
@@ -19924,7 +19939,7 @@ impl Region {
             self.tick_dragon_effects(ctx);
             if !self.entities.is_empty() {
                 self.tick_arrows(ctx);
-                self.tick_bobbers(&blocks);
+                self.tick_bobbers(&blocks, ctx.raining);
                 ferrite_entity::lightning::tick_lightning(&mut self.entities);
                 for p in self.players.values_mut() {
                     if let Some((left, right)) = p.boat_paddle.take()
@@ -23729,7 +23744,7 @@ mod tests {
             source: None,
             seen: Default::default(),
         };
-        region.tick_bobbers(&blocks);
+        region.tick_bobbers(&blocks, false);
         assert!(region.entities.flags(key).unwrap().has(Flags::REMOVED));
         region.entities.sweep_removed();
         assert!(ferrite_entity::bobber::find_for(&region.entities, Uuid::from_u128(77)).is_none());

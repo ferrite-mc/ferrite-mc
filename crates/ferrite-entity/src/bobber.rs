@@ -68,6 +68,8 @@ pub struct BobberState {
     pub time_until_hooked: i32,
     /// The rod's Lure level.
     pub lure: i32,
+    /// Whether the bobber is currently in open water (`FishingHook.openWater`, 5×4×5 check).
+    pub open_water: bool,
 }
 
 /// Entity type id of `minecraft:fishing_bobber`.
@@ -116,6 +118,7 @@ pub fn cast(
         time_until_lured: 0,
         time_until_hooked: 0,
         lure: lure.clamp(0, 5),
+        open_water: true,
     });
     EntityRecord {
         pos: Vec3::new(
@@ -169,11 +172,22 @@ fn sync(store: &mut EntityStore, key: EntityKey) {
         .set(meta::BITING, MetaValue::Boolean(state.nibble > 0));
 }
 
-/// Advances one bobber one tick. Returns `false` once it was discarded.
+/// Advances one bobber one tick (dry weather). Returns `false` once it was discarded.
 pub fn tick(
     store: &mut EntityStore,
     key: EntityKey,
     blocks: &impl BlockGetter,
+    rng: &mut Rng,
+) -> bool {
+    tick_with_weather(store, key, blocks, false, rng)
+}
+
+/// Advances one bobber one tick with weather (`raining`). Returns `false` once it was discarded.
+pub fn tick_with_weather(
+    store: &mut EntityStore,
+    key: EntityKey,
+    blocks: &impl BlockGetter,
+    raining: bool,
     rng: &mut Rng,
 ) -> bool {
     let Some(mut state) = store.data(key).and_then(|data| data.bobber) else {
@@ -217,7 +231,14 @@ pub fn tick(
             let depth = physics::fluid_height(blocks, bbox, false);
             vel.y += (depth - SIZE * 0.5).clamp(-0.05, 0.05) * 0.5;
             vel = Vec3::new(vel.x * 0.9, vel.y * 0.9, vel.z * 0.9);
-            catch_fish(&mut state, rng);
+            let pos = store.pos(key).unwrap_or_default();
+            let bp = [
+                pos.x.floor() as i32,
+                pos.y.floor() as i32,
+                pos.z.floor() as i32,
+            ];
+            state.open_water = calculate_open_water(blocks, bp);
+            catch_fish(&mut state, blocks, bp, raining, rng);
         }
         _ => {
             vel.y -= GRAVITY;
@@ -260,8 +281,81 @@ fn store_state(store: &mut EntityStore, key: EntityKey, state: BobberState) {
     }
 }
 
-/// `FishingHook.catchingFish`, without the rain and sky-light adjustments.
-fn catch_fish(state: &mut BobberState, rng: &mut Rng) {
+/// Vanilla `FishingHook.OpenWaterType` classification for a single block.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum OpenWaterType {
+    AboveWater,
+    InsideWater,
+    Invalid,
+}
+
+fn open_water_type(blocks: &impl BlockGetter, x: i32, y: i32, z: i32) -> OpenWaterType {
+    let Some(st) = blocks.block_state(x, y, z) else {
+        return OpenWaterType::AboveWater;
+    };
+    let props = ferrite_data::block_props::get(st);
+    if props.is_air
+        || ferrite_data::blocks::state(st).is_some_and(|(n, _)| n == "minecraft:lily_pad")
+    {
+        return OpenWaterType::AboveWater;
+    }
+    if props
+        .fluid
+        .is_some_and(|(kind, _, _)| kind == ferrite_data::block_props::FluidKind::Water)
+        && ferrite_data::block_props::collision_shape(st).is_empty()
+    {
+        return OpenWaterType::InsideWater;
+    }
+    OpenWaterType::Invalid
+}
+
+/// Vanilla `FishingHook.calculateOpenWater`: checks the 5×4×5 area around `center` (`dx, dz in
+/// -2..=2`, `dy in -1..=2`) for treasure-eligible open water.
+pub fn calculate_open_water(blocks: &impl BlockGetter, center: [i32; 3]) -> bool {
+    let mut prev = OpenWaterType::Invalid;
+    for dy in -1..=2 {
+        let mut layer = OpenWaterType::Invalid;
+        for dz in -2..=2 {
+            for dx in -2..=2 {
+                let t = open_water_type(blocks, center[0] + dx, center[1] + dy, center[2] + dz);
+                if t == OpenWaterType::Invalid {
+                    return false;
+                }
+                if layer == OpenWaterType::Invalid {
+                    layer = t;
+                } else if layer != t {
+                    return false;
+                }
+            }
+        }
+        if layer == OpenWaterType::InsideWater && prev == OpenWaterType::AboveWater {
+            return false;
+        }
+        prev = layer;
+    }
+    true
+}
+
+/// Whether the column above `(x, y, z)` has no solid roof within 64 blocks.
+pub fn can_see_sky(blocks: &impl BlockGetter, x: i32, y: i32, z: i32) -> bool {
+    for dy in 1..=64 {
+        if let Some(st) = blocks.block_state(x, y + dy, z)
+            && !ferrite_data::block_props::get(st).is_air
+        {
+            return false;
+        }
+    }
+    true
+}
+
+/// `FishingHook.catchingFish` with vanilla rain acceleration and non-sky-exposed slowdown.
+fn catch_fish(
+    state: &mut BobberState,
+    blocks: &impl BlockGetter,
+    bp: [i32; 3],
+    raining: bool,
+    rng: &mut Rng,
+) {
     if state.nibble > 0 {
         state.nibble -= 1;
     } else if state.time_until_hooked > 0 {
@@ -270,7 +364,15 @@ fn catch_fish(state: &mut BobberState, rng: &mut Rng) {
             state.nibble = NIBBLE_MIN + rng.next_int(NIBBLE_SPAN);
         }
     } else if state.time_until_lured > 0 {
-        state.time_until_lured -= 1;
+        let sky = can_see_sky(blocks, bp[0], bp[1], bp[2]);
+        let mut step = 1;
+        if raining && sky && rng.next_int(4) == 0 {
+            step += 1;
+        }
+        if !sky && rng.next_int(2) == 0 {
+            step -= 1;
+        }
+        state.time_until_lured = (state.time_until_lured - step).max(0);
         if state.time_until_lured == 0 {
             state.time_until_hooked = APPROACH_MIN + rng.next_int(APPROACH_SPAN);
         }
@@ -628,5 +730,42 @@ mod tests {
             store.data(key).unwrap().metadata.get(meta::HOOKED_ENTITY),
             Some(&MetaValue::Int(0))
         );
+    }
+
+    #[test]
+    fn open_water_sky_and_rain_affect_bobber() {
+        let deep_pond = Pond {
+            surface: 65,
+            floor: 60,
+        };
+        assert!(calculate_open_water(&deep_pond, [0, 64, 0]));
+        assert!(can_see_sky(&deep_pond, 0, 64, 0));
+
+        // Shallow 1-deep pond fails the dy=-1 open-water check (stone at y=63).
+        let shallow = Pond {
+            surface: 65,
+            floor: 64,
+        };
+        assert!(!calculate_open_water(&shallow, [0, 64, 0]));
+
+        // Rain speeds up `time_until_lured` compared to dry weather.
+        let mut dry_state = BobberState {
+            owner: Uuid::nil(),
+            phase: Phase::Bobbing,
+            grounded: 0,
+            nibble: 0,
+            time_until_lured: 200,
+            time_until_hooked: 0,
+            lure: 0,
+            open_water: true,
+        };
+        let mut rain_state = dry_state;
+        let mut rng_dry = Rng::new(42);
+        let mut rng_rain = Rng::new(42);
+        for _ in 0..80 {
+            catch_fish(&mut dry_state, &deep_pond, [0, 64, 0], false, &mut rng_dry);
+            catch_fish(&mut rain_state, &deep_pond, [0, 64, 0], true, &mut rng_rain);
+        }
+        assert!(rain_state.time_until_lured < dry_state.time_until_lured);
     }
 }
