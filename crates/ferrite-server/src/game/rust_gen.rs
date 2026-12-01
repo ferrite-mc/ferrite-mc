@@ -1544,6 +1544,108 @@ impl RustGenerator {
         entities
     }
 
+    /// Stamps real vanilla NBT template pieces (`ruined_portal*`, `nether_fossil`, `shipwreck*`,
+    /// `igloo`, `ocean_ruin_*`) overlapping chunk `(x, z)` directly into `raw_blocks`.
+    fn place_template_structures(
+        &self,
+        dimension: Dimension,
+        x: i32,
+        z: i32,
+        min_y: i32,
+        height_blocks: u32,
+        raw_blocks: &mut [u16],
+    ) {
+        use super::structure_template::{Mirror, Rotation, Template, transform_state};
+        let max_y = min_y + height_blocks as i32 - 1;
+        let (base_x, base_z) = (x * 16, z * 16);
+        let structure_void = ferrite_data::blocks::default_state("minecraft:structure_void");
+        let jigsaw_block = ferrite_data::blocks::default_state("minecraft:jigsaw");
+        let mut seen: Vec<(&str, i32, i32)> = Vec::new();
+        for spec in STRUCTURE_SPECS.iter().filter(|s| s.dimension == dimension) {
+            let short = spec.id.strip_prefix("minecraft:").unwrap_or(spec.id);
+            if !pieces::has_template_pieces(short) {
+                continue;
+            }
+            let (rx, rz) = (x.div_euclid(spec.spacing), z.div_euclid(spec.spacing));
+            let reach = 96 / (spec.spacing * 16) + 1;
+            for dz in -reach..=reach {
+                for dx in -reach..=reach {
+                    let Some((scx, scz)) = self.spec_start_chunk(spec, rx + dx, rz + dz) else {
+                        continue;
+                    };
+                    if (scx - x).abs() > 4
+                        || (scz - z).abs() > 4
+                        || seen.contains(&(spec.id, scx, scz))
+                    {
+                        continue;
+                    }
+                    seen.push((spec.id, scx, scz));
+                    let Ok(starts) = self.structure_starts(dimension, scx, scz) else {
+                        continue;
+                    };
+                    if !starts.iter().any(|(id, _)| id == spec.id) {
+                        continue;
+                    }
+                    let Some(tpl_pieces) = self.template_pieces(dimension, short, scx, scz) else {
+                        continue;
+                    };
+                    for piece in &tpl_pieces {
+                        if piece.bounds[3] < base_x
+                            || piece.bounds[0] > base_x + 15
+                            || piece.bounds[5] < base_z
+                            || piece.bounds[2] > base_z + 15
+                        {
+                            continue;
+                        }
+                        let Some(tpl) = Template::load(&piece.location) else {
+                            continue;
+                        };
+                        let y_shift = if piece.snap_to_surface {
+                            let cx = (piece.bounds[0] + piece.bounds[3]) / 2;
+                            let cz = (piece.bounds[2] + piece.bounds[5]) / 2;
+                            self.base_height(dimension, cx, cz, piece.ocean_floor) - 90
+                        } else {
+                            0
+                        };
+                        let rot = Rotation::from_steps(piece.rotation);
+                        let mirror = if piece.front_back {
+                            Mirror::FrontBack
+                        } else {
+                            Mirror::None
+                        };
+                        for (rel, st, _) in tpl.raw_blocks() {
+                            if Some(st) == structure_void || Some(st) == jigsaw_block {
+                                continue;
+                            }
+                            let tr = pieces::transform(
+                                rel,
+                                piece.front_back,
+                                piece.rotation,
+                                piece.pivot,
+                            );
+                            let wx = piece.origin[0] + tr[0];
+                            let wy = piece.origin[1] + tr[1] + y_shift;
+                            let wz = piece.origin[2] + tr[2];
+                            if wx < base_x
+                                || wx > base_x + 15
+                                || wz < base_z
+                                || wz > base_z + 15
+                                || wy < min_y
+                                || wy > max_y
+                            {
+                                continue;
+                            }
+                            let lx = (wx - base_x) as usize;
+                            let lz = (wz - base_z) as usize;
+                            let idx = (wy - min_y) as usize * 256 + lz * 16 + lx;
+                            raw_blocks[idx] = transform_state(st, rot, mirror);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     /// Mineshaft blocks (`underground_structures` step) of every mineshaft reaching this chunk.
     #[allow(clippy::too_many_arguments)]
     fn place_mineshafts(
@@ -2906,17 +3008,18 @@ impl ChunkGenerator for RustGenerator {
             &mut raw_blocks,
             &surface_h,
         );
+        self.place_template_structures(dimension, x, z, min_y, height_blocks, &mut raw_blocks);
         let stronghold_entities =
             self.place_strongholds(x, z, min_y, height_blocks, &mut raw_blocks);
         let built_floors = exact_ores.then(|| self.ocean_floor_of(&raw_blocks, min_y));
         let starts: Vec<_> = starts
             .into_iter()
             .filter(|(id, _)| {
+                let short = id.strip_prefix("minecraft:").unwrap_or(id);
                 id != "minecraft:fortress"
                     && id != "minecraft:stronghold"
-                    && !self
-                        .assembly
-                        .knows(id.strip_prefix("minecraft:").unwrap_or(id))
+                    && !self.assembly.knows(short)
+                    && !pieces::has_template_pieces(short)
             })
             .collect();
         let (max_deco_y, mut deco_block_entities) = decorate::decorate_chunk_u16(
@@ -5389,6 +5492,79 @@ mod tests {
         for t in n_targets {
             let (v, o, m) = n_blocks.get(t).copied().unwrap_or_default();
             eprintln!("NETHER {t:18} vanilla {v:6} ours {o:6} same {m:6}");
+        }
+    }
+
+    #[test]
+    #[ignore = "needs an oracle world"]
+    fn debug_end_blocks() {
+        let end_files = std::env::var("FERRITE_END_REGIONS").unwrap();
+        let base = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../vanilla/26.3/generated");
+        let registry = Arc::new(RuntimeRegistry::load(&base).unwrap());
+        let g = RustGenerator::with_vanilla_data(777, Arc::clone(&registry), &base);
+        let mut regions = HashMap::new();
+        for file in end_files.split(',') {
+            let name = Path::new(file)
+                .file_name()
+                .unwrap()
+                .to_string_lossy()
+                .into_owned();
+            let parts: Vec<&str> = name.trim_end_matches(".mca").split('.').collect();
+            let (rx, rz): (i32, i32) = (parts[1].parse().unwrap(), parts[2].parse().unwrap());
+            regions.insert(
+                (rx, rz),
+                ferrite_world::RegionFile::open(Path::new(file), rx, rz).unwrap(),
+            );
+        }
+        let name_of = |c: &ferrite_world::Chunk, x: u8, y: i32, z: u8| {
+            c.block(x, y, z)
+                .and_then(|s| ferrite_data::blocks::state(s as u16))
+                .map(|(n, _)| n.strip_prefix("minecraft:").unwrap_or(n))
+                .unwrap_or("air")
+        };
+        let targets = [
+            "end_stone",
+            "obsidian",
+            "iron_bars",
+            "bedrock",
+            "chorus_plant",
+            "chorus_flower",
+        ];
+        let mut totals: HashMap<&str, (usize, usize, usize)> = HashMap::new();
+        let mut chunks = 0usize;
+        let coords: Vec<(i32, i32)> = (-4..=4)
+            .flat_map(|cz| (-4..=4).map(move |cx| (cx, cz)))
+            .chain((-2..=2).flat_map(|cz| (62..=66).map(move |cx| (cx, cz))))
+            .collect();
+        for (cx, cz) in coords {
+            let Some(region) = regions.get(&(cx.div_euclid(32), cz.div_euclid(32))) else {
+                continue;
+            };
+            let Ok(Some(bytes)) = region.read_chunk(cx, cz) else {
+                continue;
+            };
+            let (_, tag) = ferrite_nbt::binary::read_named(&bytes).unwrap();
+            let van = ferrite_world::chunk_from_nbt(&tag, 0, 256, registry.as_ref()).unwrap();
+            let ours = g.generate(Dimension::End, cx, cz).unwrap().chunk;
+            chunks += 1;
+            for y in 0..128 {
+                for z in 0..16u8 {
+                    for x in 0..16u8 {
+                        let (a, b) = (name_of(&van, x, y, z), name_of(&ours, x, y, z));
+                        for t in targets {
+                            let e = totals.entry(t).or_default();
+                            e.0 += usize::from(a == t);
+                            e.1 += usize::from(b == t);
+                            e.2 += usize::from(a == t && b == t);
+                        }
+                    }
+                }
+            }
+        }
+        eprintln!("END chunks {chunks}");
+        for t in targets {
+            let (v, o, m) = totals.get(t).copied().unwrap_or_default();
+            eprintln!("END {t:14} vanilla {v:7} ours {o:7} same {m:7}");
         }
     }
 

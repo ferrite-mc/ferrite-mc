@@ -5,8 +5,34 @@
 use super::fortress::Legacy;
 use super::{Arc, Dimension, HashMap, RustGenerator};
 
+/// A placed NBT template piece of a non-jigsaw vanilla structure.
+pub(super) struct TemplatePiece {
+    pub(super) location: String,
+    pub(super) origin: [i32; 3],
+    pub(super) rotation: u8,
+    pub(super) front_back: bool,
+    pub(super) pivot: [i32; 2],
+    pub(super) bounds: [i32; 6],
+    /// When `true`, `origin[1]` is pre-placement `90` and should be projected to terrain/ocean floor.
+    pub(super) snap_to_surface: bool,
+    pub(super) ocean_floor: bool,
+}
+
+/// Whether `short` (structure id without `minecraft:`) is placed via [`RustGenerator::template_pieces`].
+pub(super) fn has_template_pieces(short: &str) -> bool {
+    matches!(
+        short,
+        "nether_fossil"
+            | "shipwreck"
+            | "shipwreck_beached"
+            | "igloo"
+            | "ocean_ruin_cold"
+            | "ocean_ruin_warm"
+    ) || short.starts_with("ruined_portal")
+}
+
 /// `StructureTemplate.transform` for the mirror `NONE` / `FRONT_BACK` and the four rotations.
-fn transform(p: [i32; 3], front_back: bool, rotation: u8, pivot: [i32; 2]) -> [i32; 3] {
+pub(super) fn transform(p: [i32; 3], front_back: bool, rotation: u8, pivot: [i32; 2]) -> [i32; 3] {
     let (mut x, y, z) = (p[0], p[1], p[2]);
     if front_back {
         x = -x;
@@ -89,6 +115,11 @@ impl RustGenerator {
     /// `NetherFossilStructure.findGenerationPoint` and the piece it adds: the start position
     /// and the piece box, for the structure whose start chunk is `(cx, cz)`.
     pub(super) fn nether_fossil(&self, cx: i32, cz: i32) -> Option<([i32; 3], [i32; 6])> {
+        let piece = self.nether_fossil_piece(cx, cz)?;
+        Some((piece.origin, piece.bounds))
+    }
+
+    fn nether_fossil_piece(&self, cx: i32, cz: i32) -> Option<TemplatePiece> {
         let dimension = Dimension::Nether;
         let mut random = Legacy::large_feature_seed(self.seed as i64, cx, cz);
         let x = cx * 16 + random.next_int(16);
@@ -116,14 +147,20 @@ impl RustGenerator {
         // `NetherFossilPieces.addPieces`: a random rotation, then one of the 14 fossils.
         let rotation = random.next_int(4) as u8;
         let fossil = random.next_int(14) + 1;
-        let size = self
-            .assembly
-            .template_size(&format!("nether_fossils/fossil_{fossil}"))?;
+        let location = format!("nether_fossils/fossil_{fossil}");
+        let size = self.assembly.template_size(&location)?;
         let position = [x, y, z];
-        Some((
-            position,
-            template_box(size, position, rotation, false, [0, 0]),
-        ))
+        let bounds = template_box(size, position, rotation, false, [0, 0]);
+        Some(TemplatePiece {
+            location,
+            origin: position,
+            rotation,
+            front_back: false,
+            pivot: [0, 0],
+            bounds,
+            snap_to_surface: false,
+            ocean_floor: false,
+        })
     }
 
     /// `RuinedPortalStructure.findGenerationPoint`: the start position and the piece box of the
@@ -135,6 +172,17 @@ impl RustGenerator {
         cx: i32,
         cz: i32,
     ) -> Option<([i32; 3], [i32; 6])> {
+        let piece = self.ruined_portal_piece(dimension, id, cx, cz)?;
+        Some((piece.origin, piece.bounds))
+    }
+
+    fn ruined_portal_piece(
+        &self,
+        dimension: Dimension,
+        id: &str,
+        cx: i32,
+        cz: i32,
+    ) -> Option<TemplatePiece> {
         struct Setup {
             placement: String,
             air_pocket: f32,
@@ -249,10 +297,49 @@ impl RustGenerator {
         }
         let projected = found.unwrap_or(y);
         let origin = [base[0], projected, base[2]];
-        Some((
+        let bounds = template_box(size, origin, rotation, front_back, pivot);
+        Some(TemplatePiece {
+            location: template,
             origin,
-            template_box(size, origin, rotation, front_back, pivot),
-        ))
+            rotation,
+            front_back,
+            pivot,
+            bounds,
+            snap_to_surface: false,
+            ocean_floor,
+        })
+    }
+
+    /// The placed NBT template pieces of a non-jigsaw template structure starting in `(cx, cz)`.
+    pub(super) fn template_pieces(
+        &self,
+        dimension: Dimension,
+        id: &str,
+        cx: i32,
+        cz: i32,
+    ) -> Option<Vec<TemplatePiece>> {
+        let short = id.strip_prefix("minecraft:").unwrap_or(id);
+        if short == "nether_fossil" {
+            return self.nether_fossil_piece(cx, cz).map(|p| vec![p]);
+        }
+        if short.starts_with("ruined_portal") {
+            return self
+                .ruined_portal_piece(dimension, short, cx, cz)
+                .map(|p| vec![p]);
+        }
+        if dimension != Dimension::Overworld {
+            return None;
+        }
+        match short {
+            "shipwreck" | "shipwreck_beached" => self
+                .shipwreck_piece(short == "shipwreck_beached", cx, cz)
+                .map(|p| vec![p]),
+            "igloo" => self.igloo_pieces(cx, cz),
+            "ocean_ruin_cold" | "ocean_ruin_warm" => {
+                self.ocean_ruin_pieces(short == "ocean_ruin_cold", cx, cz)
+            }
+            _ => None,
+        }
     }
 
     /// The piece boxes of a template-piece structure that is neither a jigsaw nor a fortress.
@@ -323,13 +410,18 @@ impl RustGenerator {
     /// `OceanRuinStructure.generatePieces` / `OceanRuinPieces.addPieces`: the main ruin (three
     /// stacked brick/cracked/mossy variants when cold) and the optional cluster of small ruins.
     fn ocean_ruins(&self, cold: bool, cx: i32, cz: i32) -> Option<Vec<[i32; 6]>> {
+        self.ocean_ruin_pieces(cold, cx, cz)
+            .map(|ps| ps.into_iter().map(|p| p.bounds).collect())
+    }
+
+    fn ocean_ruin_pieces(&self, cold: bool, cx: i32, cz: i32) -> Option<Vec<TemplatePiece>> {
         let mut random = Legacy::large_feature_seed(self.seed as i64, cx, cz);
         let rotation = random.next_int(4) as u8;
         let (large_probability, cluster_probability) = (0.3_f32, 0.9_f32);
         let is_large = random.next_float() <= large_probability;
-        let mut boxes = Vec::new();
+        let mut pieces = Vec::new();
         let position = [cx * 16, 90, cz * 16];
-        self.ocean_ruin_piece(cold, is_large, position, rotation, &mut random, &mut boxes)?;
+        self.ocean_ruin_piece(cold, is_large, position, rotation, &mut random, &mut pieces)?;
         if is_large && random.next_float() <= cluster_probability {
             let corner = transform([15, 0, 15], false, rotation, [0, 0]);
             let corner = [
@@ -396,11 +488,18 @@ impl RustGenerator {
                     && lo_z <= parent[3]
                     && hi_z >= parent[1];
                 if !intersects {
-                    self.ocean_ruin_piece(cold, false, at, next_rotation, &mut random, &mut boxes)?;
+                    self.ocean_ruin_piece(
+                        cold,
+                        false,
+                        at,
+                        next_rotation,
+                        &mut random,
+                        &mut pieces,
+                    )?;
                 }
             }
         }
-        Some(boxes)
+        Some(pieces)
     }
 
     /// `OceanRuinPieces.addPiece`: one warm template or the three cold variants of one index.
@@ -411,7 +510,7 @@ impl RustGenerator {
         position: [i32; 3],
         rotation: u8,
         random: &mut Legacy,
-        boxes: &mut Vec<[i32; 6]>,
+        pieces: &mut Vec<TemplatePiece>,
     ) -> Option<()> {
         let names: Vec<String> = if cold {
             let (len, prefixes): (i32, [&str; 3]) = if large {
@@ -435,7 +534,17 @@ impl RustGenerator {
         };
         for name in names {
             let size = self.assembly.template_size(&name)?;
-            boxes.push(template_box(size, position, rotation, false, [0, 0]));
+            let bounds = template_box(size, position, rotation, false, [0, 0]);
+            pieces.push(TemplatePiece {
+                location: name,
+                origin: position,
+                rotation,
+                front_back: false,
+                pivot: [0, 0],
+                bounds,
+                snap_to_surface: true,
+                ocean_floor: true,
+            });
         }
         Some(())
     }
@@ -443,6 +552,10 @@ impl RustGenerator {
     /// `ShipwreckStructure.generatePieces`: a random rotation, then a random template, placed
     /// around the pivot `(4, 0, 15)` at the chunk corner and `y = 90` (its placement moves it).
     fn shipwreck(&self, beached: bool, cx: i32, cz: i32) -> Option<[i32; 6]> {
+        self.shipwreck_piece(beached, cx, cz).map(|p| p.bounds)
+    }
+
+    fn shipwreck_piece(&self, beached: bool, cx: i32, cz: i32) -> Option<TemplatePiece> {
         const BEACHED: [&str; 11] = [
             "with_mast",
             "sideways_full",
@@ -482,34 +595,51 @@ impl RustGenerator {
         let rotation = random.next_int(4) as u8;
         let names: &[&str] = if beached { &BEACHED } else { &OCEAN };
         let name = names[random.next_int(names.len() as i32) as usize];
-        let size = self.assembly.template_size(&format!("shipwreck/{name}"))?;
-        Some(template_box(
-            size,
-            [cx * 16, 90, cz * 16],
+        let location = format!("shipwreck/{name}");
+        let size = self.assembly.template_size(&location)?;
+        let origin = [cx * 16, 90, cz * 16];
+        let bounds = template_box(size, origin, rotation, false, [4, 15]);
+        Some(TemplatePiece {
+            location,
+            origin,
             rotation,
-            false,
-            [4, 15],
-        ))
+            front_back: false,
+            pivot: [4, 15],
+            bounds,
+            snap_to_surface: true,
+            ocean_floor: !beached,
+        })
     }
 
     /// `IglooPieces.addPieces`: the optional laboratory and ladder shaft, then the top piece.
     fn igloo(&self, cx: i32, cz: i32) -> Option<Vec<[i32; 6]>> {
+        self.igloo_pieces(cx, cz)
+            .map(|ps| ps.into_iter().map(|p| p.bounds).collect())
+    }
+
+    fn igloo_pieces(&self, cx: i32, cz: i32) -> Option<Vec<TemplatePiece>> {
         let mut random = Legacy::large_feature_seed(self.seed as i64, cx, cz);
         let rotation = random.next_int(4) as u8;
         let base = [cx * 16, 90, cz * 16];
         let piece = |name: &str, pivot: [i32; 2], offset: [i32; 3], depth: i32| {
-            let size = self.assembly.template_size(&format!("igloo/{name}"))?;
-            Some(template_box(
-                size,
-                [
-                    base[0] + offset[0],
-                    base[1] + offset[1] - depth,
-                    base[2] + offset[2],
-                ],
+            let location = format!("igloo/{name}");
+            let size = self.assembly.template_size(&location)?;
+            let origin = [
+                base[0] + offset[0],
+                base[1] + offset[1] - depth,
+                base[2] + offset[2],
+            ];
+            let bounds = template_box(size, origin, rotation, false, pivot);
+            Some(TemplatePiece {
+                location,
+                origin,
                 rotation,
-                false,
+                front_back: false,
                 pivot,
-            ))
+                bounds,
+                snap_to_surface: true,
+                ocean_floor: false,
+            })
         };
         let mut pieces = Vec::new();
         if random.next_double() < 0.5 {

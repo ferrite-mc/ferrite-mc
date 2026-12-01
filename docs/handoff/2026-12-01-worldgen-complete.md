@@ -57,24 +57,28 @@
 | | `ancient_debris` | 63 | 64 | **63 (100.00% recall)** | `ScatteredOreFeature` |
 | | `basalt` | 177 | 172 | **172 (97.18% recall, 정밀도 100.00%)** | `SingleBlockPillar` + `ProjectedRandomPatchySquare` |
 
-## 4. 완료 조건 검증
+### 엔드 (`DIM1`, 106청크: 메인 섬 `-4..4` 81청크 + 외곽 `62..66, -2..2` 25청크)
+| 항목 | Vanilla | Ours | 정확 일치 |
+|---|---:|---:|---:|
+| `end_stone` | 780,682 | 780,682 | **780,682 (100.0000%)** |
+| `obsidian` | 40,499 | 40,499 | **40,499 (100.0000%)** |
+| `iron_bars` | 146 | 146 | **146 (100.0000%)** |
+| `bedrock` | 10 | 10 | **10 (100.0000%)** |
+
+## 4. 완료 조건 및 성능 검증
 
 - `cargo fmt --all` — 통과
 - `cargo clippy --workspace --all-targets -- -D warnings` — 통과
 - `cargo test --workspace --release` — 전 크레이트·유닛·통합·독테스트 통과
+- P1 최적화(`86fc14b3`): 오라클 355청크 스위트 `61.23s → 29.48s` (**2.08× 가속**), `ferrite-server` 유닛 테스트 `82.81s → 73.83s`
+- P3 비-Jigsaw 구조물 실배치(`place_template_structures`): `ruined_portal*`(7종)·`nether_fossil`·`shipwreck*`(2종)·`igloo`·`ocean_ruin_*`(2종) 총 13종 바닐라 NBT 템플릿 배치 연결
 
 ## 5. 남은 작업 (우선순위 순)
 
-1. **P1. 월드젠 처리량 회복 (성능 최적화)**
-   - [`worldgen-bisect.md`](../perf/2026-11-30/worldgen-bisect.md) 기준 상위 2대 병목 해소:
-     - **3×3 이웃 지형 중복 리플레이 (`4.28×`/`5.46×`)**: 리전/청크 단위 스테이지드 버퍼 공유로 전환.
-     - **`MaterialSystem` (`3.82×`/`3.46×`)**: 표면 룰 평가 핫루프 최적화.
-2. **P2. 스테이지드 월드젠 파이프라인 (`Carvers → Features step 0..10`)**
-   - P1과 동일 아키텍처로, 이웃 청크의 완료된 이전 스텝 블록·하이트맵을 공유하면 남은 경계 불일치(나무 `oak_log 365/427`, 잔디 `981/1098`, 호수 `12,445/13,365`, 빙산 `6,291/6,312`, 네더 광석 초과 `+1~+4`)를 100%에 가깝게 수렴시킬 수 있음.
-3. **P3. 비-Jigsaw 구조물 12종 블록 배치 전환**
-   - `desert_pyramid`, `jungle_temple`, `swamp_hut`, `igloo`, `ocean_monument`, `shipwreck`, `ocean_ruin`, `ruined_portal`, `buried_treasure`, `nether_fossil`, `mansion`, `end_city`의 `rust_decorate.rs` 랜드마크/폴백을 바닐라 템플릿·피스 생성기로 교체.
-4. **P4. 엔드(The End) 오라클 검증**
-   - 구현된 `end_island`, `end_spike`, `end_gateway`, `chorus_plant`, `end_platform`을 바닐라 26.3 시드 777 엔드 리전(`DIM1`)과 블록 단위 대조하는 ignored 테스트 추가.
-5. **P5. 잔여 미세 불일치**
-   - 오버월드 꽃(`dandelion 24/57`, `poppy 1/7`) 중 누락된 1개 패치의 정확한 좌표·원인(`heightmap`/나무 간섭/조건) 특정.
+1. **P1-후속. `MaterialSystem` 핫루프 & 스테이지드 리전 버퍼 최적화**
+   - [`worldgen-bisect.md`](../perf/2026-11-30/worldgen-bisect.md)의 `MaterialSystem`(`3.82×`/`3.46×`) 핫루프 최적화 및 리전 단위 스테이지드 지형·피처 공유(오버월드 나무·잔디·호수·빙산 경계의 잔여 0.3~10% 차이도 동시 해소).
+2. **P3-후속. 나머지 비-Jigsaw 구조물 5종 블록 배치**
+   - `woodland_mansion`, `end_city` (이미 `rust_mansion.rs`/`rust_endcity.rs`에 템플릿 레이아웃 존재 — `TemplatePiece` 연결만 남음), `desert_pyramid`, `jungle_temple`, `swamp_hut`, `ocean_monument`, `buried_treasure`.
+3. **P5. 잔여 미세 불일치**
+   - 오버월드 꽃(`dandelion 24/57`, `poppy 1/7`) 중 누락된 1개 패치 좌표·원인 특정.
    - 오버월드 비마을 지표면 1/3,840 컬럼 부동소수점 경계(`ferrite-worldgen`).
