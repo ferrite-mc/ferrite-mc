@@ -2804,7 +2804,16 @@ impl ChunkGenerator for RustGenerator {
         } else {
             0
         };
-        let final_sections = active_sections.max(deco_sections);
+        let mut final_sections = active_sections.max(deco_sections);
+        for sy in (final_sections..sections).rev() {
+            if raw_blocks[sy * 4096..(sy + 1) * 4096]
+                .iter()
+                .any(|&b| b != air_u16)
+            {
+                final_sections = sy + 1;
+                break;
+            }
+        }
         for sy in 0..final_sections {
             let _ = chunk.sections_mut()[sy].set_blocks_u16(
                 &raw_blocks[sy * 4096..(sy + 1) * 4096],
@@ -4844,6 +4853,225 @@ mod tests {
             eprintln!("ICEBERG {target:10} vanilla {v:6} ours {o:6} same {m:6}");
         }
         eprintln!("ICEBERG chunks {chunks}");
+    }
+
+    #[test]
+    #[ignore = "needs an oracle world"]
+    fn debug_ijk_and_veg() {
+        let ow_files = std::env::var("FERRITE_OVERWORLD_REGIONS").unwrap();
+        let nether_files = std::env::var("FERRITE_NETHER_REGIONS").unwrap();
+        let base = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../vanilla/26.3/generated");
+        let registry = Arc::new(RuntimeRegistry::load(&base).unwrap());
+        let g = RustGenerator::with_vanilla_data(777, Arc::clone(&registry), &base);
+        let load_regions = |files: &str| {
+            let mut map = HashMap::new();
+            for file in files.split(',') {
+                let name = Path::new(file)
+                    .file_name()
+                    .unwrap()
+                    .to_string_lossy()
+                    .into_owned();
+                let parts: Vec<&str> = name.trim_end_matches(".mca").split('.').collect();
+                let (rx, rz): (i32, i32) = (parts[1].parse().unwrap(), parts[2].parse().unwrap());
+                map.insert(
+                    (rx, rz),
+                    ferrite_world::RegionFile::open(Path::new(file), rx, rz).unwrap(),
+                );
+            }
+            map
+        };
+        let ow_regions = load_regions(&ow_files);
+        let nether_regions = load_regions(&nether_files);
+        let name_of = |c: &ferrite_world::Chunk, x: u8, y: i32, z: u8| {
+            c.block(x, y, z)
+                .and_then(|s| ferrite_data::blocks::state(s as u16))
+                .map_or("?", |(n, _)| n.trim_start_matches("minecraft:"))
+        };
+
+        // --- E & F: Vegetation + Trees on 38,22 radius 3 (49 chunks) ---
+        let veg_targets = [
+            "short_grass",
+            "tall_grass",
+            "dandelion",
+            "poppy",
+            "oak_log",
+            "oak_leaves",
+            "birch_log",
+            "birch_leaves",
+            "spruce_log",
+            "spruce_leaves",
+        ];
+        let mut veg_counts: HashMap<&str, (usize, usize, usize)> = HashMap::new();
+        for cz in 19i32..=25 {
+            for cx in 35i32..=41 {
+                let Some(region) = ow_regions.get(&(cx.div_euclid(32), cz.div_euclid(32))) else {
+                    continue;
+                };
+                let Ok(Some(bytes)) = region.read_chunk(cx, cz) else {
+                    continue;
+                };
+                let (_, tag) = ferrite_nbt::binary::read_named(&bytes).unwrap();
+                let van = ferrite_world::chunk_from_nbt(&tag, -64, 384, registry.as_ref()).unwrap();
+                let ours = g.generate(Dimension::Overworld, cx, cz).unwrap().chunk;
+                for y in 50..160 {
+                    for z in 0..16u8 {
+                        for x in 0..16u8 {
+                            let (a, b) = (name_of(&van, x, y, z), name_of(&ours, x, y, z));
+                            for &t in &veg_targets {
+                                let e = veg_counts.entry(t).or_default();
+                                if a == t {
+                                    e.0 += 1;
+                                }
+                                if b == t {
+                                    e.1 += 1;
+                                }
+                                if a == t && b == t {
+                                    e.2 += 1;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        for t in veg_targets {
+            let (v, o, m) = veg_counts.get(t).copied().unwrap_or_default();
+            eprintln!("VEG {t:14} vanilla {v:6} ours {o:6} same {m:6}");
+        }
+
+        // --- J: Surface ±1 columns on 37..=40, 21..=24 (no-feature terrain vs full) ---
+        let mut g_no_feat = RustGenerator::with_vanilla_data(777, Arc::clone(&registry), &base);
+        g_no_feat.lake_features = None;
+        g_no_feat.geode_features = None;
+        g_no_feat.ore_features = None;
+        g_no_feat.spring_features = None;
+        g_no_feat.vegetation_features = None;
+        let (mut j_total, mut j_diff_full, mut j_diff_nofeat, mut j_pm1_nofeat) =
+            (0usize, 0usize, 0usize, 0usize);
+        for cz in 21i32..=24 {
+            for cx in 37i32..=40 {
+                if (cx, cz) == (38, 22) {
+                    continue;
+                }
+                let Some(region) = ow_regions.get(&(cx.div_euclid(32), cz.div_euclid(32))) else {
+                    continue;
+                };
+                let Ok(Some(bytes)) = region.read_chunk(cx, cz) else {
+                    continue;
+                };
+                let (_, tag) = ferrite_nbt::binary::read_named(&bytes).unwrap();
+                let van = ferrite_world::chunk_from_nbt(&tag, -64, 384, registry.as_ref()).unwrap();
+                let full = g.generate(Dimension::Overworld, cx, cz).unwrap().chunk;
+                let nof = g_no_feat
+                    .generate(Dimension::Overworld, cx, cz)
+                    .unwrap()
+                    .chunk;
+                let tv = top_stone_columns(&van, registry.as_ref());
+                let tf = top_stone_columns(&full, registry.as_ref());
+                let tn = top_stone_columns(&nof, registry.as_ref());
+                for i in 0..256 {
+                    j_total += 1;
+                    if tv[i] != tf[i] {
+                        j_diff_full += 1;
+                    }
+                    if tv[i] != tn[i] {
+                        j_diff_nofeat += 1;
+                        if (tv[i] - tn[i]).abs() == 1 {
+                            j_pm1_nofeat += 1;
+                        }
+                    }
+                }
+            }
+        }
+        eprintln!(
+            "TASK_J total {j_total} diff_full {j_diff_full} diff_no_feat {j_diff_nofeat} pm1_no_feat {j_pm1_nofeat} feature_only {}",
+            j_diff_full.saturating_sub(j_diff_nofeat)
+        );
+
+        // --- K: Village chunk (38, 22) coal_ore breakdown ---
+        if let Some(region) = ow_regions.get(&(38i32.div_euclid(32), 22i32.div_euclid(32)))
+            && let Ok(Some(bytes)) = region.read_chunk(38, 22)
+        {
+            let (_, tag) = ferrite_nbt::binary::read_named(&bytes).unwrap();
+            let van = ferrite_world::chunk_from_nbt(&tag, -64, 384, registry.as_ref()).unwrap();
+            let ours = g.generate(Dimension::Overworld, 38, 22).unwrap().chunk;
+            let (mut vc, mut oc, mut mc) = (0, 0, 0);
+            let mut van_only_ours_block: HashMap<&str, usize> = HashMap::new();
+            let mut ours_only_van_block: HashMap<&str, usize> = HashMap::new();
+            for y in -64..256 {
+                for z in 0..16u8 {
+                    for x in 0..16u8 {
+                        let (a, b) = (name_of(&van, x, y, z), name_of(&ours, x, y, z));
+                        if a == "coal_ore" {
+                            vc += 1;
+                            if b == "coal_ore" {
+                                mc += 1;
+                            } else {
+                                *van_only_ours_block.entry(b).or_default() += 1;
+                            }
+                        } else if b == "coal_ore" {
+                            oc += 1;
+                            *ours_only_van_block.entry(a).or_default() += 1;
+                        }
+                    }
+                }
+            }
+            eprintln!(
+                "TASK_K (38,22) coal_ore vanilla {vc} ours {} same {mc}",
+                oc + mc
+            );
+            eprintln!("TASK_K van_only -> ours blocks: {van_only_ours_block:?}");
+            eprintln!("TASK_K ours_only -> van blocks: {ours_only_van_block:?}");
+        }
+
+        // --- I: Nether biome mismatches across -7..=7, -7..=7 (225 chunks) ---
+        let mut n_chunks = 0usize;
+        let mut n_cells = 0usize;
+        let mut n_diffs = 0usize;
+        let mut diff_pairs: HashMap<(String, String), usize> = HashMap::new();
+        for cz in -7i32..=7 {
+            for cx in -7i32..=7 {
+                let Some(region) = nether_regions.get(&(cx.div_euclid(32), cz.div_euclid(32)))
+                else {
+                    continue;
+                };
+                let Ok(Some(bytes)) = region.read_chunk(cx, cz) else {
+                    continue;
+                };
+                let (_, tag) = ferrite_nbt::binary::read_named(&bytes).unwrap();
+                let van = ferrite_world::chunk_from_nbt(&tag, 0, 256, registry.as_ref()).unwrap();
+                let ours = g.generate(Dimension::Nether, cx, cz).unwrap().chunk;
+                n_chunks += 1;
+                for (a, b) in van.sections().iter().zip(ours.sections().iter()) {
+                    for i in 0..64 {
+                        n_cells += 1;
+                        let (va, vb) = (
+                            a.biomes().get(i).unwrap_or(0),
+                            b.biomes().get(i).unwrap_or(0),
+                        );
+                        if va != vb {
+                            n_diffs += 1;
+                            let na = ferrite_world::BlockStateRegistry::biome_name(
+                                registry.as_ref(),
+                                va,
+                            )
+                            .unwrap_or("?")
+                            .to_owned();
+                            let nb = ferrite_world::BlockStateRegistry::biome_name(
+                                registry.as_ref(),
+                                vb,
+                            )
+                            .unwrap_or("?")
+                            .to_owned();
+                            *diff_pairs.entry((na, nb)).or_default() += 1;
+                        }
+                    }
+                }
+            }
+        }
+        eprintln!(
+            "TASK_I nether chunks {n_chunks} cells {n_cells} diffs {n_diffs} pairs {diff_pairs:?}"
+        );
     }
 
     /// Compares the jigsaw structure blocks of the start at `STRUCTURE_CHUNK=cx,cz`

@@ -475,6 +475,11 @@ struct Lake {
     can_replace_with_barrier: Predicate,
 }
 
+struct FallenTree {
+    trunk_provider: StateProvider,
+    log_length: IntProvider,
+}
+
 enum Kind {
     Ore(Ore),
     Disk(Disk),
@@ -496,6 +501,7 @@ enum Kind {
     VegetationPatch(Box<VegetationPatch>),
     BlockColumn(Box<BlockColumn>),
     Tree(Box<Tree>),
+    FallenTree(Box<FallenTree>),
 }
 
 enum Rule {
@@ -1386,6 +1392,10 @@ fn parse_kind(data_root: &Path, value: &Value) -> Option<Kind> {
             })))
         }
         "tree" => parse_tree(data_root, value).map(|t| Kind::Tree(Box::new(t))),
+        "fallen_tree" => Some(Kind::FallenTree(Box::new(FallenTree {
+            trunk_provider: state_provider(Some(data_root), &value["trunk_provider"])?,
+            log_length: int_provider(&value["log_length"])?,
+        }))),
         _ => None,
     }
 }
@@ -1841,6 +1851,7 @@ impl World<'_> {
                 Kind::VegetationPatch(patch) => self.place_vegetation_patch(patch, random, pos),
                 Kind::BlockColumn(col) => self.place_block_column(col, random, pos),
                 Kind::Tree(tree) => self.place_tree(tree, random, pos),
+                Kind::FallenTree(fallen) => self.place_fallen_tree(fallen, random, pos),
             }
             return;
         };
@@ -2574,6 +2585,44 @@ impl World<'_> {
                     self.blocks[at] = state;
                 }
                 pos[1] += col.direction;
+            }
+        }
+    }
+
+    /// `FallenTreeFeature.place`: places a 1-block stump and a fallen horizontal log of
+    /// `log_length` blocks in a random cardinal direction.
+    fn place_fallen_tree(
+        &mut self,
+        fallen: &FallenTree,
+        random: &mut WorldgenRandom,
+        origin: [i32; 3],
+    ) {
+        const DIRS: [([i32; 2], &str); 4] =
+            [([0, -1], "z"), ([1, 0], "x"), ([0, 1], "z"), ([-1, 0], "x")];
+        let (dir, axis) = DIRS[random.next_i32_bound(4) as usize];
+        let len = fallen.log_length.sample(random);
+        let gap = random.next_i32_bound(2) + 1;
+        // Stump
+        if self.tree_valid_pos(origin) {
+            let st = self.sample_provider(&fallen.trunk_provider, random, origin);
+            if let Some(at) = self.index(origin[0], origin[1], origin[2]) {
+                self.blocks[at] = st;
+            }
+        }
+        // Fallen log
+        for i in 0..len {
+            let d = gap + 1 + i;
+            let p = [origin[0] + dir[0] * d, origin[1], origin[2] + dir[1] * d];
+            if !self.tree_valid_pos(p) {
+                continue;
+            }
+            let st = set_property(
+                self.sample_provider(&fallen.trunk_provider, random, p),
+                "axis",
+                axis,
+            );
+            if let Some(at) = self.index(p[0], p[1], p[2]) {
+                self.blocks[at] = st;
             }
         }
     }
