@@ -4727,6 +4727,104 @@ mod tests {
         eprintln!("LAKE chunks {chunks}");
     }
 
+    #[test]
+    #[ignore = "needs an oracle world"]
+    fn debug_iceberg_blocks() {
+        let files = std::env::var("FERRITE_OVERWORLD_REGIONS").unwrap();
+        let at = std::env::var("ICEBERG_CHUNK").unwrap_or_else(|_| "-12,86".to_owned());
+        let radius: i32 = std::env::var("ICEBERG_RADIUS")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(4);
+        let (sx, sz): (i32, i32) = {
+            let mut it = at.split(',').map(|v| v.parse().unwrap());
+            (it.next().unwrap(), it.next().unwrap())
+        };
+        let base = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../vanilla/26.3/generated");
+        let registry = Arc::new(RuntimeRegistry::load(&base).unwrap());
+        let g = RustGenerator::with_vanilla_data(777, Arc::clone(&registry), &base);
+        let mut regions = HashMap::new();
+        for file in files.split(',') {
+            let name = Path::new(file)
+                .file_name()
+                .unwrap()
+                .to_string_lossy()
+                .into_owned();
+            let parts: Vec<&str> = name.trim_end_matches(".mca").split('.').collect();
+            let (rx, rz): (i32, i32) = (parts[1].parse().unwrap(), parts[2].parse().unwrap());
+            regions.insert(
+                (rx, rz),
+                ferrite_world::RegionFile::open(Path::new(file), rx, rz).unwrap(),
+            );
+        }
+        let name_of = |c: &ferrite_world::Chunk, x: u8, y: i32, z: u8| {
+            c.block(x, y, z)
+                .and_then(|s| ferrite_data::blocks::state(s as u16))
+                .map_or("?", |(n, _)| n.trim_start_matches("minecraft:"))
+        };
+        let mut chunks = 0usize;
+        let mut totals: HashMap<&'static str, (usize, usize, usize)> = HashMap::new();
+        for cz in sz - radius..=sz + radius {
+            for cx in sx - radius..=sx + radius {
+                let Some(region) = regions.get(&(cx.div_euclid(32), cz.div_euclid(32))) else {
+                    continue;
+                };
+                let Ok(Some(bytes)) = region.read_chunk(cx, cz) else {
+                    continue;
+                };
+                let (_, tag) = ferrite_nbt::binary::read_named(&bytes).unwrap();
+                if !matches!(&tag, Tag::Compound(c)
+                    if matches!(c.get("Status"), Some(Tag::String(s)) if s.ends_with("full")))
+                {
+                    continue;
+                }
+                chunks += 1;
+                let van = ferrite_world::chunk_from_nbt(&tag, -64, 384, registry.as_ref()).unwrap();
+                let ours = g.generate(Dimension::Overworld, cx, cz).unwrap().chunk;
+                let mut c_packed = (0usize, 0usize, 0usize);
+                for y in 40..110 {
+                    for z in 0..16u8 {
+                        for x in 0..16u8 {
+                            let (a, b) = (name_of(&van, x, y, z), name_of(&ours, x, y, z));
+                            for target in ["packed_ice", "blue_ice", "snow_block"] {
+                                let e = totals.entry(target).or_default();
+                                if a == target {
+                                    e.0 += 1;
+                                }
+                                if b == target {
+                                    e.1 += 1;
+                                }
+                                if a == target && b == target {
+                                    e.2 += 1;
+                                }
+                            }
+                            if a == "packed_ice" {
+                                c_packed.0 += 1;
+                            }
+                            if b == "packed_ice" {
+                                c_packed.1 += 1;
+                            }
+                            if a == "packed_ice" && b == "packed_ice" {
+                                c_packed.2 += 1;
+                            }
+                        }
+                    }
+                }
+                if c_packed.0 > 0 || c_packed.1 > 0 {
+                    eprintln!(
+                        "ICEBERG chunk ({cx:4},{cz:4}) packed_ice {}/{}/{}",
+                        c_packed.0, c_packed.1, c_packed.2
+                    );
+                }
+            }
+        }
+        for target in ["packed_ice", "blue_ice", "snow_block"] {
+            let (v, o, m) = totals.get(target).copied().unwrap_or_default();
+            eprintln!("ICEBERG {target:10} vanilla {v:6} ours {o:6} same {m:6}");
+        }
+        eprintln!("ICEBERG chunks {chunks}");
+    }
+
     /// Compares the jigsaw structure blocks of the start at `STRUCTURE_CHUNK=cx,cz`
     /// (`STRUCTURE_ID`, default `village_snowy`) with an oracle world, block by block inside the
     /// pieces' boxes. Regions in `FERRITE_OVERWORLD_REGIONS`.

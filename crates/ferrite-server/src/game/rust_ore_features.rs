@@ -183,6 +183,7 @@ enum Kind {
     Geode(Box<Geode>),
     Spring(Spring),
     Lake(Box<Lake>),
+    Iceberg(u16),
 }
 
 enum Rule {
@@ -568,6 +569,13 @@ fn simple_state_provider(value: &Value) -> Option<u16> {
     super::structure_blocks::parse_state_json(value)
 }
 
+fn iceberg(value: &Value) -> Option<u16> {
+    if value["type"].as_str()? != "minecraft:iceberg" {
+        return None;
+    }
+    super::structure_blocks::parse_state_json(&value["state"])
+}
+
 fn lake(value: &Value) -> Option<Lake> {
     if value["type"].as_str()? != "minecraft:lake" {
         return None;
@@ -893,6 +901,7 @@ impl Features {
                     .or_else(|| geode(c).map(|g| Kind::Geode(Box::new(g))))
                     .or_else(|| spring(c).map(Kind::Spring))
                     .or_else(|| lake(c).map(|l| Kind::Lake(Box::new(l))))
+                    .or_else(|| iceberg(c).map(Kind::Iceberg))
             }) else {
                 continue;
             };
@@ -982,6 +991,7 @@ impl World<'_> {
                 Kind::Geode(geode) => self.place_geode(geode, random, pos),
                 Kind::Spring(spring) => self.place_spring(spring, pos),
                 Kind::Lake(lake) => self.place_lake(lake, random, pos),
+                Kind::Iceberg(state) => self.place_iceberg(*state, random, pos),
             }
             return;
         };
@@ -1455,6 +1465,372 @@ impl World<'_> {
             .unwrap_or_else(|| self.air_state())
     }
 
+    /// `IcebergFeature.place`: builds the above-water dome, smooths overhangs/thin edges, builds
+    /// the steeper underwater keel, and optionally carves an elliptical cutout. Uses a local
+    /// overlay so `smooth` and `carve` observe blocks written across chunk boundaries.
+    fn place_iceberg(&mut self, main_block: u16, random: &mut WorldgenRandom, origin: [i32; 3]) {
+        const SEA_LEVEL: i32 = 63;
+        let pos = [origin[0], SEA_LEVEL, origin[2]];
+        let snow_on_top = random.next_f64() > 0.7;
+        let angle = random.next_f64() * 2.0 * std::f64::consts::PI;
+        let ellipse_a = 11 - random.next_i32_bound(5);
+        let ellipse_c = 3 + random.next_i32_bound(3);
+        let is_ellipse = random.next_f64() > 0.7;
+        let mut height = if is_ellipse {
+            random.next_i32_bound(6) + 6
+        } else {
+            random.next_i32_bound(15) + 3
+        };
+        if !is_ellipse && random.next_f64() > 0.9 {
+            height += random.next_i32_bound(19) + 7;
+        }
+        let underwater_depth = (height + random.next_i32_bound(11)).min(18);
+        let radius_top = (height + random.next_i32_bound(7) - random.next_i32_bound(5)).min(11);
+        let max_r = if is_ellipse { ellipse_a } else { 11 };
+
+        let mut overlay: HashMap<[i32; 3], u16> = HashMap::new();
+        let states = IcebergStates::load(main_block);
+
+        for dx in -max_r..max_r {
+            for dz in -max_r..max_r {
+                for dy in 0..height {
+                    let r = if is_ellipse {
+                        iceberg_radius_ellipse(dy, height, radius_top)
+                    } else {
+                        iceberg_radius_round(random, dy, height, radius_top)
+                    };
+                    if is_ellipse || dx < r {
+                        self.iceberg_gen_block(
+                            &mut overlay,
+                            &states,
+                            random,
+                            pos,
+                            height,
+                            [dx, dy, dz],
+                            r,
+                            max_r,
+                            is_ellipse,
+                            ellipse_c,
+                            angle,
+                            snow_on_top,
+                        );
+                    }
+                }
+            }
+        }
+
+        self.iceberg_smooth(
+            &mut overlay,
+            &states,
+            pos,
+            radius_top,
+            height,
+            is_ellipse,
+            ellipse_a,
+        );
+
+        for dx in -max_r..max_r {
+            for dz in -max_r..max_r {
+                let mut dy = -1;
+                while dy > -underwater_depth {
+                    let eff_max_r = if is_ellipse {
+                        ((max_r as f32)
+                            * (1.0
+                                - (f64::from(dy).powi(2) as f32) / (underwater_depth as f32 * 8.0)))
+                            .ceil() as i32
+                    } else {
+                        max_r
+                    };
+                    let r = iceberg_radius_steep(random, -dy, underwater_depth, radius_top);
+                    if dx < r {
+                        self.iceberg_gen_block(
+                            &mut overlay,
+                            &states,
+                            random,
+                            pos,
+                            underwater_depth,
+                            [dx, dy, dz],
+                            r,
+                            eff_max_r,
+                            is_ellipse,
+                            ellipse_c,
+                            angle,
+                            snow_on_top,
+                        );
+                    }
+                    dy -= 1;
+                }
+            }
+        }
+
+        let do_cutout = if is_ellipse {
+            random.next_f64() > 0.1
+        } else {
+            random.next_f64() > 0.7
+        };
+        if do_cutout {
+            self.iceberg_cutout(
+                &mut overlay,
+                &states,
+                random,
+                radius_top,
+                height,
+                pos,
+                is_ellipse,
+                ellipse_a,
+                angle,
+                ellipse_c,
+            );
+        }
+    }
+
+    fn iceberg_get(&self, overlay: &HashMap<[i32; 3], u16>, p: [i32; 3]) -> Option<u16> {
+        overlay
+            .get(&p)
+            .copied()
+            .or_else(|| self.block_at(p[0], p[1], p[2]))
+    }
+
+    fn iceberg_set(&mut self, overlay: &mut HashMap<[i32; 3], u16>, p: [i32; 3], state: u16) {
+        overlay.insert(p, state);
+        if let Some(at) = self.index(p[0], p[1], p[2]) {
+            self.blocks[at] = state;
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn iceberg_gen_block(
+        &mut self,
+        overlay: &mut HashMap<[i32; 3], u16>,
+        states: &IcebergStates,
+        random: &mut WorldgenRandom,
+        pos: [i32; 3],
+        height: i32,
+        d: [i32; 3],
+        radius: i32,
+        max_r: i32,
+        is_ellipse: bool,
+        ellipse_c: i32,
+        angle: f64,
+        snow_on_top: bool,
+    ) {
+        let dist = if is_ellipse {
+            iceberg_signed_dist_ellipse(
+                d[0],
+                d[2],
+                [0, 0, 0],
+                max_r,
+                iceberg_ellipse_c(d[1], height, ellipse_c),
+                angle,
+            )
+        } else {
+            iceberg_signed_dist_circle(d[0], d[2], [0, 0, 0], radius, random)
+        };
+        if dist < 0.0 {
+            let p = [pos[0] + d[0], pos[1] + d[1], pos[2] + d[2]];
+            let threshold = if is_ellipse {
+                -0.5
+            } else {
+                f64::from(-6 - random.next_i32_bound(3))
+            };
+            if dist > threshold && random.next_f64() > 0.9 {
+                return;
+            }
+            self.iceberg_set_block(
+                overlay,
+                states,
+                p,
+                random,
+                height - d[1],
+                height,
+                is_ellipse,
+                snow_on_top,
+            );
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn iceberg_set_block(
+        &mut self,
+        overlay: &mut HashMap<[i32; 3], u16>,
+        states: &IcebergStates,
+        p: [i32; 3],
+        random: &mut WorldgenRandom,
+        height_remaining: i32,
+        height: i32,
+        is_ellipse: bool,
+        snow_on_top: bool,
+    ) {
+        let Some(existing) = self.iceberg_get(overlay, p) else {
+            return;
+        };
+        let is_air = ferrite_data::block_props::get(existing).is_air;
+        let is_water = existing == states.water
+            || ferrite_data::blocks::state(existing).is_some_and(|(n, _)| n == "minecraft:water");
+        if is_air || existing == states.snow_block || existing == states.ice || is_water {
+            let allow_snow = !is_ellipse || random.next_f64() > 0.05;
+            let div = if is_ellipse { 3 } else { 2 };
+            if snow_on_top
+                && !is_water
+                && f64::from(height_remaining)
+                    <= f64::from(random.next_i32_bound((height / div).max(1)))
+                        + f64::from(height) * 0.6
+                && allow_snow
+            {
+                self.iceberg_set(overlay, p, states.snow_block);
+            } else {
+                self.iceberg_set(overlay, p, states.main_block);
+            }
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn iceberg_smooth(
+        &mut self,
+        overlay: &mut HashMap<[i32; 3], u16>,
+        states: &IcebergStates,
+        pos: [i32; 3],
+        radius_top: i32,
+        height: i32,
+        is_ellipse: bool,
+        ellipse_a: i32,
+    ) {
+        let r = if is_ellipse {
+            ellipse_a
+        } else {
+            radius_top / 2
+        };
+        for dx in -r..=r {
+            for dz in -r..=r {
+                for dy in 0..=height {
+                    let p = [pos[0] + dx, pos[1] + dy, pos[2] + dz];
+                    let Some(state) = self.iceberg_get(overlay, p) else {
+                        continue;
+                    };
+                    if states.is_iceberg(state) || states.is_snow_layer(state) {
+                        let below_air = self
+                            .iceberg_get(overlay, [p[0], p[1] - 1, p[2]])
+                            .is_some_and(|s| ferrite_data::block_props::get(s).is_air);
+                        if below_air {
+                            self.iceberg_set(overlay, p, states.air);
+                            self.iceberg_set(overlay, [p[0], p[1] + 1, p[2]], states.air);
+                        } else if states.is_iceberg(state) {
+                            let non_iceberg = [
+                                [p[0] - 1, p[1], p[2]],
+                                [p[0] + 1, p[1], p[2]],
+                                [p[0], p[1], p[2] - 1],
+                                [p[0], p[1], p[2] + 1],
+                            ]
+                            .into_iter()
+                            .filter(|&n| {
+                                self.iceberg_get(overlay, n)
+                                    .is_none_or(|s| !states.is_iceberg(s))
+                            })
+                            .count();
+                            if non_iceberg >= 3 {
+                                self.iceberg_set(overlay, p, states.air);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn iceberg_cutout(
+        &mut self,
+        overlay: &mut HashMap<[i32; 3], u16>,
+        states: &IcebergStates,
+        random: &mut WorldgenRandom,
+        radius_top: i32,
+        height: i32,
+        pos: [i32; 3],
+        is_ellipse: bool,
+        ellipse_a: i32,
+        angle: f64,
+        ellipse_c: i32,
+    ) {
+        let sx = if random.next_bool() { -1 } else { 1 };
+        let sz = if random.next_bool() { -1 } else { 1 };
+        let mut ox = random.next_i32_bound((radius_top / 2 - 2).max(1));
+        if random.next_bool() {
+            ox = radius_top / 2 + 1
+                - random.next_i32_bound((radius_top - radius_top / 2 - 1).max(1));
+        }
+        let mut oz = random.next_i32_bound((radius_top / 2 - 2).max(1));
+        if random.next_bool() {
+            oz = radius_top / 2 + 1
+                - random.next_i32_bound((radius_top - radius_top / 2 - 1).max(1));
+        }
+        if is_ellipse {
+            ox = random.next_i32_bound((ellipse_a - 5).max(1));
+            oz = ox;
+        }
+        let center = [sx * ox, 0, sz * oz];
+        let cut_angle = if is_ellipse {
+            angle + std::f64::consts::FRAC_PI_2
+        } else {
+            random.next_f64() * 2.0 * std::f64::consts::PI
+        };
+        for dy in 0..(height - 3) {
+            let r = iceberg_radius_round(random, dy, height, radius_top);
+            self.iceberg_carve(
+                overlay, states, r, dy, pos, false, cut_angle, center, ellipse_a, ellipse_c,
+            );
+        }
+        let mut dy = -1;
+        while dy > -height + random.next_i32_bound(5) {
+            let r = iceberg_radius_steep(random, -dy, height, radius_top);
+            self.iceberg_carve(
+                overlay, states, r, dy, pos, true, cut_angle, center, ellipse_a, ellipse_c,
+            );
+            dy -= 1;
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn iceberg_carve(
+        &mut self,
+        overlay: &mut HashMap<[i32; 3], u16>,
+        states: &IcebergStates,
+        radius: i32,
+        dy: i32,
+        pos: [i32; 3],
+        underwater: bool,
+        angle: f64,
+        center: [i32; 3],
+        ellipse_a: i32,
+        ellipse_c: i32,
+    ) {
+        let a = radius + 1 + ellipse_a / 3;
+        let c = (radius - 3).min(3) + ellipse_c / 2 - 1;
+        for dx in -a..a {
+            for dz in -a..a {
+                if iceberg_signed_dist_ellipse(dx, dz, center, a, c, angle) < 0.0 {
+                    let p = [pos[0] + dx, pos[1] + dy, pos[2] + dz];
+                    let Some(state) = self.iceberg_get(overlay, p) else {
+                        continue;
+                    };
+                    if states.is_iceberg(state) || state == states.snow_block {
+                        if underwater {
+                            self.iceberg_set(overlay, p, states.water);
+                        } else {
+                            self.iceberg_set(overlay, p, states.air);
+                            let above = [p[0], p[1] + 1, p[2]];
+                            if self
+                                .iceberg_get(overlay, above)
+                                .is_some_and(|s| states.is_snow_layer(s))
+                            {
+                                self.iceberg_set(overlay, above, states.air);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     /// `LakeFeature.place`: union of 4..=7 random ellipsoids in a 16x8x16 box, boundary check
     /// against liquids above and non-solid/non-fluid below, carving to `cave_air` / `fluid`, and
     /// lining the shell with `barrier`.
@@ -1763,6 +2139,100 @@ impl World<'_> {
     }
 }
 
+struct IcebergStates {
+    main_block: u16,
+    air: u16,
+    water: u16,
+    ice: u16,
+    packed_ice: u16,
+    blue_ice: u16,
+    snow_block: u16,
+}
+
+impl IcebergStates {
+    fn load(main_block: u16) -> Self {
+        let def = |name: &str| ferrite_data::blocks::default_state(name).unwrap_or(0);
+        Self {
+            main_block,
+            air: def("minecraft:air"),
+            water: def("minecraft:water"),
+            ice: def("minecraft:ice"),
+            packed_ice: def("minecraft:packed_ice"),
+            blue_ice: def("minecraft:blue_ice"),
+            snow_block: def("minecraft:snow_block"),
+        }
+    }
+
+    fn is_iceberg(&self, state: u16) -> bool {
+        state == self.packed_ice || state == self.snow_block || state == self.blue_ice
+    }
+
+    fn is_snow_layer(&self, state: u16) -> bool {
+        ferrite_data::blocks::state(state).is_some_and(|(name, _)| name == "minecraft:snow")
+    }
+}
+
+fn iceberg_ellipse_c(dy: i32, height: i32, ellipse_c: i32) -> i32 {
+    let mut out = ellipse_c;
+    if dy > 0 && height - dy <= 3 {
+        out -= 4 - (height - dy);
+    }
+    out
+}
+
+fn iceberg_signed_dist_circle(
+    x: i32,
+    z: i32,
+    center: [i32; 3],
+    radius: i32,
+    random: &mut WorldgenRandom,
+) -> f64 {
+    let f = 10.0f32 * random.next_f32().clamp(0.2, 0.8) / radius as f32;
+    f64::from(f) + f64::from(x - center[0]).powi(2) + f64::from(z - center[2]).powi(2)
+        - f64::from(radius).powi(2)
+}
+
+fn iceberg_signed_dist_ellipse(
+    x: i32,
+    z: i32,
+    center: [i32; 3],
+    a: i32,
+    c: i32,
+    angle: f64,
+) -> f64 {
+    let dx = f64::from(x - center[0]);
+    let dz = f64::from(z - center[2]);
+    let cos = angle.cos();
+    let sin = angle.sin();
+    ((dx * cos - dz * sin) / f64::from(a)).powi(2) + ((dx * sin + dz * cos) / f64::from(c)).powi(2)
+        - 1.0
+}
+
+fn iceberg_radius_round(random: &mut WorldgenRandom, dy: i32, height: i32, radius_top: i32) -> i32 {
+    let f = 3.5f32 - random.next_f32();
+    let mut g = (1.0f32 - (f64::from(dy).powi(2) as f32) / (height as f32 * f)) * radius_top as f32;
+    if height > 15 + random.next_i32_bound(5) {
+        let j = if dy < 3 + random.next_i32_bound(6) {
+            dy / 2
+        } else {
+            dy
+        };
+        g = (1.0f32 - j as f32 / (height as f32 * f * 0.4f32)) * radius_top as f32;
+    }
+    (g / 2.0f32).ceil() as i32
+}
+
+fn iceberg_radius_ellipse(dy: i32, height: i32, radius_top: i32) -> i32 {
+    let g = (1.0f32 - (f64::from(dy).powi(2) as f32) / (height as f32)) * radius_top as f32;
+    (g / 2.0f32).ceil() as i32
+}
+
+fn iceberg_radius_steep(random: &mut WorldgenRandom, dy: i32, height: i32, radius_top: i32) -> i32 {
+    let f = 1.0f32 + random.next_f32() / 2.0f32;
+    let g = (1.0f32 - dy as f32 / (height as f32 * f)) * radius_top as f32;
+    (g / 2.0f32).ceil() as i32
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1902,6 +2372,67 @@ mod tests {
             |e| matches!(&e.kind, Kind::Geode(g) if g.outer_wall_distance == (4, 6)
                     && g.distribution_points == (3, 4))
         ));
+        let icebergs = step
+            .entries
+            .iter()
+            .filter(|e| matches!(e.kind, Kind::Iceberg(_)))
+            .count();
+        assert_eq!(icebergs, 2, "iceberg_packed and iceberg_blue");
+    }
+
+    #[test]
+    fn place_iceberg_builds_above_and_below_sea_level() {
+        let air = ferrite_data::blocks::default_state("minecraft:air").unwrap();
+        let water = ferrite_data::blocks::default_state("minecraft:water").unwrap();
+        let packed_ice = ferrite_data::blocks::default_state("minecraft:packed_ice").unwrap();
+        let snow_block = ferrite_data::blocks::default_state("minecraft:snow_block").unwrap();
+
+        struct OceanHost {
+            air: u16,
+            water: u16,
+        }
+        impl Host for OceanHost {
+            fn ocean_floor(&self, _: (i32, i32), _: i32, _: i32) -> i32 {
+                32
+            }
+            fn block(&self, _: i32, y: i32, _: i32) -> Option<u16> {
+                Some(if y < 63 { self.water } else { self.air })
+            }
+            fn biome(&self, _: i32, _: i32, _: i32) -> String {
+                "minecraft:frozen_ocean".to_owned()
+            }
+        }
+
+        let mut blocks = vec![air; 128 * 256];
+        for y in 0..63usize {
+            for col in 0..256usize {
+                blocks[y * 256 + col] = water;
+            }
+        }
+        let host = OceanHost { air, water };
+        let mut scratch = Scratch::default();
+        let mut world = World {
+            seed: 777,
+            chunk: (0, 0),
+            origin: (0, 0),
+            min_y: 0,
+            depth: 128,
+            blocks: &mut blocks,
+            host: &host,
+            scratch: &mut scratch,
+        };
+        let mut rng = WorldgenRandom::new(12345);
+        world.place_iceberg(packed_ice, &mut rng, [8, 0, 8]);
+        let above = blocks[63 * 256..]
+            .iter()
+            .filter(|&&b| b == packed_ice || b == snow_block)
+            .count();
+        let below = blocks[..63 * 256]
+            .iter()
+            .filter(|&&b| b == packed_ice)
+            .count();
+        assert!(above > 0, "expected iceberg above sea level");
+        assert!(below > 0, "expected iceberg keel below sea level");
     }
 
     #[test]
