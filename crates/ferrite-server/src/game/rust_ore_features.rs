@@ -552,9 +552,28 @@ struct HugeFungus {
 }
 
 struct SingleBlockPillar {
-    block: u16,
+    block: StateProvider,
     can_replace: Predicate,
-    max_height: IntProvider,
+    direction: i32,
+    chance_to_continue: f32,
+    cap_feature: Option<Box<SubPlaced>>,
+}
+
+struct ProjectedPatchySquare {
+    block: StateProvider,
+    project_through: Predicate,
+    max_projection_height: i32,
+    size: i32,
+}
+
+struct FossilCfg {
+    fossil_structures: Vec<String>,
+    overlay_structures: Vec<String>,
+    max_empty_corners_allowed: i32,
+}
+
+struct TemplateFeatureCfg {
+    templates: Vec<(i32, String)>,
 }
 
 struct SpeleothemCluster {
@@ -570,6 +589,8 @@ struct SpeleothemCluster {
 struct RootSystem {
     feature: Box<SubPlaced>,
     required_vertical_space_for_tree: i32,
+    level_test_distance: i32,
+    max_level_deviation: i32,
     root_radius: i32,
     root_placement_attempts: i32,
     root_column_max_height: i32,
@@ -620,6 +641,9 @@ enum Kind {
     DeltaFeature(DeltaFeatureCfg),
     HugeFungus(Box<HugeFungus>),
     SingleBlockPillar(Box<SingleBlockPillar>),
+    ProjectedPatchySquare(Box<ProjectedPatchySquare>),
+    Fossil(Box<FossilCfg>),
+    Template(Box<TemplateFeatureCfg>),
     EndIsland,
     EndSpike,
     EndGateway,
@@ -1658,6 +1682,8 @@ fn parse_kind(data_root: &Path, value: &Value) -> Option<Kind> {
                 required_vertical_space_for_tree: value["required_vertical_space_for_tree"]
                     .as_i64()
                     .unwrap_or(3) as i32,
+                level_test_distance: value["level_test_distance"].as_i64().unwrap_or(0) as i32,
+                max_level_deviation: value["max_level_deviation"].as_i64().unwrap_or(0) as i32,
                 root_radius: value["root_radius"].as_i64().unwrap_or(3) as i32,
                 root_placement_attempts: value["root_placement_attempts"].as_i64().unwrap_or(20)
                     as i32,
@@ -1707,13 +1733,66 @@ fn parse_kind(data_root: &Path, value: &Value) -> Option<Kind> {
             planted: value["planted"].as_bool().unwrap_or(false),
         }))),
         "single_block_pillar" => Some(Kind::SingleBlockPillar(Box::new(SingleBlockPillar {
-            block: super::structure_blocks::parse_state_json(&value["block"])?,
+            block: state_provider(Some(data_root), &value["block"])?,
             can_replace: predicate(&value["can_replace"]).unwrap_or(Predicate::True),
-            max_height: value
-                .get("max_height")
-                .and_then(int_provider)
-                .unwrap_or(IntProvider::Uniform(4, 16)),
+            direction: match value["direction"].as_str().unwrap_or("up") {
+                "down" => -1,
+                _ => 1,
+            },
+            chance_to_continue: value["chance_to_continue"].as_f64().unwrap_or(1.0) as f32,
+            cap_feature: value
+                .get("cap_feature")
+                .and_then(|v| parse_sub_placed(data_root, v))
+                .map(Box::new),
         }))),
+        "projected_random_patchy_square" => {
+            let block_val = &value["block"];
+            let block = if block_val["type"].as_str() == Some("minecraft:rule_based") {
+                // Extract the first rule's `then` state provider
+                let first_then = block_val["rules"].as_array()?.first()?.get("then")?;
+                state_provider(Some(data_root), first_then)?
+            } else {
+                state_provider(Some(data_root), block_val)?
+            };
+            Some(Kind::ProjectedPatchySquare(Box::new(
+                ProjectedPatchySquare {
+                    block,
+                    project_through: predicate(&value["project_through"])
+                        .unwrap_or(Predicate::True),
+                    max_projection_height: value["max_projection_height"].as_i64().unwrap_or(3)
+                        as i32,
+                    size: value["size"].as_i64().unwrap_or(3) as i32,
+                },
+            )))
+        }
+        "fossil" => {
+            let strs = |k: &str| -> Option<Vec<String>> {
+                value[k]
+                    .as_array()?
+                    .iter()
+                    .map(|v| v.as_str().map(str::to_owned))
+                    .collect()
+            };
+            Some(Kind::Fossil(Box::new(FossilCfg {
+                fossil_structures: strs("fossil_structures")?,
+                overlay_structures: strs("overlay_structures").unwrap_or_default(),
+                max_empty_corners_allowed: value["max_empty_corners_allowed"].as_i64().unwrap_or(4)
+                    as i32,
+            })))
+        }
+        "template" => {
+            let templates = value["templates"]
+                .as_array()?
+                .iter()
+                .map(|e| {
+                    let w = e["weight"].as_i64().unwrap_or(1) as i32;
+                    let id = e["data"]["id"].as_str()?.to_owned();
+                    Some((w, id))
+                })
+                .collect::<Option<Vec<_>>>()?;
+            (!templates.is_empty())
+                .then_some(Kind::Template(Box::new(TemplateFeatureCfg { templates })))
+        }
         "end_island" => Some(Kind::EndIsland),
         "end_spike" => Some(Kind::EndSpike),
         "end_gateway" => Some(Kind::EndGateway),
@@ -2305,9 +2384,16 @@ impl World<'_> {
                 }
                 Kind::DeltaFeature(cfg) => self.place_delta(cfg, random, pos),
                 Kind::HugeFungus(cfg) => self.place_huge_fungus(cfg, random, pos),
-                Kind::SingleBlockPillar(cfg) => self.place_single_block_pillar(cfg, random, pos),
+                Kind::SingleBlockPillar(cfg) => {
+                    self.place_single_block_pillar(cfg, biomes, random, pos)
+                }
+                Kind::ProjectedPatchySquare(cfg) => {
+                    self.place_projected_patchy_square(cfg, random, pos)
+                }
+                Kind::Fossil(cfg) => self.place_fossil(cfg, random, pos),
+                Kind::Template(cfg) => self.place_template(cfg, random, pos),
                 Kind::EndIsland => self.place_end_island(random, pos),
-                Kind::EndSpike => {}
+                Kind::EndSpike => self.place_end_spike(pos),
                 Kind::EndGateway => self.place_end_gateway(pos),
                 Kind::ChorusPlant => self.place_chorus_plant(random, pos),
                 Kind::EndPlatform => self.place_end_platform(pos),
@@ -4009,19 +4095,46 @@ impl World<'_> {
         random: &mut WorldgenRandom,
         origin: [i32; 3],
     ) {
-        // Search upward for tree placement position
+        // Search upward for tree placement position (matches vanilla `RootSystemFeature`)
+        let is_solid = |w: &Self, x: i32, y: i32, z: i32| {
+            w.block_at(x, y, z)
+                .is_some_and(|s| !ferrite_data::block_props::get(s).is_air && !is_fluid_state(s))
+        };
         let mut tree_y = None;
-        for dy in 0..cfg.root_column_max_height {
+        for dy in 1..cfg.root_column_max_height {
             let y = origin[1] + dy;
             if y >= self.min_y + self.depth - cfg.required_vertical_space_for_tree {
                 break;
             }
-            let ok = (0..cfg.required_vertical_space_for_tree)
-                .all(|k| self.test(&cfg.allowed_tree_position, [origin[0], y + k, origin[2]]));
-            if ok {
-                tree_y = Some(y);
-                break;
+            if !self.test(&cfg.allowed_tree_position, [origin[0], y, origin[2]]) {
+                continue;
             }
+            if !is_solid(self, origin[0], y - 1, origin[2]) {
+                continue;
+            }
+            let space_ok = (1..=cfg.required_vertical_space_for_tree).all(|k| {
+                self.block_at(origin[0], y + k, origin[2])
+                    .is_some_and(|s| ferrite_data::block_props::get(s).is_air)
+            });
+            if !space_ok {
+                continue;
+            }
+            if cfg.level_test_distance > 0 {
+                let d = cfg.level_test_distance;
+                let dev = cfg.max_level_deviation;
+                let level_ok = [[-d, 0], [d, 0], [0, -d], [0, d]].iter().all(|off| {
+                    let (wx, wz) = (origin[0] + off[0], origin[2] + off[1]);
+                    is_solid(self, wx, y - dev, wz)
+                        && self
+                            .block_at(wx, y + dev, wz)
+                            .is_some_and(|s| ferrite_data::block_props::get(s).is_air)
+                });
+                if !level_ok {
+                    continue;
+                }
+            }
+            tree_y = Some(y);
+            break;
         }
         let Some(ty) = tree_y else {
             return;
@@ -4306,21 +4419,249 @@ impl World<'_> {
         }
     }
 
-    /// `SingleBlockPillarFeature.place`: `basalt_pillar` vertical columns.
+    /// `SingleBlockPillarFeature.place`: `basalt_pillar` vertical columns (exact 26.3 bytecode:
+    /// moves in `direction` while `can_replace && random.nextFloat() < chance_to_continue`, then
+    /// runs `cap_feature` at the last placed block).
     fn place_single_block_pillar(
         &mut self,
         cfg: &SingleBlockPillar,
+        biomes: Option<&HashSet<String>>,
         random: &mut WorldgenRandom,
         origin: [i32; 3],
     ) {
-        let h = cfg.max_height.sample(random);
-        for dy in 0..h {
-            let p = [origin[0], origin[1] + dy, origin[2]];
-            if !self.test(&cfg.can_replace, p) {
+        let mut cursor = origin;
+        let max_y = self.min_y + self.depth;
+        while self.test(&cfg.can_replace, cursor)
+            && random.next_f32() < cfg.chance_to_continue
+            && cursor[1] >= self.min_y
+            && cursor[1] < max_y
+        {
+            let st = self.sample_provider(&cfg.block, random, cursor);
+            if let Some(at) = self.index(cursor[0], cursor[1], cursor[2]) {
+                self.blocks[at] = st;
+            }
+            cursor[1] += cfg.direction;
+        }
+        cursor[1] -= cfg.direction;
+        if let Some(cap) = &cfg.cap_feature {
+            self.run_modifiers(&cap.modifiers, &cap.kind, biomes, random, 0, cursor);
+        }
+    }
+
+    /// `ProjectedRandomPatchySquareFeature.place`: patchy square cap at the bottom of
+    /// `basalt_pillar`.
+    fn place_projected_patchy_square(
+        &mut self,
+        cfg: &ProjectedPatchySquare,
+        random: &mut WorldgenRandom,
+        origin: [i32; 3],
+    ) {
+        let half = cfg.size / 2;
+        for dx in -half..=half {
+            for dz in -half..=half {
+                let mut p = [origin[0] + dx, origin[1], origin[2] + dz];
+                let mut steps = 0;
+                while steps < cfg.max_projection_height && self.test(&cfg.project_through, p) {
+                    p[1] -= 1;
+                    steps += 1;
+                }
+                p[1] += 1;
+                if self
+                    .block_at(p[0], p[1] - 1, p[2])
+                    .is_some_and(|s| !ferrite_data::block_props::get(s).is_air)
+                {
+                    let st = self.sample_provider(&cfg.block, random, p);
+                    if let Some(at) = self.index(p[0], p[1], p[2]) {
+                        self.blocks[at] = st;
+                    }
+                }
+            }
+        }
+    }
+
+    /// `FossilFeature.place`: underground bone/coal/diamond fossil templates.
+    fn place_fossil(&mut self, cfg: &FossilCfg, random: &mut WorldgenRandom, origin: [i32; 3]) {
+        use crate::game::structure_template::{Mirror, Rotation, Template};
+        if cfg.fossil_structures.is_empty() {
+            return;
+        }
+        let rot = Rotation::from_steps(random.next_i32_bound(4) as u8);
+        let idx = random.next_i32_bound(cfg.fossil_structures.len() as i32) as usize;
+        let Some(fossil_tpl) = Template::load(&cfg.fossil_structures[idx]) else {
+            return;
+        };
+        let overlay_tpl = cfg
+            .overlay_structures
+            .get(idx)
+            .and_then(|id| Template::load(id));
+        let [sx, _sy, sz] = fossil_tpl.size;
+        let (rx, rz) = match rot {
+            Rotation::None | Rotation::Clockwise180 => (sx, sz),
+            Rotation::Clockwise90 | Rotation::CounterClockwise90 => (sz, sx),
+        };
+        let base_x = origin[0] - rx / 2;
+        let base_z = origin[2] - rz / 2;
+        let mut min_surface = origin[1];
+        for dx in 0..rx {
+            for dz in 0..rz {
+                min_surface = min_surface.min(self.heightmap_at(
+                    HeightmapKind::OceanFloorWg,
+                    base_x + dx,
+                    base_z + dz,
+                ));
+            }
+        }
+        let place_y = (min_surface - 15 - random.next_i32_bound(10)).max(self.min_y + 10);
+        let origin = [base_x, place_y, base_z];
+        let corners = [
+            [origin[0], origin[1], origin[2]],
+            [origin[0] + rx - 1, origin[1], origin[2]],
+            [origin[0], origin[1], origin[2] + rz - 1],
+            [origin[0] + rx - 1, origin[1], origin[2] + rz - 1],
+        ];
+        let empty_corners = corners
+            .iter()
+            .filter(|c| {
+                self.block_at(c[0], c[1], c[2])
+                    .is_none_or(|s| ferrite_data::block_props::get(s).is_air)
+            })
+            .count() as i32;
+        if empty_corners > cfg.max_empty_corners_allowed {
+            return;
+        }
+        let cannot_replace = |s: u16| Self::tag_has("minecraft:features_cannot_replace", s);
+        for (rel, st) in fossil_tpl
+            .place_with_entities(rot, Mirror::None, 0.9, self.seed)
+            .0
+        {
+            if ferrite_data::block_props::get(st).is_air {
+                continue;
+            }
+            let (wx, wy, wz) = (origin[0] + rel[0], origin[1] + rel[1], origin[2] + rel[2]);
+            if let Some(at) = self.index(wx, wy, wz)
+                && !cannot_replace(self.blocks[at])
+            {
+                self.blocks[at] = st;
+            }
+        }
+        if let Some(ov) = overlay_tpl {
+            for (rel, st) in ov.place_with_entities(rot, Mirror::None, 0.1, self.seed).0 {
+                if ferrite_data::block_props::get(st).is_air {
+                    continue;
+                }
+                let (wx, wy, wz) = (origin[0] + rel[0], origin[1] + rel[1], origin[2] + rel[2]);
+                if let Some(at) = self.index(wx, wy, wz)
+                    && !cannot_replace(self.blocks[at])
+                {
+                    self.blocks[at] = st;
+                }
+            }
+        }
+    }
+
+    /// `TemplateFeature.place`: places a weighted NBT structure template (e.g. `desert_well`).
+    fn place_template(
+        &mut self,
+        cfg: &TemplateFeatureCfg,
+        random: &mut WorldgenRandom,
+        origin: [i32; 3],
+    ) {
+        use crate::game::structure_template::{Mirror, Rotation, Template};
+        let total: i32 = cfg.templates.iter().map(|(w, _)| *w).sum();
+        if total <= 0 {
+            return;
+        }
+        let mut pick = random.next_i32_bound(total);
+        let mut chosen = &cfg.templates[0].1;
+        for (w, id) in &cfg.templates {
+            pick -= *w;
+            if pick < 0 {
+                chosen = id;
                 break;
             }
-            if let Some(at) = self.index(p[0], p[1], p[2]) {
-                self.blocks[at] = cfg.block;
+        }
+        let Some(tpl) = Template::load(chosen) else {
+            return;
+        };
+        for (rel, st) in tpl
+            .place_with_entities(Rotation::None, Mirror::None, 1.0, self.seed)
+            .0
+        {
+            let (wx, wy, wz) = (origin[0] + rel[0], origin[1] + rel[1], origin[2] + rel[2]);
+            if let Some(at) = self.index(wx, wy, wz) {
+                self.blocks[at] = st;
+            }
+        }
+    }
+
+    /// `EndSpikeFeature.place`: the 10 vanilla End obsidian pillars around `(0, 0)` (radius 42,
+    /// deterministic shuffled heights/radii from world seed, iron bars cages on guarded pillars).
+    fn place_end_spike(&mut self, origin: [i32; 3]) {
+        use ferrite_worldgen::random::LegacyRandom;
+        let obsidian = ferrite_data::blocks::default_state("minecraft:obsidian").unwrap_or(0);
+        let bedrock = ferrite_data::blocks::default_state("minecraft:bedrock").unwrap_or(0);
+        let iron_bars = ferrite_data::blocks::default_state("minecraft:iron_bars").unwrap_or(0);
+        let air = ferrite_data::blocks::default_state("minecraft:air").unwrap_or(0);
+        if obsidian == 0 {
+            return;
+        }
+        let mut seed_rng = LegacyRandom::new(self.seed);
+        let spike_seed = (seed_rng.next_long() as u64) & 0xFFFF;
+        let mut shuffle_rng = LegacyRandom::new(spike_seed);
+        let mut sizes: [i32; 10] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9];
+        for i in (1..10).rev() {
+            let j = shuffle_rng.next_int_bounded((i + 1) as i32) as usize;
+            sizes.swap(i, j);
+        }
+        let chunk_x = origin[0].div_euclid(16);
+        let chunk_z = origin[2].div_euclid(16);
+        for (i, &s) in sizes.iter().enumerate() {
+            let angle = 2.0 * (-std::f64::consts::PI + (std::f64::consts::PI / 10.0) * i as f64);
+            let cx = (42.0 * angle.cos()).floor() as i32;
+            let cz = (42.0 * angle.sin()).floor() as i32;
+            if cx.div_euclid(16) != chunk_x || cz.div_euclid(16) != chunk_z {
+                continue;
+            }
+            let rad = 2 + s / 3;
+            let height = 76 + s * 3;
+            let guarded = s == 1 || s == 2;
+            let r_sq = rad * rad + 1;
+            for wx in cx - rad..=cx + rad {
+                for wz in cz - rad..=cz + rad {
+                    let dx = wx - cx;
+                    let dz = wz - cz;
+                    if dx * dx + dz * dz <= r_sq {
+                        for wy in self.min_y..height {
+                            if let Some(at) = self.index(wx, wy, wz) {
+                                self.blocks[at] = obsidian;
+                            }
+                        }
+                        for wy in height..height + 10 {
+                            if let Some(at) = self.index(wx, wy, wz) {
+                                self.blocks[at] = air;
+                            }
+                        }
+                    }
+                }
+            }
+            if guarded && iron_bars != 0 {
+                for dx in -2..=2i32 {
+                    for dz in -2..=2i32 {
+                        for dy in 0..=3i32 {
+                            let edge_x = dx.abs() == 2;
+                            let edge_z = dz.abs() == 2;
+                            let top = dy == 3;
+                            if (edge_x || edge_z || top)
+                                && let Some(at) = self.index(cx + dx, height + dy, cz + dz)
+                            {
+                                self.blocks[at] = iron_bars;
+                            }
+                        }
+                    }
+                }
+            }
+            if let Some(at) = self.index(cx, height, cz) {
+                self.blocks[at] = bedrock;
             }
         }
     }

@@ -54,4 +54,11 @@ Added all remaining vanilla 26.3 decoration steps, placement modifiers (`count_o
 | `ancient_debris` | 63 | 64 | **63 (100.00% recall)** |
 | `glowstone` | 126 | 126 | **126 (100.00% exact)** |
 | `blackstone` | 8,151 | 8,155 | **8,151 (100.00% recall)** |
-| `basalt` | 177 | 11 | 10 |
+| `basalt` | 177 | 175 | **117** (up from 10 after exact `SingleBlockPillar` + `ProjectedRandomPatchySquare`) |
+
+Additional exact features completed in the follow-up commit:
+- `SingleBlockPillar` (`direction`, `chance_to_continue`, `cap_feature`) + `ProjectedRandomPatchySquare`
+- `Fossil` (`fossil_lower`, `fossil_upper`, with exact `min(OCEAN_FLOOR_WG) - 15 - nextInt(10)` underground clamping)
+- `Template` (`desert_well`, `sulfur_spring`)
+- `EndSpike` (10 deterministic End obsidian pillars + iron bars cages + bedrock caps)
+- `RootSystem` (`level_test_distance` + `max_level_deviation` + `below().isSolid()` flatness check)
