@@ -3353,9 +3353,7 @@ impl World<'_> {
         }
         let mut overlay: HashMap<[i32; 3], u16> = HashMap::new();
         overlay.insert(origin, blue_ice);
-        if let Some(at) = self.index(origin[0], origin[1], origin[2]) {
-            self.blocks[at] = blue_ice;
-        }
+        self.set_world_block(origin[0], origin[1], origin[2], blue_ice);
         for _ in 0..200 {
             let dy = random.next_i32_bound(5) - random.next_i32_bound(6);
             let mut spread = 3;
@@ -6012,9 +6010,7 @@ impl World<'_> {
                         continue;
                     }
                     let state = self.sample_provider(&disk.provider, random, pos);
-                    if let Some(at) = self.index(x, y, z) {
-                        self.blocks[at] = state;
-                    }
+                    self.set_world_block(x, y, z, state);
                 }
             }
         }
@@ -6654,9 +6650,7 @@ impl World<'_> {
                     if !self.test(&lake.can_replace_with_air_or_fluid, p) {
                         continue;
                     }
-                    if let Some(at) = self.index(p[0], p[1], p[2]) {
-                        self.blocks[at] = if y >= 4 { cave_air } else { fluid };
-                    }
+                    self.set_world_block(p[0], p[1], p[2], if y >= 4 { cave_air } else { fluid });
                 }
             }
         }
@@ -6679,9 +6673,8 @@ impl World<'_> {
                         if let Some(state) = self.block_at(p[0], p[1], p[2])
                             && ferrite_data::block_props::get(state).blocks_motion
                             && self.test(&lake.can_replace_with_barrier, p)
-                            && let Some(at) = self.index(p[0], p[1], p[2])
                         {
-                            self.blocks[at] = barrier;
+                            self.set_world_block(p[0], p[1], p[2], barrier);
                         }
                     }
                 }
