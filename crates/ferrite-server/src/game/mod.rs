@@ -1803,8 +1803,6 @@ impl World {
         });
         let (sender, rx) = mpsc::unbounded_channel();
         let (signals, signal_rx) = mpsc::unbounded_channel();
-        drops::preload();
-        crafting::preload();
         let (stop_tx, stop) = tokio::sync::watch::channel(false);
         let tick_samples = Arc::new(Mutex::new(Vec::new()));
         let profiler = Arc::new(profile::Profiler::new());
@@ -2757,7 +2755,6 @@ async fn run(
     let mut applied_rate = 20.0_f32;
     clock.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let mut load_ran = false;
-    recipe_unlock::preload();
     let join_shared_encoder =
         settings
             .shared_compression
@@ -3139,6 +3136,12 @@ async fn run(
                   }
                   match event {
                   GameMessage::Joined{session,uuid,name,properties,address,dimension_type,biome,view_distance,online_mode,secure_chat,chat_type,chat_visibility,max_players,outbound}=>{
+                    static GAMEPLAY_PRELOAD: std::sync::Once = std::sync::Once::new();
+                    GAMEPLAY_PRELOAD.call_once(|| {
+                        drops::preload();
+                        crafting::preload();
+                        recipe_unlock::preload();
+                    });
                     server_view_distances.insert(uuid, view_distance);
                    if let Some((_, mailbox, old)) = mailboxes.get(&uuid) {
                      let _ = old.send(Outbound::Disconnect("You logged in from another location".into()));

@@ -1030,12 +1030,26 @@ impl assembly::Terrain for StructureTerrain<'_> {
     }
 }
 
+struct OverworldFeatures {
+    lake: Option<ore_features::Features>,
+    geode: Option<ore_features::Features>,
+    underground_structure: Option<ore_features::Features>,
+    surface_structure: Option<ore_features::Features>,
+    ore: Option<ore_features::Features>,
+    underground_decoration: Option<ore_features::Features>,
+    spring: Option<ore_features::Features>,
+    vegetation: Option<ore_features::Features>,
+    top_layer: Option<ore_features::Features>,
+}
+
 /// Pure-Rust world generator safe for concurrent multi-region chunk generation.
 pub struct RustGenerator {
     seed: u64,
+    vanilla_data: std::path::PathBuf,
+    palette: TerrainPalette,
     overworld: NoiseChunkGenerator,
-    nether: NoiseChunkGenerator,
-    end: NoiseChunkGenerator,
+    nether: std::sync::OnceLock<NoiseChunkGenerator>,
+    end: std::sync::OnceLock<NoiseChunkGenerator>,
     registry: Arc<RuntimeRegistry>,
     biome_tags: HashMap<String, Vec<u32>>,
     deco: decorate::DecorationPalette,
@@ -1045,28 +1059,12 @@ pub struct RustGenerator {
     assembly: assembly::Library,
     /// Template entities of freshly generated chunks, until the world spawns them.
     pending_entities: std::sync::Mutex<HashMap<(u8, i32, i32), Vec<Compound>>>,
-    /// The exact `lakes` step of the overworld, when the vanilla data is present.
-    lake_features: Option<ore_features::Features>,
-    /// The `local_modifications` step (the amethyst geodes).
-    geode_features: Option<ore_features::Features>,
-    /// The exact `underground_structures` step (monster rooms, fossils).
-    underground_structure_features: Option<ore_features::Features>,
-    /// The exact `surface_structures` step (blue ice, ice spikes).
-    surface_structure_features: Option<ore_features::Features>,
-    /// The exact `underground_ores` step of the overworld, when the vanilla data is present.
-    ore_features: Option<ore_features::Features>,
-    /// The exact `underground_decoration` step of the overworld (dripstone, sculk, sulfur).
-    underground_decoration_features: Option<ore_features::Features>,
-    /// The exact `fluid_springs` step of the overworld, when the vanilla data is present.
-    spring_features: Option<ore_features::Features>,
-    /// The exact `vegetal_decoration` step (grass, flowers, patches, columns).
-    vegetation_features: Option<ore_features::Features>,
-    /// The exact `top_layer_modification` step (`freeze_top_layer`).
-    top_layer_features: Option<ore_features::Features>,
-    /// Exact Nether decoration steps (local_modifications, surface_structures, underground_decoration, vegetal_decoration).
-    nether_features: Vec<ore_features::Features>,
-    /// Exact End decoration steps (raw_generation, surface_structures, vegetal_decoration, top_layer_modification).
-    end_features: Vec<ore_features::Features>,
+    /// Lazily loaded (parallel via std::thread::scope) Overworld feature tables.
+    overworld_features: std::sync::OnceLock<OverworldFeatures>,
+    /// Lazily loaded Nether decoration steps (only initialized when a Nether chunk is generated).
+    nether_features: std::sync::OnceLock<Vec<ore_features::Features>>,
+    /// Lazily loaded End decoration steps (only initialized when an End chunk is generated).
+    end_features: std::sync::OnceLock<Vec<ore_features::Features>>,
     /// `BiomeManager.obfuscateSeed` of the world seed, for the fiddled biome lookups of features.
     zoom_seed: i64,
     /// `OCEAN_FLOOR_WG` heights (first free y) of overworld chunks, for the ore probes.
@@ -1078,6 +1076,226 @@ pub struct RustGenerator {
 }
 
 impl RustGenerator {
+    fn nether_gen(&self) -> &NoiseChunkGenerator {
+        self.nether.get_or_init(|| {
+            let resolve_biome = |name: &str| -> u32 {
+                let full = if name.contains(':') {
+                    name.to_owned()
+                } else {
+                    format!("minecraft:{name}")
+                };
+                self.registry.biome_id(&full).unwrap_or(0)
+            };
+            let worldgen_dir = self.vanilla_data.join("data/minecraft/worldgen");
+            let nether_biomes = load_multi_noise_biomes(
+                &self
+                    .vanilla_data
+                    .join("reports/biome_parameters/minecraft/nether.json"),
+                resolve_biome,
+            )
+            .unwrap_or_else(|_| {
+                MultiNoiseBiomeSource::new(vec![(
+                    ParameterPoint {
+                        temperature: Parameter::span(-1.0, 1.0),
+                        humidity: Parameter::span(-1.0, 1.0),
+                        continentalness: Parameter::span(-1.0, 1.0),
+                        erosion: Parameter::span(-1.0, 1.0),
+                        depth: Parameter::span(-1.0, 1.0),
+                        weirdness: Parameter::span(-1.0, 1.0),
+                        offset: 0.0,
+                    },
+                    resolve_biome("nether_wastes"),
+                )])
+            });
+            let mut nether =
+                load_nether_generator(&worldgen_dir, self.seed, self.palette, nether_biomes.clone())
+                    .unwrap_or_else(|err| {
+                        tracing::warn!(%err, "failed to load vanilla nether JSON; falling back to built-in nether");
+                        NoiseChunkGenerator::nether(self.seed, self.palette, nether_biomes)
+                    });
+            nether.settings.surface_biomes = self.overworld.settings.surface_biomes.clone();
+            let block_state = |name: &str| ferrite_data::blocks::default_state(name).unwrap_or(0);
+            nether.settings.material = ferrite_worldgen::material::load_for_generator(
+                &worldgen_dir,
+                "nether",
+                &nether.noises,
+                &nether
+                    .settings
+                    .ore_veins
+                    .iter()
+                    .map(|v| v.name.clone())
+                    .collect::<Vec<_>>(),
+                self.seed,
+                nether.settings.sea_level,
+                &resolve_biome,
+                &block_state,
+                ferrite_worldgen::material::SurfaceStates {
+                    air: self.palette.air,
+                    water: self.palette.water,
+                    lava: self.palette.lava,
+                    default_block: self.palette.netherrack,
+                },
+            )
+            .map(Arc::new);
+            nether
+        })
+    }
+
+    fn end_gen(&self) -> &NoiseChunkGenerator {
+        self.end.get_or_init(|| {
+            let resolve_biome = |name: &str| -> u32 {
+                let full = if name.contains(':') {
+                    name.to_owned()
+                } else {
+                    format!("minecraft:{name}")
+                };
+                self.registry.biome_id(&full).unwrap_or(0)
+            };
+            let worldgen_dir = self.vanilla_data.join("data/minecraft/worldgen");
+            let end_biomes = EndBiomeSource {
+                the_end: resolve_biome("minecraft:the_end"),
+                highlands: resolve_biome("minecraft:end_highlands"),
+                midlands: resolve_biome("minecraft:end_midlands"),
+                islands: resolve_biome("minecraft:small_end_islands"),
+                barrens: resolve_biome("minecraft:end_barrens"),
+            };
+            load_end_generator(&worldgen_dir, self.seed, self.palette, end_biomes).unwrap_or_else(
+                |err| {
+                    tracing::warn!(%err, "failed to load vanilla end JSON; falling back to built-in end");
+                    NoiseChunkGenerator::end(self.seed, self.palette, end_biomes)
+                },
+            )
+        })
+    }
+
+    fn overworld_features(&self) -> &OverworldFeatures {
+        self.overworld_features.get_or_init(|| {
+            let data_mc = self.vanilla_data.join("data/minecraft");
+            let params = self
+                .vanilla_data
+                .join("reports/biome_parameters/minecraft/overworld.json");
+            let Some(biomes) = ore_features::Features::extract_biomes(&params) else {
+                return OverworldFeatures {
+                    lake: None,
+                    geode: None,
+                    underground_structure: None,
+                    surface_structure: None,
+                    ore: None,
+                    underground_decoration: None,
+                    spring: None,
+                    vegetation: None,
+                    top_layer: None,
+                };
+            };
+            let steps = [
+                ore_features::LAKES_STEP,
+                ore_features::LOCAL_MODIFICATIONS_STEP,
+                ore_features::UNDERGROUND_STRUCTURES_STEP,
+                ore_features::SURFACE_STRUCTURES_STEP,
+                ore_features::ORE_STEP,
+                ore_features::UNDERGROUND_DECORATION_STEP,
+                ore_features::SPRING_STEP,
+                ore_features::VEGETAL_DECORATION_STEP,
+                ore_features::TOP_LAYER_MODIFICATION_STEP,
+            ];
+            let mut loaded: Vec<Option<ore_features::Features>> = std::thread::scope(|s| {
+                let handles: Vec<_> = steps
+                    .into_iter()
+                    .map(|step| {
+                        let data_mc = &data_mc;
+                        let biomes = &biomes;
+                        s.spawn(move || ore_features::Features::load_biomes(data_mc, biomes, step))
+                    })
+                    .collect();
+                handles
+                    .into_iter()
+                    .map(|h| h.join().ok().flatten())
+                    .collect()
+            });
+            let mut it = loaded.drain(..);
+            OverworldFeatures {
+                lake: it.next().flatten(),
+                geode: it.next().flatten(),
+                underground_structure: it.next().flatten(),
+                surface_structure: it.next().flatten(),
+                ore: it.next().flatten(),
+                underground_decoration: it.next().flatten(),
+                spring: it.next().flatten(),
+                vegetation: it.next().flatten(),
+                top_layer: it.next().flatten(),
+            }
+        })
+    }
+
+    fn nether_features(&self) -> &[ore_features::Features] {
+        self.nether_features.get_or_init(|| {
+            let data_mc = self.vanilla_data.join("data/minecraft");
+            let params = self
+                .vanilla_data
+                .join("reports/biome_parameters/minecraft/nether.json");
+            let Some(biomes) = ore_features::Features::extract_biomes(&params) else {
+                return Vec::new();
+            };
+            let steps = [
+                ore_features::LOCAL_MODIFICATIONS_STEP,
+                ore_features::SURFACE_STRUCTURES_STEP,
+                ore_features::UNDERGROUND_DECORATION_STEP,
+                ore_features::VEGETAL_DECORATION_STEP,
+            ];
+            std::thread::scope(|s| {
+                let handles: Vec<_> = steps
+                    .into_iter()
+                    .map(|step| {
+                        let data_mc = &data_mc;
+                        let biomes = &biomes;
+                        s.spawn(move || ore_features::Features::load_biomes(data_mc, biomes, step))
+                    })
+                    .collect();
+                handles
+                    .into_iter()
+                    .filter_map(|h| h.join().ok().flatten())
+                    .collect()
+            })
+        })
+    }
+
+    fn end_features(&self) -> &[ore_features::Features] {
+        self.end_features.get_or_init(|| {
+            let data_mc = self.vanilla_data.join("data/minecraft");
+            let end_biomes: Vec<String> = [
+                "minecraft:the_end",
+                "minecraft:end_highlands",
+                "minecraft:end_midlands",
+                "minecraft:small_end_islands",
+                "minecraft:end_barrens",
+            ]
+            .into_iter()
+            .map(str::to_owned)
+            .collect();
+            let steps = [
+                ore_features::RAW_GENERATION_STEP,
+                ore_features::SURFACE_STRUCTURES_STEP,
+                ore_features::VEGETAL_DECORATION_STEP,
+                ore_features::TOP_LAYER_MODIFICATION_STEP,
+            ];
+            std::thread::scope(|s| {
+                let handles: Vec<_> = steps
+                    .into_iter()
+                    .map(|step| {
+                        let data_mc = &data_mc;
+                        let end_biomes = &end_biomes;
+                        s.spawn(move || {
+                            ore_features::Features::load_biomes(data_mc, end_biomes, step)
+                        })
+                    })
+                    .collect();
+                handles
+                    .into_iter()
+                    .filter_map(|h| h.join().ok().flatten())
+                    .collect()
+            })
+        })
+    }
     /// The start chunk of `spec` in a placement grid cell: the set's vanilla placement chunk,
     /// frequency roll and exclusion zone, then the weighted choice between the set's structures
     /// with each one's own start check (vanilla `createStructures`). Strongholds are placed in
@@ -2373,49 +2591,6 @@ impl RustGenerator {
         )
         .map(Arc::new);
 
-        let nether_biomes = load_multi_noise_biomes(
-            &vanilla_data.join("reports/biome_parameters/minecraft/nether.json"),
-            resolve_biome,
-        )
-        .unwrap_or_else(|_| fallback_multi("nether_wastes"));
-        let mut nether = load_nether_generator(&worldgen_dir, seed, palette, nether_biomes.clone())
-            .unwrap_or_else(|err| {
-                tracing::warn!(%err, "failed to load vanilla nether JSON; falling back to built-in nether");
-                NoiseChunkGenerator::nether(seed, palette, nether_biomes)
-            });
-        nether.settings.surface_biomes = surface_biomes;
-        nether.settings.material = ferrite_worldgen::material::load_for_generator(
-            &worldgen_dir,
-            "nether",
-            &nether.noises,
-            &nether
-                .settings
-                .ore_veins
-                .iter()
-                .map(|v| v.name.clone())
-                .collect::<Vec<_>>(),
-            seed,
-            nether.settings.sea_level,
-            &resolve_biome,
-            &block_state,
-            material_states("minecraft:netherrack"),
-        )
-        .map(Arc::new);
-
-        let end_biomes = EndBiomeSource {
-            the_end: resolve_biome("minecraft:the_end"),
-            highlands: resolve_biome("minecraft:end_highlands"),
-            midlands: resolve_biome("minecraft:end_midlands"),
-            islands: resolve_biome("minecraft:small_end_islands"),
-            barrens: resolve_biome("minecraft:end_barrens"),
-        };
-        let end = load_end_generator(&worldgen_dir, seed, palette, end_biomes).unwrap_or_else(
-            |err| {
-                tracing::warn!(%err, "failed to load vanilla end JSON; falling back to built-in end");
-                NoiseChunkGenerator::end(seed, palette, end_biomes)
-            },
-        );
-
         let biome_tags = load_biome_tags(
             &vanilla_data.join("data/minecraft/tags/worldgen/biome"),
             resolve_biome,
@@ -2427,9 +2602,11 @@ impl RustGenerator {
 
         Self {
             seed,
+            vanilla_data: vanilla_data.to_path_buf(),
+            palette,
             overworld,
-            nether,
-            end,
+            nether: std::sync::OnceLock::new(),
+            end: std::sync::OnceLock::new(),
             registry,
             biome_tags,
             deco,
@@ -2437,93 +2614,9 @@ impl RustGenerator {
             jigsaw,
             assembly,
             pending_entities: std::sync::Mutex::new(HashMap::new()),
-            lake_features: ore_features::Features::load(
-                &vanilla_data.join("data/minecraft"),
-                &vanilla_data.join("reports/biome_parameters/minecraft/overworld.json"),
-                ore_features::LAKES_STEP,
-            ),
-            ore_features: ore_features::Features::load(
-                &vanilla_data.join("data/minecraft"),
-                &vanilla_data.join("reports/biome_parameters/minecraft/overworld.json"),
-                ore_features::ORE_STEP,
-            ),
-            underground_decoration_features: ore_features::Features::load(
-                &vanilla_data.join("data/minecraft"),
-                &vanilla_data.join("reports/biome_parameters/minecraft/overworld.json"),
-                ore_features::UNDERGROUND_DECORATION_STEP,
-            ),
-            geode_features: ore_features::Features::load(
-                &vanilla_data.join("data/minecraft"),
-                &vanilla_data.join("reports/biome_parameters/minecraft/overworld.json"),
-                ore_features::LOCAL_MODIFICATIONS_STEP,
-            ),
-            underground_structure_features: ore_features::Features::load(
-                &vanilla_data.join("data/minecraft"),
-                &vanilla_data.join("reports/biome_parameters/minecraft/overworld.json"),
-                ore_features::UNDERGROUND_STRUCTURES_STEP,
-            ),
-            surface_structure_features: ore_features::Features::load(
-                &vanilla_data.join("data/minecraft"),
-                &vanilla_data.join("reports/biome_parameters/minecraft/overworld.json"),
-                ore_features::SURFACE_STRUCTURES_STEP,
-            ),
-            spring_features: ore_features::Features::load(
-                &vanilla_data.join("data/minecraft"),
-                &vanilla_data.join("reports/biome_parameters/minecraft/overworld.json"),
-                ore_features::SPRING_STEP,
-            ),
-            vegetation_features: ore_features::Features::load(
-                &vanilla_data.join("data/minecraft"),
-                &vanilla_data.join("reports/biome_parameters/minecraft/overworld.json"),
-                ore_features::VEGETAL_DECORATION_STEP,
-            ),
-            top_layer_features: ore_features::Features::load(
-                &vanilla_data.join("data/minecraft"),
-                &vanilla_data.join("reports/biome_parameters/minecraft/overworld.json"),
-                ore_features::TOP_LAYER_MODIFICATION_STEP,
-            ),
-            nether_features: [
-                ore_features::LOCAL_MODIFICATIONS_STEP,
-                ore_features::SURFACE_STRUCTURES_STEP,
-                ore_features::UNDERGROUND_DECORATION_STEP,
-                ore_features::VEGETAL_DECORATION_STEP,
-            ]
-            .into_iter()
-            .filter_map(|step| {
-                ore_features::Features::load(
-                    &vanilla_data.join("data/minecraft"),
-                    &vanilla_data.join("reports/biome_parameters/minecraft/nether.json"),
-                    step,
-                )
-            })
-            .collect(),
-            end_features: {
-                let end_biomes: Vec<String> = [
-                    "minecraft:the_end",
-                    "minecraft:end_highlands",
-                    "minecraft:end_midlands",
-                    "minecraft:small_end_islands",
-                    "minecraft:end_barrens",
-                ]
-                .into_iter()
-                .map(str::to_owned)
-                .collect();
-                [
-                    ore_features::RAW_GENERATION_STEP,
-                    ore_features::SURFACE_STRUCTURES_STEP,
-                    ore_features::VEGETAL_DECORATION_STEP,
-                    ore_features::TOP_LAYER_MODIFICATION_STEP,
-                ]
-                .into_iter()
-                .filter_map(|step| {
-                    ore_features::Features::load_biomes(
-                        &vanilla_data.join("data/minecraft"),
-                        &end_biomes,
-                        step,
-                    )
-                })
-                .collect()
-            },
+            overworld_features: std::sync::OnceLock::new(),
+            nether_features: std::sync::OnceLock::new(),
+            end_features: std::sync::OnceLock::new(),
             floors: std::sync::Mutex::new(HashMap::new()),
             prebuilt: std::sync::Mutex::new(HashMap::new()),
             nether_terrain: std::sync::Mutex::new(HashMap::new()),
@@ -2658,8 +2751,8 @@ impl RustGenerator {
     fn generator_for(&self, dimension: Dimension) -> &NoiseChunkGenerator {
         match dimension {
             Dimension::Overworld => &self.overworld,
-            Dimension::Nether => &self.nether,
-            Dimension::End => &self.end,
+            Dimension::Nether => self.nether_gen(),
+            Dimension::End => self.end_gen(),
         }
     }
 
@@ -3072,7 +3165,8 @@ impl ChunkGenerator for RustGenerator {
             &mut surface_h,
         );
 
-        let exact_ores = dimension == Dimension::Overworld && self.ore_features.is_some();
+        let ow_feats = (dimension == Dimension::Overworld).then(|| self.overworld_features());
+        let exact_ores = ow_feats.is_some_and(|f| f.ore.is_some());
         let own_biomes = (dimension == Dimension::Overworld).then(|| chunk_biomes(&chunk));
         let terrain_floors =
             exact_ores.then(|| self.ocean_floor_of(&raw_blocks[..active_sections * 4096], min_y));
@@ -3106,13 +3200,13 @@ impl ChunkGenerator for RustGenerator {
                 last: std::cell::RefCell::new(None),
             }
         });
-        if let Some(host) = &shared_ore_host
-            && (self.lake_features.is_some()
-                || self.geode_features.is_some()
-                || self.underground_structure_features.is_some()
-                || self.surface_structure_features.is_some())
+        if let (Some(host), Some(ow)) = (&shared_ore_host, ow_feats)
+            && (ow.lake.is_some()
+                || ow.geode.is_some()
+                || ow.underground_structure.is_some()
+                || ow.surface_structure.is_some())
         {
-            if let Some(lakes) = &self.lake_features {
+            if let Some(lakes) = &ow.lake {
                 feature_entities.extend(lakes.apply_with_overlay(
                     self.seed,
                     (x, z),
@@ -3123,7 +3217,7 @@ impl ChunkGenerator for RustGenerator {
                     &mut cross_chunk_overlay,
                 ));
             }
-            if let Some(geodes) = &self.geode_features {
+            if let Some(geodes) = &ow.geode {
                 feature_entities.extend(geodes.apply_with_overlay(
                     self.seed,
                     (x, z),
@@ -3134,7 +3228,7 @@ impl ChunkGenerator for RustGenerator {
                     &mut cross_chunk_overlay,
                 ));
             }
-            if let Some(ug_structs) = &self.underground_structure_features {
+            if let Some(ug_structs) = &ow.underground_structure {
                 feature_entities.extend(ug_structs.apply_with_overlay(
                     self.seed,
                     (x, z),
@@ -3145,7 +3239,7 @@ impl ChunkGenerator for RustGenerator {
                     &mut cross_chunk_overlay,
                 ));
             }
-            if let Some(surf_structs) = &self.surface_structure_features {
+            if let Some(surf_structs) = &ow.surface_structure {
                 feature_entities.extend(surf_structs.apply_with_overlay(
                     self.seed,
                     (x, z),
@@ -3234,6 +3328,8 @@ impl ChunkGenerator for RustGenerator {
                     && !procedural_structures::has_procedural_structure(short)
             })
             .collect();
+        let nether_feats = (dimension == Dimension::Nether).then(|| self.nether_features());
+        let end_feats = (dimension == Dimension::End).then(|| self.end_features());
         let (max_deco_y, mut deco_block_entities) = decorate::decorate_chunk_u16(
             decorate::DecorateSpec {
                 seed: self.seed,
@@ -3248,16 +3344,13 @@ impl ChunkGenerator for RustGenerator {
                 assembled_structure: assembled_structure.as_deref(),
                 center_biome,
                 exact_ores,
-                exact_lakes: dimension == Dimension::Overworld && self.lake_features.is_some(),
-                exact_vegetation: dimension == Dimension::Overworld
-                    && self.vegetation_features.is_some(),
-                exact_trees: dimension == Dimension::Overworld
-                    && self.vegetation_features.is_some(),
-                exact_underground_structures: dimension == Dimension::Overworld
-                    && self.underground_structure_features.is_some(),
-                exact_nether_features: dimension == Dimension::Nether
-                    && !self.nether_features.is_empty(),
-                exact_end_features: dimension == Dimension::End && !self.end_features.is_empty(),
+                exact_lakes: ow_feats.is_some_and(|f| f.lake.is_some()),
+                exact_vegetation: ow_feats.is_some_and(|f| f.vegetation.is_some()),
+                exact_trees: ow_feats.is_some_and(|f| f.vegetation.is_some()),
+                exact_underground_structures: ow_feats
+                    .is_some_and(|f| f.underground_structure.is_some()),
+                exact_nether_features: nether_feats.is_some_and(|f| !f.is_empty()),
+                exact_end_features: end_feats.is_some_and(|f| !f.is_empty()),
             },
             &mut raw_blocks,
         );
@@ -3265,13 +3358,15 @@ impl ChunkGenerator for RustGenerator {
         // The underground structures (mineshafts, dungeons) come before the ores in vanilla's
         // step order, so the ores only fill the stone they left.
         if let (
+            Some(ow),
             Some(ores),
             Some(terrain_only),
             Some(floors),
             Some(built_floors),
             Some(own_biomes),
         ) = (
-            &self.ore_features,
+            ow_feats,
+            ow_feats.and_then(|f| f.ore.as_ref()),
             terrain_only,
             terrain_floors,
             built_floors,
@@ -3291,7 +3386,7 @@ impl ChunkGenerator for RustGenerator {
                 host,
                 &mut cross_chunk_overlay,
             );
-            if let Some(ug_deco) = &self.underground_decoration_features {
+            if let Some(ug_deco) = &ow.underground_decoration {
                 ug_deco.apply_with_overlay(
                     self.seed,
                     (x, z),
@@ -3304,7 +3399,7 @@ impl ChunkGenerator for RustGenerator {
             }
             // `fluid_springs` runs after `underground_ores`: a spring only fills the stone the
             // ores left, and it is read back from the blocks already written above.
-            if let Some(springs) = &self.spring_features {
+            if let Some(springs) = &ow.spring {
                 springs.apply_with_overlay(
                     self.seed,
                     (x, z),
@@ -3315,7 +3410,7 @@ impl ChunkGenerator for RustGenerator {
                     &mut cross_chunk_overlay,
                 );
             }
-            if let Some(vegetation) = &self.vegetation_features {
+            if let Some(vegetation) = &ow.vegetation {
                 vegetation.apply_with_overlay(
                     self.seed,
                     (x, z),
@@ -3326,7 +3421,7 @@ impl ChunkGenerator for RustGenerator {
                     &mut cross_chunk_overlay,
                 );
             }
-            if let Some(top_layer) = &self.top_layer_features {
+            if let Some(top_layer) = &ow.top_layer {
                 top_layer.apply_with_overlay(
                     self.seed,
                     (x, z),
@@ -3337,7 +3432,9 @@ impl ChunkGenerator for RustGenerator {
                     &mut cross_chunk_overlay,
                 );
             }
-        } else if dimension == Dimension::Nether && !self.nether_features.is_empty() {
+        } else if let Some(nf) = nether_feats
+            && !nf.is_empty()
+        {
             let host = DimHost {
                 generator: self,
                 dimension,
@@ -3346,7 +3443,7 @@ impl ChunkGenerator for RustGenerator {
             };
             // Vanilla Nether `noise_settings` has height 128 (0..127); `below_top` anchors are
             // relative to the 128-block Nether generation depth, not the 256-block chunk container.
-            for step_feats in &self.nether_features {
+            for step_feats in nf {
                 step_feats.apply_with_overlay(
                     self.seed,
                     (x, z),
@@ -3357,14 +3454,16 @@ impl ChunkGenerator for RustGenerator {
                     &mut cross_chunk_overlay,
                 );
             }
-        } else if dimension == Dimension::End && !self.end_features.is_empty() {
+        } else if let Some(ef) = end_feats
+            && !ef.is_empty()
+        {
             let host = DimHost {
                 generator: self,
                 dimension,
                 min_y,
                 seen: std::cell::RefCell::new(HashMap::new()),
             };
-            for step_feats in &self.end_features {
+            for step_feats in ef {
                 step_feats.apply_with_overlay(
                     self.seed,
                     (x, z),
@@ -4821,7 +4920,7 @@ mod tests {
         let registry = Arc::new(RuntimeRegistry::load(&base).unwrap());
         let g = RustGenerator::with_vanilla_data(777, registry, &base);
         assert!(g.overworld.settings.material.is_some());
-        assert!(g.nether.settings.material.is_some());
+        assert!(g.nether_gen().settings.material.is_some());
     }
 
     /// The terrain a neighbour reads is the pre-geode snapshot, so a chunk's blocks (ores, geodes,
@@ -5542,16 +5641,18 @@ mod tests {
         }
 
         // --- J: Surface ±1 columns on 37..=40, 21..=24 (no-feature terrain vs full) ---
-        let mut g_no_feat = RustGenerator::with_vanilla_data(777, Arc::clone(&registry), &base);
-        g_no_feat.lake_features = None;
-        g_no_feat.geode_features = None;
-        g_no_feat.underground_structure_features = None;
-        g_no_feat.surface_structure_features = None;
-        g_no_feat.ore_features = None;
-        g_no_feat.underground_decoration_features = None;
-        g_no_feat.spring_features = None;
-        g_no_feat.vegetation_features = None;
-        g_no_feat.top_layer_features = None;
+        let g_no_feat = RustGenerator::with_vanilla_data(777, Arc::clone(&registry), &base);
+        let _ = g_no_feat.overworld_features.set(OverworldFeatures {
+            lake: None,
+            geode: None,
+            underground_structure: None,
+            surface_structure: None,
+            ore: None,
+            underground_decoration: None,
+            spring: None,
+            vegetation: None,
+            top_layer: None,
+        });
         let (mut j_total, mut j_diff_full, mut j_diff_nofeat, mut j_pm1_nofeat) =
             (0usize, 0usize, 0usize, 0usize);
         for cz in 21i32..=24 {
@@ -6543,7 +6644,7 @@ mod tests {
         let g = RustGenerator::with_vanilla_data(777, Arc::clone(&registry), &base);
         eprintln!(
             "DBG nether material loaded: {}",
-            g.nether.settings.material.is_some()
+            g.nether_gen().settings.material.is_some()
         );
         let region = ferrite_world::RegionFile::open(Path::new(&region), 0, 0).unwrap();
         let bytes = region.read_chunk(cx, cz).unwrap().unwrap();

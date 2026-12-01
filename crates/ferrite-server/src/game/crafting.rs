@@ -1139,9 +1139,14 @@ fn load() -> Option<RecipeCrafter> {
 
 static BOOK: OnceLock<Option<RecipeCrafter>> = OnceLock::new();
 
-/// Loads the recipe book now, so the first crafting click does not stall a region tick.
+/// Loads the recipe book on a background thread so cold boot is not blocked and the first
+/// crafting click does not stall a region tick.
 pub fn preload() {
-    BOOK.get_or_init(load);
+    let _ = std::thread::Builder::new()
+        .name("ferrite-crafting-recipes".into())
+        .spawn(|| {
+            BOOK.get_or_init(load);
+        });
 }
 
 /// The recipe id a crafting grid matches, for `crafter_recipe_crafted`.

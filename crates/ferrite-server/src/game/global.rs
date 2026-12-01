@@ -843,12 +843,15 @@ impl GlobalRegion {
         };
         match player.chat.update_session(id, data.clone()) {
             Ok(true) => {
-                let update = PlayerInfoChatSession {
-                    uuid: id,
-                    chat_session: Some(data),
-                };
+                let update = encode_for_fanout(
+                    self.shared_encoder.as_deref(),
+                    &PlayerInfoChatSession {
+                        uuid: id,
+                        chat_session: Some(data),
+                    },
+                );
                 for other in self.players.values() {
-                    send(other, &update);
+                    let _ = other.outbound.send(update.clone());
                 }
             }
             Ok(false) => {}
@@ -966,19 +969,27 @@ impl GlobalRegion {
     }
     pub fn leave(&mut self, id: Uuid) {
         if let Some(p) = self.players.remove(&id) {
+            let info_remove = encode_for_fanout(
+                self.shared_encoder.as_deref(),
+                &PlayerInfoRemove { uuids: vec![id] },
+            );
+            let mut entity_remove = None;
             for other in self.players.values() {
-                send(other, &PlayerInfoRemove { uuids: vec![id] });
+                let _ = other.outbound.send(info_remove.clone());
                 if self
                     .visible
                     .get_mut(&other.uuid)
                     .is_some_and(|seen| seen.remove(&id).is_some())
                 {
-                    send(
-                        other,
-                        &RemoveEntities {
-                            ids: vec![VarInt(p.entity)],
-                        },
-                    );
+                    let pkt = entity_remove.get_or_insert_with(|| {
+                        encode_for_fanout(
+                            self.shared_encoder.as_deref(),
+                            &RemoveEntities {
+                                ids: vec![VarInt(p.entity)],
+                            },
+                        )
+                    });
+                    let _ = other.outbound.send(pkt.clone());
                 }
             }
             self.visible.remove(&id);
@@ -1201,12 +1212,12 @@ impl GlobalRegion {
             self.observed_buf
                 .push(self.visible.remove(&p.uuid).unwrap_or_default());
         }
-        let threads = if n_players < 64 {
+        let threads = if n_players < 48 {
             1
         } else {
             std::thread::available_parallelism()
                 .map_or(1, |n| n.get())
-                .min(8)
+                .min(12)
         };
         if threads == 1 {
             run_tracking_chunk(

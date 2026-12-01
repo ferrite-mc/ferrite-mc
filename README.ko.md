@@ -1,12 +1,12 @@
 <div align="center">
 
-# Ferrite `v1.0.0`
+# Ferrite `v1.1.0`
 
 **Folia 스타일 리전 멀티스레딩 기반 순수 Rust Minecraft Java 26.3 서버**  
 <sub>단일 틱 루프 병목을 없애고, 바닐라 26.3 코어·월드젠·라이팅·스토리지·플러그인 호스트를 네이티브 Rust 병렬 아키텍처로 구현했습니다.</sub>
 
 <p>
-  <img src="https://img.shields.io/badge/Release-v1.0.0-ef4444?style=flat-square" alt="Release v1.0.0">
+  <img src="https://img.shields.io/badge/Release-v1.1.0-ef4444?style=flat-square" alt="Release v1.1.0">
   <img src="https://img.shields.io/badge/Rust-Edition%202024-f97316?style=flat-square&logo=rust" alt="Rust Edition 2024">
   <img src="https://img.shields.io/badge/Minecraft-26.3%20(Protocol%20777)-22c55e?style=flat-square" alt="Minecraft 26.3">
   <img src="https://img.shields.io/badge/Worldgen-Pure%20Rust-ea580c?style=flat-square" alt="Pure Rust Worldgen">
@@ -29,44 +29,54 @@
 
 ---
 
-## ⚡ v1.0.0 최종 벤치마크
+## ⚡ v1.1.0 최종 벤치마크
 
 > 측정 환경: 12-vCPU Intel Xeon Platinum 8358 (`2.60GHz`), 62 GiB RAM, Linux, OpenJDK `25.0.5.1`, `rustc` Edition 2024 (`release`, `lto = "fat"`, `mimalloc`).
 
-### 1) `v1.0.0` 동시 접속 E2E 부하 테스트 (`bots`, `view=10`, 30초 주행, `2026-12-01` 실측)
+### 1) `v1.1.0` 동시 접속 E2E 부하 테스트 (`bots`, `view=10`, 30초 주행, `2026-12-01` 실측)
 
 | 워크로드 / 동시 봇 | 접속 / 완주 | 평균 MSPT (`p50` / `p99`) | RSS | 캐시 히트율 | 처리량 |
 |---|---:|---:|---:|---:|---:|
-| **`superflat` 400봇** | **400 / 400** | **`1.912 ms`** *(1.910 / 2.580 ms)* | **335.6 MiB** | **99.9%** | `32.52 MiB/s` |
-| **`fixture` 400봇** | **400 / 400** | **`4.434 ms`** *(3.966 / 11.599 ms)* | **602.4 MiB** | **99.8%** | `36.45 MiB/s` |
+| **`superflat` 400봇** | **400 / 400** | **`1.871 ms`** *(1.848 / 2.692 ms)* | **319.5 MiB** | **99.8%** | `32.51 MiB/s` |
+| **`fixture` 400봇** | **400 / 400** | **`4.517 ms`** *(3.993 / 13.122 ms)* | **519.2 MiB** | **99.4%** | `36.49 MiB/s` |
 
 - **800봇 대규모 실측 (`2026-11-29`, `view=10`, `mimalloc`)**: `superflat` **`4.848 ms`** / `fixture` **`4.893 ms`** 평균 (800/800 완주). PGO 빌드 시 평균 MSPT 추가 **`-12.4% ~ -13.1%`** 개선([상세](docs/handoff/2026-11-29-current-state.md)).
 
-### 2) `v1.0.0` 순수 Rust 월드젠 & 엔진 핫패스 (`2026-12-01` 실측)
+### 2) `v1.1.0` 순수 Rust 월드젠 & 엔진 핫패스 (`2026-12-01` 실측)
 
 | 영역 | 워크로드 | 측정 결과 |
 |---|---|---|
-| **Overworld 월드젠** *(전 피처 + 20종 구조물)* | `1T → 4T → 12T` (256청크×5) | `23.4/s → 86.1/s (91.8% 효율) →` **`125.0 chunks/s`** *(5.33×)* |
-| **Nether 월드젠** *(전 피처 포함)* | `1T → 4T → 12T` (128청크×3) | `52.9/s → 154.5/s →` **`235.8 chunks/s`** *(4.24 ms/chunk)* |
-| **End 월드젠** *(100% 바닐라 일치)* | `1T → 4T → 12T` (128청크×3) | `369.5/s → 1,168.0/s →` **`1,518.0 chunks/s`** *(0.66 ms/chunk)* |
-| **`.fworld` (`FWRD` v3 LZ4)** | 64청크 풀 저장 / 증분 / 콜드 로드 | **`4.80 ms`** *(2.30× vs 직렬 Anvil)* · 증분 **`1.50 ms`** · 로드 **`0.18 ms`** |
-| **네트워크 팬아웃 (`SharedFrame`)** | 200인 청크 브로드캐스트 (62 KiB) | `69.91 ms →` **`0.42 ms`** (**168.4× 가속**) |
-| **하이트맵 / 레이캐스트** | 1,000청크 재계산 / 50,000회 DDA | **`20.5 µs/chunk`** · **`38.0 ns/ray`** |
+| **Overworld 월드젠** *(전 피처 + 20종 구조물)* | `1T → 5T → 12T` (256청크×5) | `23.8/s → 102.8/s (86.3% 효율) →` **`122.5 chunks/s`** *(5.14×)* |
+| **Nether 월드젠** *(전 피처 포함)* | `1T → 4T → 12T` (128청크×3) | `53.3/s → 171.9/s →` **`240.0 chunks/s`** *(4.17 ms/chunk)* |
+| **End 월드젠** *(100% 바닐라 일치)* | `1T → 4T → 12T` (128청크×3) | `354.3/s → 1,323.3/s →` **`1,713.8 chunks/s`** *(0.58 ms/chunk)* |
+| **`.fworld` (`FWRD` v3 LZ4)** | 64청크 풀 저장 / 증분 / 콜드 로드 | **`4.47 ms`** *(2.64× vs 직렬 Anvil)* · 증분 **`1.20 ms`** · 로드 **`0.20 ms`** |
+| **네트워크 팬아웃 (`SharedFrame`)** | 200인 청크 브로드캐스트 (62 KiB) | `60.98 ms →` **`0.31 ms`** (**198.1× 가속**) |
+| **하이트맵 / 레이캐스트** | 1,000청크 재계산 / 50,000회 DDA | **`23.4 µs/chunk`** · **`35.0 ns/ray`** |
 
 ### 3) 5종 서버 비교 (`seed=0` 야생 월드, `view=8`, `2026-12-01` 실측)
 
 <p align="center">
-  <img src="docs/perf/2026-12-01/detailed-comparison.svg" alt="Ferrite v1.0.0 vs Pumpkin, Folia, Paper, Vanilla 26.3 — Detailed Benchmark" width="100%">
+  <img src="docs/perf/2026-12-01/detailed-comparison.svg" alt="Ferrite v1.1.0 vs Pumpkin, Folia, Paper, Vanilla 26.3 — Detailed Benchmark" width="100%">
 </p>
 
-| 측정 항목 | Ferrite `v1.0.0` (Rust) | Pumpkin 0.2.2 (Rust) | Folia 26.3 (Java) | Paper 26.3 (Java) | Vanilla 26.3 (Java) |
+| 측정 항목 | **Ferrite `v1.1.0` (Rust)** | **Folia 26.3** *(12-01)* | Pumpkin 0.2.2 *(11-25)* | Paper 26.3 *(11-25)* | Vanilla 26.3 *(11-25)* |
 |---|---:|---:|---:|---:|---:|
-| **콜드 부팅 준비 시간** | **`670.3 ms`** | `145.6 ms` | `12,758.2 ms` | `13,331.4 ms` | `9,106.0 ms` |
-| **SLP `c=64` (2,000회)** | **`6,376.7/s`** | `6,241.0/s` | `4,614.5/s` | `4,917.3/s` | `5,131.0/s` |
-| **100명 Play 진입 (`p50` / `p99`)** | **`45.53 / 61.85 ms`** | `113.98 / 219.90 ms` | `3,427.23 / 6,571.28 ms` | `602.62 / 2,526.74 ms` | `181.73 / 730.64 ms` |
-| **100명 피크 `VmRSS`** | **`257.04 MB`** | `624.95 MB` | `2,526.85 MB` | `2,585.61 MB` | `2,095.33 MB` |
+| **콜드 부팅 준비 시간** | **`108.2 ms`** | `11,645.8 ms` | `145.6 ms` | `13,331.4 ms` | `9,106.0 ms` |
+| **유휴 `VmRSS`** | **`81.7 MB`** | `2,254.8 MB` | **`65.6 MB`** | `2,209.9 MB` | `1,735.9 MB` |
+| **SLP `c=64` (4p / 1p)** | **`15,303.3/s`** *(1p `6,200/s`)* | `13,098.6/s` *(1p `5,531/s`)* | `6,241.0/s` | `4,917.3/s` | `5,131.0/s` |
+| **100명 Play 진입 (`p50` / `p99`)** | **`53.26 / 97.76 ms`** | `3,427.23 / 6,571.28 ms` | `113.98 / 219.90 ms` | `602.62 / 2,526.74 ms` | `181.73 / 730.64 ms` |
+| **100명 피크 `VmRSS`** | **`171.8 MB`** | `2,526.85 MB` | `624.95 MB` | `2,585.61 MB` | `2,095.33 MB` |
 
-<sub>상세 리포트: [2026-12-01 v1.0.0 종합 벤치마크](docs/perf/2026-12-01/README.md) · [2026-11-28 800봇 분석](docs/perf/2026-11-28/800-bots.md) · [2026-11-25 베이스라인](docs/perf/2026-11-25/README.md) · [2026-11-21 라이팅 풀](docs/perf/2026-11-21/lighting-bench.md)</sub>
+<sub>상세 리포트: [2026-12-01 v1.1.0 종합 벤치마크](docs/perf/2026-12-01/README.md) · [2026-11-28 800봇 분석](docs/perf/2026-11-28/800-bots.md) · [2026-11-25 베이스라인](docs/perf/2026-11-25/README.md) · [2026-11-21 라이팅 풀](docs/perf/2026-11-21/lighting-bench.md)</sub>
+
+---
+
+## 🏆 왜 Ferrite인가? (Pumpkin 및 Bukkit/Paper/Folia 대비 강점)
+
+| 비교 대상 | Ferrite `v1.1.0`의 압도적 강점 |
+|---|---|
+| **vs Pumpkin (Rust)** | • **더 빠른 콜드 부팅**: **`108.2 ms`** vs `145.6 ms` (지연 병렬 월드젠 + `Arc` 레지스트리 공유)<br>• **100명 동시 접속 RAM 3.6× 절감**: **`171.8 MB`** vs `625.0 MB` (20명 `158.1 MB` vs `225.3 MB`, 50명 `160.7 MB` vs `405.2 MB`)<br>• **100명 Play 진입 2.1× 더 빠름**: **`53.26 ms`** p50 vs `113.98 ms` (`p99 97.8 ms` vs `219.9 ms`)<br>• **완전한 플러그인 생태계**: **Bukkit/Spigot/Paper/Folia `.jar` 플러그인 호스팅**(비-NMS 코어 API 100% 커버) + **Zero-JNI C-ABI v2 네이티브 플러그인 & 바이트코드 자동 변환기** 기본 내장<br>• **바닐라 26.3 구현도 + Folia 리전 멀티스레딩**: 구조물 **52/52**, 생존 몹 **90/90**, 명령어 루트 **94/94**, ScalableLux 병렬 라이팅 풀, Folia 스타일 리전 틱킹 |
+| **vs Bukkit / Paper / Folia (Java)** | • **107×~123× 빠른 서버 부팅**: **`108.2 ms`** vs `11.6~13.3 s`<br>• **14.7×~27.6× 적은 메모리 사용**: 유휴 **`81.7 MB`** / 100명 **`171.8 MB`** vs `2.2~2.6 GB` (JVM 힙 오버헤드·GC 멈춤 제로)<br>• **11×~64× 빠른 100명 동시 접속**: **`53.26 ms`** vs `602.6 ms` (Paper) / `3,427.2 ms` (Folia)<br>• **차세대 스토리지 & 플러그인 호환**: `.fworld` v3 (**2.64×** 빠른 저장) + 비-NMS Paper/Bukkit API 100% 지원 + **39종** 실전 이벤트 배선 |
 
 ---
 

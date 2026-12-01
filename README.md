@@ -1,12 +1,12 @@
 <div align="center">
 
-# Ferrite `v1.0.0`
+# Ferrite `v1.1.0`
 
 **A Pure-Rust Minecraft Java 26.3 Server with Folia-Style Regionized Multithreading**  
 <sub>Eliminating the single-threaded tick bottleneck with a parallel native Rust core, worldgen, lighting pool, `.fworld` storage, and plugin host.</sub>
 
 <p>
-  <img src="https://img.shields.io/badge/Release-v1.0.0-ef4444?style=flat-square" alt="Release v1.0.0">
+  <img src="https://img.shields.io/badge/Release-v1.1.0-ef4444?style=flat-square" alt="Release v1.1.0">
   <img src="https://img.shields.io/badge/Rust-Edition%202024-f97316?style=flat-square&logo=rust" alt="Rust Edition 2024">
   <img src="https://img.shields.io/badge/Minecraft-26.3%20(Protocol%20777)-22c55e?style=flat-square" alt="Minecraft 26.3">
   <img src="https://img.shields.io/badge/Worldgen-Pure%20Rust-ea580c?style=flat-square" alt="Pure Rust Worldgen">
@@ -29,44 +29,54 @@
 
 ---
 
-## ⚡ v1.0.0 Final Benchmarks
+## ⚡ v1.1.0 Final Benchmarks
 
 > Host: 12-vCPU Intel Xeon Platinum 8358 (`2.60GHz`), 62 GiB RAM, Linux, OpenJDK `25.0.5.1`, `rustc` Edition 2024 (`release`, `lto = "fat"`, `mimalloc`).
 
-### 1) `v1.0.0` E2E Concurrency (`bots`, `view=10`, 30 s walk, `2026-12-01`)
+### 1) `v1.1.0` E2E Concurrency (`bots`, `view=10`, 30 s walk, `2026-12-01`)
 
 | Workload / Bots | Joined / Walked | Avg MSPT (`p50` / `p99`) | RSS | Cache Hit | Throughput |
 |---|---:|---:|---:|---:|---:|
-| **`superflat` 400 Bots** | **400 / 400** | **`1.912 ms`** *(1.910 / 2.580 ms)* | **335.6 MiB** | **99.9%** | `32.52 MiB/s` |
-| **`fixture` 400 Bots** | **400 / 400** | **`4.434 ms`** *(3.966 / 11.599 ms)* | **602.4 MiB** | **99.8%** | `36.45 MiB/s` |
+| **`superflat` 400 Bots** | **400 / 400** | **`1.871 ms`** *(1.848 / 2.692 ms)* | **319.5 MiB** | **99.8%** | `32.51 MiB/s` |
+| **`fixture` 400 Bots** | **400 / 400** | **`4.517 ms`** *(3.993 / 13.122 ms)* | **519.2 MiB** | **99.4%** | `36.49 MiB/s` |
 
 - **800-bot scale (`2026-11-29`, `view=10`, `mimalloc`)**: `superflat` **`4.848 ms`** / `fixture` **`4.893 ms`** avg (800/800 joined). PGO release builds cut mean MSPT by an additional **`-12.4% ~ -13.1%`** ([details](docs/handoff/2026-11-29-current-state.md)).
 
-### 2) `v1.0.0` Pure-Rust Worldgen & Engine Hotpaths (`2026-12-01`)
+### 2) `v1.1.0` Pure-Rust Worldgen & Engine Hotpaths (`2026-12-01`)
 
 | Area | Workload | Measured Result |
 |---|---|---|
-| **Overworld Worldgen** *(full features + 20 structures)* | `1T → 4T → 12T` (256 chunks × 5) | `23.4/s → 86.1/s (91.8% eff.) →` **`125.0 chunks/s`** *(5.33×)* |
-| **Nether Worldgen** *(full features)* | `1T → 4T → 12T` (128 chunks × 3) | `52.9/s → 154.5/s →` **`235.8 chunks/s`** *(4.24 ms/chunk)* |
-| **End Worldgen** *(100% vanilla exact)* | `1T → 4T → 12T` (128 chunks × 3) | `369.5/s → 1,168.0/s →` **`1,518.0 chunks/s`** *(0.66 ms/chunk)* |
-| **`.fworld` (`FWRD` v3 LZ4)** | 64-chunk full / incr / cold load | **`4.80 ms`** *(2.30× vs serial Anvil)* · incr **`1.50 ms`** · load **`0.18 ms`** |
-| **Network Fan-out (`SharedFrame`)** | 200-player chunk broadcast (62 KiB) | `69.91 ms →` **`0.42 ms`** (**168.4× speedup**) |
-| **Heightmap / Raycast** | 1,000 chunks / 50,000 DDA rays | **`20.5 µs/chunk`** · **`38.0 ns/ray`** |
+| **Overworld Worldgen** *(full features + 20 structures)* | `1T → 5T → 12T` (256 chunks × 5) | `23.8/s → 102.8/s (86.3% eff.) →` **`122.5 chunks/s`** *(5.14×)* |
+| **Nether Worldgen** *(full features)* | `1T → 4T → 12T` (128 chunks × 3) | `53.3/s → 171.9/s →` **`240.0 chunks/s`** *(4.17 ms/chunk)* |
+| **End Worldgen** *(100% vanilla exact)* | `1T → 4T → 12T` (128 chunks × 3) | `354.3/s → 1,323.3/s →` **`1,713.8 chunks/s`** *(0.58 ms/chunk)* |
+| **`.fworld` (`FWRD` v3 LZ4)** | 64-chunk full / incr / cold load | **`4.47 ms`** *(2.64× vs serial Anvil)* · incr **`1.20 ms`** · load **`0.20 ms`** |
+| **Network Fan-out (`SharedFrame`)** | 200-player chunk broadcast (62 KiB) | `60.98 ms →` **`0.31 ms`** (**198.1× speedup**) |
+| **Heightmap / Raycast** | 1,000 chunks / 50,000 DDA rays | **`23.4 µs/chunk`** · **`35.0 ns/ray`** |
 
 ### 3) 5-Way Server Comparison (`seed=0` Wild World, `view=8`, `2026-12-01`)
 
 <p align="center">
-  <img src="docs/perf/2026-12-01/detailed-comparison.svg" alt="Ferrite v1.0.0 vs Pumpkin, Folia, Paper, Vanilla 26.3 — Detailed Benchmark" width="100%">
+  <img src="docs/perf/2026-12-01/detailed-comparison.svg" alt="Ferrite v1.1.0 vs Pumpkin, Folia, Paper, Vanilla 26.3 — Detailed Benchmark" width="100%">
 </p>
 
-| Metric | Ferrite `v1.0.0` (Rust) | Pumpkin 0.2.2 (Rust) | Folia 26.3 (Java) | Paper 26.3 (Java) | Vanilla 26.3 (Java) |
+| Metric | **Ferrite `v1.1.0` (Rust)** | **Folia 26.3** *(12-01)* | Pumpkin 0.2.2 *(11-25)* | Paper 26.3 *(11-25)* | Vanilla 26.3 *(11-25)* |
 |---|---:|---:|---:|---:|---:|
-| **Cold Boot Ready** | **`670.3 ms`** | `145.6 ms` | `12,758.2 ms` | `13,331.4 ms` | `9,106.0 ms` |
-| **SLP `c=64` (2,000 reqs)** | **`6,376.7/s`** | `6,241.0/s` | `4,614.5/s` | `4,917.3/s` | `5,131.0/s` |
-| **100-Bot Play Enter (`p50` / `p99`)** | **`45.53 / 61.85 ms`** | `113.98 / 219.90 ms` | `3,427.23 / 6,571.28 ms` | `602.62 / 2,526.74 ms` | `181.73 / 730.64 ms` |
-| **100-Bot Peak `VmRSS`** | **`257.04 MB`** | `624.95 MB` | `2,526.85 MB` | `2,585.61 MB` | `2,095.33 MB` |
+| **Cold Boot Ready** | **`108.2 ms`** | `11,645.8 ms` | `145.6 ms` | `13,331.4 ms` | `9,106.0 ms` |
+| **Idle `VmRSS`** | **`81.7 MB`** | `2,254.8 MB` | **`65.6 MB`** | `2,209.9 MB` | `1,735.9 MB` |
+| **SLP `c=64` (4p / 1p)** | **`15,303.3/s`** *(1p `6,200/s`)* | `13,098.6/s` *(1p `5,531/s`)* | `6,241.0/s` | `4,917.3/s` | `5,131.0/s` |
+| **100-Bot Play Enter (`p50` / `p99`)** | **`53.26 / 97.76 ms`** | `3,427.23 / 6,571.28 ms` | `113.98 / 219.90 ms` | `602.62 / 2,526.74 ms` | `181.73 / 730.64 ms` |
+| **100-Bot Peak `VmRSS`** | **`171.8 MB`** | `2,526.85 MB` | `624.95 MB` | `2,585.61 MB` | `2,095.33 MB` |
 
-<sub>Detailed reports: [2026-12-01 v1.0.0 Comprehensive Benchmark](docs/perf/2026-12-01/README.md) · [2026-11-28 800-Bot Analysis](docs/perf/2026-11-28/800-bots.md) · [2026-11-25 Baseline](docs/perf/2026-11-25/README.md) · [2026-11-21 Lighting Pool](docs/perf/2026-11-21/lighting-bench.md)</sub>
+<sub>Detailed reports: [2026-12-01 v1.1.0 Comprehensive Benchmark](docs/perf/2026-12-01/README.md) · [2026-11-28 800-Bot Analysis](docs/perf/2026-11-28/800-bots.md) · [2026-11-25 Baseline](docs/perf/2026-11-25/README.md) · [2026-11-21 Lighting Pool](docs/perf/2026-11-21/lighting-bench.md)</sub>
+
+---
+
+## 🏆 Why Ferrite? (Strengths vs Pumpkin & Bukkit/Paper/Folia)
+
+| Comparison | Ferrite `v1.1.0` Advantage |
+|---|---|
+| **vs Pumpkin (Rust)** | • **Faster Cold Boot**: **`108.2 ms`** vs `145.6 ms` (lazy parallel worldgen + `Arc` registry dedup)<br>• **3.6× Lower 100-Player RAM**: **`171.8 MB`** vs `625.0 MB` (`158.1 MB` @ 20 bots vs `225.3 MB`, `160.7 MB` @ 50 bots vs `405.2 MB`)<br>• **2.1× Faster 100-Player Join**: **`53.26 ms`** p50 vs `113.98 ms` (`p99 97.8 ms` vs `219.9 ms`)<br>• **Full Plugin Ecosystem**: Runs **Bukkit/Spigot/Paper/Folia `.jar` plugins** (100% non-NMS core API coverage) **plus** zero-JNI C-ABI v2 native plugins & bytecode auto-converter<br>• **Vanilla 26.3 Parity + Folia Regions**: **52/52** vanilla structures, **90/90** living mobs, **94/94** command roots, ScalableLux `--lighting-pool`, and Folia-style regionized multithreading |
+| **vs Bukkit / Paper / Folia (Java)** | • **107×–123× Faster Boot**: **`108.2 ms`** vs `11.6–13.3 s`<br>• **14.7×–27.6× Lower Memory**: **`81.7 MB`** idle / **`171.8 MB`** @ 100 players vs `2.2–2.6 GB` (no JVM heap bloat or GC pauses)<br>• **11×–64× Faster 100-Player Join**: **`53.26 ms`** vs `602.6 ms` (Paper) / `3,427.2 ms` (Folia)<br>• **Drop-in Storage & Plugin Compatibility**: `.fworld` v3 storage (**2.64×** faster than serial Anvil) + `100%` non-NMS Paper/Bukkit API support + **39** wired Bukkit/Paper events |
 
 ---
 

@@ -2087,15 +2087,24 @@ fn floor(v: f64) -> i32 {
 impl Features {
     /// Loads `step` from `data_root` (`vanilla/<version>/generated/data/minecraft`) with the
     /// overworld biome order of the multi-noise `report`.
-    pub(super) fn load(data_root: &Path, report: &Path, step: usize) -> Option<Self> {
+    /// Extracts the ordered, deduplicated list of biome IDs from a biome-parameters report JSON.
+    pub(super) fn extract_biomes(report: &Path) -> Option<Vec<String>> {
         let parameters = read_json(report)?;
-        let mut biomes: Vec<String> = Vec::new();
-        for item in parameters["biomes"].as_array()? {
-            let name = item["biome"].as_str()?.to_owned();
-            if !biomes.contains(&name) {
-                biomes.push(name);
+        let arr = parameters["biomes"].as_array()?;
+        let mut seen = HashSet::with_capacity(64);
+        let mut biomes = Vec::with_capacity(64);
+        for item in arr {
+            let name = item["biome"].as_str()?;
+            if seen.insert(name) {
+                biomes.push(name.to_owned());
             }
         }
+        Some(biomes)
+    }
+
+    #[cfg(test)]
+    pub(super) fn load(data_root: &Path, report: &Path, step: usize) -> Option<Self> {
+        let biomes = Self::extract_biomes(report)?;
         Self::load_biomes(data_root, &biomes, step)
     }
 

@@ -105,7 +105,11 @@ fn status_config_fingerprint(config: &ServerConfig) -> u64 {
     config.max_players.hash(&mut h);
     (config.enforce_secure_profile && config.online_mode).hash(&mut h);
     config.motd.hash(&mut h);
-    config.favicon.as_deref().hash(&mut h);
+    config
+        .favicon
+        .as_ref()
+        .map(|f| (f.as_ptr() as usize, f.len()))
+        .hash(&mut h);
     h.finish()
 }
 
@@ -370,12 +374,12 @@ async fn read_packet<R: tokio::io::AsyncRead + Unpin>(
         if let Some(frame) = decoder.next_frame()? {
             return Ok(frame);
         }
-        let mut bytes = [0u8; 512];
-        let n = stream.read(&mut bytes).await?;
+        let n = stream
+            .read_buf(decoder.read_buf_mut_with_spare(512))
+            .await?;
         if n == 0 {
             bail!("connection closed");
         }
-        decoder.feed(&bytes[..n]);
     }
 }
 
@@ -387,12 +391,12 @@ async fn read_uncompressed_range<R: tokio::io::AsyncRead + Unpin>(
         if let Some(range) = decoder.next_uncompressed_range()? {
             return Ok(range);
         }
-        let mut bytes = [0u8; 512];
-        let n = stream.read(&mut bytes).await?;
+        let n = stream
+            .read_buf(decoder.read_buf_mut_with_spare(512))
+            .await?;
         if n == 0 {
             bail!("connection closed");
         }
-        decoder.feed(&bytes[..n]);
     }
 }
 
