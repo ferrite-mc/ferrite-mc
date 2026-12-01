@@ -18,12 +18,14 @@ use serde_json::Value;
 
 /// `GenerationStep.Decoration.LAKES`.
 pub(super) const LAKES_STEP: usize = 1;
-/// `GenerationStep.Decoration.LOCAL_MODIFICATIONS` (the amethyst geodes).
+/// `GenerationStep.Decoration.LOCAL_MODIFICATIONS` (amethyst geodes, icebergs).
 pub(super) const LOCAL_MODIFICATIONS_STEP: usize = 2;
 /// `GenerationStep.Decoration.UNDERGROUND_ORES`.
 pub(super) const ORE_STEP: usize = 6;
 /// `GenerationStep.Decoration.FLUID_SPRINGS`.
 pub(super) const SPRING_STEP: usize = 8;
+/// `GenerationStep.Decoration.VEGETAL_DECORATION`.
+pub(super) const VEGETAL_DECORATION_STEP: usize = 9;
 
 /// What the features read from the world around the chunk.
 pub(super) trait Host {
@@ -38,6 +40,55 @@ pub(super) trait Host {
 enum IntProvider {
     Constant(i32),
     Uniform(i32, i32),
+    BiasedToBottom(i32, i32),
+    Trapezoid(i32, i32, i32),
+    WeightedList(Vec<(i32, IntProvider)>),
+    Clamped {
+        source: Box<IntProvider>,
+        min: i32,
+        max: i32,
+    },
+}
+
+impl IntProvider {
+    fn sample(&self, random: &mut WorldgenRandom) -> i32 {
+        match self {
+            IntProvider::Constant(n) => *n,
+            IntProvider::Uniform(lo, hi) => between(random, *lo, *hi),
+            IntProvider::BiasedToBottom(lo, hi) => {
+                let bound = random.next_i32_bound(*hi - *lo + 1) + 1;
+                *lo + random.next_i32_bound(bound)
+            }
+            IntProvider::Trapezoid(min, max, plateau) => {
+                if *plateau == 0 && *max == -*min {
+                    return random.next_i32_bound(*max + 1) - random.next_i32_bound(*max + 1);
+                }
+                let range = *max - *min;
+                if *plateau >= range {
+                    between(random, *min, *max)
+                } else {
+                    let start = (range - *plateau) / 2;
+                    let end = range - start;
+                    *min + between(random, 0, end) + between(random, 0, start)
+                }
+            }
+            IntProvider::WeightedList(entries) => {
+                let total: i32 = entries.iter().map(|(w, _)| *w).sum();
+                if total <= 0 {
+                    return 0;
+                }
+                let mut pick = random.next_i32_bound(total);
+                for (w, prov) in entries {
+                    pick -= *w;
+                    if pick < 0 {
+                        return prov.sample(random);
+                    }
+                }
+                entries.last().map_or(0, |(_, p)| p.sample(random))
+            }
+            IntProvider::Clamped { source, min, max } => source.sample(random).clamp(*min, *max),
+        }
+    }
 }
 
 enum Anchor {
@@ -66,6 +117,8 @@ enum Height {
 enum HeightmapKind {
     OceanFloorWg,
     WorldSurfaceWg,
+    MotionBlocking,
+    MotionBlockingNoLeaves,
 }
 
 enum Modifier {
@@ -74,9 +127,9 @@ enum Modifier {
     HeightRange(Height),
     Biome,
     Rarity(i32),
-    /// `heightmap` (`OCEAN_FLOOR_WG` or `WORLD_SURFACE_WG`).
+    /// `heightmap` (`OCEAN_FLOOR_WG`, `WORLD_SURFACE_WG`, `MOTION_BLOCKING`, ...).
     Heightmap(HeightmapKind),
-    Offset([i32; 3]),
+    Offset([IntProvider; 3]),
     Filter(Predicate),
     EnvironmentScan {
         /// `+1` for `up`, `-1` for `down`.
@@ -90,6 +143,17 @@ enum Modifier {
         min_inclusive: i32,
         max_inclusive: i32,
     },
+    NoiseThresholdCount {
+        noise_level: f64,
+        below_noise: i32,
+        above_noise: i32,
+    },
+    NoiseBasedCount {
+        ratio: i32,
+        factor: f64,
+        offset: f64,
+    },
+    SurfaceWaterDepth(i32),
 }
 
 /// A `BlockPredicate`, evaluated at a position plus its offset.
@@ -100,6 +164,9 @@ enum Predicate {
     Fluids(HashSet<String>, [i32; 3]),
     Solid([i32; 3]),
     InsideWorldBounds([i32; 3]),
+    WouldSurvive(u16, [i32; 3]),
+    HasSturdyFace([i32; 3]),
+    Replaceable([i32; 3]),
     Not(Box<Predicate>),
     AnyOf(Vec<Predicate>),
     AllOf(Vec<Predicate>),
@@ -108,6 +175,61 @@ enum Predicate {
 enum StateProvider {
     Simple(u16),
     Rules(Vec<(Predicate, u16)>, u16),
+    Weighted(Vec<(i32, u16)>),
+    Noise {
+        noise: Arc<ferrite_worldgen::noise::NormalNoise>,
+        scale: f32,
+        states: Vec<u16>,
+    },
+    NoiseThreshold {
+        noise: Arc<ferrite_worldgen::noise::NormalNoise>,
+        scale: f32,
+        threshold: f32,
+        high_chance: f32,
+        default_state: u16,
+        low_states: Vec<u16>,
+        high_states: Vec<u16>,
+    },
+    DualNoise {
+        noise: Arc<ferrite_worldgen::noise::NormalNoise>,
+        scale: f32,
+        slow_noise: Arc<ferrite_worldgen::noise::NormalNoise>,
+        slow_scale: f32,
+        variety: (i32, i32),
+        states: Vec<u16>,
+    },
+}
+
+struct SubPlaced {
+    modifiers: Vec<Modifier>,
+    kind: Kind,
+}
+
+struct VegetationPatch {
+    replaceable: Arc<Vec<bool>>,
+    ground_state: StateProvider,
+    vegetation_feature: SubPlaced,
+    /// `floor` = -1 (down), `ceiling` = +1 (up).
+    surface_dir: i32,
+    depth: IntProvider,
+    extra_bottom_block_chance: f32,
+    vertical_range: i32,
+    vegetation_chance: f32,
+    xz_radius: IntProvider,
+    extra_edge_column_chance: f32,
+}
+
+struct BlockColumnLayer {
+    height: IntProvider,
+    state: StateProvider,
+}
+
+struct BlockColumn {
+    /// `+1` for `up`, `-1` for `down`.
+    direction: i32,
+    allowed_placement: Predicate,
+    prioritize_tip: bool,
+    layers: Vec<BlockColumnLayer>,
 }
 
 struct Disk {
@@ -184,6 +306,19 @@ enum Kind {
     Spring(Spring),
     Lake(Box<Lake>),
     Iceberg(u16),
+    SimpleBlock(Box<StateProvider>),
+    SimpleRandomSelector(Vec<SubPlaced>),
+    RandomSelector {
+        features: Vec<(f32, SubPlaced)>,
+        default: Box<SubPlaced>,
+    },
+    WeightedRandomSelector(Vec<(i32, SubPlaced)>),
+    RandomBooleanSelector {
+        on_true: Box<SubPlaced>,
+        on_false: Box<SubPlaced>,
+    },
+    VegetationPatch(Box<VegetationPatch>),
+    BlockColumn(Box<BlockColumn>),
 }
 
 enum Rule {
@@ -264,6 +399,28 @@ fn int_provider(value: &Value) -> Option<IntProvider> {
             value["min_inclusive"].as_i64()? as i32,
             value["max_inclusive"].as_i64()? as i32,
         )),
+        "biased_to_bottom" => Some(IntProvider::BiasedToBottom(
+            value["min_inclusive"].as_i64()? as i32,
+            value["max_inclusive"].as_i64()? as i32,
+        )),
+        "trapezoid" => Some(IntProvider::Trapezoid(
+            value["min"].as_i64()? as i32,
+            value["max"].as_i64()? as i32,
+            value["plateau"].as_i64().unwrap_or(0) as i32,
+        )),
+        "weighted_list" => {
+            let entries = value["distribution"]
+                .as_array()?
+                .iter()
+                .map(|e| Some((e["weight"].as_i64()? as i32, int_provider(&e["data"])?)))
+                .collect::<Option<Vec<_>>>()?;
+            (!entries.is_empty()).then_some(IntProvider::WeightedList(entries))
+        }
+        "clamped" => Some(IntProvider::Clamped {
+            source: Box::new(int_provider(&value["source"])?),
+            min: value["min_inclusive"].as_i64()? as i32,
+            max: value["max_inclusive"].as_i64()? as i32,
+        }),
         _ => None,
     }
 }
@@ -318,6 +475,12 @@ fn predicate(value: &Value) -> Option<Predicate> {
         )),
         "solid" => Some(Predicate::Solid(offset_of(value))),
         "inside_world_bounds" => Some(Predicate::InsideWorldBounds(offset_of(value))),
+        "would_survive" => Some(Predicate::WouldSurvive(
+            super::structure_blocks::parse_state_json(&value["state"])?,
+            offset_of(value),
+        )),
+        "has_sturdy_face" => Some(Predicate::HasSturdyFace(offset_of(value))),
+        "replaceable" => Some(Predicate::Replaceable(offset_of(value))),
         "not" => Some(Predicate::Not(Box::new(predicate(&value["predicate"])?))),
         "any_of" => Some(Predicate::AnyOf(list("predicates")?)),
         "all_of" => Some(Predicate::AllOf(list("predicates")?)),
@@ -325,32 +488,168 @@ fn predicate(value: &Value) -> Option<Predicate> {
     }
 }
 
-fn state_provider(value: &Value) -> Option<StateProvider> {
-    if value["type"].as_str().is_none() {
+fn build_normal_noise(
+    seed: u64,
+    value: &Value,
+) -> Option<Arc<ferrite_worldgen::noise::NormalNoise>> {
+    use ferrite_worldgen::random::LegacyRandom;
+    let first_octave = value["base_octave"]
+        .as_i64()
+        .or_else(|| value["firstOctave"].as_i64())? as i32;
+    if let Some(base_amp) = value["base_amplitude"].as_f64() {
+        let amps: Vec<f64> = value["amplitudes"]
+            .as_array()
+            .map(|a| a.iter().filter_map(Value::as_f64).collect())
+            .filter(|v: &Vec<f64>| !v.is_empty())
+            .unwrap_or_else(|| vec![1.0]);
+        return Some(Arc::new(
+            ferrite_worldgen::noise::NormalNoise::with_base_amplitude(
+                &mut LegacyRandom::new(seed),
+                first_octave,
+                &amps,
+                base_amp,
+            ),
+        ));
+    }
+    let amps: Vec<f64> = value["amplitudes"]
+        .as_array()?
+        .iter()
+        .map(Value::as_f64)
+        .collect::<Option<Vec<_>>>()?;
+    Some(Arc::new(ferrite_worldgen::noise::NormalNoise::new(
+        &mut LegacyRandom::new(seed),
+        first_octave,
+        &amps,
+    )))
+}
+
+fn state_provider(data_root: Option<&Path>, value: &Value) -> Option<StateProvider> {
+    if let Some(id) = value.as_str() {
+        if let Some(state) = crate::game::structure_template::parse_state(id) {
+            return Some(StateProvider::Simple(state));
+        }
+        let short = id.strip_prefix("minecraft:").unwrap_or(id);
+        let json =
+            read_json(&data_root?.join(format!("worldgen/block_state_provider/{short}.json")))?;
+        return state_provider(data_root, &json);
+    }
+    let Some(kind) = value["type"].as_str() else {
         return Some(StateProvider::Simple(
             super::structure_blocks::parse_state_json(value)?,
         ));
-    }
-    if value["type"].as_str()?.trim_start_matches("minecraft:") != "rule_based" {
-        return None;
-    }
-    let rules = value["rules"]
-        .as_array()?
-        .iter()
-        .map(|r| {
-            Some((
-                predicate(&r["if_true"])?,
-                super::structure_blocks::parse_state_json(&r["then"])?,
+    };
+    match kind.trim_start_matches("minecraft:") {
+        "simple_state_provider" => Some(StateProvider::Simple(
+            super::structure_blocks::parse_state_json(&value["state"])?,
+        )),
+        "rule_based" => {
+            let rules = value["rules"]
+                .as_array()?
+                .iter()
+                .map(|r| {
+                    Some((
+                        predicate(&r["if_true"])?,
+                        super::structure_blocks::parse_state_json(&r["then"])?,
+                    ))
+                })
+                .collect::<Option<Vec<_>>>()?;
+            Some(StateProvider::Rules(
+                rules,
+                super::structure_blocks::parse_state_json(&value["fallback"])?,
             ))
-        })
-        .collect::<Option<Vec<_>>>()?;
-    Some(StateProvider::Rules(
-        rules,
-        super::structure_blocks::parse_state_json(&value["fallback"])?,
-    ))
+        }
+        "weighted" | "weighted_state_provider" => {
+            let entries = value["entries"]
+                .as_array()?
+                .iter()
+                .map(|e| {
+                    Some((
+                        e["weight"].as_i64()? as i32,
+                        super::structure_blocks::parse_state_json(&e["data"])?,
+                    ))
+                })
+                .collect::<Option<Vec<_>>>()?;
+            (!entries.is_empty()).then_some(StateProvider::Weighted(entries))
+        }
+        "noise" | "noise_provider" => {
+            let seed = value["seed"].as_i64()? as u64;
+            let scale = value["scale"].as_f64()? as f32;
+            let noise = build_normal_noise(seed, &value["noise"])?;
+            let states = value["states"]
+                .as_array()?
+                .iter()
+                .map(super::structure_blocks::parse_state_json)
+                .collect::<Option<Vec<_>>>()?;
+            (!states.is_empty()).then_some(StateProvider::Noise {
+                noise,
+                scale,
+                states,
+            })
+        }
+        "noise_threshold" | "noise_threshold_provider" => {
+            let seed = value["seed"].as_i64()? as u64;
+            let scale = value["scale"].as_f64()? as f32;
+            let noise = build_normal_noise(seed, &value["noise"])?;
+            let threshold = value["threshold"].as_f64()? as f32;
+            let high_chance = value["high_chance"].as_f64()? as f32;
+            let default_state = super::structure_blocks::parse_state_json(&value["default_state"])?;
+            let low_states = value["low_states"]
+                .as_array()?
+                .iter()
+                .map(super::structure_blocks::parse_state_json)
+                .collect::<Option<Vec<_>>>()?;
+            let high_states = value["high_states"]
+                .as_array()?
+                .iter()
+                .map(super::structure_blocks::parse_state_json)
+                .collect::<Option<Vec<_>>>()?;
+            (!low_states.is_empty() && !high_states.is_empty()).then_some(
+                StateProvider::NoiseThreshold {
+                    noise,
+                    scale,
+                    threshold,
+                    high_chance,
+                    default_state,
+                    low_states,
+                    high_states,
+                },
+            )
+        }
+        "dual_noise" | "dual_noise_provider" => {
+            let seed = value["seed"].as_i64()? as u64;
+            let scale = value["scale"].as_f64()? as f32;
+            let slow_scale = value["slow_scale"].as_f64()? as f32;
+            let noise = build_normal_noise(seed, &value["noise"])?;
+            let slow_noise = build_normal_noise(seed, &value["slow_noise"])?;
+            let variety = match &value["variety"] {
+                Value::Array(arr) if arr.len() == 2 => {
+                    (arr[0].as_i64()? as i32, arr[1].as_i64()? as i32)
+                }
+                Value::Object(map) => (
+                    map.get("min_inclusive")?.as_i64()? as i32,
+                    map.get("max_inclusive")?.as_i64()? as i32,
+                ),
+                _ => return None,
+            };
+            let states = value["states"]
+                .as_array()?
+                .iter()
+                .map(super::structure_blocks::parse_state_json)
+                .collect::<Option<Vec<_>>>()?;
+            (!states.is_empty()).then_some(StateProvider::DualNoise {
+                noise,
+                scale,
+                slow_noise,
+                slow_scale,
+                variety,
+                states,
+            })
+        }
+        _ => None,
+    }
 }
 
-fn disk(value: &Value) -> Option<Disk> {
+fn disk(data_root: Option<&Path>, value: &Value) -> Option<Disk> {
     if value["type"].as_str()? != "minecraft:disk" {
         return None;
     }
@@ -358,14 +657,16 @@ fn disk(value: &Value) -> Option<Disk> {
         radius: int_provider(&value["radius"])?,
         half_height: value["half_height"].as_i64()? as i32,
         target: predicate(&value["target"])?,
-        provider: state_provider(&value["state_provider"])?,
+        provider: state_provider(data_root, &value["state_provider"])?,
     })
 }
 
 fn heightmap_kind(name: &str) -> Option<HeightmapKind> {
     match name {
-        "OCEAN_FLOOR_WG" => Some(HeightmapKind::OceanFloorWg),
-        "WORLD_SURFACE_WG" => Some(HeightmapKind::WorldSurfaceWg),
+        "OCEAN_FLOOR_WG" | "OCEAN_FLOOR" => Some(HeightmapKind::OceanFloorWg),
+        "WORLD_SURFACE_WG" | "WORLD_SURFACE" => Some(HeightmapKind::WorldSurfaceWg),
+        "MOTION_BLOCKING" => Some(HeightmapKind::MotionBlocking),
+        "MOTION_BLOCKING_NO_LEAVES" => Some(HeightmapKind::MotionBlockingNoLeaves),
         _ => None,
     }
 }
@@ -378,13 +679,31 @@ fn modifier(value: &Value) -> Option<Modifier> {
         "heightmap" => Some(Modifier::Heightmap(heightmap_kind(
             value["heightmap"].as_str()?,
         )?)),
-        "offset" => Some(Modifier::Offset([
-            value["x"].as_i64().unwrap_or(0) as i32,
-            value["y"].as_i64().unwrap_or(0) as i32,
-            value["z"].as_i64().unwrap_or(0) as i32,
-        ])),
+        "offset" => {
+            let axis = |k: &str| {
+                if value[k].is_null() {
+                    Some(IntProvider::Constant(0))
+                } else {
+                    int_provider(&value[k])
+                }
+            };
+            Some(Modifier::Offset([axis("x")?, axis("y")?, axis("z")?]))
+        }
         "block_predicate_filter" => Some(Modifier::Filter(predicate(&value["predicate"])?)),
         "rarity_filter" => Some(Modifier::Rarity(value["chance"].as_i64()? as i32)),
+        "noise_threshold_count" => Some(Modifier::NoiseThresholdCount {
+            noise_level: value["noise_level"].as_f64()?,
+            below_noise: value["below_noise"].as_i64()? as i32,
+            above_noise: value["above_noise"].as_i64()? as i32,
+        }),
+        "noise_based_count" => Some(Modifier::NoiseBasedCount {
+            ratio: value["noise_to_count_ratio"].as_i64()? as i32,
+            factor: value["noise_factor"].as_f64()?,
+            offset: value["noise_offset"].as_f64().unwrap_or(0.0),
+        }),
+        "surface_water_depth_filter" => Some(Modifier::SurfaceWaterDepth(
+            value["max_water_depth"].as_i64()? as i32,
+        )),
         "environment_scan" => {
             let direction = match value["direction_of_search"].as_str()? {
                 "up" => 1,
@@ -485,7 +804,7 @@ fn range_of(value: &Value, default: (i32, i32)) -> (i32, i32) {
     match int_provider(value) {
         Some(IntProvider::Constant(n)) => (n, n),
         Some(IntProvider::Uniform(lo, hi)) => (lo, hi),
-        None => default,
+        _ => default,
     }
 }
 
@@ -600,6 +919,132 @@ fn spring(value: &Value) -> Option<Spring> {
         valid_blocks: name_set(&value["valid_blocks"])?,
         state: spring_state(&value["state"])?,
     })
+}
+
+fn parse_sub_placed(data_root: &Path, value: &Value) -> Option<SubPlaced> {
+    let placed = match value {
+        Value::String(id) => read_json(&data_root.join(format!(
+            "worldgen/placed_feature/{}.json",
+            id.strip_prefix("minecraft:").unwrap_or(id)
+        )))?,
+        other => other.clone(),
+    };
+    let configured = match &placed["feature"] {
+        Value::String(id) => read_json(&data_root.join(format!(
+            "worldgen/feature/{}.json",
+            id.strip_prefix("minecraft:").unwrap_or(id)
+        )))?,
+        inline => inline.clone(),
+    };
+    let kind = parse_kind(data_root, &configured)?;
+    let modifiers = match placed["placement"].as_array() {
+        Some(list) => list.iter().map(modifier).collect::<Option<Vec<_>>>()?,
+        None => Vec::new(),
+    };
+    Some(SubPlaced { modifiers, kind })
+}
+
+fn parse_kind(data_root: &Path, value: &Value) -> Option<Kind> {
+    let ty = value["type"].as_str()?.trim_start_matches("minecraft:");
+    match ty {
+        "ore" => ore(value).map(Kind::Ore),
+        "disk" => disk(Some(data_root), value).map(Kind::Disk),
+        "geode" => geode(value).map(|g| Kind::Geode(Box::new(g))),
+        "spring_feature" => spring(value).map(Kind::Spring),
+        "lake" => lake(value).map(|l| Kind::Lake(Box::new(l))),
+        "iceberg" => iceberg(value).map(Kind::Iceberg),
+        "simple_block" => Some(Kind::SimpleBlock(Box::new(state_provider(
+            Some(data_root),
+            &value["to_place"],
+        )?))),
+        "simple_random_selector" => {
+            let list = value["features"]
+                .as_array()?
+                .iter()
+                .map(|v| parse_sub_placed(data_root, v))
+                .collect::<Option<Vec<_>>>()?;
+            (!list.is_empty()).then_some(Kind::SimpleRandomSelector(list))
+        }
+        "random_selector" => {
+            let features = value["features"]
+                .as_array()?
+                .iter()
+                .map(|e| {
+                    Some((
+                        e["chance"].as_f64()? as f32,
+                        parse_sub_placed(data_root, &e["feature"])?,
+                    ))
+                })
+                .collect::<Option<Vec<_>>>()?;
+            let default = Box::new(parse_sub_placed(data_root, &value["default"])?);
+            Some(Kind::RandomSelector { features, default })
+        }
+        "weighted_random_selector" => {
+            let entries = value["features"]
+                .as_array()?
+                .iter()
+                .map(|e| {
+                    Some((
+                        e["weight"].as_i64()? as i32,
+                        parse_sub_placed(data_root, &e["data"])?,
+                    ))
+                })
+                .collect::<Option<Vec<_>>>()?;
+            (!entries.is_empty()).then_some(Kind::WeightedRandomSelector(entries))
+        }
+        "random_boolean_selector" => Some(Kind::RandomBooleanSelector {
+            on_true: Box::new(parse_sub_placed(data_root, &value["feature_true"])?),
+            on_false: Box::new(parse_sub_placed(data_root, &value["feature_false"])?),
+        }),
+        "vegetation_patch" => {
+            let replaceable = tag_bitmap(value["replaceable"].as_str()?)?;
+            let ground_state = state_provider(Some(data_root), &value["ground_state"])?;
+            let vegetation_feature = parse_sub_placed(data_root, &value["vegetation_feature"])?;
+            let surface_dir = match value["surface"].as_str()? {
+                "floor" => -1,
+                "ceiling" => 1,
+                _ => return None,
+            };
+            Some(Kind::VegetationPatch(Box::new(VegetationPatch {
+                replaceable,
+                ground_state,
+                vegetation_feature,
+                surface_dir,
+                depth: int_provider(&value["depth"])?,
+                extra_bottom_block_chance: value["extra_bottom_block_chance"].as_f64()? as f32,
+                vertical_range: value["vertical_range"].as_i64()? as i32,
+                vegetation_chance: value["vegetation_chance"].as_f64()? as f32,
+                xz_radius: int_provider(&value["xz_radius"])?,
+                extra_edge_column_chance: value["extra_edge_column_chance"].as_f64()? as f32,
+            })))
+        }
+        "block_column" => {
+            let direction = match value["direction"].as_str()? {
+                "up" => 1,
+                "down" => -1,
+                _ => return None,
+            };
+            let allowed_placement = predicate(&value["allowed_placement"])?;
+            let prioritize_tip = value["prioritize_tip"].as_bool().unwrap_or(false);
+            let layers = value["layers"]
+                .as_array()?
+                .iter()
+                .map(|l| {
+                    Some(BlockColumnLayer {
+                        height: int_provider(&l["height"])?,
+                        state: state_provider(Some(data_root), &l["provider"])?,
+                    })
+                })
+                .collect::<Option<Vec<_>>>()?;
+            Some(Kind::BlockColumn(Box::new(BlockColumn {
+                direction,
+                allowed_placement,
+                prioritize_tip,
+                layers,
+            })))
+        }
+        _ => None,
+    }
 }
 
 fn ore(value: &Value) -> Option<Ore> {
@@ -894,15 +1339,7 @@ impl Features {
                 ))),
                 inline => Some(inline.clone()),
             };
-            let Some(kind) = configured.as_ref().and_then(|c| {
-                ore(c)
-                    .map(Kind::Ore)
-                    .or_else(|| disk(c).map(Kind::Disk))
-                    .or_else(|| geode(c).map(|g| Kind::Geode(Box::new(g))))
-                    .or_else(|| spring(c).map(Kind::Spring))
-                    .or_else(|| lake(c).map(|l| Kind::Lake(Box::new(l))))
-                    .or_else(|| iceberg(c).map(Kind::Iceberg))
-            }) else {
+            let Some(kind) = configured.as_ref().and_then(|c| parse_kind(data_root, c)) else {
                 continue;
             };
             let Some(modifiers) = placed["placement"]
@@ -981,66 +1418,141 @@ struct World<'a> {
     scratch: &'a mut Scratch,
 }
 
+fn biome_info_noise() -> &'static ferrite_worldgen::noise::SimplexNoise {
+    static NOISE: std::sync::OnceLock<ferrite_worldgen::noise::SimplexNoise> =
+        std::sync::OnceLock::new();
+    NOISE.get_or_init(|| {
+        ferrite_worldgen::noise::SimplexNoise::new(
+            &mut ferrite_worldgen::random::LegacyRandom::new(2345),
+        )
+    })
+}
+
 impl World<'_> {
     /// The depth-first walk of `FeaturePlacer.place` through the modifiers.
     fn run(&mut self, entry: &Entry, random: &mut WorldgenRandom, at: usize, pos: [i32; 3]) {
-        let Some(modifier) = entry.modifiers.get(at) else {
-            match &entry.kind {
+        self.run_modifiers(
+            &entry.modifiers,
+            &entry.kind,
+            entry.biomes.as_ref(),
+            random,
+            at,
+            pos,
+        );
+    }
+
+    fn run_modifiers(
+        &mut self,
+        modifiers: &[Modifier],
+        kind: &Kind,
+        biomes: Option<&HashSet<String>>,
+        random: &mut WorldgenRandom,
+        at: usize,
+        pos: [i32; 3],
+    ) {
+        let Some(modifier) = modifiers.get(at) else {
+            match kind {
                 Kind::Ore(ore) => self.place_ore(ore, random, pos),
                 Kind::Disk(disk) => self.place_disk(disk, random, pos),
                 Kind::Geode(geode) => self.place_geode(geode, random, pos),
                 Kind::Spring(spring) => self.place_spring(spring, pos),
                 Kind::Lake(lake) => self.place_lake(lake, random, pos),
                 Kind::Iceberg(state) => self.place_iceberg(*state, random, pos),
+                Kind::SimpleBlock(provider) => self.place_simple_block(provider, random, pos),
+                Kind::SimpleRandomSelector(list) => {
+                    let pick = random.next_i32_bound(list.len() as i32) as usize;
+                    let sub = &list[pick];
+                    self.run_modifiers(&sub.modifiers, &sub.kind, biomes, random, 0, pos);
+                }
+                Kind::RandomSelector { features, default } => {
+                    for (chance, sub) in features {
+                        if random.next_f32() < *chance {
+                            self.run_modifiers(&sub.modifiers, &sub.kind, biomes, random, 0, pos);
+                            return;
+                        }
+                    }
+                    self.run_modifiers(&default.modifiers, &default.kind, biomes, random, 0, pos);
+                }
+                Kind::WeightedRandomSelector(entries) => {
+                    let total: i32 = entries.iter().map(|(w, _)| *w).sum();
+                    if total <= 0 {
+                        return;
+                    }
+                    let mut pick = random.next_i32_bound(total);
+                    for (w, sub) in entries {
+                        pick -= *w;
+                        if pick < 0 {
+                            self.run_modifiers(&sub.modifiers, &sub.kind, biomes, random, 0, pos);
+                            return;
+                        }
+                    }
+                }
+                Kind::RandomBooleanSelector { on_true, on_false } => {
+                    let sub = if random.next_bool() {
+                        on_true
+                    } else {
+                        on_false
+                    };
+                    self.run_modifiers(&sub.modifiers, &sub.kind, biomes, random, 0, pos);
+                }
+                Kind::VegetationPatch(patch) => self.place_vegetation_patch(patch, random, pos),
+                Kind::BlockColumn(col) => self.place_block_column(col, random, pos),
             }
             return;
         };
         match modifier {
             Modifier::Count(count) => {
-                let n = match *count {
-                    IntProvider::Constant(n) => n,
-                    IntProvider::Uniform(lo, hi) => between(random, lo, hi),
-                };
+                let n = count.sample(random);
                 for _ in 0..n.max(0) {
-                    self.run(entry, random, at + 1, pos);
+                    self.run_modifiers(modifiers, kind, biomes, random, at + 1, pos);
                 }
             }
             Modifier::InSquare => {
                 let x = random.next_i32_bound(16) + pos[0];
                 let z = random.next_i32_bound(16) + pos[2];
-                self.run(entry, random, at + 1, [x, pos[1], z]);
+                self.run_modifiers(modifiers, kind, biomes, random, at + 1, [x, pos[1], z]);
             }
             Modifier::HeightRange(height) => {
                 let y = sample_height(height, random, self.min_y, self.depth);
-                self.run(entry, random, at + 1, [pos[0], y, pos[2]]);
+                self.run_modifiers(modifiers, kind, biomes, random, at + 1, [pos[0], y, pos[2]]);
             }
             Modifier::Biome => {
-                let keep = match &entry.biomes {
+                let keep = match biomes {
                     None => true,
                     Some(set) => set.contains(&self.host.biome(pos[0], pos[1], pos[2])),
                 };
                 if keep {
-                    self.run(entry, random, at + 1, pos);
+                    self.run_modifiers(modifiers, kind, biomes, random, at + 1, pos);
                 }
             }
-            Modifier::Heightmap(kind) => {
-                let height = self.heightmap_at(*kind, pos[0], pos[2]);
+            Modifier::Heightmap(hm) => {
+                let height = self.heightmap_at(*hm, pos[0], pos[2]);
                 if height > self.min_y {
-                    self.run(entry, random, at + 1, [pos[0], height, pos[2]]);
+                    self.run_modifiers(
+                        modifiers,
+                        kind,
+                        biomes,
+                        random,
+                        at + 1,
+                        [pos[0], height, pos[2]],
+                    );
                 }
             }
             Modifier::Offset(by) => {
-                let moved = [pos[0] + by[0], pos[1] + by[1], pos[2] + by[2]];
-                self.run(entry, random, at + 1, moved);
+                let dx = by[0].sample(random);
+                let dy = by[1].sample(random);
+                let dz = by[2].sample(random);
+                let moved = [pos[0] + dx, pos[1] + dy, pos[2] + dz];
+                self.run_modifiers(modifiers, kind, biomes, random, at + 1, moved);
             }
             Modifier::Filter(filter) => {
                 if self.test(filter, pos) {
-                    self.run(entry, random, at + 1, pos);
+                    self.run_modifiers(modifiers, kind, biomes, random, at + 1, pos);
                 }
             }
             Modifier::Rarity(chance) => {
                 if random.next_f32() < 1.0 / *chance as f32 {
-                    self.run(entry, random, at + 1, pos);
+                    self.run_modifiers(modifiers, kind, biomes, random, at + 1, pos);
                 }
             }
             Modifier::EnvironmentScan {
@@ -1058,7 +1570,7 @@ impl World<'_> {
                 let max_y = self.min_y + self.depth;
                 for _ in 0..*max_steps {
                     if self.test(target, cursor) {
-                        self.run(entry, random, at + 1, cursor);
+                        self.run_modifiers(modifiers, kind, biomes, random, at + 1, cursor);
                         return;
                     }
                     cursor[1] += *direction;
@@ -1072,7 +1584,7 @@ impl World<'_> {
                     }
                 }
                 if self.test(target, cursor) {
-                    self.run(entry, random, at + 1, cursor);
+                    self.run_modifiers(modifiers, kind, biomes, random, at + 1, cursor);
                 }
             }
             Modifier::SurfaceRelativeThreshold {
@@ -1083,7 +1595,44 @@ impl World<'_> {
                 let h = i64::from(self.heightmap_at(*heightmap, pos[0], pos[2]));
                 let y = i64::from(pos[1]);
                 if h + i64::from(*min_inclusive) <= y && y <= h + i64::from(*max_inclusive) {
-                    self.run(entry, random, at + 1, pos);
+                    self.run_modifiers(modifiers, kind, biomes, random, at + 1, pos);
+                }
+            }
+            Modifier::NoiseThresholdCount {
+                noise_level,
+                below_noise,
+                above_noise,
+            } => {
+                let v = biome_info_noise()
+                    .sample_2d(f64::from(pos[0]) / 200.0, f64::from(pos[2]) / 200.0)
+                    as f32 as f64;
+                let n = if v < *noise_level {
+                    *below_noise
+                } else {
+                    *above_noise
+                };
+                for _ in 0..n.max(0) {
+                    self.run_modifiers(modifiers, kind, biomes, random, at + 1, pos);
+                }
+            }
+            Modifier::NoiseBasedCount {
+                ratio,
+                factor,
+                offset,
+            } => {
+                let v = biome_info_noise()
+                    .sample_2d(f64::from(pos[0]) / *factor, f64::from(pos[2]) / *factor)
+                    as f32 as f64;
+                let n = ((v + *offset) * f64::from(*ratio)).ceil() as i32;
+                for _ in 0..n.max(0) {
+                    self.run_modifiers(modifiers, kind, biomes, random, at + 1, pos);
+                }
+            }
+            Modifier::SurfaceWaterDepth(max_depth) => {
+                let floor = self.heightmap_at(HeightmapKind::OceanFloorWg, pos[0], pos[2]);
+                let surface = self.heightmap_at(HeightmapKind::WorldSurfaceWg, pos[0], pos[2]);
+                if surface - floor <= *max_depth {
+                    self.run_modifiers(modifiers, kind, biomes, random, at + 1, pos);
                 }
             }
         }
@@ -1217,6 +1766,99 @@ impl World<'_> {
                 }
                 self.min_y
             }
+            HeightmapKind::MotionBlocking | HeightmapKind::MotionBlockingNoLeaves => {
+                let bit = match kind {
+                    HeightmapKind::MotionBlocking => ferrite_data::block_props::MOTION_BLOCKING,
+                    HeightmapKind::MotionBlockingNoLeaves => {
+                        ferrite_data::block_props::MOTION_BLOCKING_NO_LEAVES
+                    }
+                    _ => unreachable!(),
+                };
+                let top = self.min_y + self.depth - 1;
+                for y in (self.min_y..=top).rev() {
+                    if self
+                        .block_at(x, y, z)
+                        .is_some_and(|s| ferrite_data::block_props::get(s).heightmaps & bit != 0)
+                    {
+                        return y + 1;
+                    }
+                }
+                self.min_y
+            }
+        }
+    }
+
+    fn tag_has(tag: &'static str, state: u16) -> bool {
+        let Some((name, _)) = ferrite_data::blocks::state(state) else {
+            return false;
+        };
+        crate::game::block_tags::members(tag).is_some_and(|set| set.contains(name))
+    }
+
+    /// Vanilla `BlockState.canSurvive` for the vegetation blocks placed in `vegetal_decoration`.
+    fn can_survive(&self, state: u16, pos: [i32; 3]) -> bool {
+        let Some((name, _)) = ferrite_data::blocks::state(state) else {
+            return false;
+        };
+        let below = self.block_at(pos[0], pos[1] - 1, pos[2]);
+        let above = self.block_at(pos[0], pos[1] + 1, pos[2]);
+        let below_name = below.and_then(ferrite_data::blocks::state).map(|(n, _)| n);
+        match name {
+            "minecraft:lily_pad" => {
+                let cur_not_fluid = self
+                    .block_at(pos[0], pos[1], pos[2])
+                    .is_some_and(|s| ferrite_data::block_props::get(s).fluid.is_none());
+                cur_not_fluid
+                    && below.is_some_and(|s| Self::tag_has("minecraft:supports_lily_pad", s))
+            }
+            "minecraft:brown_mushroom" | "minecraft:red_mushroom" => {
+                below.is_some_and(|s| ferrite_data::block_props::get(s).is_solid_render)
+            }
+            "minecraft:spore_blossom" => {
+                above.is_some_and(|s| ferrite_data::block_props::get(s).full_collision)
+            }
+            "minecraft:moss_carpet" | "minecraft:pale_moss_carpet" => {
+                below.is_some_and(|s| !ferrite_data::block_props::get(s).is_air)
+            }
+            "minecraft:leaf_litter" => {
+                below.is_some_and(|s| ferrite_data::block_props::get(s).full_collision)
+            }
+            "minecraft:dead_bush" | "minecraft:short_dry_grass" | "minecraft:tall_dry_grass" => {
+                below.is_some_and(|s| Self::tag_has("minecraft:supports_dry_vegetation", s))
+            }
+            "minecraft:azalea" | "minecraft:flowering_azalea" => {
+                below.is_some_and(|s| Self::tag_has("minecraft:supports_azalea", s))
+            }
+            "minecraft:cactus" => {
+                let base_ok = below.is_some_and(|s| Self::tag_has("minecraft:supports_cactus", s));
+                let sides_ok = [(-1, 0), (1, 0), (0, -1), (0, 1)].iter().all(|&(dx, dz)| {
+                    self.block_at(pos[0] + dx, pos[1], pos[2] + dz)
+                        .is_none_or(|s| {
+                            !ferrite_data::block_props::get(s).blocks_motion
+                                && ferrite_data::blocks::state(s)
+                                    .is_none_or(|(n, _)| n != "minecraft:lava")
+                        })
+                });
+                base_ok && sides_ok
+            }
+            "minecraft:cactus_flower" => below.is_some_and(|s| {
+                below_name == Some("minecraft:cactus")
+                    || ferrite_data::block_props::get(s).full_collision
+            }),
+            "minecraft:sugar_cane" => {
+                if below_name == Some("minecraft:sugar_cane") {
+                    return true;
+                }
+                let soil = below.is_some_and(|s| Self::tag_has("minecraft:supports_sugar_cane", s));
+                soil && [(-1, 0), (1, 0), (0, -1), (0, 1)].iter().any(|&(dx, dz)| {
+                    self.block_at(pos[0] + dx, pos[1] - 1, pos[2] + dz)
+                        .is_some_and(|s| {
+                            Self::tag_has("minecraft:supports_sugar_cane_adjacently", s)
+                        })
+                })
+            }
+            "minecraft:pumpkin" | "minecraft:melon" => true,
+            _ => below.is_some_and(|s| Self::tag_has("minecraft:supports_vegetation", s)),
         }
     }
 
@@ -1247,9 +1889,332 @@ impl World<'_> {
                 let y = pos[1] + by[1];
                 y >= self.min_y && y < self.min_y + self.depth
             }
+            Predicate::WouldSurvive(state, by) => {
+                self.can_survive(*state, [pos[0] + by[0], pos[1] + by[1], pos[2] + by[2]])
+            }
+            Predicate::HasSturdyFace(by) => self
+                .block_at(pos[0] + by[0], pos[1] + by[1], pos[2] + by[2])
+                .is_some_and(|s| ferrite_data::block_props::get(s).full_collision),
+            Predicate::Replaceable(by) => self
+                .block_at(pos[0] + by[0], pos[1] + by[1], pos[2] + by[2])
+                .is_some_and(|s| ferrite_data::block_props::get(s).replaceable),
             Predicate::Not(inner) => !self.test(inner, pos),
             Predicate::AnyOf(list) => list.iter().any(|p| self.test(p, pos)),
             Predicate::AllOf(list) => list.iter().all(|p| self.test(p, pos)),
+        }
+    }
+
+    fn sample_provider(
+        &self,
+        provider: &StateProvider,
+        random: &mut WorldgenRandom,
+        pos: [i32; 3],
+    ) -> u16 {
+        let pick_by_noise = |states: &[u16], value: f32| -> u16 {
+            let clamped = ((1.0 + value) / 2.0).clamp(0.0, 0.9999);
+            states[(clamped * states.len() as f32) as usize]
+        };
+        match provider {
+            StateProvider::Simple(state) => *state,
+            StateProvider::Rules(rules, fallback) => rules
+                .iter()
+                .find(|(p, _)| self.test(p, pos))
+                .map_or(*fallback, |(_, state)| *state),
+            StateProvider::Weighted(entries) => {
+                let total: i32 = entries.iter().map(|(w, _)| *w).sum();
+                if total <= 0 {
+                    return entries[0].1;
+                }
+                let mut pick = random.next_i32_bound(total);
+                for (w, state) in entries {
+                    pick -= *w;
+                    if pick < 0 {
+                        return *state;
+                    }
+                }
+                entries.last().map_or(0, |(_, s)| *s)
+            }
+            StateProvider::Noise {
+                noise,
+                scale,
+                states,
+            } => {
+                let s = f64::from(*scale);
+                let v = noise.get_value(
+                    f64::from(pos[0]) * s,
+                    f64::from(pos[1]) * s,
+                    f64::from(pos[2]) * s,
+                ) as f32;
+                pick_by_noise(states, v)
+            }
+            StateProvider::NoiseThreshold {
+                noise,
+                scale,
+                threshold,
+                high_chance,
+                default_state,
+                low_states,
+                high_states,
+            } => {
+                let s = f64::from(*scale);
+                let v = noise.get_value(
+                    f64::from(pos[0]) * s,
+                    f64::from(pos[1]) * s,
+                    f64::from(pos[2]) * s,
+                ) as f32;
+                if f64::from(v) < f64::from(*threshold) {
+                    low_states[random.next_i32_bound(low_states.len() as i32) as usize]
+                } else if random.next_f32() < *high_chance {
+                    high_states[random.next_i32_bound(high_states.len() as i32) as usize]
+                } else {
+                    *default_state
+                }
+            }
+            StateProvider::DualNoise {
+                noise,
+                scale,
+                slow_noise,
+                slow_scale,
+                variety,
+                states,
+            } => {
+                let slow = slow_noise.get_value(
+                    f64::from(pos[0] as f32 * *slow_scale),
+                    f64::from(pos[1] as f32 * *slow_scale),
+                    f64::from(pos[2] as f32 * *slow_scale),
+                ) as f32 as f64;
+                let t = ((slow + 1.0) / 2.0).clamp(0.0, 1.0);
+                let count =
+                    (f64::from(variety.0) + t * f64::from(variety.1 + 1 - variety.0)) as usize;
+                let mut pool = Vec::with_capacity(count.max(1));
+                for i in 0..count {
+                    let v = noise.get_value(
+                        f64::from(pos[0] + i as i32 * 54545) * f64::from(*scale),
+                        f64::from(pos[1]) * f64::from(*scale),
+                        f64::from(pos[2] + i as i32 * 34234) * f64::from(*scale),
+                    ) as f32;
+                    pool.push(pick_by_noise(states, v));
+                }
+                if pool.is_empty() {
+                    return states[0];
+                }
+                let s = f64::from(*scale);
+                let v = noise.get_value(
+                    f64::from(pos[0]) * s,
+                    f64::from(pos[1]) * s,
+                    f64::from(pos[2]) * s,
+                ) as f32;
+                pick_by_noise(&pool, v)
+            }
+        }
+    }
+
+    /// `SimpleBlockFeature.place`, including `DoublePlantBlock` upper-half placement.
+    fn place_simple_block(
+        &mut self,
+        provider: &StateProvider,
+        random: &mut WorldgenRandom,
+        pos: [i32; 3],
+    ) {
+        let state = self.sample_provider(provider, random, pos);
+        if !self.can_survive(state, pos) {
+            return;
+        }
+        let is_double = ferrite_data::blocks::state(state).is_some_and(|(name, props)| {
+            props.iter().any(|(k, _)| *k == "half")
+                && matches!(
+                    name,
+                    "minecraft:tall_grass"
+                        | "minecraft:large_fern"
+                        | "minecraft:sunflower"
+                        | "minecraft:lilac"
+                        | "minecraft:rose_bush"
+                        | "minecraft:peony"
+                        | "minecraft:pitcher_plant"
+                        | "minecraft:tall_seagrass"
+                )
+        });
+        if is_double {
+            let Some(above) = self.block_at(pos[0], pos[1] + 1, pos[2]) else {
+                return;
+            };
+            let above_props = ferrite_data::block_props::get(above);
+            let same_fluid = ferrite_data::block_props::get(state).fluid == above_props.fluid;
+            if !above_props.is_air && !(same_fluid && above_props.replaceable) {
+                return;
+            }
+            let lower = set_property(state, "half", "lower");
+            let upper = set_property(state, "half", "upper");
+            if let Some(at) = self.index(pos[0], pos[1], pos[2]) {
+                self.blocks[at] = lower;
+            }
+            if let Some(at) = self.index(pos[0], pos[1] + 1, pos[2]) {
+                self.blocks[at] = upper;
+            }
+        } else if let Some(at) = self.index(pos[0], pos[1], pos[2]) {
+            self.blocks[at] = state;
+        }
+    }
+
+    /// `VegetationPatchFeature.place`.
+    fn place_vegetation_patch(
+        &mut self,
+        patch: &VegetationPatch,
+        random: &mut WorldgenRandom,
+        origin: [i32; 3],
+    ) {
+        let rx = patch.xz_radius.sample(random) + 1;
+        let rz = patch.xz_radius.sample(random) + 1;
+        let dir = patch.surface_dir;
+        let opp = -dir;
+        let mut ground_positions: Vec<[i32; 3]> = Vec::new();
+        for dx in -rx..=rx {
+            let x_edge = dx == -rx || dx == rx;
+            for dz in -rz..=rz {
+                let z_edge = dz == -rz || dz == rz;
+                let is_edge = x_edge || z_edge;
+                let is_corner = x_edge && z_edge;
+                let edge_not_corner = is_edge && !is_corner;
+                if is_corner {
+                    continue;
+                }
+                if edge_not_corner
+                    && (patch.extra_edge_column_chance == 0.0
+                        || random.next_f32() > patch.extra_edge_column_chance)
+                {
+                    continue;
+                }
+                let mut cur = [origin[0] + dx, origin[1], origin[2] + dz];
+                let mut steps = 0;
+                while steps < patch.vertical_range && self.is_air(cur[0], cur[1], cur[2]) {
+                    cur[1] += dir;
+                    steps += 1;
+                }
+                steps = 0;
+                while steps < patch.vertical_range && !self.is_air(cur[0], cur[1], cur[2]) {
+                    cur[1] += opp;
+                    steps += 1;
+                }
+                let below = [cur[0], cur[1] + dir, cur[2]];
+                if !self.is_air(cur[0], cur[1], cur[2]) {
+                    continue;
+                }
+                let sturdy = self
+                    .block_at(below[0], below[1], below[2])
+                    .is_some_and(|s| ferrite_data::block_props::get(s).full_collision);
+                if !sturdy {
+                    continue;
+                }
+                let extra = if patch.extra_bottom_block_chance > 0.0
+                    && random.next_f32() < patch.extra_bottom_block_chance
+                {
+                    1
+                } else {
+                    0
+                };
+                let depth = patch.depth.sample(random) + extra;
+                let mut gpos = below;
+                let mut placed_any = false;
+                for i in 0..depth {
+                    let gstate = self.sample_provider(&patch.ground_state, random, gpos);
+                    let Some(existing) = self.block_at(gpos[0], gpos[1], gpos[2]) else {
+                        break;
+                    };
+                    let same_block = ferrite_data::blocks::state(gstate).map(|(n, _)| n)
+                        == ferrite_data::blocks::state(existing).map(|(n, _)| n);
+                    if same_block {
+                        if i == 0 {
+                            placed_any = true;
+                        }
+                        continue;
+                    }
+                    if !patch
+                        .replaceable
+                        .get(usize::from(existing))
+                        .copied()
+                        .unwrap_or(false)
+                    {
+                        placed_any = i != 0;
+                        break;
+                    }
+                    if let Some(at) = self.index(gpos[0], gpos[1], gpos[2]) {
+                        self.blocks[at] = gstate;
+                    }
+                    gpos[1] += dir;
+                    placed_any = true;
+                }
+                if placed_any {
+                    ground_positions.push(below);
+                }
+            }
+        }
+        for pos in ground_positions {
+            if patch.vegetation_chance > 0.0 && random.next_f32() < patch.vegetation_chance {
+                let veg_pos = [pos[0], pos[1] + opp, pos[2]];
+                self.run_modifiers(
+                    &patch.vegetation_feature.modifiers,
+                    &patch.vegetation_feature.kind,
+                    None,
+                    random,
+                    0,
+                    veg_pos,
+                );
+            }
+        }
+    }
+
+    /// `BlockColumnFeature.place`.
+    fn place_block_column(
+        &mut self,
+        col: &BlockColumn,
+        random: &mut WorldgenRandom,
+        origin: [i32; 3],
+    ) {
+        let mut heights: Vec<i32> = col.layers.iter().map(|l| l.height.sample(random)).collect();
+        let mut total: i32 = heights.iter().sum();
+        let mut cur = origin;
+        let mut available = 0;
+        while available < total && self.test(&col.allowed_placement, cur) {
+            cur[1] += col.direction;
+            available += 1;
+        }
+        if available < total {
+            let mut excess = total - available;
+            let mut idx = if col.prioritize_tip {
+                0
+            } else {
+                heights.len().saturating_sub(1)
+            };
+            while excess > 0 && !heights.is_empty() {
+                let cut = heights[idx].min(excess);
+                heights[idx] -= cut;
+                excess -= cut;
+                if col.prioritize_tip {
+                    if idx + 1 >= heights.len() {
+                        break;
+                    }
+                    idx += 1;
+                } else {
+                    if idx == 0 {
+                        break;
+                    }
+                    idx -= 1;
+                }
+            }
+            total = available;
+        }
+        if total <= 0 {
+            return;
+        }
+        let mut pos = origin;
+        for (layer, h) in col.layers.iter().zip(heights) {
+            for _ in 0..h {
+                let state = self.sample_provider(&layer.state, random, pos);
+                if let Some(at) = self.index(pos[0], pos[1], pos[2]) {
+                    self.blocks[at] = state;
+                }
+                pos[1] += col.direction;
+            }
         }
     }
 
@@ -1257,10 +2222,7 @@ impl World<'_> {
     fn place_disk(&mut self, disk: &Disk, random: &mut WorldgenRandom, origin: [i32; 3]) {
         let top = origin[1] + disk.half_height;
         let bottom = origin[1] - disk.half_height - 1;
-        let r = match disk.radius {
-            IntProvider::Constant(n) => n,
-            IntProvider::Uniform(lo, hi) => between(random, lo, hi),
-        };
+        let r = disk.radius.sample(random);
         for z in origin[2] - r..=origin[2] + r {
             for x in origin[0] - r..=origin[0] + r {
                 let (xd, zd) = (x - origin[0], z - origin[2]);
@@ -1272,13 +2234,7 @@ impl World<'_> {
                     if !self.test(&disk.target, pos) {
                         continue;
                     }
-                    let state = match &disk.provider {
-                        StateProvider::Simple(state) => *state,
-                        StateProvider::Rules(rules, fallback) => rules
-                            .iter()
-                            .find(|(p, _)| self.test(p, pos))
-                            .map_or(*fallback, |(_, state)| *state),
-                    };
+                    let state = self.sample_provider(&disk.provider, random, pos);
                     if let Some(at) = self.index(x, y, z) {
                         self.blocks[at] = state;
                     }
@@ -2571,5 +3527,80 @@ mod tests {
         let mut rng2 = WorldgenRandom::new(42);
         world2.place_lake(&cfg, &mut rng2, [8, 16, 8]);
         assert_eq!(blocks_water.iter().filter(|&&b| b == lava).count(), 0);
+    }
+
+    #[test]
+    fn the_vegetal_decoration_step_loads_grass_flowers_and_patches() {
+        let data = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../vanilla/26.3/generated");
+        let root = data.join("data/minecraft");
+        let report = data.join("reports/biome_parameters/minecraft/overworld.json");
+        if !report.exists() {
+            return;
+        }
+        let veg =
+            Features::load(&root, &report, VEGETAL_DECORATION_STEP).expect("vegetation step loads");
+        assert!(
+            veg.entries.len() >= 45,
+            "expected >=45 vegetation features, got {}",
+            veg.entries.len()
+        );
+        assert!(veg.entries.windows(2).all(|w| w[0].index < w[1].index));
+    }
+
+    #[test]
+    fn simple_block_places_single_and_double_plants_on_grass() {
+        let air = ferrite_data::blocks::default_state("minecraft:air").unwrap();
+        let grass = ferrite_data::blocks::default_state("minecraft:grass_block").unwrap();
+        let short_grass = ferrite_data::blocks::default_state("minecraft:short_grass").unwrap();
+        let tall_grass = ferrite_data::blocks::default_state("minecraft:tall_grass").unwrap();
+
+        struct FlatHost(u16, u16);
+        impl Host for FlatHost {
+            fn ocean_floor(&self, _: (i32, i32), _: i32, _: i32) -> i32 {
+                10
+            }
+            fn block(&self, _: i32, y: i32, _: i32) -> Option<u16> {
+                Some(if y < 10 { self.0 } else { self.1 })
+            }
+            fn biome(&self, _: i32, _: i32, _: i32) -> String {
+                "minecraft:plains".to_owned()
+            }
+        }
+
+        let mut blocks = vec![air; 32 * 256];
+        for col in 0..256usize {
+            blocks[9 * 256 + col] = grass;
+        }
+        let host = FlatHost(grass, air);
+        let mut scratch = Scratch::default();
+        let mut world = World {
+            seed: 777,
+            chunk: (0, 0),
+            origin: (0, 0),
+            min_y: 0,
+            depth: 32,
+            blocks: &mut blocks,
+            host: &host,
+            scratch: &mut scratch,
+        };
+        let mut rng = WorldgenRandom::new(1);
+        world.place_simple_block(&StateProvider::Simple(short_grass), &mut rng, [4, 10, 4]);
+        assert_eq!(world.blocks[10 * 256 + 4 * 16 + 4], short_grass);
+
+        world.place_simple_block(&StateProvider::Simple(tall_grass), &mut rng, [6, 10, 6]);
+        let lower = world.blocks[10 * 256 + 6 * 16 + 6];
+        let upper = world.blocks[11 * 256 + 6 * 16 + 6];
+        assert_eq!(
+            ferrite_data::blocks::state(lower).map(|(n, _)| n),
+            Some("minecraft:tall_grass")
+        );
+        assert!(
+            ferrite_data::blocks::state(upper)
+                .is_some_and(|(n, p)| n == "minecraft:tall_grass" && p.contains(&("half", "upper")))
+        );
+
+        // Must not survive floating in air.
+        world.place_simple_block(&StateProvider::Simple(short_grass), &mut rng, [8, 15, 8]);
+        assert_eq!(world.blocks[15 * 256 + 8 * 16 + 8], air);
     }
 }

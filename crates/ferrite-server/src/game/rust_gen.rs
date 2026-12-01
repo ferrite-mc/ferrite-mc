@@ -938,6 +938,8 @@ pub struct RustGenerator {
     ore_features: Option<ore_features::Features>,
     /// The exact `fluid_springs` step of the overworld, when the vanilla data is present.
     spring_features: Option<ore_features::Features>,
+    /// The exact `vegetal_decoration` step (grass, flowers, patches, columns).
+    vegetation_features: Option<ore_features::Features>,
     /// `BiomeManager.obfuscateSeed` of the world seed, for the fiddled biome lookups of features.
     zoom_seed: i64,
     /// `OCEAN_FLOOR_WG` heights (first free y) of overworld chunks, for the ore probes.
@@ -2035,6 +2037,11 @@ impl RustGenerator {
                 &vanilla_data.join("reports/biome_parameters/minecraft/overworld.json"),
                 ore_features::SPRING_STEP,
             ),
+            vegetation_features: ore_features::Features::load(
+                &vanilla_data.join("data/minecraft"),
+                &vanilla_data.join("reports/biome_parameters/minecraft/overworld.json"),
+                ore_features::VEGETAL_DECORATION_STEP,
+            ),
             floors: std::sync::Mutex::new(HashMap::new()),
             prebuilt: std::sync::Mutex::new(HashMap::new()),
             zoom_seed: zoom_seed_of(seed),
@@ -2709,6 +2716,8 @@ impl ChunkGenerator for RustGenerator {
                 center_biome,
                 exact_ores,
                 exact_lakes: dimension == Dimension::Overworld && self.lake_features.is_some(),
+                exact_vegetation: dimension == Dimension::Overworld
+                    && self.vegetation_features.is_some(),
             },
             &mut raw_blocks,
         );
@@ -2750,6 +2759,16 @@ impl ChunkGenerator for RustGenerator {
             // ores left, and it is read back from the blocks already written above.
             if let Some(springs) = &self.spring_features {
                 springs.apply(
+                    self.seed,
+                    (x, z),
+                    min_y,
+                    height_blocks as i32,
+                    &mut raw_blocks,
+                    &host,
+                );
+            }
+            if let Some(vegetation) = &self.vegetation_features {
+                vegetation.apply(
                     self.seed,
                     (x, z),
                     min_y,

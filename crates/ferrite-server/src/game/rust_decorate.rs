@@ -290,6 +290,8 @@ pub(super) struct DecorateSpec<'a> {
     pub exact_ores: bool,
     /// The exact `lakes` step already ran: skip the approximate surface ponds.
     pub exact_lakes: bool,
+    /// The exact `vegetal_decoration` grass/flower/patch step will run: skip approximate flora.
+    pub exact_vegetation: bool,
 }
 
 #[inline(always)]
@@ -350,6 +352,7 @@ pub(super) fn decorate_chunk_u16(
         center_biome,
         exact_ores,
         exact_lakes,
+        exact_vegetation,
     } = spec;
     let mut max_written_y = min_y - 1;
     let mut block_entities = Vec::new();
@@ -548,6 +551,7 @@ pub(super) fn decorate_chunk_u16(
             &surface_ys,
             center_biome,
             pal,
+            exact_vegetation,
         );
 
         // 3b. Biome surface features: desert wells, mushroom-island huge mushrooms, surface ponds.
@@ -1100,6 +1104,7 @@ fn place_vanilla_tree(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn place_overworld_vegetation(
     rng: &mut u64,
     blocks: &mut [u16],
@@ -1108,6 +1113,7 @@ fn place_overworld_vegetation(
     surface_ys: &[i32; 256],
     biome_name: &str,
     pal: &DecorationPalette,
+    exact_vegetation: bool,
 ) {
     let short = biome_name.strip_prefix("minecraft:").unwrap_or(biome_name);
     let (tree_mod, max_trees, shape, log, leaves, desert_like) =
@@ -1188,7 +1194,7 @@ fn place_overworld_vegetation(
             if block_u16(blocks, min_y, lx, surf_y + 1, lz) != Some(pal.air) {
                 continue;
             }
-            if desert_like && (ground == pal.sand || ground == pal.red_sand) {
+            if !exact_vegetation && desert_like && (ground == pal.sand || ground == pal.red_sand) {
                 let roll = next_u32(rng) % 48;
                 if roll == 0 && pal.cactus != 0 {
                     let h = 1 + (next_u32(rng) % 3) as i32;
@@ -1292,6 +1298,9 @@ fn place_overworld_vegetation(
                 }
             }
 
+            if exact_vegetation {
+                continue;
+            }
             let flora_roll = next_u32(rng) % 512;
             let flora = match flora_roll {
                 0..=30 => pal.short_grass,
@@ -2270,6 +2279,7 @@ mod tests {
                 center_biome: "minecraft:plains",
                 exact_ores: false,
                 exact_lakes: false,
+                exact_vegetation: false,
             },
             &mut ow_blocks,
         );
@@ -2312,6 +2322,7 @@ mod tests {
                 center_biome: "minecraft:nether_wastes",
                 exact_ores: false,
                 exact_lakes: false,
+                exact_vegetation: false,
             },
             &mut n_blocks,
         );
@@ -2354,6 +2365,7 @@ mod tests {
                 center_biome: "minecraft:end_highlands",
                 exact_ores: false,
                 exact_lakes: false,
+                exact_vegetation: false,
             },
             &mut e_blocks,
         );
