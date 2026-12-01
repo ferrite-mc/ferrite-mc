@@ -931,9 +931,11 @@ pub struct RustGenerator {
     /// Template entities of freshly generated chunks, until the world spawns them.
     pending_entities: std::sync::Mutex<HashMap<(u8, i32, i32), Vec<Compound>>>,
     /// The exact `underground_ores` step of the overworld, when the vanilla data is present.
-    ore_features: Option<ore_features::OreFeatures>,
+    ore_features: Option<ore_features::Features>,
     /// The `local_modifications` step (the amethyst geodes).
-    geode_features: Option<ore_features::OreFeatures>,
+    geode_features: Option<ore_features::Features>,
+    /// The exact `fluid_springs` step of the overworld, when the vanilla data is present.
+    spring_features: Option<ore_features::Features>,
     /// `BiomeManager.obfuscateSeed` of the world seed, for the fiddled biome lookups of features.
     zoom_seed: i64,
     /// `OCEAN_FLOOR_WG` heights (first free y) of overworld chunks, for the ore probes.
@@ -2011,15 +2013,20 @@ impl RustGenerator {
             jigsaw,
             assembly,
             pending_entities: std::sync::Mutex::new(HashMap::new()),
-            ore_features: ore_features::OreFeatures::load(
+            ore_features: ore_features::Features::load(
                 &vanilla_data.join("data/minecraft"),
                 &vanilla_data.join("reports/biome_parameters/minecraft/overworld.json"),
                 ore_features::ORE_STEP,
             ),
-            geode_features: ore_features::OreFeatures::load(
+            geode_features: ore_features::Features::load(
                 &vanilla_data.join("data/minecraft"),
                 &vanilla_data.join("reports/biome_parameters/minecraft/overworld.json"),
                 ore_features::LOCAL_MODIFICATIONS_STEP,
+            ),
+            spring_features: ore_features::Features::load(
+                &vanilla_data.join("data/minecraft"),
+                &vanilla_data.join("reports/biome_parameters/minecraft/overworld.json"),
+                ore_features::SPRING_STEP,
             ),
             floors: std::sync::Mutex::new(HashMap::new()),
             prebuilt: std::sync::Mutex::new(HashMap::new()),
@@ -2719,6 +2726,18 @@ impl ChunkGenerator for RustGenerator {
                 &mut raw_blocks,
                 &host,
             );
+            // `fluid_springs` runs after `underground_ores`: a spring only fills the stone the
+            // ores left, and it is read back from the blocks already written above.
+            if let Some(springs) = &self.spring_features {
+                springs.apply(
+                    self.seed,
+                    (x, z),
+                    min_y,
+                    height_blocks as i32,
+                    &mut raw_blocks,
+                    &host,
+                );
+            }
         }
         for (pos, entity) in fortress_entities {
             deco_block_entities.push((
@@ -4367,6 +4386,181 @@ mod tests {
             }
             eprintln!("ORE chunks {chunks} vanilla {vanilla_n} ours {ours_n} same {both}");
         }
+    }
+
+    /// Compares the underground water and lava blocks of the full chunks around
+    /// `SPRING_CHUNK=cx,cz` (radius `SPRING_RADIUS`, default 3) with an oracle world. Only blocks
+    /// below the column's first non-fluid block are counted, so the sea is left out. Regions in
+    /// `FERRITE_OVERWORLD_REGIONS`.
+    #[test]
+    #[ignore = "needs an oracle world"]
+    fn debug_spring_blocks() {
+        let files = std::env::var("FERRITE_OVERWORLD_REGIONS").unwrap();
+        let at = std::env::var("SPRING_CHUNK").unwrap();
+        let radius: i32 = std::env::var("SPRING_RADIUS")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(3);
+        let (sx, sz): (i32, i32) = {
+            let mut it = at.split(',').map(|v| v.parse().unwrap());
+            (it.next().unwrap(), it.next().unwrap())
+        };
+        let base = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../vanilla/26.3/generated");
+        let registry = Arc::new(RuntimeRegistry::load(&base).unwrap());
+        let g = RustGenerator::with_vanilla_data(777, Arc::clone(&registry), &base);
+        let mut regions = HashMap::new();
+        for file in files.split(',') {
+            let name = Path::new(file)
+                .file_name()
+                .unwrap()
+                .to_string_lossy()
+                .into_owned();
+            let parts: Vec<&str> = name.trim_end_matches(".mca").split('.').collect();
+            let (rx, rz): (i32, i32) = (parts[1].parse().unwrap(), parts[2].parse().unwrap());
+            regions.insert(
+                (rx, rz),
+                ferrite_world::RegionFile::open(Path::new(file), rx, rz).unwrap(),
+            );
+        }
+        let name_of = |c: &ferrite_world::Chunk, x: u8, y: i32, z: u8| {
+            c.block(x, y, z)
+                .and_then(|s| ferrite_data::blocks::state(s as u16))
+                .map_or_else(
+                    || "?".to_owned(),
+                    |(n, _)| n.trim_start_matches("minecraft:").to_owned(),
+                )
+        };
+        let fluid = |name: &str| matches!(name, "water" | "lava");
+        // A spring is a single fluid block: it touches no other block of its fluid.
+        let isolated = |c: &ferrite_world::Chunk, x: u8, y: i32, z: u8, name: &str| {
+            [
+                (i32::from(x) - 1, y, i32::from(z)),
+                (i32::from(x) + 1, y, i32::from(z)),
+                (i32::from(x), y - 1, i32::from(z)),
+                (i32::from(x), y + 1, i32::from(z)),
+                (i32::from(x), y, i32::from(z) - 1),
+                (i32::from(x), y, i32::from(z) + 1),
+            ]
+            .iter()
+            .all(|&(nx, ny, nz)| {
+                !(0..16).contains(&nx)
+                    || !(0..16).contains(&nz)
+                    || name_of(c, nx as u8, ny, nz as u8) != name
+            })
+        };
+        let mut chunks = 0usize;
+        let mut per_kind: HashMap<String, (usize, usize, usize)> = HashMap::new();
+        let mut isolated_kind: HashMap<String, (usize, usize, usize)> = HashMap::new();
+        // Springs whose whole 3x3x3 neighbourhood is identical in both worlds: a placement bug
+        // would show up here, a terrain difference would not.
+        let mut local: HashMap<String, (usize, usize)> = HashMap::new();
+        for cz in sz - radius..=sz + radius {
+            for cx in sx - radius..=sx + radius {
+                let Some(region) = regions.get(&(cx.div_euclid(32), cz.div_euclid(32))) else {
+                    continue;
+                };
+                let Ok(Some(bytes)) = region.read_chunk(cx, cz) else {
+                    continue;
+                };
+                let (_, tag) = ferrite_nbt::binary::read_named(&bytes).unwrap();
+                if !matches!(&tag, Tag::Compound(c)
+                    if matches!(c.get("Status"), Some(Tag::String(s)) if s.ends_with("full")))
+                {
+                    continue;
+                }
+                chunks += 1;
+                let van = ferrite_world::chunk_from_nbt(&tag, -64, 384, registry.as_ref()).unwrap();
+                let ours = g.generate(Dimension::Overworld, cx, cz).unwrap().chunk;
+                for z in 0..16u8 {
+                    for x in 0..16u8 {
+                        // The ocean floor: the first non-air, non-fluid block from the top.
+                        let mut floor = van.min_y();
+                        for y in (van.min_y()..van.min_y() + 320).rev() {
+                            let name = name_of(&van, x, y, z);
+                            if name != "?"
+                                && name != "air"
+                                && name != "cave_air"
+                                && name != "void_air"
+                                && !fluid(&name)
+                            {
+                                floor = y + 1;
+                                break;
+                            }
+                        }
+                        for y in van.min_y()..floor {
+                            let (a, b) = (name_of(&van, x, y, z), name_of(&ours, x, y, z));
+                            if fluid(&a) {
+                                per_kind.entry(a.clone()).or_default().0 += 1;
+                            }
+                            if fluid(&b) {
+                                per_kind.entry(b.clone()).or_default().1 += 1;
+                            }
+                            if a == b && fluid(&a) {
+                                per_kind.entry(a.clone()).or_default().2 += 1;
+                            }
+                            if fluid(&a) && isolated(&van, x, y, z, &a) {
+                                isolated_kind.entry(a.clone()).or_default().0 += 1;
+                            }
+                            if fluid(&b) && isolated(&ours, x, y, z, &b) {
+                                isolated_kind.entry(b.clone()).or_default().1 += 1;
+                            }
+                            if a == b
+                                && fluid(&a)
+                                && isolated(&van, x, y, z, &a)
+                                && isolated(&ours, x, y, z, &b)
+                            {
+                                isolated_kind.entry(a.clone()).or_default().2 += 1;
+                            }
+                            if fluid(&a) && isolated(&van, x, y, z, &a) {
+                                let mut same_area = true;
+                                'area: for dy in -1..=1i32 {
+                                    for dz in -1..=1i32 {
+                                        for dx in -1..=1i32 {
+                                            // The spring block itself is what is being judged.
+                                            if dx == 0 && dy == 0 && dz == 0 {
+                                                continue;
+                                            }
+                                            let nx = i32::from(x) + dx;
+                                            let nz = i32::from(z) + dz;
+                                            if !(0..16).contains(&nx) || !(0..16).contains(&nz) {
+                                                continue;
+                                            }
+                                            if name_of(&van, nx as u8, y + dy, nz as u8)
+                                                != name_of(&ours, nx as u8, y + dy, nz as u8)
+                                            {
+                                                same_area = false;
+                                                break 'area;
+                                            }
+                                        }
+                                    }
+                                }
+                                let entry = local.entry(a.clone()).or_default();
+                                if same_area {
+                                    entry.0 += 1;
+                                    entry.1 += usize::from(b == a);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        let mut kinds: Vec<_> = per_kind.into_iter().collect();
+        kinds.sort();
+        for (name, (v, o, m)) in kinds {
+            eprintln!("SPRING {name:8} vanilla {v:6} ours {o:6} same {m:6}");
+        }
+        let mut kinds: Vec<_> = isolated_kind.into_iter().collect();
+        kinds.sort();
+        for (name, (v, o, m)) in kinds {
+            eprintln!("SPRING {name:8} isolated vanilla {v:5} ours {o:5} same {m:5}");
+        }
+        let mut kinds: Vec<_> = local.into_iter().collect();
+        kinds.sort();
+        for (name, (same_area, placed)) in kinds {
+            eprintln!("SPRING {name:8} local-same {same_area:5} placed {placed:5}");
+        }
+        eprintln!("SPRING chunks {chunks}");
     }
 
     /// Compares the jigsaw structure blocks of the start at `STRUCTURE_CHUNK=cx,cz`

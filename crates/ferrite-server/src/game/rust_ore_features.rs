@@ -1,11 +1,13 @@
-//! The vanilla `underground_ores` decoration step: `FeatureSorter` indices, the placed-feature
-//! modifiers (`count`, `in_square`, `height_range`, `biome`, `rarity_filter`) and `OreFeature`,
-//! with the decoration seeding of `ChunkGenerator.applyBiomeDecoration`.
+//! Vanilla decoration steps as data: `FeatureSorter` indices, the placed-feature modifiers
+//! (`count`, `in_square`, `height_range`, `biome`, `rarity_filter`) and the features themselves
+//! (`OreFeature`, `DiskFeature`, `SpringFeature`), with the decoration seeding of
+//! `ChunkGenerator.applyBiomeDecoration`.
 //!
 //! A vein that starts in a chunk may reach one chunk further, so a chunk receives the veins of
 //! its 3x3 neighbourhood. A vein is replayed on the neighbours' terrain (before their own
 //! features) so `discard_chance_on_air_exposure` draws the same numbers; veins of other chunks
-//! that reached a neighbour first are not seen.
+//! that reached a neighbour first are not seen. A spring writes only its own block, so it is run
+//! for the chunk itself only.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::Path;
@@ -18,6 +20,8 @@ use serde_json::Value;
 pub(super) const ORE_STEP: usize = 6;
 /// `GenerationStep.Decoration.LOCAL_MODIFICATIONS` (the amethyst geodes).
 pub(super) const LOCAL_MODIFICATIONS_STEP: usize = 2;
+/// `GenerationStep.Decoration.FLUID_SPRINGS`.
+pub(super) const SPRING_STEP: usize = 8;
 
 /// What the features read from the world around the chunk.
 pub(super) trait Host {
@@ -53,6 +57,7 @@ impl Anchor {
 enum Height {
     Uniform(Anchor, Anchor),
     Trapezoid(Anchor, Anchor, i32),
+    VeryBiasedToBottom(Anchor, Anchor, i32),
 }
 
 enum Modifier {
@@ -89,10 +94,62 @@ struct Disk {
     provider: StateProvider,
 }
 
+/// `SpringConfiguration`: a spring block surrounded by `rock_count` valid blocks and `hole_count`
+/// air blocks among its four horizontal neighbours and the block below.
+struct Spring {
+    rock_count: i32,
+    hole_count: i32,
+    requires_block_below: bool,
+    valid_blocks: HashSet<String>,
+    state: u16,
+}
+
+fn is_air_block(name: &str) -> bool {
+    matches!(
+        name,
+        "minecraft:air" | "minecraft:cave_air" | "minecraft:void_air"
+    )
+}
+
+impl Spring {
+    /// The `SpringFeature.place` checks before the world write: air above, a valid block below
+    /// when `requires_block_below`, air (or a `features_cannot_replace` block) at the spring
+    /// itself, and the rock/hole counts among four sides and below.
+    fn fits(
+        &self,
+        above: &str,
+        current: &str,
+        below: &str,
+        sides: [&str; 4],
+        cannot_replace: &HashSet<String>,
+    ) -> bool {
+        if !is_air_block(above) {
+            return false;
+        }
+        if self.requires_block_below && !self.valid_blocks.contains(below) {
+            return false;
+        }
+        if !is_air_block(current) && !cannot_replace.contains(current) {
+            return false;
+        }
+        let mut rocks = 0;
+        let mut holes = 0;
+        for name in [sides[0], sides[1], sides[2], sides[3], below] {
+            if self.valid_blocks.contains(name) {
+                rocks += 1;
+            } else if is_air_block(name) {
+                holes += 1;
+            }
+        }
+        rocks == self.rock_count && holes == self.hole_count
+    }
+}
+
 enum Kind {
     Ore(Ore),
     Disk(Disk),
     Geode(Box<Geode>),
+    Spring(Spring),
 }
 
 enum Rule {
@@ -149,10 +206,12 @@ struct Entry {
     kind: Kind,
     /// The biomes with this feature; `None` when every biome of the dimension has it.
     biomes: Option<HashSet<String>>,
+    /// Whether the feature writes only at its origin, so neighbouring chunks never need it.
+    local_only: bool,
 }
 
-/// The ore features of the overworld's `underground_ores` step, in vanilla order.
-pub(super) struct OreFeatures {
+/// The features of one decoration step of the overworld, in vanilla order.
+pub(super) struct Features {
     step: usize,
     entries: Vec<Entry>,
 }
@@ -289,6 +348,11 @@ fn modifier(value: &Value) -> Option<Modifier> {
                     max,
                     h["plateau"].as_i64().unwrap_or(0) as i32,
                 ))),
+                "very_biased_to_bottom" => Some(Modifier::HeightRange(Height::VeryBiasedToBottom(
+                    min,
+                    max,
+                    h["inner"].as_i64().unwrap_or(1) as i32,
+                ))),
                 _ => None,
             }
         }
@@ -401,6 +465,33 @@ fn geode(value: &Value) -> Option<Geode> {
         max_gen_offset: value["max_gen_offset"].as_i64().unwrap_or(16) as i32,
         noise_multiplier: number(&value["noise_multiplier"], 0.05),
         invalid_blocks_threshold: value["invalid_blocks_threshold"].as_i64()? as i32,
+    })
+}
+
+/// The block state of a spring: `spring_water` and `spring_lava` name `falling`, a fluid
+/// property that is not part of the block state, so unknown properties fall back to the block's
+/// default state (a source block for water and lava).
+fn spring_state(value: &Value) -> Option<u16> {
+    if let Some(state) = super::structure_blocks::parse_state_json(value) {
+        return Some(state);
+    }
+    let name = value["Name"]
+        .as_str()
+        .or_else(|| value["name"].as_str())
+        .or_else(|| value["id"].as_str())?;
+    ferrite_data::blocks::state_id(name, &[])
+}
+
+fn spring(value: &Value) -> Option<Spring> {
+    if value["type"].as_str()? != "minecraft:spring_feature" {
+        return None;
+    }
+    Some(Spring {
+        rock_count: value["rock_count"].as_i64().unwrap_or(4) as i32,
+        hole_count: value["hole_count"].as_i64().unwrap_or(1) as i32,
+        requires_block_below: value["requires_block_below"].as_bool().unwrap_or(true),
+        valid_blocks: name_set(&value["valid_blocks"])?,
+        state: spring_state(&value["state"])?,
     })
 }
 
@@ -616,6 +707,44 @@ fn between(random: &mut WorldgenRandom, min: i32, max: i32) -> i32 {
     random.next_i32_bound(max - min + 1) + min
 }
 
+/// `HeightProvider.sample` for the providers the decoration steps use.
+fn sample_height(height: &Height, random: &mut WorldgenRandom, min_y: i32, depth: i32) -> i32 {
+    let (lo, hi) = match height {
+        Height::Uniform(lo, hi)
+        | Height::Trapezoid(lo, hi, _)
+        | Height::VeryBiasedToBottom(lo, hi, _) => (lo, hi),
+    };
+    let (min, max) = (lo.resolve(min_y, depth), hi.resolve(min_y, depth));
+    if min > max {
+        return min;
+    }
+    match height {
+        Height::Uniform(..) => between(random, min, max),
+        Height::Trapezoid(_, _, plateau) => {
+            let range = max - min;
+            if *plateau >= range {
+                between(random, min, max)
+            } else {
+                let start = (range - plateau) / 2;
+                let end = range - start;
+                min + between(random, 0, end) + between(random, 0, start)
+            }
+        }
+        // `VeryBiasedToBottomHeight.sample`: a uniform upper bound, then two more draws that
+        // keep lowering it, all inclusive.
+        Height::VeryBiasedToBottom(_, _, inner) => {
+            let inner = (*inner).max(1);
+            if max - min - inner < 0 {
+                min
+            } else {
+                let upper = between(random, min + inner, max);
+                let middle = between(random, min, upper - 1);
+                between(random, min, middle - 1 + inner)
+            }
+        }
+    }
+}
+
 /// `Mth.sin(double)`: the 65536-entry table, not the exact sine.
 fn sin_table(value: f64) -> f32 {
     thread_local! {
@@ -630,8 +759,8 @@ fn floor(v: f64) -> i32 {
     v.floor() as i32
 }
 
-impl OreFeatures {
-    /// Loads the step from `data_root` (`vanilla/<version>/generated/data/minecraft`) with the
+impl Features {
+    /// Loads `step` from `data_root` (`vanilla/<version>/generated/data/minecraft`) with the
     /// overworld biome order of the multi-noise `report`.
     pub(super) fn load(data_root: &Path, report: &Path, step: usize) -> Option<Self> {
         let parameters = read_json(report)?;
@@ -663,6 +792,7 @@ impl OreFeatures {
                     .map(Kind::Ore)
                     .or_else(|| disk(c).map(Kind::Disk))
                     .or_else(|| geode(c).map(|g| Kind::Geode(Box::new(g))))
+                    .or_else(|| spring(c).map(Kind::Spring))
             }) else {
                 continue;
             };
@@ -674,11 +804,13 @@ impl OreFeatures {
             };
             let have = membership.get(name).cloned().unwrap_or_default();
             let have = (have.len() < biomes.len()).then_some(have);
+            let local_only = matches!(kind, Kind::Spring(_));
             entries.push(Entry {
                 index,
                 modifiers,
                 kind,
                 biomes: have,
+                local_only,
             });
         }
         (!entries.is_empty()).then_some(Self { step, entries })
@@ -699,6 +831,9 @@ impl OreFeatures {
         for oz in chunk.1 - 1..=chunk.1 + 1 {
             for ox in chunk.0 - 1..=chunk.0 + 1 {
                 for entry in &self.entries {
+                    if entry.local_only && (ox, oz) != chunk {
+                        continue;
+                    }
                     let mut random =
                         decoration_random(seed, ox, oz, entry.index as i64, self.step as i64);
                     let mut world = World {
@@ -745,6 +880,7 @@ impl World<'_> {
                 Kind::Ore(ore) => self.place_ore(ore, random, pos),
                 Kind::Disk(disk) => self.place_disk(disk, random, pos),
                 Kind::Geode(geode) => self.place_geode(geode, random, pos),
+                Kind::Spring(spring) => self.place_spring(spring, pos),
             }
             return;
         };
@@ -764,30 +900,7 @@ impl World<'_> {
                 self.run(entry, random, at + 1, [x, pos[1], z]);
             }
             Modifier::HeightRange(height) => {
-                let (lo, hi) = match height {
-                    Height::Uniform(lo, hi) | Height::Trapezoid(lo, hi, _) => (lo, hi),
-                };
-                let (min, max) = (
-                    lo.resolve(self.min_y, self.depth),
-                    hi.resolve(self.min_y, self.depth),
-                );
-                let y = if min > max {
-                    min
-                } else {
-                    match height {
-                        Height::Uniform(..) => between(random, min, max),
-                        Height::Trapezoid(_, _, plateau) => {
-                            let range = max - min;
-                            if *plateau >= range {
-                                between(random, min, max)
-                            } else {
-                                let start = (range - plateau) / 2;
-                                let end = range - start;
-                                min + between(random, 0, end) + between(random, 0, start)
-                            }
-                        }
-                    }
-                };
+                let y = sample_height(height, random, self.min_y, self.depth);
                 self.run(entry, random, at + 1, [pos[0], y, pos[2]]);
             }
             Modifier::Biome => {
@@ -853,15 +966,54 @@ impl World<'_> {
         }
     }
 
+    fn name_at(&self, x: i32, y: i32, z: i32) -> Option<&'static str> {
+        self.block_at(x, y, z)
+            .and_then(ferrite_data::blocks::state)
+            .map(|(name, _)| name)
+    }
+
     fn is_air(&self, x: i32, y: i32, z: i32) -> bool {
-        self.block_at(x, y, z).is_some_and(|b| {
-            ferrite_data::blocks::state(b).is_some_and(|(name, _)| {
-                matches!(
-                    name,
-                    "minecraft:air" | "minecraft:cave_air" | "minecraft:void_air"
-                )
-            })
+        self.name_at(x, y, z).is_some_and(is_air_block)
+    }
+
+    /// The block ids of `FEATURES_CANNOT_REPLACE`, read once.
+    fn cannot_replace() -> &'static HashSet<String> {
+        static SET: std::sync::OnceLock<HashSet<String>> = std::sync::OnceLock::new();
+        SET.get_or_init(|| {
+            crate::game::block_tags::members("minecraft:features_cannot_replace")
+                .map(|set| (*set).clone())
+                .unwrap_or_default()
         })
+    }
+
+    /// `SpringFeature.place`.
+    fn place_spring(&mut self, spring: &Spring, pos: [i32; 3]) {
+        let [x, y, z] = pos;
+        let (Some(above), Some(current), Some(below)) = (
+            self.name_at(x, y + 1, z),
+            self.name_at(x, y, z),
+            self.name_at(x, y - 1, z),
+        ) else {
+            return;
+        };
+        let (Some(west), Some(east), Some(north), Some(south)) = (
+            self.name_at(x - 1, y, z),
+            self.name_at(x + 1, y, z),
+            self.name_at(x, y, z - 1),
+            self.name_at(x, y, z + 1),
+        ) else {
+            return;
+        };
+        if spring.fits(
+            above,
+            current,
+            below,
+            [west, east, north, south],
+            Self::cannot_replace(),
+        ) && let Some(at) = self.index(x, y, z)
+        {
+            self.blocks[at] = spring.state;
+        }
     }
 
     fn test(&self, predicate: &Predicate, pos: [i32; 3]) -> bool {
@@ -1300,6 +1452,78 @@ mod tests {
     }
 
     #[test]
+    fn the_spring_feature_parses_its_config_and_defaults() {
+        let frozen = serde_json::json!({
+            "type": "minecraft:spring_feature",
+            "state": {"id": "minecraft:lava", "properties": {"falling": "true"}},
+            "valid_blocks": ["minecraft:packed_ice", "minecraft:snow_block"]
+        });
+        let parsed = spring(&frozen).expect("spring config");
+        assert_eq!(parsed.rock_count, 4);
+        assert_eq!(parsed.hole_count, 1);
+        assert!(parsed.requires_block_below);
+        assert_eq!(parsed.valid_blocks.len(), 2);
+        assert!(parsed.state != 0);
+
+        let three_sides = [
+            "minecraft:air",
+            "minecraft:packed_ice",
+            "minecraft:packed_ice",
+            "minecraft:packed_ice",
+        ];
+        let none = HashSet::new();
+        assert!(parsed.fits(
+            "minecraft:air",
+            "minecraft:air",
+            "minecraft:packed_ice",
+            three_sides,
+            &none
+        ));
+        // Three rock sides and one hole, but air below: the rock count drops.
+        assert!(!parsed.fits(
+            "minecraft:air",
+            "minecraft:air",
+            "minecraft:air",
+            [
+                "minecraft:air",
+                "minecraft:stone",
+                "minecraft:stone",
+                "minecraft:stone"
+            ],
+            &none
+        ));
+        // The block above must be air.
+        assert!(!parsed.fits(
+            "minecraft:stone",
+            "minecraft:air",
+            "minecraft:packed_ice",
+            three_sides,
+            &none
+        ));
+    }
+
+    #[test]
+    fn very_biased_to_bottom_height_stays_in_range_and_prefers_the_bottom() {
+        let json = serde_json::json!({"type":"minecraft:height_range","height":{"type":"minecraft:very_biased_to_bottom","inner":8,"min_inclusive":{"above_bottom":0},"max_inclusive":{"below_top":8}}});
+        let Some(Modifier::HeightRange(Height::VeryBiasedToBottom(lo, hi, 8))) = modifier(&json)
+        else {
+            panic!("very biased to bottom");
+        };
+        assert_eq!(lo.resolve(-64, 384), -64);
+        assert_eq!(hi.resolve(-64, 384), 311);
+        let height = Height::VeryBiasedToBottom(lo, hi, 8);
+        let mut random = WorldgenRandom::new(7);
+        let mut low = 0;
+        for _ in 0..4000 {
+            let y = sample_height(&height, &mut random, -64, 384);
+            assert!((-64..=311).contains(&y), "y {y}");
+            low += usize::from(y < -40);
+        }
+        // A uniform draw would put about 6% of the samples below -40; this is far above that.
+        assert!(low > 1200, "low {low}");
+    }
+
+    #[test]
     fn the_feature_sorter_orders_the_overworld_ore_step() {
         let data = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../vanilla/26.3/generated");
         let root = data.join("data/minecraft");
@@ -1307,7 +1531,7 @@ mod tests {
         if !report.exists() {
             return;
         }
-        let ores = OreFeatures::load(&root, &report, ORE_STEP).expect("ore step loads");
+        let ores = Features::load(&root, &report, ORE_STEP).expect("ore step loads");
         assert!(
             ores.entries.len() >= 25,
             "ore features: {}",
@@ -1315,6 +1539,19 @@ mod tests {
         );
         let indices: Vec<usize> = ores.entries.iter().map(|e| e.index).collect();
         assert!(indices.windows(2).all(|w| w[0] < w[1]));
+
+        let springs = Features::load(&root, &report, SPRING_STEP).expect("spring step loads");
+        assert_eq!(
+            springs.entries.len(),
+            3,
+            "spring_water, spring_lava, spring_lava_frozen"
+        );
+        assert!(
+            springs
+                .entries
+                .iter()
+                .all(|e| matches!(e.kind, Kind::Spring(_)))
+        );
     }
 
     #[test]
@@ -1326,7 +1563,7 @@ mod tests {
             return;
         }
         let step =
-            OreFeatures::load(&root, &report, LOCAL_MODIFICATIONS_STEP).expect("decoration step");
+            Features::load(&root, &report, LOCAL_MODIFICATIONS_STEP).expect("decoration step");
         assert!(step.entries.iter().any(
             |e| matches!(&e.kind, Kind::Geode(g) if g.outer_wall_distance == (4, 6)
                     && g.distribution_points == (3, 4))
