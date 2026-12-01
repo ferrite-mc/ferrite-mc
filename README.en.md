@@ -77,9 +77,9 @@ Splits active world areas into independent regions ticked in parallel, coordinat
 Generates Overworld, Nether, and End terrain, biomes, caves, and structures (including Jigsaw/decorators) natively across CPU cores without any JVM child process (the legacy `ferrite-jvm` host has been removed).
 
 **Vanilla parity (honest status)**: measured block by block against a seed-777 vanilla server; it is not an exact match.
-- Close: the `underground_ores` and disk step (about 99.3 % of ore-class blocks, clay disks 13/13), terrain surface (mostly 240/256 columns or more per chunk), biomes (at oracle chunk centres).
+- Close: the `underground_ores` and disk step (about 99.3 % of ore-class blocks, clay disks 13/13), amethyst geodes (exact `GeodeFeature` placement), terrain surface (mostly 240/256 columns or more per chunk), biomes (at oracle chunk centres).
 - **Mismatches**: coal 5,364/6,050 (some origin chunks lose whole veins; a few cave-air blocks differing is the suspected cause, unproven) · cave/aquifer fluids (the oracle has water near y -38 where we have air) · village chunk 38,22 coal 43/104 · stronghold brick variants 83 % and `cave_air` 1-2 blocks outside the piece boxes · 23 nether biome ties (non-deterministic in vanilla) · some terrain surface columns off by 1.
-- **Not implemented (approximate)**: trees, grass and flowers, springs, lakes, geodes, icebergs and the other decoration steps.
+- **Not implemented (approximate)**: trees, grass and flowers, springs, lakes, icebergs and the other decoration steps.
 - Details and how to reproduce: [`docs/worldgen-parity-2026-11-29.md`](docs/worldgen-parity-2026-11-29.md)
 
 ### 💡 ScalableLux-Style Lighting Worker Pool (`ferrite-light`)

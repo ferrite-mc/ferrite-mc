@@ -2574,7 +2574,18 @@ impl ChunkGenerator for RustGenerator {
         let own_biomes = (dimension == Dimension::Overworld).then(|| chunk_biomes(&chunk));
         let terrain_floors =
             exact_ores.then(|| self.ocean_floor_of(&raw_blocks[..active_sections * 4096], min_y));
-        // `local_modifications` (the geodes) comes before the underground structures and the ores.
+        let mut mineshaft_entities = Vec::new();
+        if let (Some(biomes), true) = (&own_biomes, dimension == Dimension::Overworld) {
+            let floors = terrain_floors.unwrap_or_else(|| {
+                self.ocean_floor_of(&raw_blocks[..active_sections * 4096], min_y)
+            });
+            mineshaft_entities =
+                self.place_mineshafts(x, z, min_y, height_blocks, &mut raw_blocks, &floors, biomes);
+        }
+        let terrain_only = exact_ores.then(|| raw_blocks[..active_sections * 4096].to_vec());
+        // The geodes (`local_modifications`). The terrain the neighbours read is the one without
+        // them (`terrain_of` cannot place them without recursing), so the result does not depend on
+        // which chunk was generated first; a geode and a mineshaft rarely overlap.
         if exact_ores && let Some(geodes) = &self.geode_features {
             let host = OreHost {
                 generator: self,
@@ -2590,15 +2601,6 @@ impl ChunkGenerator for RustGenerator {
                 &host,
             );
         }
-        let mut mineshaft_entities = Vec::new();
-        if let (Some(biomes), true) = (&own_biomes, dimension == Dimension::Overworld) {
-            let floors = terrain_floors.unwrap_or_else(|| {
-                self.ocean_floor_of(&raw_blocks[..active_sections * 4096], min_y)
-            });
-            mineshaft_entities =
-                self.place_mineshafts(x, z, min_y, height_blocks, &mut raw_blocks, &floors, biomes);
-        }
-        let terrain_only = exact_ores.then(|| raw_blocks[..active_sections * 4096].to_vec());
 
         let starts = self.structure_starts(dimension, x, z).unwrap_or_default();
         let assembled_structure: Option<Vec<([i32; 3], u32)>> =
@@ -4149,6 +4151,43 @@ mod tests {
         let g = RustGenerator::with_vanilla_data(777, registry, &base);
         assert!(g.overworld.settings.material.is_some());
         assert!(g.nether.settings.material.is_some());
+    }
+
+    /// The terrain a neighbour reads is the pre-geode snapshot, so a chunk's blocks (ores, geodes,
+    /// aquifer water) must not depend on whether its neighbours were generated first.
+    #[test]
+    fn chunk_generation_is_independent_of_neighbour_order() {
+        let base = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../vanilla/26.3/generated");
+        if !base.exists() {
+            return;
+        }
+        let registry = Arc::new(RuntimeRegistry::load(&base).unwrap());
+        let (cx, cz) = (47, 19);
+        let alone = RustGenerator::with_vanilla_data(777, Arc::clone(&registry), &base)
+            .generate(Dimension::Overworld, cx, cz)
+            .unwrap()
+            .chunk;
+        let warmed = RustGenerator::with_vanilla_data(777, registry, &base);
+        for oz in cz - 1..=cz + 1 {
+            for ox in cx - 1..=cx + 1 {
+                if (ox, oz) != (cx, cz) {
+                    warmed.generate(Dimension::Overworld, ox, oz).unwrap();
+                }
+            }
+        }
+        let after = warmed.generate(Dimension::Overworld, cx, cz).unwrap().chunk;
+        let mut differ = 0usize;
+        for z in 0..16u8 {
+            for x in 0..16u8 {
+                for y in -64..320 {
+                    if alone.block(x, y, z) != after.block(x, y, z) {
+                        differ += 1;
+                    }
+                }
+            }
+        }
+        eprintln!("order-dependent blocks in {cx},{cz}: {differ}");
+        assert_eq!(differ, 0, "chunk {cx},{cz} depends on generation order");
     }
 
     /// Air/solid mismatches around an oracle stronghold, outside its piece boxes (whose blocks are

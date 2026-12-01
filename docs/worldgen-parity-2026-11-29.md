@@ -68,8 +68,8 @@ locally with Vineflower; nothing from Mojang is committed.
   origin chunk's coal sequence desyncs; which origin and why is still open. Likeliest cause (not proven): the
   0.5 air-exposure discard of coal reads neighbouring blocks, and our caves differ from the server's in a few
   blocks per chunk (oracle: 3-4 chunks of 9 around 40,18 have 0..38 differing air/fluid blocks below y=50),
-  which adds or drops one draw and shifts the rest of that origin's feature. Every other step (lakes, geodes, vegetation, trees,
-  iceberg, ...) is still the approximate `rust_decorate.rs`.
+  which adds or drops one draw and shifts the rest of that origin's feature. Every other step (lakes, vegetation, trees,
+  iceberg, ...) is still the approximate `rust_decorate.rs`; amethyst geodes are the exact `GeodeFeature` on the same engine.
 * Stronghold blocks are generated (`rust_stronghold_blocks.rs`): all 11 piece types, the filler corridor, doors,
   chests, the portal room frames and silverfish spawner, from the exact layout, with the chunk's
   feature-seeded random (`stronghold` is surface structure #37, step 4; a sweep of the index 0..37
