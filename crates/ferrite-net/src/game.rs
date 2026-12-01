@@ -187,6 +187,10 @@ pub enum Outbound {
     /// [PATCH NOTE] Eliminates per-target `Budget` atomic `fetch_add` and `mpsc` heap-node pushes
     /// during crowded fan-out (e.g. 800-bot `GlobalRegion::tick` drops ~400k sends/tick to 800/tick).
     SharedBatch(Vec<Arc<SharedFrame>>),
+    /// Pre-framed wire bytes already concatenated for the server's compression config.
+    /// Eliminates per-frame `Arc<SharedFrame>` atomic refcount contention across worker threads
+    /// during crowded fan-out and lets the writer flush the entire batch in one slice copy.
+    FramedBytes(Vec<u8>),
     Disconnect(String),
 }
 impl Outbound {
@@ -198,6 +202,7 @@ impl Outbound {
             Self::Batch(_) => None,
             Self::SharedFrame(shared) => Some(&shared.raw),
             Self::SharedBatch(_) => None,
+            Self::FramedBytes(_) => None,
             Self::Disconnect(_) => None,
         }
     }
@@ -323,6 +328,7 @@ impl OutboundSender {
             Outbound::Batch(packets) => packets.iter().map(|body| body.len()).sum(),
             Outbound::SharedFrame(shared) => shared.raw.len(),
             Outbound::SharedBatch(frames) => frames.iter().map(|f| f.raw.len()).sum(),
+            Outbound::FramedBytes(bytes) => bytes.len(),
             Outbound::Disconnect(_) => 0,
         };
         let previous = self.budget.bytes.fetch_add(size, Ordering::AcqRel);
@@ -371,6 +377,7 @@ impl OutboundReceiver {
                 self.budget
                     .release(frames.iter().map(|f| f.raw.len()).sum());
             }
+            Outbound::FramedBytes(bytes) => self.budget.release(bytes.len()),
             Outbound::Disconnect(_) => {}
         }
     }

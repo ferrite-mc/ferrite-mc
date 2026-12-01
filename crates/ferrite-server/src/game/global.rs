@@ -7,7 +7,6 @@ use ferrite_protocol::{
     packets::{login::Property, play::*},
     types::PlainText,
 };
-use std::collections::hash_map::Entry;
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread::JoinHandle;
 use uuid::Uuid;
@@ -20,19 +19,89 @@ struct Pose {
     pitch: f32,
 }
 
-/// What an observer last saw, plus the tick-input slot that target occupied. The slot is only a
-/// hint: it is validated against the UUID before use, so a reordered or replaced player falls
-/// back to the UUID index instead of tracking the wrong entity.
+/// Entry stored inside an observer's dense slot-indexed [`SeenSet`].
 #[derive(Clone, Copy)]
-struct SeenTarget {
+struct SeenEntry {
+    uuid: Uuid,
     pose: Pose,
-    slot: u32,
+    active_pos: u32,
+}
+
+/// Dense slot-indexed sparse-set of targets currently visible to one observer.
+/// Lookup, insert, update, and removal are O(1) array accesses with zero UUID hashing, while
+/// iterating active targets is O(seen) rather than O(max_slots).
+#[derive(Default)]
+struct SeenSet {
+    slots: Vec<Option<SeenEntry>>,
+    active: Vec<u32>,
+}
+
+impl SeenSet {
+    #[inline]
+    fn is_empty(&self) -> bool {
+        self.active.is_empty()
+    }
+
+    #[inline]
+    fn clear(&mut self) {
+        for &slot in &self.active {
+            if let Some(entry) = self.slots.get_mut(slot as usize) {
+                *entry = None;
+            }
+        }
+        self.active.clear();
+    }
+
+    #[inline]
+    fn get_mut(&mut self, slot: usize, uuid: Uuid) -> Option<&mut SeenEntry> {
+        let entry = self.slots.get_mut(slot)?.as_mut()?;
+        if entry.uuid == uuid {
+            Some(entry)
+        } else {
+            None
+        }
+    }
+
+    #[inline]
+    fn insert(&mut self, slot: usize, uuid: Uuid, pose: Pose) {
+        if slot >= self.slots.len() {
+            self.slots.resize(slot + 1, None);
+        }
+        if let Some(existing) = &mut self.slots[slot] {
+            existing.uuid = uuid;
+            existing.pose = pose;
+            return;
+        }
+        let active_pos = self.active.len() as u32;
+        self.active.push(slot as u32);
+        self.slots[slot] = Some(SeenEntry {
+            uuid,
+            pose,
+            active_pos,
+        });
+    }
+
+    #[inline]
+    fn remove(&mut self, slot: usize) -> bool {
+        let Some(entry) = self.slots.get_mut(slot).and_then(Option::take) else {
+            return false;
+        };
+        let pos = entry.active_pos as usize;
+        self.active.swap_remove(pos);
+        if let Some(&moved_slot) = self.active.get(pos)
+            && let Some(moved) = self.slots[moved_slot as usize].as_mut()
+        {
+            moved.active_pos = pos as u32;
+        }
+        true
+    }
 }
 
 /// Minimal per-player snapshot copied for parallel entity tracking ticks.
 #[derive(Clone)]
 struct TickPlayer {
     uuid: Uuid,
+    slot: u32,
     entity: i32,
     pos: [f64; 3],
     yaw: f32,
@@ -43,10 +112,11 @@ struct TickPlayer {
     outbound: OutboundSender,
 }
 
-impl From<&GlobalPlayer> for TickPlayer {
-    fn from(p: &GlobalPlayer) -> Self {
+impl TickPlayer {
+    fn from_player(p: &GlobalPlayer, slot: u32) -> Self {
         Self {
             uuid: p.uuid,
+            slot,
             entity: p.entity,
             pos: p.pos,
             yaw: p.yaw,
@@ -201,7 +271,8 @@ struct TickInput {
     players: Vec<TickPlayer>,
     grid: FxMap<(WorldId, i32, i32), Vec<usize>>,
     grid_pool: Vec<Vec<usize>>,
-    index: FxMap<Uuid, usize>,
+    /// Maps stable player `slot` -> index into `players` (`u32::MAX` if not present).
+    slot_to_ti: Vec<u32>,
     /// Observers whose pose or world changed since the previous pass; only they need a full
     /// candidate scan. Other observers only inspect [`Self::moved_targets`].
     observer_dirty: Vec<bool>,
@@ -227,7 +298,8 @@ struct MoveCache {
 
 #[derive(Default)]
 struct WorkerScratch {
-    spawns: FxMap<Uuid, Outbound>,
+    /// Cached `AddEntity` spawn packets indexed by `ti` (cleared each chunk).
+    spawns: Vec<Option<Outbound>>,
     /// Movement packets for one target, indexed by its tick-input slot. All in-range observers
     /// normally saw the same previous pose, so one encode serves the whole fan-out without a
     /// 56-byte hash key per observer-target pair.
@@ -243,8 +315,8 @@ struct TrackingJob {
     seq: u64,
     input: Arc<TickInput>,
     shared_encoder: Option<Arc<FrameEncoder>>,
-    pending_chunks: Vec<(usize, Vec<FxMap<Uuid, SeenTarget>>)>,
-    done_chunks: Vec<(usize, Vec<FxMap<Uuid, SeenTarget>>)>,
+    pending_chunks: Vec<(usize, Vec<SeenSet>)>,
+    done_chunks: Vec<(usize, Vec<SeenSet>)>,
     active_workers: usize,
     stopping: bool,
 }
@@ -343,10 +415,11 @@ fn run_tracking_chunk(
     input: &TickInput,
     shared_encoder: Option<&FrameEncoder>,
     first: usize,
-    chunk: &mut [FxMap<Uuid, SeenTarget>],
+    chunk: &mut [SeenSet],
     scratch: &mut WorkerScratch,
 ) {
     scratch.spawns.clear();
+    scratch.spawns.resize(input.players.len(), None);
     // Keep movement packets across chunks and ticks. The cache records the exact old/new pose
     // and entity id, so a stale slot can never be sent for a different player.
     scratch.moves.truncate(input.players.len());
@@ -374,19 +447,16 @@ fn run_tracking_chunk(
             {
                 let stamps = &mut scratch.candidate_stamp;
                 let candidates = &mut scratch.candidates;
-                for (target_uuid, tracked) in seen.iter() {
-                    let slot = tracked.slot as usize;
-                    let ti = if input
-                        .players
-                        .get(slot)
-                        .is_some_and(|p| p.uuid == *target_uuid)
-                    {
-                        slot
-                    } else if let Some(&ti) = input.index.get(target_uuid) {
-                        ti
-                    } else {
+                for &target_slot in &seen.active {
+                    let ti = input
+                        .slot_to_ti
+                        .get(target_slot as usize)
+                        .copied()
+                        .unwrap_or(u32::MAX);
+                    if ti == u32::MAX {
                         continue;
-                    };
+                    }
+                    let ti = ti as usize;
                     if (!only_moved || input.observer_dirty[ti]) && stamps[ti] != epoch {
                         stamps[ti] = epoch;
                         candidates.push(ti);
@@ -411,15 +481,15 @@ fn run_tracking_chunk(
             scratch.candidates.clear();
             scratch.candidates.extend_from_slice(&input.moved_targets);
         }
-        // [PATCH NOTE] Per-observer batch buffers: collapses up to ~1,000 individual
-        // `observer.outbound.send()` calls (each doing atomic Budget fetch_add + mpsc push)
-        // into a single `Outbound::SharedBatch` send per observer per tick.
-        // Note: `Outbound::Packet` (used when `shared_encoder` is None in unit tests) is still
-        // sent directly so existing `p.raw_bytes()` unit tests remain 100% compatible.
-        // [NEXT STEP FOR AGENT] Replacing `seen: FxMap<Uuid, SeenTarget>` with a dense slot
-        // `Vec<Option<SeenTarget>>` indexed by `ti` removes 640k Uuid hashes/tick at 800 bots.
         let mut removed_ids: Vec<VarInt> = Vec::new();
-        let mut shared_batch: Vec<Arc<ferrite_net::game::SharedFrame>> = Vec::new();
+        // Pre-concatenate pre-framed wire bytes into one contiguous buffer per observer instead of
+        // cloning hundreds of `Arc<SharedFrame>`s across worker threads (which causes severe
+        // cross-core MESI atomic refcount contention at 400+ bots).
+        let mut framed_buf: Vec<u8> = if shared_encoder.is_some() && seen.active.len() >= 8 {
+            Vec::with_capacity(seen.active.len().min(scratch.candidates.len()) * 18)
+        } else {
+            Vec::new()
+        };
         for &ti in &scratch.candidates {
             let target = &input.players[ti];
             if observer.uuid == target.uuid {
@@ -434,135 +504,105 @@ fn run_tracking_chunk(
                 let dz = observer.pos[2] - target.pos[2];
                 dx * dx + dy * dy + dz * dz <= 48.0 * 48.0
             };
-            // Skip HashMap probe entirely when out of range and observer currently tracks nobody.
             if !inside && seen.is_empty() {
                 continue;
             }
-            match seen.entry(target.uuid) {
-                Entry::Vacant(entry) => {
-                    if inside {
-                        let spawn_pkt = scratch.spawns.entry(target.uuid).or_insert_with(|| {
-                            encode_for_fanout(
-                                shared_encoder,
-                                &AddEntity {
-                                    id: VarInt(target.entity),
-                                    uuid: target.uuid,
-                                    entity_type: VarInt(159),
-                                    x: target.pos[0],
-                                    y: target.pos[1],
-                                    z: target.pos[2],
-                                    velocity: ferrite_protocol::types::LpVec3::ZERO,
-                                    pitch: angle(target.pitch),
-                                    yaw: angle(target.yaw),
-                                    head_yaw: angle(target.yaw),
-                                    data: VarInt(0),
-                                },
-                            )
-                        });
-                        match spawn_pkt {
-                            Outbound::SharedFrame(frame) => shared_batch.push(Arc::clone(frame)),
-                            other => {
-                                let _ = observer.outbound.send(other.clone());
+            let target_slot = target.slot as usize;
+            if let Some(tracked) = seen.get_mut(target_slot, target.uuid) {
+                if !inside {
+                    removed_ids.push(VarInt(target.entity));
+                    seen.remove(target_slot);
+                    continue;
+                }
+                let old_pose = tracked.pose;
+                // Bots and idle players keep the same pose across many ticks. Do not hash a
+                // movement cache key or allocate a packet list when there is nothing to send.
+                if old_pose.pos != target.pos
+                    || old_pose.yaw != target.yaw
+                    || old_pose.pitch != target.pitch
+                {
+                    let target_pose = Pose::from(target);
+                    if let Some(shared) = input
+                        .shared_moves
+                        .get(ti)
+                        .and_then(Option::as_ref)
+                        .filter(|c| {
+                            c.old == old_pose && c.new == target_pose && c.entity == target.entity
+                        })
+                    {
+                        for packet in &shared.packets {
+                            match packet {
+                                Outbound::SharedFrame(frame) => {
+                                    framed_buf.extend_from_slice(&frame.framed);
+                                }
+                                other => {
+                                    let _ = observer.outbound.send(other.clone());
+                                }
                             }
                         }
-                        entry.insert(SeenTarget {
-                            pose: Pose::from(target),
-                            slot: ti as u32,
-                        });
-                    }
-                }
-                Entry::Occupied(mut entry) => {
-                    if !inside {
-                        removed_ids.push(VarInt(target.entity));
-                        entry.remove();
-                        continue;
-                    }
-                    let old = *entry.get();
-                    // Bots and idle players keep the same pose across many ticks. Do not hash a
-                    // movement cache key or allocate a packet list when there is nothing to send.
-                    if old.pose.pos != target.pos
-                        || old.pose.yaw != target.yaw
-                        || old.pose.pitch != target.pitch
-                    {
-                        // Observers that last saw the target in the same pose get identical
-                        // packets, so encode them once per tick. Reusing the packet buffer also
-                        // keeps walking targets allocation-free after the first chunk.
-                        let target_pose = Pose::from(target);
-                        if let Some(shared) = input
-                            .shared_moves
-                            .get(ti)
-                            .and_then(Option::as_ref)
-                            .filter(|c| {
-                                c.old == old.pose
-                                    && c.new == target_pose
-                                    && c.entity == target.entity
-                            })
-                        {
-                            for packet in &shared.packets {
+                    } else {
+                        let cache = &mut scratch.moves[ti];
+                        if cache.as_ref().is_none_or(|cache| {
+                            cache.old != old_pose
+                                || cache.new != target_pose
+                                || cache.entity != target.entity
+                        }) {
+                            let cache = cache.get_or_insert_with(|| MoveCache {
+                                old: old_pose,
+                                new: target_pose,
+                                entity: target.entity,
+                                packets: Vec::new(),
+                            });
+                            cache.old = old_pose;
+                            cache.new = target_pose;
+                            cache.entity = target.entity;
+                            movement_packets(&mut cache.packets, shared_encoder, target, &old_pose);
+                        }
+                        if let Some(cache) = &*cache {
+                            for packet in &cache.packets {
                                 match packet {
                                     Outbound::SharedFrame(frame) => {
-                                        shared_batch.push(Arc::clone(frame));
+                                        framed_buf.extend_from_slice(&frame.framed);
                                     }
                                     other => {
                                         let _ = observer.outbound.send(other.clone());
                                     }
                                 }
                             }
-                        } else {
-                            let cache = &mut scratch.moves[ti];
-                            if cache.as_ref().is_none_or(|cache| {
-                                cache.old != old.pose
-                                    || cache.new != target_pose
-                                    || cache.entity != target.entity
-                            }) {
-                                let cache = cache.get_or_insert_with(|| MoveCache {
-                                    old: old.pose,
-                                    new: target_pose,
-                                    entity: target.entity,
-                                    packets: Vec::new(),
-                                });
-                                cache.old = old.pose;
-                                cache.new = target_pose;
-                                cache.entity = target.entity;
-                                movement_packets(
-                                    &mut cache.packets,
-                                    shared_encoder,
-                                    target,
-                                    &old.pose,
-                                );
-                            }
-                            if let Some(cache) = &*cache {
-                                for packet in &cache.packets {
-                                    match packet {
-                                        Outbound::SharedFrame(frame) => {
-                                            shared_batch.push(Arc::clone(frame));
-                                        }
-                                        other => {
-                                            let _ = observer.outbound.send(other.clone());
-                                        }
-                                    }
-                                }
-                            }
                         }
-                        let tracked = entry.get_mut();
-                        tracked.pose = target_pose;
-                        tracked.slot = ti as u32;
-                    } else if old.slot != ti as u32 {
-                        entry.get_mut().slot = ti as u32;
+                    }
+                    tracked.pose = target_pose;
+                }
+            } else if inside {
+                let spawn_pkt = scratch.spawns[ti].get_or_insert_with(|| {
+                    encode_for_fanout(
+                        shared_encoder,
+                        &AddEntity {
+                            id: VarInt(target.entity),
+                            uuid: target.uuid,
+                            entity_type: VarInt(159),
+                            x: target.pos[0],
+                            y: target.pos[1],
+                            z: target.pos[2],
+                            velocity: ferrite_protocol::types::LpVec3::ZERO,
+                            pitch: angle(target.pitch),
+                            yaw: angle(target.yaw),
+                            head_yaw: angle(target.yaw),
+                            data: VarInt(0),
+                        },
+                    )
+                });
+                match spawn_pkt {
+                    Outbound::SharedFrame(frame) => framed_buf.extend_from_slice(&frame.framed),
+                    other => {
+                        let _ = observer.outbound.send(other.clone());
                     }
                 }
+                seen.insert(target_slot, target.uuid, Pose::from(target));
             }
         }
-        match shared_batch.len() {
-            0 => {}
-            1 => {
-                let _ = observer
-                    .outbound
-                    .send(Outbound::SharedFrame(shared_batch.remove(0)));
-            }
-            _ => {
-                let _ = observer.outbound.send(Outbound::SharedBatch(shared_batch));
-            }
+        if !framed_buf.is_empty() {
+            let _ = observer.outbound.send(Outbound::FramedBytes(framed_buf));
         }
         if !removed_ids.is_empty() {
             let _ = observer
@@ -574,8 +614,12 @@ fn run_tracking_chunk(
 
 pub struct GlobalRegion {
     players: FxMap<Uuid, GlobalPlayer>,
-    /// Per observer, the targets it was told about and the pose it last saw them in.
-    visible: FxMap<Uuid, FxMap<Uuid, SeenTarget>>,
+    /// Stable dense slot per connected player UUID (allocated on join, reused on leave).
+    player_slots: FxMap<Uuid, u32>,
+    free_slots: Vec<u32>,
+    next_slot: u32,
+    /// Per observer slot, the targets it was told about and the pose it last saw them in.
+    visible: Vec<SeenSet>,
     /// Scope tree attached by the game loop; `None` until the first tick.
     pub timings: Option<Arc<Timings>>,
     /// Shared encoder matching server compression config so multi-viewer movement and chat
@@ -583,7 +627,7 @@ pub struct GlobalRegion {
     shared_encoder: Option<Arc<FrameEncoder>>,
     tick_input: Arc<TickInput>,
     single_scratch: WorkerScratch,
-    observed_buf: Vec<FxMap<Uuid, SeenTarget>>,
+    observed_buf: Vec<SeenSet>,
     workers: Option<TrackingWorkers>,
     /// Poses and world identities seen by the last tracking pass. A tick with no change to any
     /// of them cannot add, remove or move a tracked target, so it can skip the 800x800 scan
@@ -599,7 +643,10 @@ impl Default for GlobalRegion {
     fn default() -> Self {
         Self {
             players: FxMap::default(),
-            visible: FxMap::default(),
+            player_slots: FxMap::default(),
+            free_slots: Vec::new(),
+            next_slot: 0,
+            visible: Vec::new(),
             timings: None,
             shared_encoder: None,
             tick_input: Arc::new(TickInput::default()),
@@ -737,6 +784,21 @@ impl GlobalRegion {
         all_entries.push(p.info());
         let _ = p.outbound.send(packet(&PlayerInfoBatch(all_entries)));
         self.broadcast(&format!("{} joined the game", p.name));
+        let slot = *self.player_slots.entry(p.uuid).or_insert_with(|| {
+            if let Some(reused) = self.free_slots.pop() {
+                reused
+            } else {
+                let s = self.next_slot;
+                self.next_slot += 1;
+                s
+            }
+        });
+        let slot_idx = slot as usize;
+        if slot_idx >= self.visible.len() {
+            self.visible.resize_with(slot_idx + 1, SeenSet::default);
+        } else {
+            self.visible[slot_idx].clear();
+        }
         self.players.insert(p.uuid, p);
     }
     /// Vanilla `ServerLevel.globalLevelEvent`. With `global` on, every player on the server gets
@@ -969,6 +1031,7 @@ impl GlobalRegion {
     }
     pub fn leave(&mut self, id: Uuid) {
         if let Some(p) = self.players.remove(&id) {
+            let removed_slot = self.player_slots.remove(&id);
             let info_remove = encode_for_fanout(
                 self.shared_encoder.as_deref(),
                 &PlayerInfoRemove { uuids: vec![id] },
@@ -976,10 +1039,12 @@ impl GlobalRegion {
             let mut entity_remove = None;
             for other in self.players.values() {
                 let _ = other.outbound.send(info_remove.clone());
-                if self
-                    .visible
-                    .get_mut(&other.uuid)
-                    .is_some_and(|seen| seen.remove(&id).is_some())
+                if let Some(target_slot) = removed_slot
+                    && let Some(&other_slot) = self.player_slots.get(&other.uuid)
+                    && self
+                        .visible
+                        .get_mut(other_slot as usize)
+                        .is_some_and(|seen| seen.remove(target_slot as usize))
                 {
                     let pkt = entity_remove.get_or_insert_with(|| {
                         encode_for_fanout(
@@ -992,7 +1057,12 @@ impl GlobalRegion {
                     let _ = other.outbound.send(pkt.clone());
                 }
             }
-            self.visible.remove(&id);
+            if let Some(slot) = removed_slot {
+                if let Some(seen) = self.visible.get_mut(slot as usize) {
+                    seen.clear();
+                }
+                self.free_slots.push(slot);
+            }
             self.hidden.retain(|(v, t)| *v != id && *t != id);
             self.broadcast(&format!("{} left the game", p.name));
         }
@@ -1081,10 +1151,12 @@ impl GlobalRegion {
             return;
         }
         if hidden {
-            if self
-                .visible
-                .get_mut(&key.0)
-                .is_some_and(|seen| seen.remove(&key.1).is_some())
+            if let (Some(&viewer_slot), Some(&target_slot)) =
+                (self.player_slots.get(&key.0), self.player_slots.get(&key.1))
+                && self
+                    .visible
+                    .get_mut(viewer_slot as usize)
+                    .is_some_and(|seen| seen.remove(target_slot as usize))
             {
                 send(
                     observer,
@@ -1150,15 +1222,17 @@ impl GlobalRegion {
             let input = Arc::get_mut(&mut self.tick_input)
                 .expect("global tracking workers hold no lingering input reference");
             input.players.clear();
-            input
-                .players
-                .extend(self.players.values().map(TickPlayer::from));
+            input.players.extend(self.players.values().map(|p| {
+                let slot = self.player_slots[&p.uuid];
+                TickPlayer::from_player(p, slot)
+            }));
             for (_, mut bucket) in input.grid.drain() {
                 bucket.clear();
                 input.grid_pool.push(bucket);
             }
-            input.index.clear();
-            input.index.reserve(input.players.len());
+            let slot_cap = self.next_slot as usize;
+            input.slot_to_ti.clear();
+            input.slot_to_ti.resize(slot_cap, u32::MAX);
             for (i, p) in input.players.iter().enumerate() {
                 let key = cell_of(p);
                 let bucket = input
@@ -1166,7 +1240,7 @@ impl GlobalRegion {
                     .entry(key)
                     .or_insert_with(|| input.grid_pool.pop().unwrap_or_default());
                 bucket.push(i);
-                input.index.insert(p.uuid, i);
+                input.slot_to_ti[p.slot as usize] = i as u32;
             }
             input.full_scan = self.hidden_dirty || self.last_poses.len() != input.players.len();
             input.hidden.clear();
@@ -1210,7 +1284,7 @@ impl GlobalRegion {
         self.observed_buf.reserve(n_players);
         for p in &self.tick_input.players {
             self.observed_buf
-                .push(self.visible.remove(&p.uuid).unwrap_or_default());
+                .push(std::mem::take(&mut self.visible[p.slot as usize]));
         }
         let threads = if n_players < 48 {
             1
@@ -1228,10 +1302,8 @@ impl GlobalRegion {
                 &mut self.single_scratch,
             );
             for (i, seen) in self.observed_buf.drain(..).enumerate() {
-                if !seen.is_empty() {
-                    let uuid = self.tick_input.players[i].uuid;
-                    self.visible.insert(uuid, seen);
-                }
+                let slot = self.tick_input.players[i].slot as usize;
+                self.visible[slot] = seen;
             }
         } else {
             let pool = self
@@ -1263,10 +1335,8 @@ impl GlobalRegion {
                 job.shared_encoder = None;
                 for (first, chunk) in job.done_chunks.drain(..) {
                     for (local_i, seen) in chunk.into_iter().enumerate() {
-                        if !seen.is_empty() {
-                            let uuid = self.tick_input.players[first + local_i].uuid;
-                            self.visible.insert(uuid, seen);
-                        }
+                        let slot = self.tick_input.players[first + local_i].slot as usize;
+                        self.visible[slot] = seen;
                     }
                 }
             }

@@ -99,9 +99,15 @@ pub(super) fn is_controlled(vehicle: Uuid) -> bool {
 }
 
 static DISMOUNTS: Mutex<Vec<Uuid>> = Mutex::new(Vec::new());
+static RIDE_COUNT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
 fn rides() -> MutexGuard<'static, BTreeMap<Uuid, Seat>> {
     RIDES.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+#[inline]
+fn sync_ride_count(rides: &BTreeMap<Uuid, Seat>) {
+    RIDE_COUNT.store(rides.len(), std::sync::atomic::Ordering::Release);
 }
 
 /// Why a mount was refused (vanilla `commands.ride.*` keys).
@@ -177,6 +183,7 @@ pub fn mount_in(
             absent: 0,
         },
     );
+    sync_ride_count(&rides);
     Ok(())
 }
 
@@ -200,23 +207,38 @@ pub fn restore(rider: Uuid, vehicle: Uuid) {
             absent: 0,
         },
     );
+    sync_ride_count(&rides);
 }
 
 /// Takes `rider` off whatever it rides; the vehicle it left.
 pub fn dismount(rider: Uuid) -> Option<Uuid> {
-    rides().remove(&rider).map(|s| s.vehicle)
+    if is_empty() {
+        return None;
+    }
+    let mut rides = rides();
+    let removed = rides.remove(&rider).map(|s| s.vehicle);
+    sync_ride_count(&rides);
+    removed
 }
 
 /// Returns `true` when no entity is currently riding another.
+#[inline]
 pub fn is_empty() -> bool {
-    rides().is_empty()
+    RIDE_COUNT.load(std::sync::atomic::Ordering::Acquire) == 0
 }
 
+#[inline]
 pub fn vehicle_of(rider: Uuid) -> Option<Uuid> {
+    if is_empty() {
+        return None;
+    }
     rides().get(&rider).map(|s| s.vehicle)
 }
 
 pub fn passengers_of(vehicle: Uuid) -> Vec<Uuid> {
+    if is_empty() {
+        return Vec::new();
+    }
     let rides = rides();
     let mut seated: Vec<(u64, Uuid)> = rides
         .iter()
@@ -229,6 +251,9 @@ pub fn passengers_of(vehicle: Uuid) -> Vec<Uuid> {
 
 /// A player pressed sneak: dismount them on the next tick.
 pub fn request_dismount(rider: Uuid) {
+    if is_empty() {
+        return;
+    }
     if rides().contains_key(&rider) {
         DISMOUNTS
             .lock()
@@ -239,7 +264,11 @@ pub fn request_dismount(rider: Uuid) {
 
 /// Forgets a player who left.
 pub fn forget(uuid: Uuid) {
-    rides().retain(|rider, seat| *rider != uuid && seat.vehicle != uuid);
+    if !is_empty() {
+        let mut rides = rides();
+        rides.retain(|rider, seat| *rider != uuid && seat.vehicle != uuid);
+        sync_ride_count(&rides);
+    }
     follows().retain(|viewer, target| *viewer != uuid && *target != uuid);
     forget_shoulders(uuid);
     super::targeting::forget(uuid);
@@ -427,6 +456,9 @@ pub fn plan(state: &GameState) -> Vec<Step> {
             });
         }
     }
+    if is_empty() {
+        return steps;
+    }
     let mut snapshot: Vec<(Uuid, Uuid)> = rides().iter().map(|(r, s)| (*r, s.vehicle)).collect();
     // Riders of riders must be placed after the rider under them, on that rider's new seat, so
     // process shallow chains first and remember where each rider ends up this tick.
@@ -463,6 +495,7 @@ pub fn plan(state: &GameState) -> Vec<Step> {
             });
             if expired {
                 rides.remove(&rider);
+                sync_ride_count(&rides);
                 steps.push(Step::Detach { vehicle });
             }
             continue;
@@ -473,7 +506,9 @@ pub fn plan(state: &GameState) -> Vec<Step> {
         // Vanilla ends a ride when either side changes dimension; coordinates of another world
         // are meaningless here.
         if dimension_of(state, rider) != dimension_of(state, vehicle) {
-            rides().remove(&rider);
+            let mut rides = rides();
+            rides.remove(&rider);
+            sync_ride_count(&rides);
             steps.push(Step::Detach { vehicle });
             continue;
         }

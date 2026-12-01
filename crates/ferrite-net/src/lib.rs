@@ -265,9 +265,6 @@ impl Default for ServerConfig {
 }
 
 pub async fn serve(listener: TcpListener, config: ServerConfig) -> Result<()> {
-    tokio::task::spawn_blocking(|| {
-        let _ = registry::cached_vanilla();
-    });
     if !config.disable_compression {
         i32::try_from(config.compression_threshold)
             .context("compression threshold exceeds protocol limit")?;
@@ -569,6 +566,17 @@ async fn offline_login(
         bail!("expected login start");
     }
     let start = LoginStart::decode(&mut body)?;
+    // Warm synchronized vanilla registries lazily on the first real login so idle servers keep
+    // low RSS while the first player's login overlaps registry loading with auth/compression.
+    static VANILLA_WARMED: std::sync::atomic::AtomicBool =
+        std::sync::atomic::AtomicBool::new(false);
+    if !VANILLA_WARMED.swap(true, std::sync::atomic::Ordering::Relaxed)
+        && registry::try_cached_vanilla().is_none()
+    {
+        tokio::task::spawn_blocking(|| {
+            let _ = registry::cached_vanilla();
+        });
+    }
     if !username_allowed(&start.name, config.perform_username_validation) {
         bail!("invalid player name");
     }
@@ -1294,12 +1302,14 @@ async fn write_loop_with<W: wire::BatchWriter + Send + 'static>(
 enum QueuedBody {
     Raw(Arc<[u8]>),
     Shared(Arc<game::SharedFrame>),
+    Framed(Vec<u8>),
 }
 impl QueuedBody {
     fn raw_len(&self) -> usize {
         match self {
             Self::Raw(body) => body.len(),
             Self::Shared(shared) => shared.raw.len(),
+            Self::Framed(bytes) => bytes.len(),
         }
     }
     fn wire_len(&self, enc_cfg: (Option<usize>, u32, bool)) -> usize {
@@ -1311,6 +1321,7 @@ impl QueuedBody {
                 shared.framed.len()
             }
             Self::Shared(shared) => shared.raw.len() + 10,
+            Self::Framed(bytes) => bytes.len(),
         }
     }
     fn work_bytes(&self, enc_cfg: (Option<usize>, u32, bool), encrypted: bool) -> usize {
@@ -1320,6 +1331,13 @@ impl QueuedBody {
             {
                 if encrypted {
                     shared.framed.len()
+                } else {
+                    0
+                }
+            }
+            Self::Framed(bytes) => {
+                if encrypted {
+                    bytes.len()
                 } else {
                     0
                 }
@@ -1341,6 +1359,7 @@ impl QueuedBody {
                 out.extend_from_slice(&shared.framed);
             }
             Self::Shared(shared) => encoder.encode(&shared.raw, out),
+            Self::Framed(bytes) => out.extend_from_slice(bytes),
         }
     }
 }
@@ -1356,6 +1375,7 @@ fn queue_body(bodies: &mut Vec<QueuedBody>, msg: game::Outbound, close: &mut Opt
         game::Outbound::SharedBatch(frames) => {
             bodies.extend(frames.into_iter().map(QueuedBody::Shared));
         }
+        game::Outbound::FramedBytes(bytes) => bodies.push(QueuedBody::Framed(bytes)),
         game::Outbound::Disconnect(reason) => *close = Some(reason),
     }
 }
@@ -1412,18 +1432,20 @@ async fn flush_bodies_with<W: wire::BatchWriter>(
         }
         res
     } else if !encrypted
-        && bodies.len() > 1
+        && !bodies.is_empty()
         && bodies.iter().all(|body| {
-            matches!(body, QueuedBody::Shared(shared)
-                if (shared.threshold, shared.level, shared.skip_incompressible) == enc_cfg)
+            matches!(body, QueuedBody::Framed(_))
+                || matches!(body, QueuedBody::Shared(shared)
+                    if (shared.threshold, shared.level, shared.skip_incompressible) == enc_cfg)
         })
     {
-        // Every body is a pre-framed shared frame in the connection's own format: hand the
-        // frames to `writev` as they are instead of copying them into `batch_buf` first.
+        // Every body is already wire-framed in the connection's own format: hand the
+        // slices straight to `writev` instead of copying them into `batch_buf` first.
         let slices: Vec<&[u8]> = bodies
             .iter()
             .filter_map(|body| match body {
                 QueuedBody::Shared(shared) => Some(&shared.framed[..]),
+                QueuedBody::Framed(bytes) => Some(&bytes[..]),
                 QueuedBody::Raw(_) => None,
             })
             .collect();

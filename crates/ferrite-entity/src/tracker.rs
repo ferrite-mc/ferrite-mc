@@ -346,25 +346,51 @@ pub fn track_arc_batched<S: std::hash::BuildHasher + Sync>(
     let n_entities = store.len();
     let work = n_entities.saturating_mul(viewers.len());
     let (pos, vel, flags, data) = store.tracking_slices_mut();
-    let threads = if work < 4096 || n_entities < 32 || viewers.len() < GRID_MIN_VIEWERS {
+    let threads = if work < 24_576 || n_entities < 96 || viewers.len() < GRID_MIN_VIEWERS {
         1
     } else {
         std::thread::available_parallelism()
             .map_or(1, |n| n.get())
             .min(8)
-            .min(n_entities / 16)
+            .min(n_entities / 32)
             .max(1)
     };
     if threads <= 1 {
-        track_slice(
-            pos,
-            vel,
-            flags,
-            data,
-            viewers,
-            &grid,
-            &mut |vi, key, pkt| on_batch(vi, key, std::slice::from_ref(pkt)),
-        );
+        SINGLE_BATCH.with(|cell| {
+            let mut batch = cell.borrow_mut();
+            let (per_viewer, offline) = &mut *batch;
+            if per_viewer.len() < viewers.len() {
+                per_viewer.resize_with(viewers.len(), Vec::new);
+            }
+            for v in &mut per_viewer[..viewers.len()] {
+                v.clear();
+            }
+            offline.clear();
+            track_slice(
+                pos,
+                vel,
+                flags,
+                data,
+                viewers,
+                &grid,
+                &mut |vi, key, pkt| {
+                    if let Some(vi) = vi {
+                        per_viewer[vi].push(Arc::clone(pkt));
+                    } else {
+                        offline.push((key, Arc::clone(pkt)));
+                    }
+                },
+            );
+            for (vi, pkts) in per_viewer[..viewers.len()].iter_mut().enumerate() {
+                if !pkts.is_empty() {
+                    on_batch(Some(vi), viewers[vi].key, pkts);
+                    pkts.clear();
+                }
+            }
+            for (key, pkt) in offline.drain(..) {
+                on_batch(None, key, std::slice::from_ref(&pkt));
+            }
+        });
         return;
     }
     type TrackWorkerBatch = (Vec<Vec<Arc<[u8]>>>, Vec<(ViewerKey, Arc<[u8]>)>);
@@ -547,6 +573,31 @@ fn build_pairing_packets(
     packets
 }
 
+#[derive(Default)]
+struct TrackScratch {
+    seen_stamp: Vec<u32>,
+    kept_stamp: Vec<u32>,
+    stopped_stamp: Vec<u32>,
+    candidate_stamp: Vec<u32>,
+    stamp: u32,
+    started: Vec<ViewerKey>,
+    candidate_buf: Vec<usize>,
+    present_buf: Vec<usize>,
+    pkt_buf: Vec<u8>,
+    paired_equipment: Vec<(u8, ferrite_item::ItemStack)>,
+    chunk_vis: FastMap<(i32, i32), Vec<u64>>,
+    vis_pool: Vec<Vec<u64>>,
+}
+
+type SingleBatchBuf = (Vec<Vec<Arc<[u8]>>>, Vec<(ViewerKey, Arc<[u8]>)>);
+
+thread_local! {
+    static TRACK_SCRATCH: std::cell::RefCell<TrackScratch> =
+        std::cell::RefCell::new(TrackScratch::default());
+    static SINGLE_BATCH: std::cell::RefCell<SingleBatchBuf> =
+        const { std::cell::RefCell::new((Vec::new(), Vec::new())) };
+}
+
 #[allow(clippy::too_many_arguments)]
 fn track_slice<S: std::hash::BuildHasher>(
     positions: &[Vec3],
@@ -557,21 +608,58 @@ fn track_slice<S: std::hash::BuildHasher>(
     grid: &ViewerGrid,
     emit: &mut impl FnMut(Option<usize>, ViewerKey, &Arc<[u8]>),
 ) {
+    TRACK_SCRATCH.with(|cell| {
+        let mut scratch = cell.borrow_mut();
+        track_slice_with(
+            positions,
+            velocities,
+            flags_slice,
+            data_slice,
+            viewers,
+            grid,
+            &mut scratch,
+            emit,
+        );
+    });
+}
+
+#[allow(clippy::too_many_arguments)]
+fn track_slice_with<S: std::hash::BuildHasher>(
+    positions: &[Vec3],
+    velocities: &[Vec3],
+    flags_slice: &mut [Flags],
+    data_slice: &mut [crate::store::EntityData],
+    viewers: &[Viewer<'_, S>],
+    grid: &ViewerGrid,
+    scratch: &mut TrackScratch,
+    emit: &mut impl FnMut(Option<usize>, ViewerKey, &Arc<[u8]>),
+) {
     let n_viewers = viewers.len();
-    let mut seen_stamp: Vec<u32> = vec![0; n_viewers];
-    let mut kept_stamp: Vec<u32> = vec![0; n_viewers];
-    let mut stopped_stamp: Vec<u32> = vec![0; n_viewers];
-    let mut candidate_stamp: Vec<u32> = vec![0; n_viewers];
-    let mut stamp: u32 = 0;
-    let mut started: Vec<ViewerKey> = Vec::new();
-    let mut candidate_buf: Vec<usize> = Vec::new();
-    let mut present_buf: Vec<usize> = Vec::new();
-    let mut pkt_buf: Vec<u8> = Vec::with_capacity(256);
-    let mut paired_equipment: Vec<(u8, ferrite_item::ItemStack)> = Vec::with_capacity(6);
-    // Cache chunk -> viewer-loaded bitset per slice so entities sharing a chunk do not
-    // re-hash `(cx, cz)` across hundreds of viewers on every entity.
+    if scratch.seen_stamp.len() < n_viewers {
+        scratch.seen_stamp.resize(n_viewers, 0);
+        scratch.kept_stamp.resize(n_viewers, 0);
+        scratch.stopped_stamp.resize(n_viewers, 0);
+        scratch.candidate_stamp.resize(n_viewers, 0);
+    }
+    for (_, mut bits) in scratch.chunk_vis.drain() {
+        bits.clear();
+        scratch.vis_pool.push(bits);
+    }
+    let TrackScratch {
+        seen_stamp,
+        kept_stamp,
+        stopped_stamp,
+        candidate_stamp,
+        stamp,
+        started,
+        candidate_buf,
+        present_buf,
+        pkt_buf,
+        paired_equipment,
+        chunk_vis,
+        vis_pool,
+    } = scratch;
     let vis_words = n_viewers.div_ceil(64);
-    let mut chunk_vis: FastMap<(i32, i32), Vec<u64>> = FastMap::default();
 
     for i in 0..data_slice.len() {
         let pos = positions[i];
@@ -602,7 +690,7 @@ fn track_slice<S: std::hash::BuildHasher>(
                     &RemoveEntities {
                         ids: vec![VarInt(data.id)],
                     },
-                    &mut pkt_buf,
+                    pkt_buf,
                 );
                 for pairing in data.tracker.seen_by.drain(..) {
                     let vi = grid.index_of_viewer(viewers, pairing.viewer);
@@ -613,14 +701,15 @@ fn track_slice<S: std::hash::BuildHasher>(
         }
         // Pairing (vanilla `TrackedEntity.updatePlayer`).
         let chunk = chunk_of(pos);
-        stamp = stamp.wrapping_add(1);
-        if stamp == 0 {
+        *stamp = stamp.wrapping_add(1);
+        if *stamp == 0 {
             seen_stamp.fill(0);
             kept_stamp.fill(0);
             stopped_stamp.fill(0);
             candidate_stamp.fill(0);
-            stamp = 1;
+            *stamp = 1;
         }
+        let stamp = *stamp;
         for pairing in &data.tracker.seen_by {
             if let Some(vi) = grid.index_of_viewer(viewers, pairing.viewer) {
                 seen_stamp[vi] = stamp;
@@ -632,15 +721,17 @@ fn track_slice<S: std::hash::BuildHasher>(
             pos,
             info.range,
             &data.tracker.seen_by,
-            &mut candidate_buf,
-            &mut candidate_stamp,
+            candidate_buf,
+            candidate_stamp,
             stamp,
         );
         let mut pairing_packets: Option<Vec<Arc<[u8]>>> = None;
         let mut remove_packet: Option<Arc<[u8]>> = None;
         let vis_bits: Option<&[u64]> = if n_viewers >= GRID_MIN_VIEWERS {
             let bits = chunk_vis.entry(chunk).or_insert_with(|| {
-                let mut words = vec![0u64; vis_words];
+                let mut words = vis_pool.pop().unwrap_or_default();
+                words.clear();
+                words.resize(vis_words, 0);
                 for (vi, v) in viewers.iter().enumerate() {
                     if v.chunks.contains(&chunk) {
                         words[vi >> 6] |= 1u64 << (vi & 63);
@@ -652,7 +743,7 @@ fn track_slice<S: std::hash::BuildHasher>(
         } else {
             None
         };
-        for &vi in &candidate_buf {
+        for &vi in candidate_buf.iter() {
             let viewer = &viewers[vi];
             let dx = viewer.pos.x - pos.x;
             let dz = viewer.pos.z - pos.z;
@@ -665,7 +756,7 @@ fn track_slice<S: std::hash::BuildHasher>(
             match (seen_stamp[vi] == stamp, visible) {
                 (false, true) => {
                     let pkts = pairing_packets.get_or_insert_with(|| {
-                        build_pairing_packets(data, pos, &mut pkt_buf, &mut paired_equipment)
+                        build_pairing_packets(data, pos, pkt_buf, paired_equipment)
                     });
                     for pkt in pkts.iter() {
                         emit(Some(vi), viewer.key, pkt);
@@ -680,7 +771,7 @@ fn track_slice<S: std::hash::BuildHasher>(
                             &RemoveEntities {
                                 ids: vec![VarInt(data.id)],
                             },
-                            &mut pkt_buf,
+                            pkt_buf,
                         )
                     });
                     emit(Some(vi), viewer.key, pkt);
@@ -711,7 +802,7 @@ fn track_slice<S: std::hash::BuildHasher>(
                                 &RemoveEntities {
                                     ids: vec![VarInt(data.id)],
                                 },
-                                &mut pkt_buf,
+                                pkt_buf,
                             )
                         });
                         emit(None, pairing.viewer, pkt);
@@ -732,8 +823,8 @@ fn track_slice<S: std::hash::BuildHasher>(
             vel,
             &mut flags,
             info,
-            &present_buf,
-            &mut pkt_buf,
+            present_buf,
+            pkt_buf,
             &mut |vi, pkt| emit(Some(vi), viewers[vi].key, pkt),
         );
         flags_slice[i] = flags;

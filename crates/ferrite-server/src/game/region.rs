@@ -1592,6 +1592,8 @@ pub struct Player {
     pub seen_credits: bool,
     /// The credits are playing; the client answers with a respawn request when they end.
     pub watching_credits: bool,
+    /// Whether this session's shoulder parrot save has already been claimed/loaded.
+    pub shoulder_loaded: bool,
     /// Whether chunk-stream holder changes are batched into `Signal::HoldBatch` (default `true`).
     pub batch_chunk_holders: Arc<AtomicBool>,
 }
@@ -5107,15 +5109,12 @@ impl Player {
     /// Vanilla `Entity.handleNetherPortal`/`ServerPlayer.changeDimension`: after four seconds
     /// in a portal block, find the paired dimension's portal (searching 128 blocks, creating
     /// a frame when none exists) and travel there.
-    fn tick_portal(&mut self, gateway_blocked: bool, rules: &SurvivalRules) {
+    fn tick_portal(&mut self, gateway_blocked: bool, blocks: &TickBlocks, rules: &SurvivalRules) {
         self.portal_cooldown = self.portal_cooldown.saturating_sub(1);
         if self.survival.dead {
             self.portal_ticks = 0;
             return;
         }
-        let Some(source) = self.source.clone() else {
-            return;
-        };
         let feet = [
             self.pos[0].floor() as i32,
             self.pos[1].floor() as i32,
@@ -5123,10 +5122,8 @@ impl Player {
         ];
         // The block at the feet decides where the portal leads: a nether portal pairs the
         // overworld with the nether, an end portal the overworld with the end.
-        let inside = source
-            .block(feet[0], feet[1], feet[2])
-            .and_then(|state| u16::try_from(state).ok());
-        let target = inside.and_then(|state| {
+        let inside = blocks.block_state(feet[0], feet[1], feet[2]);
+        let target = inside.filter(|&s| s != 0).and_then(|state| {
             if super::portal::is_end_portal(state) {
                 match self.dimension {
                     super::Dimension::Overworld => Some(super::Dimension::End),
@@ -10528,18 +10525,29 @@ impl Region {
 
     /// Vanilla `TurtleEggBlock.stepOn` / `fallOn` for a player. A sneaking step is careful and
     /// skips the step-on roll, but not the fall-on roll, matching `isSteppingCarefully`.
-    fn trample_turtle_eggs_for_player(&mut self, p: &mut Player, ctx: &TickContext) {
+    fn trample_turtle_eggs_for_player(
+        &mut self,
+        p: &mut Player,
+        blocks: &TickBlocks,
+        ctx: &TickContext,
+    ) {
         if p.gamemode == 3 {
             return;
         }
-        let Some(source) = p.source.clone() else {
+        let moved = (p.pos[0] - p.survival.last_pos[0]).abs() > 1e-3
+            || (p.pos[2] - p.survival.last_pos[2]).abs() > 1e-3;
+        let fell = p.ground && p.survival.fall_distance > 0.0;
+        if !moved && !fell {
             return;
-        };
+        }
+        if !fell && p.sneaking {
+            return;
+        }
         let x = p.pos[0].floor() as i32;
         let z = p.pos[2].floor() as i32;
         let mut egg = None;
         for y in [p.pos[1].floor() as i32, (p.pos[1] - 0.1).floor() as i32] {
-            let Some(block) = source.block(x, y, z).and_then(|id| u16::try_from(id).ok()) else {
+            let Some(block) = blocks.block_state(x, y, z).filter(|&id| id != 0) else {
                 continue;
             };
             let Some(props) = ferrite_entity::turtle::egg_props(block) else {
@@ -10551,15 +10559,6 @@ impl Region {
         let Some((feet, block, (eggs, hatch))) = egg else {
             return;
         };
-        let moved = (p.pos[0] - p.survival.last_pos[0]).abs() > 1e-3
-            || (p.pos[2] - p.survival.last_pos[2]).abs() > 1e-3;
-        let fell = p.ground && p.survival.fall_distance > 0.0;
-        if !moved && !fell {
-            return;
-        }
-        if !fell && p.sneaking {
-            return;
-        }
         let chance = if fell {
             ferrite_entity::turtle::FALL_TRAMPLE_CHANCE
         } else {
@@ -19572,12 +19571,16 @@ impl Region {
             // The first tick of a login reads the parrot save, then announces it to viewers.
             // Shoulder state is keyed by player UUID, so it survives region and dimension
             // hand-offs without living in any one region's entity store.
-            if super::ride::ensure_shoulder_entry(p.uuid) {
-                let shoulders = super::entity_save::load_shoulders(p.playerdata.as_deref(), p.uuid);
-                if !shoulders.is_empty() {
-                    super::ride::restore_shoulders(p.uuid, shoulders);
+            if !p.shoulder_loaded {
+                p.shoulder_loaded = true;
+                if super::ride::ensure_shoulder_entry(p.uuid) {
+                    let shoulders =
+                        super::entity_save::load_shoulders(p.playerdata.as_deref(), p.uuid);
+                    if !shoulders.is_empty() {
+                        super::ride::restore_shoulders(p.uuid, shoulders);
+                    }
+                    self.announce_shoulders(&p);
                 }
-                self.announce_shoulders(&p);
             }
             // Vanilla drops the parrots when the player sneaks in the air.
             if p.sneaking && !p.ground {
@@ -19616,10 +19619,10 @@ impl Region {
                     p.pos[1].floor() as i32,
                     p.pos[2].floor() as i32,
                 ]);
-                p.tick_portal(gateway_blocked, &rules);
+                p.tick_portal(gateway_blocked, &blocks, &rules);
             }
             if updated {
-                self.trample_turtle_eggs_for_player(&mut p, ctx);
+                self.trample_turtle_eggs_for_player(&mut p, &blocks, ctx);
                 self.tick_riding_advancements(&mut p, &blocks);
                 p.survival_tick(&blocks, &rules);
                 self.spyglass_look(&p);
@@ -23367,6 +23370,7 @@ mod tests {
             maps_sent: HashMap::new(),
             seen_credits: false,
             watching_credits: false,
+            shoulder_loaded: false,
             batch_chunk_holders: Arc::new(AtomicBool::new(true)),
         }
     }
@@ -25578,6 +25582,7 @@ mod tests {
                 Outbound::Batch(packets) => packets.iter().map(|bytes| bytes.to_vec()).collect(),
                 Outbound::SharedFrame(sf) => vec![sf.raw.to_vec()],
                 Outbound::SharedBatch(frames) => frames.iter().map(|f| f.raw.to_vec()).collect(),
+                Outbound::FramedBytes(_) => panic!("unexpected framed bytes"),
                 Outbound::Disconnect(reason) => panic!("unexpected disconnect: {reason}"),
             })
             .collect()
@@ -25740,6 +25745,7 @@ mod tests {
             Outbound::Batch(_) => panic!("unexpected packet batch"),
             Outbound::SharedFrame(sf) => sf.raw.to_vec(),
             Outbound::SharedBatch(_) => panic!("unexpected shared batch"),
+            Outbound::FramedBytes(_) => panic!("unexpected framed bytes"),
             Outbound::Disconnect(reason) => panic!("unexpected disconnect: {reason}"),
         }
     }
@@ -27668,6 +27674,7 @@ mod tests {
             maps_sent: HashMap::new(),
             seen_credits: true,
             watching_credits: false,
+            shoulder_loaded: false,
             batch_chunk_holders: Arc::new(AtomicBool::new(true)),
             seed: 0,
             flat: false,
