@@ -301,6 +301,26 @@ enum TrunkKind {
     Forking,
     Giant,
     DarkOak,
+    Bending {
+        min_height_for_leaves: i32,
+        bend_length: IntProvider,
+    },
+    Cherry {
+        branch_count: IntProvider,
+        branch_horizontal_length: IntProvider,
+        branch_start_offset: (i32, i32),
+        branch_end_offset: IntProvider,
+    },
+    MegaJungle,
+    UpwardsBranching {
+        extra_branch_steps: IntProvider,
+        place_branch_prob: f32,
+        extra_branch_length: IntProvider,
+    },
+    Poplar {
+        trunk_height_above_branches: IntProvider,
+        branch_amount: IntProvider,
+    },
 }
 
 struct TrunkPlacer {
@@ -311,15 +331,59 @@ struct TrunkPlacer {
 }
 
 enum FoliageKind {
-    Blob { height: i32 },
-    Fancy { height: i32 },
-    Spruce { trunk_height: IntProvider },
-    Pine { height: IntProvider },
+    Blob {
+        height: i32,
+    },
+    Fancy {
+        height: i32,
+    },
+    Spruce {
+        trunk_height: IntProvider,
+    },
+    Pine {
+        height: IntProvider,
+    },
     Acacia,
     DarkOak,
-    Bush { height: i32 },
-    MegaPine { crown_height: IntProvider },
-    Jungle { height: i32 },
+    Bush {
+        height: i32,
+    },
+    MegaPine {
+        crown_height: IntProvider,
+    },
+    Jungle {
+        height: i32,
+    },
+    Cherry {
+        height: IntProvider,
+        wide_bottom_hole_chance: f32,
+        corner_hole_chance: f32,
+        hanging_chance: f32,
+        hanging_ext_chance: f32,
+    },
+    RandomSpread {
+        foliage_height: IntProvider,
+        attempts: i32,
+    },
+    Poplar {
+        height: IntProvider,
+        side_hole_chance: f32,
+    },
+}
+
+enum TreeDecorator {
+    TrunkVine,
+    LeaveVine(f32),
+    Cocoa(f32),
+    AlterGround(StateProvider),
+    PlaceOnGround {
+        tries: i32,
+        radius: i32,
+        height: i32,
+        provider: StateProvider,
+    },
+    Beehive(f32),
+    CreakingHeart(f32),
 }
 
 struct FoliagePlacer {
@@ -341,6 +405,7 @@ struct Tree {
     trunk_placer: TrunkPlacer,
     foliage_placer: FoliagePlacer,
     minimum_size: FeatureSize,
+    decorators: Vec<TreeDecorator>,
 }
 
 struct Disk {
@@ -1075,6 +1140,32 @@ fn parse_tree(data_root: &Path, value: &Value) -> Option<Tree> {
         "forking_trunk_placer" => TrunkKind::Forking,
         "giant_trunk_placer" => TrunkKind::Giant,
         "dark_oak_trunk_placer" => TrunkKind::DarkOak,
+        "bending_trunk_placer" => TrunkKind::Bending {
+            min_height_for_leaves: tp["min_height_for_leaves"].as_i64().unwrap_or(1) as i32,
+            bend_length: int_provider(&tp["bend_length"])?,
+        },
+        "cherry_trunk_placer" => {
+            let start = &tp["branch_start_offset_from_top"];
+            TrunkKind::Cherry {
+                branch_count: int_provider(&tp["branch_count"])?,
+                branch_horizontal_length: int_provider(&tp["branch_horizontal_length"])?,
+                branch_start_offset: (
+                    start["min_inclusive"].as_i64()? as i32,
+                    start["max_inclusive"].as_i64()? as i32,
+                ),
+                branch_end_offset: int_provider(&tp["branch_end_offset_from_top"])?,
+            }
+        }
+        "mega_jungle_trunk_placer" => TrunkKind::MegaJungle,
+        "upwards_branching_trunk_placer" => TrunkKind::UpwardsBranching {
+            extra_branch_steps: int_provider(&tp["extra_branch_steps"])?,
+            place_branch_prob: tp["place_branch_per_log_probability"].as_f64()? as f32,
+            extra_branch_length: int_provider(&tp["extra_branch_length"])?,
+        },
+        "poplar_trunk_placer" => TrunkKind::Poplar {
+            trunk_height_above_branches: int_provider(&tp["trunk_height_above_branches"])?,
+            branch_amount: int_provider(&tp["branch_amount"])?,
+        },
         _ => return None,
     };
     let trunk_placer = TrunkPlacer {
@@ -1110,6 +1201,21 @@ fn parse_tree(data_root: &Path, value: &Value) -> Option<Tree> {
         "jungle_foliage_placer" => FoliageKind::Jungle {
             height: fp["height"].as_i64()? as i32,
         },
+        "cherry_foliage_placer" => FoliageKind::Cherry {
+            height: int_provider(&fp["height"])?,
+            wide_bottom_hole_chance: fp["wide_bottom_layer_hole_chance"].as_f64()? as f32,
+            corner_hole_chance: fp["corner_hole_chance"].as_f64()? as f32,
+            hanging_chance: fp["hanging_leaves_chance"].as_f64()? as f32,
+            hanging_ext_chance: fp["hanging_leaves_extension_chance"].as_f64()? as f32,
+        },
+        "random_spread_foliage_placer" => FoliageKind::RandomSpread {
+            foliage_height: int_provider(&fp["foliage_height"])?,
+            attempts: fp["leaf_placement_attempts"].as_i64()? as i32,
+        },
+        "poplar_foliage_placer" => FoliageKind::Poplar {
+            height: int_provider(&fp["height"])?,
+            side_hole_chance: fp["side_hole_chance"].as_f64()? as f32,
+        },
         _ => return None,
     };
     let foliage_placer = FoliagePlacer {
@@ -1136,6 +1242,39 @@ fn parse_tree(data_root: &Path, value: &Value) -> Option<Tree> {
         },
         _ => return None,
     };
+    let decorators = value["decorators"]
+        .as_array()
+        .map(|list| {
+            list.iter()
+                .filter_map(
+                    |d| match d["type"].as_str()?.trim_start_matches("minecraft:") {
+                        "trunk_vine" => Some(TreeDecorator::TrunkVine),
+                        "leave_vine" => {
+                            Some(TreeDecorator::LeaveVine(d["probability"].as_f64()? as f32))
+                        }
+                        "cocoa" => Some(TreeDecorator::Cocoa(d["probability"].as_f64()? as f32)),
+                        "alter_ground" => Some(TreeDecorator::AlterGround(state_provider(
+                            Some(data_root),
+                            &d["provider"],
+                        )?)),
+                        "place_on_ground" => Some(TreeDecorator::PlaceOnGround {
+                            tries: d["tries"].as_i64().unwrap_or(128) as i32,
+                            radius: d["radius"].as_i64().unwrap_or(2) as i32,
+                            height: d["height"].as_i64().unwrap_or(1) as i32,
+                            provider: state_provider(Some(data_root), &d["block_state_provider"])?,
+                        }),
+                        "beehive" => {
+                            Some(TreeDecorator::Beehive(d["probability"].as_f64()? as f32))
+                        }
+                        "creaking_heart" => Some(TreeDecorator::CreakingHeart(
+                            d["probability"].as_f64()? as f32,
+                        )),
+                        _ => None,
+                    },
+                )
+                .collect()
+        })
+        .unwrap_or_default();
     Some(Tree {
         trunk_provider,
         foliage_provider,
@@ -1143,6 +1282,7 @@ fn parse_tree(data_root: &Path, value: &Value) -> Option<Tree> {
         trunk_placer,
         foliage_placer,
         minimum_size,
+        decorators,
     })
 }
 
@@ -2529,6 +2669,9 @@ impl World<'_> {
             FoliageKind::Acacia => 0,
             FoliageKind::DarkOak => 4,
             FoliageKind::MegaPine { crown_height } => crown_height.sample(random),
+            FoliageKind::Cherry { height, .. } => height.sample(random),
+            FoliageKind::RandomSpread { foliage_height, .. } => foliage_height.sample(random),
+            FoliageKind::Poplar { height, .. } => height.sample(random),
         };
         let trunk_top = tree_height - foliage_height;
         let foliage_radius = match &tree.foliage_placer.kind {
@@ -2566,7 +2709,8 @@ impl World<'_> {
                 return;
             }
         }
-        let attachments = self.tree_place_trunk(tree, random, max_free, origin);
+        let mut logs = Vec::new();
+        let attachments = self.tree_place_trunk(tree, random, max_free, origin, &mut logs);
         for att in attachments {
             let offset = tree.foliage_placer.offset.sample(random);
             self.tree_place_foliage(
@@ -2579,6 +2723,11 @@ impl World<'_> {
                 offset,
             );
         }
+        if !tree.decorators.is_empty() {
+            logs.sort_unstable();
+            logs.dedup();
+            self.tree_apply_decorators(tree, random, &logs);
+        }
     }
 
     fn tree_place_trunk(
@@ -2587,13 +2736,17 @@ impl World<'_> {
         random: &mut WorldgenRandom,
         free_height: i32,
         origin: [i32; 3],
+        logs: &mut Vec<[i32; 3]>,
     ) -> Vec<FoliageAttachment> {
         const HDIRS: [[i32; 2]; 4] = [[0, -1], [1, 0], [0, 1], [-1, 0]];
-        match tree.trunk_placer.kind {
+        match &tree.trunk_placer.kind {
             TrunkKind::Straight => {
                 self.tree_place_below(tree, random, [origin[0], origin[1] - 1, origin[2]]);
                 for y in 0..free_height {
-                    self.tree_place_log(tree, random, [origin[0], origin[1] + y, origin[2]]);
+                    let p = [origin[0], origin[1] + y, origin[2]];
+                    if self.tree_place_log(tree, random, p) {
+                        logs.push(p);
+                    }
                 }
                 vec![FoliageAttachment {
                     pos: [origin[0], origin[1] + free_height, origin[2]],
@@ -2809,6 +2962,242 @@ impl World<'_> {
                         double_trunk: false,
                     })
                     .collect()
+            }
+            TrunkKind::Bending {
+                min_height_for_leaves,
+                bend_length,
+            } => {
+                let dir = HDIRS[random.next_i32_bound(4) as usize];
+                let top_h = free_height - 1;
+                let mut cur = origin;
+                self.tree_place_below(tree, random, [cur[0], cur[1] - 1, cur[2]]);
+                let mut out = Vec::new();
+                for i in 0..=top_h {
+                    if i + 1 >= top_h + random.next_i32_bound(2) {
+                        cur[0] += dir[0];
+                        cur[2] += dir[1];
+                    }
+                    if self.tree_valid_pos(cur) {
+                        if self.tree_place_log(tree, random, cur) {
+                            logs.push(cur);
+                        }
+                        if i >= *min_height_for_leaves {
+                            out.push(FoliageAttachment {
+                                pos: cur,
+                                radius_offset: 0,
+                                double_trunk: false,
+                            });
+                        }
+                    }
+                    cur[1] += 1;
+                }
+                let blen = bend_length.sample(random);
+                for _ in 0..=blen {
+                    if self.tree_valid_pos(cur) && self.tree_place_log(tree, random, cur) {
+                        logs.push(cur);
+                    }
+                    out.push(FoliageAttachment {
+                        pos: cur,
+                        radius_offset: 0,
+                        double_trunk: false,
+                    });
+                    cur[0] += dir[0];
+                    cur[2] += dir[1];
+                }
+                out
+            }
+            TrunkKind::Cherry {
+                branch_count,
+                branch_horizontal_length,
+                branch_start_offset,
+                branch_end_offset,
+            } => {
+                self.tree_place_below(tree, random, [origin[0], origin[1] - 1, origin[2]]);
+                let b1_start = (free_height - 1
+                    + between(random, branch_start_offset.0, branch_start_offset.1))
+                .max(0);
+                let mut b2_start = (free_height - 1
+                    + between(random, branch_start_offset.0, branch_start_offset.1 - 1))
+                .max(0);
+                if b2_start >= b1_start {
+                    b2_start += 1;
+                }
+                let count = branch_count.sample(random);
+                let has_three = count == 3;
+                let has_two_plus = count >= 2;
+                let trunk_h = if has_three {
+                    free_height
+                } else if has_two_plus {
+                    b1_start.max(b2_start) + 1
+                } else {
+                    b1_start + 1
+                };
+                for y in 0..trunk_h {
+                    let p = [origin[0], origin[1] + y, origin[2]];
+                    if self.tree_place_log(tree, random, p) {
+                        logs.push(p);
+                    }
+                }
+                let mut out = Vec::new();
+                if has_three {
+                    out.push(FoliageAttachment {
+                        pos: [origin[0], origin[1] + trunk_h, origin[2]],
+                        radius_offset: 0,
+                        double_trunk: false,
+                    });
+                }
+                let dir_idx = random.next_i32_bound(4) as usize;
+                let mut place_branch = |this: &mut Self,
+                                        rng: &mut WorldgenRandom,
+                                        start_y: i32,
+                                        dir: [i32; 2],
+                                        with_side: bool| {
+                    let axis = if dir[0] != 0 { "x" } else { "z" };
+                    let mut p = [origin[0], origin[1] + start_y, origin[2]];
+                    let end_y = free_height - 1 + branch_end_offset.sample(rng);
+                    let horiz = branch_horizontal_length.sample(rng)
+                        + i32::from(with_side || end_y < start_y);
+                    let steps = if end_y < start_y { horiz } else { horiz - 1 };
+                    for _ in 0..steps {
+                        p[0] += dir[0];
+                        p[2] += dir[1];
+                        if this.tree_place_log_axis(tree, rng, p, axis) {
+                            logs.push(p);
+                        }
+                    }
+                    let y_dir = if end_y > start_y { 1 } else { -1 };
+                    while p[1] != origin[1] + end_y {
+                        p[1] += y_dir;
+                        if this.tree_place_log(tree, rng, p) {
+                            logs.push(p);
+                        }
+                    }
+                    FoliageAttachment {
+                        pos: [p[0], p[1] + 1, p[2]],
+                        radius_offset: 0,
+                        double_trunk: false,
+                    }
+                };
+                out.push(place_branch(self, random, b1_start, HDIRS[dir_idx], false));
+                if has_two_plus {
+                    let opp = HDIRS[(dir_idx + 2) % 4];
+                    out.push(place_branch(self, random, b2_start, opp, true));
+                }
+                out
+            }
+            TrunkKind::MegaJungle => {
+                for (dx, dz) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
+                    self.tree_place_below(
+                        tree,
+                        random,
+                        [origin[0] + dx, origin[1] - 1, origin[2] + dz],
+                    );
+                }
+                for y in 0..free_height {
+                    for (dx, dz) in [(0, 0), (1, 0), (1, 1), (0, 1)] {
+                        let p = [origin[0] + dx, origin[1] + y, origin[2] + dz];
+                        if self.tree_place_log(tree, random, p) {
+                            logs.push(p);
+                        }
+                    }
+                }
+                let mut out = vec![FoliageAttachment {
+                    pos: [origin[0], origin[1] + free_height, origin[2]],
+                    radius_offset: 0,
+                    double_trunk: true,
+                }];
+                let mut y = free_height - 2 - random.next_i32_bound(4);
+                while y > free_height / 2 {
+                    let angle = random.next_f32() * std::f32::consts::TAU;
+                    let (mut bx, mut bz) = (0, 0);
+                    for s in 0..5 {
+                        bx = (1.5 + angle.cos() * s as f32) as i32;
+                        bz = (1.5 + angle.sin() * s as f32) as i32;
+                        let p = [origin[0] + bx, origin[1] + y - 3 + s / 2, origin[2] + bz];
+                        if self.tree_place_log(tree, random, p) {
+                            logs.push(p);
+                        }
+                    }
+                    out.push(FoliageAttachment {
+                        pos: [origin[0] + bx, origin[1] + y, origin[2] + bz],
+                        radius_offset: -2,
+                        double_trunk: false,
+                    });
+                    y -= 2 + random.next_i32_bound(4);
+                }
+                out
+            }
+            TrunkKind::UpwardsBranching {
+                extra_branch_steps,
+                place_branch_prob,
+                extra_branch_length,
+            } => {
+                let mut out = Vec::new();
+                for y in 0..free_height {
+                    let p = [origin[0], origin[1] + y, origin[2]];
+                    if self.tree_place_log(tree, random, p) {
+                        logs.push(p);
+                        if y < free_height - 1 && random.next_f32() < *place_branch_prob {
+                            let dir = HDIRS[random.next_i32_bound(4) as usize];
+                            let len = extra_branch_length.sample(random);
+                            let steps = extra_branch_steps.sample(random);
+                            let mut cur = p;
+                            let mut remaining = len;
+                            for _ in 0..steps {
+                                cur[0] += dir[0];
+                                cur[2] += dir[1];
+                                if remaining > 0 {
+                                    remaining -= 1;
+                                } else {
+                                    cur[1] += 1;
+                                }
+                                if self.tree_place_log(tree, random, cur) {
+                                    logs.push(cur);
+                                }
+                            }
+                            out.push(FoliageAttachment {
+                                pos: [cur[0], cur[1] + 1, cur[2]],
+                                radius_offset: 0,
+                                double_trunk: false,
+                            });
+                        }
+                    }
+                }
+                out.push(FoliageAttachment {
+                    pos: [origin[0], origin[1] + free_height, origin[2]],
+                    radius_offset: 0,
+                    double_trunk: false,
+                });
+                out
+            }
+            TrunkKind::Poplar {
+                trunk_height_above_branches,
+                branch_amount,
+            } => {
+                self.tree_place_below(tree, random, [origin[0], origin[1] - 1, origin[2]]);
+                let branch_y = free_height - trunk_height_above_branches.sample(random);
+                let mut placed_branches = 0;
+                let max_branches = branch_amount.sample(random);
+                for y in 0..free_height {
+                    let p = [origin[0], origin[1] + y, origin[2]];
+                    if self.tree_place_log(tree, random, p) {
+                        logs.push(p);
+                    }
+                    if y >= branch_y && y < free_height - 1 && placed_branches < max_branches {
+                        let dir = HDIRS[random.next_i32_bound(4) as usize];
+                        let axis = if dir[0] != 0 { "x" } else { "z" };
+                        let bp = [p[0] + dir[0], p[1], p[2] + dir[1]];
+                        if self.tree_place_log_axis(tree, random, bp, axis) {
+                            logs.push(bp);
+                            placed_branches += 1;
+                        }
+                    }
+                }
+                vec![FoliageAttachment {
+                    pos: [origin[0], origin[1] + free_height, origin[2]],
+                    radius_offset: 0,
+                    double_trunk: false,
+                }]
             }
         }
     }
@@ -3065,6 +3454,122 @@ impl World<'_> {
                     );
                 }
             }
+            FoliageKind::Cherry {
+                wide_bottom_hole_chance,
+                corner_hole_chance,
+                hanging_chance,
+                hanging_ext_chance,
+                ..
+            } => {
+                let top = [att.pos[0], att.pos[1] + offset, att.pos[2]];
+                let r = base_r;
+                self.tree_leaves_row(
+                    tree,
+                    random,
+                    top,
+                    r - 2,
+                    foliage_height - 1,
+                    att.double_trunk,
+                    |rng, dx, _, dz, rad, _| {
+                        dx == rad && dz == rad && rng.next_f32() < *corner_hole_chance
+                    },
+                );
+                self.tree_leaves_row(
+                    tree,
+                    random,
+                    top,
+                    r - 1,
+                    foliage_height - 2,
+                    att.double_trunk,
+                    |rng, dx, _, dz, rad, _| {
+                        dx == rad && dz == rad && rng.next_f32() < *corner_hole_chance
+                    },
+                );
+                for y in (0..=(foliage_height - 3)).rev() {
+                    self.tree_leaves_row(
+                        tree,
+                        random,
+                        top,
+                        r,
+                        y,
+                        att.double_trunk,
+                        |rng, dx, _, dz, rad, _| {
+                            dx == rad && dz == rad && rng.next_f32() < *corner_hole_chance
+                        },
+                    );
+                }
+                self.tree_leaves_row(
+                    tree,
+                    random,
+                    top,
+                    r,
+                    -1,
+                    att.double_trunk,
+                    |rng, dx, _, dz, rad, _| {
+                        if dx == rad && dz == rad {
+                            true
+                        } else {
+                            (dx == rad || dz == rad) && rng.next_f32() < *wide_bottom_hole_chance
+                        }
+                    },
+                );
+                for dx in -r..=r {
+                    for dz in -r..=r {
+                        if (dx.abs() == r || dz.abs() == r) && random.next_f32() < *hanging_chance {
+                            self.tree_place_leaf(
+                                tree,
+                                random,
+                                [top[0] + dx, top[1] - 2, top[2] + dz],
+                            );
+                            if random.next_f32() < *hanging_ext_chance {
+                                self.tree_place_leaf(
+                                    tree,
+                                    random,
+                                    [top[0] + dx, top[1] - 3, top[2] + dz],
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+            FoliageKind::RandomSpread { attempts, .. } => {
+                let top = [att.pos[0], att.pos[1] + offset, att.pos[2]];
+                for _ in 0..*attempts {
+                    let dx = random.next_i32_bound(base_r + 1) - random.next_i32_bound(base_r + 1);
+                    let dy = random.next_i32_bound(foliage_height + 1)
+                        - random.next_i32_bound(foliage_height + 1);
+                    let dz = random.next_i32_bound(base_r + 1) - random.next_i32_bound(base_r + 1);
+                    self.tree_place_leaf(tree, random, [top[0] + dx, top[1] + dy, top[2] + dz]);
+                }
+            }
+            FoliageKind::Poplar {
+                side_hole_chance, ..
+            } => {
+                let top = [att.pos[0], att.pos[1] + offset, att.pos[2]];
+                let r = (base_r - 1).max(1);
+                let _flip = random.next_bool();
+                for y in (0..foliage_height).rev() {
+                    let layer_r = if y == foliage_height - 1 {
+                        (r - 2).max(1)
+                    } else if y == foliage_height - 2 || y == 0 {
+                        (r - 1).max(1)
+                    } else {
+                        r
+                    };
+                    self.tree_leaves_row(
+                        tree,
+                        random,
+                        top,
+                        layer_r,
+                        y,
+                        att.double_trunk,
+                        |rng, dx, _, dz, rad, _| {
+                            dx * dx + dz * dz > rad * rad + 1
+                                || ((dx == rad || dz == rad) && rng.next_f32() < *side_hole_chance)
+                        },
+                    );
+                }
+            }
         }
     }
 
@@ -3100,6 +3605,176 @@ impl World<'_> {
                     random,
                     [center[0] + dx, center[1] + dy, center[2] + dz],
                 );
+            }
+        }
+    }
+
+    fn tree_apply_decorators(
+        &mut self,
+        tree: &Tree,
+        random: &mut WorldgenRandom,
+        logs: &[[i32; 3]],
+    ) {
+        let vine = ferrite_data::blocks::default_state("minecraft:vine").unwrap_or(0);
+        for dec in &tree.decorators {
+            match dec {
+                TreeDecorator::TrunkVine => {
+                    if vine == 0 {
+                        continue;
+                    }
+                    for &p in logs {
+                        for (dx, dz, prop) in [
+                            (-1, 0, "east"),
+                            (1, 0, "west"),
+                            (0, -1, "south"),
+                            (0, 1, "north"),
+                        ] {
+                            if random.next_i32_bound(3) > 0 {
+                                let t = [p[0] + dx, p[1], p[2] + dz];
+                                if self.is_air(t[0], t[1], t[2])
+                                    && let Some(at) = self.index(t[0], t[1], t[2])
+                                {
+                                    self.blocks[at] = set_property(vine, prop, "true");
+                                }
+                            }
+                        }
+                    }
+                }
+                TreeDecorator::LeaveVine(_prob) => {}
+                TreeDecorator::Cocoa(prob) => {
+                    if random.next_f32() >= *prob || logs.is_empty() {
+                        continue;
+                    }
+                    let Some(cocoa) = ferrite_data::blocks::default_state("minecraft:cocoa") else {
+                        continue;
+                    };
+                    let min_y = logs.iter().map(|p| p[1]).min().unwrap_or(0);
+                    for &p in logs {
+                        if p[1] - min_y <= 2 {
+                            for (dx, dz, facing) in [
+                                (0, -1, "south"),
+                                (0, 1, "north"),
+                                (-1, 0, "east"),
+                                (1, 0, "west"),
+                            ] {
+                                if random.next_f32() <= 0.25 {
+                                    let t = [p[0] + dx, p[1], p[2] + dz];
+                                    if self.is_air(t[0], t[1], t[2]) {
+                                        let age = random.next_i32_bound(3).to_string();
+                                        let st = set_property(
+                                            set_property(cocoa, "facing", facing),
+                                            "age",
+                                            &age,
+                                        );
+                                        if let Some(at) = self.index(t[0], t[1], t[2]) {
+                                            self.blocks[at] = st;
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                TreeDecorator::AlterGround(provider) => {
+                    let Some(min_y) = logs.iter().map(|p| p[1]).min() else {
+                        continue;
+                    };
+                    for &r in logs.iter().filter(|p| p[1] == min_y) {
+                        for dx in -2i32..=2 {
+                            for dz in -2i32..=2 {
+                                if dx.abs() == 2 && dz.abs() == 2 {
+                                    continue;
+                                }
+                                for dy in (-3..=2).rev() {
+                                    let p = [r[0] + dx, r[1] + dy, r[2] + dz];
+                                    if self
+                                        .block_at(p[0], p[1], p[2])
+                                        .is_some_and(|s| Self::tag_has("minecraft:dirt", s))
+                                    {
+                                        let st = self.sample_provider(provider, random, p);
+                                        if let Some(at) = self.index(p[0], p[1], p[2]) {
+                                            self.blocks[at] = st;
+                                        }
+                                        break;
+                                    }
+                                    if !self.is_air(p[0], p[1], p[2]) && dy < 0 {
+                                        break;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                TreeDecorator::PlaceOnGround {
+                    tries,
+                    radius,
+                    height,
+                    provider,
+                } => {
+                    let Some(min_y) = logs.iter().map(|p| p[1]).min() else {
+                        continue;
+                    };
+                    let roots: Vec<[i32; 3]> =
+                        logs.iter().copied().filter(|p| p[1] == min_y).collect();
+                    if roots.is_empty() {
+                        continue;
+                    }
+                    let min_x = roots.iter().map(|p| p[0]).min().unwrap() - *radius;
+                    let max_x = roots.iter().map(|p| p[0]).max().unwrap() + *radius;
+                    let min_z = roots.iter().map(|p| p[2]).min().unwrap() - *radius;
+                    let max_z = roots.iter().map(|p| p[2]).max().unwrap() + *radius;
+                    for _ in 0..*tries {
+                        let px = between(random, min_x, max_x);
+                        let py = between(random, min_y - *height, min_y + *height);
+                        let pz = between(random, min_z, max_z);
+                        if self.is_air(px, py, pz)
+                            && self
+                                .block_at(px, py - 1, pz)
+                                .is_some_and(|s| ferrite_data::block_props::get(s).full_collision)
+                        {
+                            let st = self.sample_provider(provider, random, [px, py, pz]);
+                            if let Some(at) = self.index(px, py, pz) {
+                                self.blocks[at] = st;
+                            }
+                        }
+                    }
+                }
+                TreeDecorator::Beehive(prob) => {
+                    if random.next_f32() >= *prob || logs.is_empty() {
+                        continue;
+                    }
+                    let Some(nest) = ferrite_data::blocks::default_state("minecraft:bee_nest")
+                    else {
+                        continue;
+                    };
+                    let log_min = logs.iter().map(|p| p[1]).min().unwrap();
+                    let target_y = log_min + 2;
+                    for &p in logs {
+                        if p[1] == target_y {
+                            let nest_pos = [p[0], p[1], p[2] + 1];
+                            if self.is_air(nest_pos[0], nest_pos[1], nest_pos[2])
+                                && let Some(at) = self.index(nest_pos[0], nest_pos[1], nest_pos[2])
+                            {
+                                self.blocks[at] = set_property(nest, "facing", "south");
+                                break;
+                            }
+                        }
+                    }
+                }
+                TreeDecorator::CreakingHeart(prob) => {
+                    if random.next_f32() >= *prob || logs.is_empty() {
+                        continue;
+                    }
+                    let Some(heart) =
+                        ferrite_data::blocks::default_state("minecraft:creaking_heart")
+                    else {
+                        continue;
+                    };
+                    let pick = logs[random.next_i32_bound(logs.len() as i32) as usize];
+                    if let Some(at) = self.index(pick[0], pick[1], pick[2]) {
+                        self.blocks[at] = heart;
+                    }
+                }
             }
         }
     }
@@ -4555,6 +5230,28 @@ mod tests {
             ("birch", "minecraft:birch_log", "minecraft:birch_leaves"),
             ("spruce", "minecraft:spruce_log", "minecraft:spruce_leaves"),
             ("fancy_oak", "minecraft:oak_log", "minecraft:oak_leaves"),
+            ("cherry", "minecraft:cherry_log", "minecraft:cherry_leaves"),
+            (
+                "azalea_tree",
+                "minecraft:oak_log",
+                "minecraft:azalea_leaves",
+            ),
+            ("acacia", "minecraft:acacia_log", "minecraft:acacia_leaves"),
+            (
+                "dark_oak",
+                "minecraft:dark_oak_log",
+                "minecraft:dark_oak_leaves",
+            ),
+            (
+                "mega_jungle_tree",
+                "minecraft:jungle_log",
+                "minecraft:jungle_leaves",
+            ),
+            (
+                "yellow_poplar_leaf_litter",
+                "minecraft:poplar_log",
+                "minecraft:yellow_poplar_leaves",
+            ),
         ] {
             let json = read_json(&root.join(format!("worldgen/feature/{name}.json"))).unwrap();
             let Some(Kind::Tree(tree)) = parse_kind(&root, &json) else {
