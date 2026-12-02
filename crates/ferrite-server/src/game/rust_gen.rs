@@ -1042,6 +1042,8 @@ struct OverworldFeatures {
     top_layer: Option<ore_features::Features>,
 }
 
+type TerrainSlot = Arc<std::sync::OnceLock<Arc<Terrain>>>;
+
 /// Pure-Rust world generator safe for concurrent multi-region chunk generation.
 pub struct RustGenerator {
     seed: u64,
@@ -1068,7 +1070,9 @@ pub struct RustGenerator {
     /// `BiomeManager.obfuscateSeed` of the world seed, for the fiddled biome lookups of features.
     zoom_seed: i64,
     /// `OCEAN_FLOOR_WG` heights (first free y) of overworld chunks, for the ore probes.
-    floors: std::sync::Mutex<HashMap<(i32, i32), Arc<Terrain>>>,
+    /// Each entry is wrapped in `OnceLock` so concurrent chunk workers share a single
+    /// terrain computation per `(x, z)` instead of duplicating 3×3 neighbour terrain work.
+    floors: std::sync::Mutex<HashMap<(i32, i32), TerrainSlot>>,
     /// Terrain built for a neighbour's ore step, kept for the chunk's own `generate`.
     prebuilt: std::sync::Mutex<HashMap<(Dimension, i32, i32), Prebuilt>>,
     /// Raw Nether terrain cache for 3×3 neighbour feature lookups (bounded to 2048 chunks).
@@ -1303,6 +1307,12 @@ impl RustGenerator {
     fn spec_start_chunk(&self, spec: &StructureSpec, rx: i32, rz: i32) -> Option<(i32, i32)> {
         let short = spec.id.strip_prefix("minecraft:").unwrap_or(spec.id);
         if short == "stronghold" {
+            // Ring 0 strongholds start at >= 88 - 7 = 81 chunks from origin (>= 10 eight-chunk
+            // cells). Skipping the inner 8-cell radius avoids computing all 128 strongholds when
+            // generating chunks near world spawn.
+            if i64::from(rx) * i64::from(rx) + i64::from(rz) * i64::from(rz) < 8 * 8 {
+                return None;
+            }
             let (cx, cz) = *self.stronghold_cells().get(&(rx, rz))?;
             // `StrongholdStructure.findGenerationPoint`: the chunk's world position (y 0).
             return self
@@ -1344,36 +1354,39 @@ impl RustGenerator {
     }
 
     /// The 128 stronghold start chunks (`concentric_rings`: distance 32, spread 3), keyed by the
-    /// 8-chunk cell they fall in, computed once per world seed.
+    /// 8-chunk cell they fall in, computed once per world seed (deduplicated across concurrent
+    /// chunk-gen workers via a per-seed `OnceLock` to prevent a 12x96-thread thundering herd).
     fn stronghold_cells(&self) -> Arc<HashMap<(i32, i32), (i32, i32)>> {
-        type Rings = std::sync::Mutex<HashMap<u64, Arc<HashMap<(i32, i32), (i32, i32)>>>>;
+        type CellMap = Arc<HashMap<(i32, i32), (i32, i32)>>;
+        type Rings = std::sync::Mutex<HashMap<u64, Arc<std::sync::OnceLock<CellMap>>>>;
         static CACHE: std::sync::OnceLock<Rings> = std::sync::OnceLock::new();
-        let cache = CACHE.get_or_init(Default::default);
-        if let Some(hit) = cache
-            .lock()
-            .unwrap_or_else(|error| error.into_inner())
-            .get(&self.seed)
-        {
-            return Arc::clone(hit);
-        }
-        let preferred: HashSet<u32> = self
-            .resolve_biome_targets("#minecraft:stronghold_biased_to")
-            .into_iter()
-            .collect();
-        let overworld = &self.overworld;
-        let positions = placement::ring_positions(self.seed, 32, 3, 128, &|quart_x, quart_z| {
-            preferred.contains(&overworld.biome_id_at(quart_x << 2, 0, quart_z << 2))
-        });
-        let cells: HashMap<(i32, i32), (i32, i32)> = positions
-            .into_iter()
-            .map(|(x, z)| ((x.div_euclid(8), z.div_euclid(8)), (x, z)))
-            .collect();
-        let cells = Arc::new(cells);
-        cache
-            .lock()
-            .unwrap_or_else(|error| error.into_inner())
-            .insert(self.seed, Arc::clone(&cells));
-        cells
+        let slot = {
+            let mut guard = CACHE
+                .get_or_init(Default::default)
+                .lock()
+                .unwrap_or_else(|error| error.into_inner());
+            Arc::clone(
+                guard
+                    .entry(self.seed)
+                    .or_insert_with(|| Arc::new(std::sync::OnceLock::new())),
+            )
+        };
+        Arc::clone(slot.get_or_init(|| {
+            let preferred: HashSet<u32> = self
+                .resolve_biome_targets("#minecraft:stronghold_biased_to")
+                .into_iter()
+                .collect();
+            let overworld = &self.overworld;
+            let positions =
+                placement::ring_positions(self.seed, 32, 3, 128, &|quart_x, quart_z| {
+                    preferred.contains(&overworld.biome_id_at(quart_x << 2, 0, quart_z << 2))
+                });
+            let cells: HashMap<(i32, i32), (i32, i32)> = positions
+                .into_iter()
+                .map(|(x, z)| ((x.div_euclid(8), z.div_euclid(8)), (x, z)))
+                .collect();
+            Arc::new(cells)
+        }))
     }
 
     /// The structure of `set` that starts in the placement chunk, memoised per chunk.
@@ -1384,47 +1397,56 @@ impl RustGenerator {
         cx: i32,
         cz: i32,
     ) -> Option<&'static str> {
-        type Picks =
-            std::sync::Mutex<HashMap<(u64, u8, &'static str, i32, i32), Option<&'static str>>>;
+        type PickSlot = Arc<std::sync::OnceLock<Option<&'static str>>>;
+        type Picks = std::sync::Mutex<HashMap<(u64, u8, &'static str, i32, i32), PickSlot>>;
         static CACHE: std::sync::OnceLock<Picks> = std::sync::OnceLock::new();
         let key = (self.seed, dimension as u8, set.id, cx, cz);
-        if let Some(hit) = CACHE
-            .get_or_init(Default::default)
-            .lock()
-            .unwrap_or_else(|error| error.into_inner())
-            .get(&key)
-        {
-            return *hit;
-        }
-        let picked = placement::pick(set, self.seed, cx, cz, &mut |member| {
-            self.start_is_valid(dimension, member, cx, cz)
+        let slot = {
+            let mut cache = CACHE
+                .get_or_init(Default::default)
+                .lock()
+                .unwrap_or_else(|error| error.into_inner());
+            if cache.len() > 4096 {
+                cache.clear();
+            }
+            Arc::clone(
+                cache
+                    .entry(key)
+                    .or_insert_with(|| Arc::new(std::sync::OnceLock::new())),
+            )
+        };
+        *slot.get_or_init(|| {
+            placement::pick(set, self.seed, cx, cz, &mut |member| {
+                self.start_is_valid(dimension, member, cx, cz)
+            })
+            .map(|member| member.id)
         })
-        .map(|member| member.id);
-        let mut cache = CACHE
-            .get_or_init(Default::default)
-            .lock()
-            .unwrap_or_else(|error| error.into_inner());
-        if cache.len() > 4096 {
-            cache.clear();
-        }
-        cache.insert(key, picked);
-        picked
     }
 
     /// `ChunkGenerator.getBaseHeight` for `WORLD_SURFACE_WG` / `OCEAN_FLOOR_WG`: the y of the
     /// first free block above the terrain.
     fn base_height(&self, dimension: Dimension, x: i32, z: i32, ocean_floor: bool) -> i32 {
-        type Tops = std::sync::Mutex<HashMap<(u64, u8, i32, i32), Arc<(i32, Vec<[i16; 2]>)>>>;
+        type TopsVal = Arc<(i32, Vec<[i16; 2]>)>;
+        type TopsSlot = Arc<std::sync::OnceLock<TopsVal>>;
+        type Tops = std::sync::Mutex<HashMap<(u64, u8, i32, i32), TopsSlot>>;
         static CACHE: std::sync::OnceLock<Tops> = std::sync::OnceLock::new();
         let (cx, cz) = (x.div_euclid(16), z.div_euclid(16));
         let key = (self.seed, dimension as u8, cx, cz);
-        let cached = CACHE
-            .get_or_init(Default::default)
-            .lock()
-            .unwrap_or_else(|error| error.into_inner())
-            .get(&key)
-            .cloned();
-        let tops = cached.unwrap_or_else(|| {
+        let slot = {
+            let mut cache = CACHE
+                .get_or_init(Default::default)
+                .lock()
+                .unwrap_or_else(|error| error.into_inner());
+            if cache.len() > 1024 {
+                cache.clear();
+            }
+            Arc::clone(
+                cache
+                    .entry(key)
+                    .or_insert_with(|| Arc::new(std::sync::OnceLock::new())),
+            )
+        };
+        let tops = slot.get_or_init(|| {
             let mut raw = Vec::new();
             let (chunk, active) = self
                 .generator_for(dimension)
@@ -1442,16 +1464,7 @@ impl RustGenerator {
                     }
                 }
             }
-            let tops = Arc::new((chunk.min_y(), columns));
-            let mut cache = CACHE
-                .get_or_init(Default::default)
-                .lock()
-                .unwrap_or_else(|error| error.into_inner());
-            if cache.len() > 512 {
-                cache.clear();
-            }
-            cache.insert(key, Arc::clone(&tops));
-            tops
+            Arc::new((chunk.min_y(), columns))
         });
         let column = tops.1[(z.rem_euclid(16) * 16 + x.rem_euclid(16)) as usize];
         let top = if ocean_floor { column[1] } else { column[0] };
@@ -1543,42 +1556,41 @@ impl RustGenerator {
         cx: i32,
         cz: i32,
     ) -> Option<Arc<assembly::Start>> {
-        type Starts =
-            std::sync::Mutex<HashMap<(u64, u8, String, i32, i32), Option<Arc<assembly::Start>>>>;
+        type StartSlot = Arc<std::sync::OnceLock<Option<Arc<assembly::Start>>>>;
+        type Starts = std::sync::Mutex<HashMap<(u64, u8, String, i32, i32), StartSlot>>;
         static CACHE: std::sync::OnceLock<Starts> = std::sync::OnceLock::new();
         if !self.assembly.knows(id) {
             return None;
         }
         let key = (self.seed, dimension as u8, id.to_owned(), cx, cz);
-        if let Some(hit) = CACHE
-            .get_or_init(Default::default)
-            .lock()
-            .unwrap_or_else(|error| error.into_inner())
-            .get(&key)
-        {
-            return hit.clone();
-        }
-        let tag = placement::set_of(id)
-            .and_then(|set| set.members.iter().find(|m| m.id == id))
-            .map_or("minecraft:has_structure/village_plains", |m| m.biomes);
-        let terrain = StructureTerrain {
-            generator: self,
-            dimension,
-            tag,
+        let slot = {
+            let mut cache = CACHE
+                .get_or_init(Default::default)
+                .lock()
+                .unwrap_or_else(|error| error.into_inner());
+            if cache.len() > 2048 {
+                cache.clear();
+            }
+            Arc::clone(
+                cache
+                    .entry(key)
+                    .or_insert_with(|| Arc::new(std::sync::OnceLock::new())),
+            )
         };
-        let start = self
-            .assembly
-            .assemble(id, self.seed, cx, cz, &terrain)
-            .map(Arc::new);
-        let mut cache = CACHE
-            .get_or_init(Default::default)
-            .lock()
-            .unwrap_or_else(|error| error.into_inner());
-        if cache.len() > 2048 {
-            cache.clear();
-        }
-        cache.insert(key, start.clone());
-        start
+        slot.get_or_init(|| {
+            let tag = placement::set_of(id)
+                .and_then(|set| set.members.iter().find(|m| m.id == id))
+                .map_or("minecraft:has_structure/village_plains", |m| m.biomes);
+            let terrain = StructureTerrain {
+                generator: self,
+                dimension,
+                tag,
+            };
+            self.assembly
+                .assemble(id, self.seed, cx, cz, &terrain)
+                .map(Arc::new)
+        })
+        .clone()
     }
 
     /// `Structure.findGenerationPoint`: where a structure starts in its placement chunk, or none
@@ -2178,6 +2190,11 @@ impl RustGenerator {
         };
         // Position of `stronghold` among the `surface_structures` (registry order, alphabetical).
         // Which brick variant a block gets depends on it, and on which blocks were air before.
+        // Ring 0 strongholds are >= 81 chunks from origin and extend <= 9 chunks, so any chunk
+        // inside radius 64 (< 1,024 blocks from origin) cannot intersect a stronghold.
+        if i64::from(x) * i64::from(x) + i64::from(z) * i64::from(z) < 64 * 64 {
+            return Vec::new();
+        }
         let index = 37;
         for &(cx, cz) in self.stronghold_cells().values() {
             if (cx - x).abs() > 9 || (cz - z).abs() > 9 {
@@ -2657,60 +2674,68 @@ impl RustGenerator {
 
     /// The terrain of an overworld chunk, generating it when unseen.
     fn terrain_of(&self, x: i32, z: i32) -> Arc<Terrain> {
-        if let Some(found) = self.floors.lock().unwrap().get(&(x, z)) {
-            return found.clone();
-        }
-        let beardifier = self.beardifier_for_chunk(Dimension::Overworld, x, z);
-        let mut buffer = Vec::new();
-        let (chunk, active) = self.overworld.generate_chunk_into_u16_with(
-            x,
-            z,
-            &mut buffer,
-            beardifier.as_ref(),
-            true,
-        );
-        let min_y = chunk.min_y();
-        let height = chunk.height_blocks();
-        let biomes = chunk_biomes(&chunk);
-        let terrain_only = buffer[..active * 4096].to_vec();
-        let floors = self.ocean_floor_of(&terrain_only, min_y);
-        self.place_mineshafts(x, z, min_y, height, &mut buffer, &floors, &biomes);
-        let structured = buffer[..active * 4096].to_vec();
-        {
-            let mut stash = self.prebuilt.lock().unwrap();
-            if stash.len() >= 256 {
-                stash.clear();
+        let slot = {
+            let mut cache = self.floors.lock().unwrap();
+            if cache.len() > 1024 {
+                cache.clear();
             }
-            stash.insert(
-                (Dimension::Overworld, x, z),
-                Prebuilt {
-                    chunk,
-                    active,
-                    blocks: buffer.clone(),
-                },
+            Arc::clone(
+                cache
+                    .entry((x, z))
+                    .or_insert_with(|| Arc::new(std::sync::OnceLock::new())),
+            )
+        };
+        Arc::clone(slot.get_or_init(|| {
+            let beardifier = self.beardifier_for_chunk(Dimension::Overworld, x, z);
+            let mut buffer = Vec::new();
+            let (chunk, active) = self.overworld.generate_chunk_into_u16_with(
+                x,
+                z,
+                &mut buffer,
+                beardifier.as_ref(),
+                true,
             );
-        }
-        let mut surface_h = [0u16; 256];
-        ferrite_world::simd_heightmap::scan_surface_heights_u16_air2(
-            &terrain_only,
-            self.deco.air as u16,
-            self.cave_air,
-            &mut surface_h,
-        );
-        self.place_structure_blocks(
-            Dimension::Overworld,
-            x,
-            z,
-            min_y,
-            height,
-            &mut buffer,
-            &surface_h,
-        );
-        self.place_strongholds(x, z, min_y, height, &mut buffer);
-        let built_floors = self.ocean_floor_of(&buffer, min_y);
-        let terrain = self.terrain_from(structured, floors, built_floors, min_y, biomes);
-        self.remember_terrain(x, z, terrain.clone());
-        terrain
+            let min_y = chunk.min_y();
+            let height = chunk.height_blocks();
+            let biomes = chunk_biomes(&chunk);
+            let terrain_only = buffer[..active * 4096].to_vec();
+            let floors = self.ocean_floor_of(&terrain_only, min_y);
+            self.place_mineshafts(x, z, min_y, height, &mut buffer, &floors, &biomes);
+            let structured = buffer[..active * 4096].to_vec();
+            {
+                let mut stash = self.prebuilt.lock().unwrap();
+                if stash.len() >= 512 {
+                    stash.clear();
+                }
+                stash.insert(
+                    (Dimension::Overworld, x, z),
+                    Prebuilt {
+                        chunk,
+                        active,
+                        blocks: buffer.clone(),
+                    },
+                );
+            }
+            let mut surface_h = [0u16; 256];
+            ferrite_world::simd_heightmap::scan_surface_heights_u16_air2(
+                &terrain_only,
+                self.deco.air as u16,
+                self.cave_air,
+                &mut surface_h,
+            );
+            self.place_structure_blocks(
+                Dimension::Overworld,
+                x,
+                z,
+                min_y,
+                height,
+                &mut buffer,
+                &surface_h,
+            );
+            self.place_strongholds(x, z, min_y, height, &mut buffer);
+            let built_floors = self.ocean_floor_of(&buffer, min_y);
+            self.terrain_from(structured, floors, built_floors, min_y, biomes)
+        }))
     }
 
     fn terrain_from(
@@ -2741,11 +2766,18 @@ impl RustGenerator {
     }
 
     fn remember_terrain(&self, x: i32, z: i32, terrain: Arc<Terrain>) {
-        let mut cache = self.floors.lock().unwrap();
-        if cache.len() > 1024 {
-            cache.clear();
-        }
-        cache.insert((x, z), terrain);
+        let slot = {
+            let mut cache = self.floors.lock().unwrap();
+            if cache.len() > 1024 {
+                cache.clear();
+            }
+            Arc::clone(
+                cache
+                    .entry((x, z))
+                    .or_insert_with(|| Arc::new(std::sync::OnceLock::new())),
+            )
+        };
+        let _ = slot.set(terrain);
     }
 
     fn generator_for(&self, dimension: Dimension) -> &NoiseChunkGenerator {
@@ -3137,7 +3169,11 @@ impl ChunkGenerator for RustGenerator {
             static RAW_BLOCKS: std::cell::RefCell<Vec<u16>> = const { std::cell::RefCell::new(Vec::new()) };
         }
         let mut raw_blocks = RAW_BLOCKS.with(|cell| std::mem::take(&mut *cell.borrow_mut()));
-        let prebuilt = self.prebuilt.lock().unwrap().remove(&(dimension, x, z));
+        let mut prebuilt = self.prebuilt.lock().unwrap().remove(&(dimension, x, z));
+        if prebuilt.is_none() && dimension == Dimension::Overworld {
+            let _ = self.terrain_of(x, z);
+            prebuilt = self.prebuilt.lock().unwrap().remove(&(dimension, x, z));
+        }
         let (mut chunk, active_sections) = if let Some(built) = prebuilt {
             raw_blocks = built.blocks;
             (built.chunk, built.active)

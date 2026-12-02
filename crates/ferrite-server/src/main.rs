@@ -1023,11 +1023,10 @@ async fn run_server(
             std::path::PathBuf::from(format!("{}.fworld", base.display()))
         }
     });
-    let existing_world = startup_dirs
+    let has_saved_spawn = startup_dirs
         .world
         .as_ref()
-        .is_some_and(|path| path.join("level.dat").exists())
-        || fworld_path.as_ref().is_some_and(|path| path.exists());
+        .is_some_and(|path| path.join("level.dat").exists());
     let spawn = match &startup_dirs.world {
         Some(path) => spawn_for_world(path)?,
         None => [0, 65, 0],
@@ -1135,7 +1134,7 @@ async fn run_server(
         }
         [0, origin_y, 0]
     }
-    let spawn = if source.is_flat() || existing_world {
+    let spawn = if source.is_flat() || has_saved_spawn {
         spawn
     } else {
         find_overworld_spawn(&source)

@@ -2645,7 +2645,32 @@ impl AnvilChunkSource {
             self.stats.hits.fetch_add(batch_hits, Ordering::Relaxed);
         }
 
-        for batch in to_spawn.chunks(4) {
+        // Dispatch the first 9 chunks (spawn chunk + immediate 3x3 ring) individually so the
+        // player's standing chunk finishes as fast as possible without waiting on a 4-chunk batch.
+        let solo = to_spawn.len().min(9);
+        for &(key, request) in &to_spawn[..solo] {
+            let source = Arc::clone(self);
+            spawn_chunk_gen(move || {
+                let encoder = Arc::clone(&source.shared_encoder.read().unwrap());
+                let (x, z) = key;
+                let result = load_or_generate_column(&source, x, z, biome, &encoder);
+                let mut shard = source.shard(x, z).write().unwrap();
+                let now = source.clock.fetch_add(1, Ordering::Relaxed) + 1;
+                if matches!(
+                    shard.entries.get(&(x, z)),
+                    Some(Entry::Pending { version, .. }) if *version == request
+                ) {
+                    shard.entries.insert(
+                        (x, z),
+                        Entry::Ready(result.map(Box::new), AtomicU64::new(now)),
+                    );
+                    source.pending.fetch_sub(1, Ordering::Release);
+                }
+                drop(shard);
+                source.pending_done.notify_waiters();
+            });
+        }
+        for batch in to_spawn[solo..].chunks(4) {
             let source = Arc::clone(self);
             let batch_vec: Vec<((i32, i32), u64)> = batch.to_vec();
             spawn_chunk_gen(move || {
