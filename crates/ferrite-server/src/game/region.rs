@@ -22723,7 +22723,7 @@ mod tests {
         let mut ctx = tick_context();
         let (signals, rx) = tokio::sync::mpsc::unbounded_channel();
         ctx.signals = signals;
-        let player = Uuid::from_u128(0xabcd);
+        let player = Uuid::new_v4();
         let (outbound, _receiver) = OutboundSender::channel(4096);
         ctx.tracking.lock().unwrap().insert(
             player,

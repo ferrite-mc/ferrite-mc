@@ -1772,10 +1772,18 @@ async fn tps_and_mspt_commands_report_live_tick_statistics() {
     ));
     let mut bot = Bot::join(addr, "Profiler").await;
     bot.until(46).await;
+    // Wait briefly for the first region tick sample to be published under heavy CI load.
+    let mut region_slots = 0usize;
+    for _ in 0..40 {
+        region_slots = (0..profiler.monitor().regions() as u32)
+            .filter(|slot| profiler.monitor().region_ticks(*slot).unwrap_or(0) > 0)
+            .count();
+        if profiler.monitor().ticks() > 0 && region_slots > 0 {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+    }
     assert!(profiler.monitor().ticks() > 0, "global tick was recorded");
-    let region_slots = (0..profiler.monitor().regions() as u32)
-        .filter(|slot| profiler.monitor().region_ticks(*slot).unwrap_or(0) > 0)
-        .count();
     assert!(region_slots > 0, "a region tick was recorded");
 
     bot.raw(7, "tps").await;
