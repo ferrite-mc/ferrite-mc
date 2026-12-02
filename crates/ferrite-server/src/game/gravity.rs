@@ -174,6 +174,9 @@ impl Gravity {
         entities: &mut EntityStore,
     ) -> Vec<[i32; 3]> {
         self.clock = self.clock.wrapping_add(1);
+        if self.due.is_empty() {
+            return Vec::new();
+        }
         let mut removed = Vec::new();
         let mut world = RegionFluidWorld::new(source, held, tracking);
         let air = ferrite_data::blocks::default_state("air").expect("vanilla air");

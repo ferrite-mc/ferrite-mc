@@ -7,7 +7,11 @@ use super::{
 use ferrite_fluid::FluidWorld;
 use ferrite_net::game::{Outbound, OutboundSender};
 use ferrite_region::ChunkPos;
-use std::{cell::RefCell, collections::HashMap, sync::Arc};
+use std::{
+    cell::{Cell, RefCell},
+    collections::HashMap,
+    sync::Arc,
+};
 use tokio::sync::mpsc::UnboundedSender;
 use uuid::Uuid;
 
@@ -96,6 +100,9 @@ pub(super) struct RegionFluidWorld<'a> {
     chunk_viewers: FxMap<(i32, i32), Vec<(Uuid, OutboundSender)>>,
     dirty_chunks: FxSet<(i32, i32)>,
     write_gen: u32,
+    /// Single-entry cache for [`Self::owns`] so consecutive lookups in the same chunk skip
+    /// `HashMap` SipHash probing.
+    last_owned: Cell<(i32, i32, bool)>,
 }
 impl<'a> RegionFluidWorld<'a> {
     pub fn new(
@@ -127,6 +134,7 @@ impl<'a> RegionFluidWorld<'a> {
             chunk_viewers: FxMap::default(),
             dirty_chunks: FxSet::default(),
             write_gen: 0,
+            last_owned: Cell::new((i32::MIN, i32::MIN, false)),
         }
     }
     #[inline]
@@ -169,9 +177,17 @@ impl<'a> RegionFluidWorld<'a> {
             0
         }
     }
+    #[inline]
     pub(super) fn owns(&self, x: i32, z: i32) -> bool {
-        self.held
-            .contains_key(&ChunkPos(x.div_euclid(16), z.div_euclid(16)))
+        let cx = x.div_euclid(16);
+        let cz = z.div_euclid(16);
+        let (lx, lz, owned) = self.last_owned.get();
+        if lx == cx && lz == cz {
+            return owned;
+        }
+        let res = self.held.contains_key(&ChunkPos(cx, cz));
+        self.last_owned.set((cx, cz, res));
+        res
     }
     pub(super) fn spread_vines(&self) -> bool {
         self.spread_vines

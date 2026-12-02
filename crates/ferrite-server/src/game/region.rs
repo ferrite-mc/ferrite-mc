@@ -4657,20 +4657,36 @@ impl Player {
         {
             self.survival.air = air_before;
         }
-        let on_slime_block = !self.sneaking
-            && ferrite_data::blocks::default_state("slime_block").is_some_and(|slime| {
-                blocks.block_state(feet[0], (self.pos[1] - 0.2).floor() as i32, feet[2])
-                    == Some(slime)
-            });
+        static SLIME_BLOCK: std::sync::OnceLock<Option<u16>> = std::sync::OnceLock::new();
+        static HONEY_BLOCK: std::sync::OnceLock<Option<u16>> = std::sync::OnceLock::new();
+        static SCULK_SENSORS: std::sync::OnceLock<[Option<u16>; 2]> = std::sync::OnceLock::new();
+        let mut on_slime_block: Option<bool> = None;
         for (kind, amount) in damage.into_iter().flatten() {
             if (fire_resistance && matches!(kind, DamageKind::Lava | DamageKind::Fire))
                 || (water_breathing && kind == DamageKind::Drown)
-                || ((slow_falling || on_slime_block) && kind == DamageKind::Fall)
                 || (!rules.fire_damage && matches!(kind, DamageKind::Lava | DamageKind::Fire))
                 || (!rules.drowning_damage && kind == DamageKind::Drown)
                 || (!rules.fall_damage && kind == DamageKind::Fall)
             {
                 continue;
+            }
+            if kind == DamageKind::Fall {
+                let slime_safe = slow_falling
+                    || *on_slime_block.get_or_insert_with(|| {
+                        !self.sneaking
+                            && (*SLIME_BLOCK
+                                .get_or_init(|| ferrite_data::blocks::default_state("slime_block")))
+                            .is_some_and(|slime| {
+                                blocks.block_state(
+                                    feet[0],
+                                    (self.pos[1] - 0.2).floor() as i32,
+                                    feet[2],
+                                ) == Some(slime)
+                            })
+                    });
+                if slime_safe {
+                    continue;
+                }
             }
             self.hurt(kind, amount);
         }
@@ -4694,15 +4710,17 @@ impl Player {
             }
         }
         // `LivingEntity.travel`'s honey slide: descending while touching a honey block's side.
-        let honey = ferrite_data::blocks::default_state("honey_block");
-        let touching_honey = honey.is_some_and(|honey| {
-            [(1, 0), (-1, 0), (0, 1), (0, -1)].iter().any(|&(dx, dz)| {
-                [feet[1], eye_y]
-                    .iter()
-                    .any(|&y| blocks.block_state(feet[0] + dx, y, feet[2] + dz) == Some(honey))
-            })
-        });
-        let sliding = touching_honey && !self.ground && self.survival.fall_distance > 0.05;
+        // Fast-path: skip the 8 neighbor block reads unless the player is actually falling.
+        let sliding = !self.ground
+            && self.survival.fall_distance > 0.05
+            && (*HONEY_BLOCK.get_or_init(|| ferrite_data::blocks::default_state("honey_block")))
+                .is_some_and(|honey| {
+                    [(1, 0), (-1, 0), (0, 1), (0, -1)].iter().any(|&(dx, dz)| {
+                        [feet[1], eye_y].iter().any(|&y| {
+                            blocks.block_state(feet[0] + dx, y, feet[2] + dz) == Some(honey)
+                        })
+                    })
+                });
         if sliding && !self.survival.honey_slide {
             self.survival.honey_slide = true;
             self.note_plain(super::recipe_unlock::PlainEvent {
@@ -4717,16 +4735,20 @@ impl Player {
         self.survival.avoid_vibration_cooldown =
             self.survival.avoid_vibration_cooldown.saturating_sub(1);
         if self.sneaking && self.survival.avoid_vibration_cooldown == 0 {
-            let sensors = ["sculk_sensor", "calibrated_sculk_sensor"]
-                .into_iter()
-                .filter_map(ferrite_data::blocks::default_state)
-                .collect::<Vec<_>>();
+            let sensors = SCULK_SENSORS.get_or_init(|| {
+                [
+                    ferrite_data::blocks::default_state("sculk_sensor"),
+                    ferrite_data::blocks::default_state("calibrated_sculk_sensor"),
+                ]
+            });
             let near = (-8..=8).any(|dx| {
                 (-8..=8).any(|dz| {
                     (-1..=2).any(|dy| {
                         blocks
                             .block_state(feet[0] + dx, feet[1] + dy, feet[2] + dz)
-                            .is_some_and(|state| sensors.contains(&state))
+                            .is_some_and(|state| {
+                                sensors[0] == Some(state) || sensors[1] == Some(state)
+                            })
                     })
                 })
             });
@@ -8556,13 +8578,20 @@ impl Region {
                 rules.get_bool("mob_griefing").unwrap_or(true),
             )
         };
+        let has_enderman = self.entities.keys().iter().any(|&key| {
+            mob::state(&self.entities, key).is_some_and(|m| m.kind == MobKind::Enderman)
+        });
         let rules = ai::MobRules {
             untargetable: super::targeting::untargetable(),
             player_info,
             // Vanilla `Difficulty.HARD` is 3, `PEACEFUL` is 0.
             hard,
             peaceful,
-            gazes: super::targeting::gazes(),
+            gazes: if has_enderman {
+                super::targeting::gazes()
+            } else {
+                HashMap::new()
+            },
             held_items,
             raining: ctx.raining,
             // Daylight only exists in the overworld during daytime ticks.
@@ -8652,27 +8681,7 @@ impl Region {
             &mut self.ai_scratch,
         );
         let positions: Vec<_> = targets.iter().map(|target| target.pos).collect();
-        // Local difficulty is per player: the patrol spawner picks one player and sizes its
-        // group from that player's world age, chunk inhabited time and (on Hard) moon phase.
         let moon = super::variants::moon_brightness(day_time);
-        let patrol_players: Vec<spawn::PatrolPlayer> = targets
-            .iter()
-            .map(|target| spawn::PatrolPlayer {
-                pos: target.pos,
-                local_difficulty: spawn::LocalDifficulty::new(
-                    difficulty,
-                    game_time,
-                    self.inhabited
-                        .get(&ChunkPos(
-                            target.pos.x.floor() as i32 >> 4,
-                            target.pos.z.floor() as i32 >> 4,
-                        ))
-                        .copied()
-                        .unwrap_or(0),
-                    moon,
-                ),
-            })
-            .collect();
         self.scratch_targets = targets;
         for event in events {
             match event {
@@ -9610,6 +9619,24 @@ impl Region {
                 .unwrap_or_else(|error| error.into_inner())
                 .roll(true, clock_time, &mut self.rng)
         {
+            let patrol_players: Vec<spawn::PatrolPlayer> = positions
+                .iter()
+                .map(|&pos| spawn::PatrolPlayer {
+                    pos,
+                    local_difficulty: spawn::LocalDifficulty::new(
+                        difficulty,
+                        game_time,
+                        self.inhabited
+                            .get(&ChunkPos(
+                                pos.x.floor() as i32 >> 4,
+                                pos.z.floor() as i32 >> 4,
+                            ))
+                            .copied()
+                            .unwrap_or(0),
+                        moon,
+                    ),
+                })
+                .collect();
             for record in spawn::spawn_patrol_with_local_difficulty(
                 &spawn_env,
                 &patrol_players,

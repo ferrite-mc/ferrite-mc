@@ -504,18 +504,24 @@ fn run_tracking_chunk(
         } else {
             Vec::new()
         };
+        let has_hidden = !input.hidden.is_empty();
+        let has_framed = !input.framed_moves.is_empty();
+        let obs_uuid = observer.uuid;
+        let obs_world = observer.world_id;
+        let obs_x = observer.pos[0];
+        let obs_y = observer.pos[1];
+        let obs_z = observer.pos[2];
         for &ti in &scratch.candidates {
-            let target = &input.players[ti];
-            if observer.uuid == target.uuid {
+            if observer_index == ti {
                 continue;
             }
+            let target = &input.players[ti];
             // Vanilla `ChunkMap.TrackedEntity` only tracks entities in the same level.
-            let hidden =
-                !input.hidden.is_empty() && input.hidden.contains(&(observer.uuid, target.uuid));
-            let inside = !hidden && observer.world_id == target.world_id && {
-                let dx = observer.pos[0] - target.pos[0];
-                let dy = observer.pos[1] - target.pos[1];
-                let dz = observer.pos[2] - target.pos[2];
+            let hidden = has_hidden && input.hidden.contains(&(obs_uuid, target.uuid));
+            let inside = !hidden && obs_world == target.world_id && {
+                let dx = obs_x - target.pos[0];
+                let dy = obs_y - target.pos[1];
+                let dz = obs_z - target.pos[2];
                 dx * dx + dy * dy + dz * dz <= 48.0 * 48.0
             };
             if !inside && seen.is_empty() {
@@ -536,16 +542,10 @@ fn run_tracking_chunk(
                     || old_pose.pitch != target.pitch
                 {
                     let target_pose = Pose::from(target);
-                    if let Some(entry) =
-                        input
-                            .framed_moves
-                            .get(ti)
-                            .and_then(Option::as_ref)
-                            .filter(|c| {
-                                c.old == old_pose
-                                    && c.new == target_pose
-                                    && c.entity == target.entity
-                            })
+                    if has_framed
+                        && let Some(entry) = input.framed_moves[ti].as_ref().filter(|c| {
+                            c.old == old_pose && c.new == target_pose && c.entity == target.entity
+                        })
                     {
                         let start = entry.start as usize;
                         let end = start + entry.len as usize;

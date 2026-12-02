@@ -526,6 +526,9 @@ impl Dispensers {
         redstone: &Redstone,
         world: &impl RedstoneWorld,
     ) -> Vec<([i32; 3], Action)> {
+        if self.powered.is_empty() {
+            return Vec::new();
+        }
         let mut positions: Vec<[i32; 3]> = self.powered.keys().copied().collect();
         positions.sort_unstable();
         let mut actions = Vec::new();
