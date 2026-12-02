@@ -17958,15 +17958,18 @@ impl Region {
         let actions = self.redstone.take_piston_actions(&world);
         let mut piston_changes = Vec::new();
         let mut destroyed = Vec::new();
-        let border = lock_game_state(&ctx.state, ctx.profiler.as_deref())
-            .border
-            .clone();
+        let border = (!actions.is_empty()).then(|| {
+            lock_game_state(&ctx.state, ctx.profiler.as_deref())
+                .border
+                .clone()
+        });
         for (pos, facing, extending) in actions {
+            let border = border.as_ref().unwrap();
             let Some(operation) = super::piston::operation(&world, pos, facing, extending) else {
                 continue;
             };
             if operation.edits.iter().any(|(at, _, _)| {
-                !super::piston::within_border(&border, *at)
+                !super::piston::within_border(border, *at)
                     || !super::piston::within_height(source.dimension(), *at)
             }) {
                 continue;
@@ -19871,13 +19874,14 @@ impl Region {
             } = self;
             hoppers.tick(source, entities, rng);
         }
-        let (is_raining, entities_run, day_time) = {
+        let (is_raining, entities_run, day_time, peaceful) = {
             let state = lock_game_state(&ctx.state, ctx.profiler.as_deref());
             (
                 ctx.dimension == super::Dimension::Overworld
                     && state.weather != super::commands::Weather::Clear,
                 state.more.tick.simulating(),
                 state.clock_time,
+                state.difficulty == 0,
             )
         };
         stage!("fire");
@@ -20032,12 +20036,6 @@ impl Region {
                 &blocks,
                 ctx.source.as_deref(),
             );
-            let peaceful = ctx
-                .state
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .difficulty
-                == 0;
             if rules.spawner_blocks_work {
                 super::mob_spawner::tick_mob_spawners(
                     &mut self.entities,

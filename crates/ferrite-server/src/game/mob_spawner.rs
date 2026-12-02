@@ -4,7 +4,7 @@
 //! `MaxNearbyEntities`, `RequiredPlayerRange`, `SpawnRange`, `SpawnData.entity.id`) directly
 //! inside loaded chunk block entities so state persists across restarts and region splits.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 use ferrite_entity::mob::{self, MobKind};
 use ferrite_entity::physics::BlockGetter;
@@ -212,7 +212,7 @@ fn tick_mob_spawners_for_positions(
         return;
     }
 
-    let mut chunks = HashSet::new();
+    let mut chunks = super::fx::FxSet::default();
     for p in active_players {
         let pcx = (p.x.floor() as i32).div_euclid(16);
         let pcz = (p.z.floor() as i32).div_euclid(16);
@@ -267,6 +267,20 @@ pub(crate) fn tick_spawner_minecarts(
     blocks: &impl BlockGetter,
     peaceful: bool,
 ) {
+    if entities.is_empty() || players.is_empty() {
+        return;
+    }
+    let mut carts: Vec<ferrite_entity::EntityKey> = Vec::new();
+    for &key in entities.keys() {
+        if entities.data(key).is_some_and(|data| {
+            ferrite_data::entity_props::get(data.kind).key == "minecraft:spawner_minecart"
+        }) {
+            carts.push(key);
+        }
+    }
+    if carts.is_empty() {
+        return;
+    }
     let active_players: Vec<Vec3> = players
         .values()
         .filter(|p| p.gamemode != 3 && !p.survival.dead)
@@ -275,16 +289,6 @@ pub(crate) fn tick_spawner_minecarts(
     if active_players.is_empty() {
         return;
     }
-    let carts: Vec<ferrite_entity::EntityKey> = entities
-        .keys()
-        .iter()
-        .copied()
-        .filter(|&key| {
-            entities.data(key).is_some_and(|data| {
-                ferrite_data::entity_props::get(data.kind).key == "minecraft:spawner_minecart"
-            })
-        })
-        .collect();
     for key in carts {
         let Some(mut data) = entities
             .data(key)

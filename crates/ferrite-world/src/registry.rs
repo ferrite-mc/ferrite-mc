@@ -1,8 +1,8 @@
 use crate::{BlockFlags, BlockInfo};
 use std::{
     collections::{BTreeMap, HashMap},
-    path::Path,
-    sync::Arc,
+    path::{Path, PathBuf},
+    sync::{Arc, OnceLock},
 };
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct BlockState {
@@ -31,21 +31,14 @@ pub enum RegistryError {
     Invalid(&'static str),
 }
 #[derive(Debug)]
-struct RuntimeRegistryInner {
+struct BlockTables {
     states: Vec<Option<Arc<BlockState>>>,
-    lookup: HashMap<Arc<BlockState>, u32>,
+    lookup: OnceLock<HashMap<Arc<BlockState>, u32>>,
     defaults: HashMap<String, u32>,
-    biomes: Vec<String>,
-    biome_ids: HashMap<String, u32>,
-    entities: HashMap<String, u32>,
-    entity_names: HashMap<u32, String>,
 }
 
-/// Shared, cheaply cloneable (`Arc`-backed) runtime block/biome/entity registry.
-#[derive(Debug, Clone)]
-pub struct RuntimeRegistry(Arc<RuntimeRegistryInner>);
-impl RuntimeRegistry {
-    pub fn load(base: impl AsRef<Path>) -> Result<Self, RegistryError> {
+impl BlockTables {
+    fn load(blocks_path: &Path) -> Result<Self, RegistryError> {
         #[derive(serde::Deserialize)]
         struct RawBlock {
             states: Vec<RawState>,
@@ -58,6 +51,76 @@ impl RuntimeRegistry {
             #[serde(default)]
             default: bool,
         }
+
+        let raw_blocks = std::fs::read(blocks_path)?;
+        let blocks: HashMap<String, RawBlock> = serde_json::from_slice(&raw_blocks)?;
+        drop(raw_blocks);
+        let mut states: Vec<Option<Arc<BlockState>>> = Vec::with_capacity(30_000);
+        let mut defaults = HashMap::with_capacity(blocks.len());
+        for (name, block) in blocks {
+            for state in block.states {
+                let id = state.id;
+                let entry = Arc::new(BlockState {
+                    name: name.clone(),
+                    properties: state.properties,
+                });
+                if states.len() <= id as usize {
+                    states.resize(id as usize + 1, None);
+                }
+                if states[id as usize].replace(entry).is_some() {
+                    return Err(RegistryError::Invalid("duplicate state"));
+                }
+                if state.default {
+                    defaults.insert(name.clone(), id);
+                }
+            }
+        }
+        states.shrink_to_fit();
+        defaults.shrink_to_fit();
+        Ok(Self {
+            states,
+            lookup: OnceLock::new(),
+            defaults,
+        })
+    }
+
+    fn lookup_table(&self) -> &HashMap<Arc<BlockState>, u32> {
+        self.lookup.get_or_init(|| {
+            let mut map = HashMap::with_capacity(self.states.len());
+            for (id, entry) in self.states.iter().enumerate() {
+                if let Some(state) = entry {
+                    map.insert(Arc::clone(state), id as u32);
+                }
+            }
+            map.shrink_to_fit();
+            map
+        })
+    }
+}
+
+#[derive(Debug)]
+struct RuntimeRegistryInner {
+    blocks_path: PathBuf,
+    blocks: OnceLock<BlockTables>,
+    biomes: Vec<String>,
+    biome_ids: HashMap<String, u32>,
+    entities: HashMap<String, u32>,
+    entity_names: HashMap<u32, String>,
+}
+
+impl RuntimeRegistryInner {
+    fn block_tables(&self) -> &BlockTables {
+        self.blocks.get_or_init(|| {
+            BlockTables::load(&self.blocks_path).expect("validated reports/blocks.json must load")
+        })
+    }
+}
+
+/// Shared, cheaply cloneable (`Arc`-backed) runtime block/biome/entity registry.
+#[derive(Debug, Clone)]
+pub struct RuntimeRegistry(Arc<RuntimeRegistryInner>);
+impl RuntimeRegistry {
+    pub fn load(base: impl AsRef<Path>) -> Result<Self, RegistryError> {
         #[derive(serde::Deserialize)]
         struct RawRegistries {
             #[serde(rename = "minecraft:block_entity_type")]
@@ -73,34 +136,10 @@ impl RuntimeRegistry {
         }
 
         let base = base.as_ref();
-        let raw_blocks = std::fs::read(base.join("reports/blocks.json"))?;
-        let blocks: HashMap<String, RawBlock> = serde_json::from_slice(&raw_blocks)?;
-        drop(raw_blocks);
-        let mut states: Vec<Option<Arc<BlockState>>> = Vec::with_capacity(30_000);
-        let mut lookup: HashMap<Arc<BlockState>, u32> = HashMap::with_capacity(30_000);
-        let mut defaults = HashMap::with_capacity(blocks.len());
-        for (name, block) in blocks {
-            for state in block.states {
-                let id = state.id;
-                let entry = Arc::new(BlockState {
-                    name: name.clone(),
-                    properties: state.properties,
-                });
-                if states.len() <= id as usize {
-                    states.resize(id as usize + 1, None);
-                }
-                if states[id as usize].replace(Arc::clone(&entry)).is_some() {
-                    return Err(RegistryError::Invalid("duplicate state"));
-                }
-                lookup.insert(entry, id);
-                if state.default {
-                    defaults.insert(name.clone(), id);
-                }
-            }
-        }
-        states.shrink_to_fit();
-        lookup.shrink_to_fit();
-        defaults.shrink_to_fit();
+        let blocks_path = base.join("reports/blocks.json");
+        // Validate path existence up front while deferring the ~13 MiB JSON parse and ~30k
+        // BlockState allocations until the first chunk/block-state lookup.
+        std::fs::metadata(&blocks_path)?;
         let mut biomes: Vec<String> =
             std::fs::read_dir(base.join("data/minecraft/worldgen/biome"))?
                 .map(|e| {
@@ -130,9 +169,8 @@ impl RuntimeRegistry {
             entities.insert(name, entry.protocol_id);
         }
         Ok(Self(Arc::new(RuntimeRegistryInner {
-            states,
-            lookup,
-            defaults,
+            blocks_path,
+            blocks: OnceLock::new(),
             biomes,
             biome_ids,
             entities,
@@ -142,11 +180,12 @@ impl RuntimeRegistry {
 }
 impl BlockStateRegistry for RuntimeRegistry {
     fn block_id(&self, name: &str, properties: &BTreeMap<String, String>) -> Option<u32> {
+        let tables = self.0.block_tables();
         if properties.is_empty() {
-            self.0.defaults.get(name).copied()
+            tables.defaults.get(name).copied()
         } else {
-            self.0
-                .lookup
+            tables
+                .lookup_table()
                 .get(&BlockState {
                     name: name.into(),
                     properties: properties.clone(),
@@ -155,7 +194,7 @@ impl BlockStateRegistry for RuntimeRegistry {
         }
     }
     fn block_state(&self, id: u32) -> Option<&BlockState> {
-        self.0.states.get(id as usize)?.as_deref()
+        self.0.block_tables().states.get(id as usize)?.as_deref()
     }
     fn biome_id(&self, name: &str) -> Option<u32> {
         self.0.biome_ids.get(name).copied()
@@ -170,10 +209,30 @@ impl BlockStateRegistry for RuntimeRegistry {
         self.0.entity_names.get(&id).map(String::as_str)
     }
     fn block_bits(&self) -> u8 {
-        ((usize::BITS - self.0.states.len().saturating_sub(1).leading_zeros()) as u8).max(9)
+        let len = self
+            .0
+            .blocks
+            .get()
+            .map_or(ferrite_data::block_props::STATE_COUNT, |t| t.states.len());
+        ((usize::BITS - len.saturating_sub(1).leading_zeros()) as u8).max(9)
     }
     fn biome_bits(&self) -> u8 {
         ((usize::BITS - self.0.biomes.len().saturating_sub(1).leading_zeros()) as u8).max(4)
+    }
+}
+impl RuntimeRegistry {
+    #[inline]
+    fn has_block_state(&self, id: u16) -> bool {
+        if usize::from(id) >= ferrite_data::block_props::STATE_COUNT {
+            return false;
+        }
+        match self.0.blocks.get() {
+            Some(tables) => tables
+                .states
+                .get(usize::from(id))
+                .is_some_and(Option::is_some),
+            None => true,
+        }
     }
 }
 /// Vanilla state properties, indexed by the global state ID.
@@ -181,10 +240,7 @@ impl BlockInfo for RuntimeRegistry {
     fn randomly_ticking(&self, id: u32) -> bool {
         u16::try_from(id)
             .ok()
-            .filter(|&id| {
-                usize::from(id) < ferrite_data::block_props::STATE_COUNT
-                    && self.block_state(u32::from(id)).is_some()
-            })
+            .filter(|&id| self.has_block_state(id))
             .is_some_and(|id| ferrite_data::block_props::get(id).randomly_ticking)
     }
     fn fluid_randomly_ticking(&self, id: u32) -> bool {
@@ -192,10 +248,7 @@ impl BlockInfo for RuntimeRegistry {
         use ferrite_data::block_props::FluidKind;
         u16::try_from(id)
             .ok()
-            .filter(|&id| {
-                usize::from(id) < ferrite_data::block_props::STATE_COUNT
-                    && self.block_state(u32::from(id)).is_some()
-            })
+            .filter(|&id| self.has_block_state(id))
             .is_some_and(|id| {
                 matches!(
                     ferrite_data::block_props::get(id).fluid,
@@ -207,9 +260,7 @@ impl BlockInfo for RuntimeRegistry {
         let Ok(id) = u16::try_from(id) else {
             return BlockFlags::default();
         };
-        if usize::from(id) >= ferrite_data::block_props::STATE_COUNT
-            || self.block_state(u32::from(id)).is_none()
-        {
+        if !self.has_block_state(id) {
             return BlockFlags::default();
         }
         let props = ferrite_data::block_props::get(id);

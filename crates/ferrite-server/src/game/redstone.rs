@@ -261,8 +261,30 @@ fn is_button(state: u16) -> bool {
     name(state).is_some_and(|name| name.ends_with("_button"))
 }
 
+#[inline]
 fn is_pressure_plate(state: u16) -> bool {
-    name(state).is_some_and(|name| name.ends_with("_pressure_plate"))
+    if state == 0 {
+        return false;
+    }
+    static TABLE: std::sync::OnceLock<Box<[u64]>> = std::sync::OnceLock::new();
+    let bits = TABLE.get_or_init(|| {
+        let mut max_id = 0usize;
+        for id in 0..=u16::MAX {
+            if ferrite_data::blocks::state(id).is_some() {
+                max_id = id as usize;
+            }
+        }
+        let mut words = vec![0u64; (max_id >> 6) + 1];
+        for id in 0..=max_id as u16 {
+            if name(id).is_some_and(|n| n.ends_with("_pressure_plate")) {
+                words[(id as usize) >> 6] |= 1u64 << ((id as usize) & 63);
+            }
+        }
+        words.into_boxed_slice()
+    });
+    let idx = state as usize;
+    bits.get(idx >> 6)
+        .is_some_and(|&w| (w >> (idx & 63)) & 1 != 0)
 }
 
 fn is_repeater(state: u16) -> bool {
@@ -1077,21 +1099,29 @@ impl Redstone {
         self.clock = self.clock.wrapping_add(1);
         // `BasePressurePlateBlock.entityInside`: plates loaded from disk are found from the
         // player's feet block, not only when a neighbour changes.
-        let standing: Vec<[f64; 3]> = players
+        let Self {
+            occupants, plates, ..
+        } = self;
+        let mut last_feet = [i32::MIN; 3];
+        for pos_f in players
             .iter()
             .copied()
-            .chain(self.occupants.iter().map(|o| o.pos))
-            .collect();
-        for player in &standing {
-            for dy in [0.0, -1.0] {
-                let pos = [
-                    player[0].floor() as i32,
-                    (player[1] + dy).floor() as i32,
-                    player[2].floor() as i32,
-                ];
-                if world.block(pos).is_some_and(is_pressure_plate) {
-                    self.plates.insert(pos);
-                }
+            .chain(occupants.iter().map(|o| o.pos))
+        {
+            let bx = pos_f[0].floor() as i32;
+            let by = pos_f[1].floor() as i32;
+            let bz = pos_f[2].floor() as i32;
+            let feet = [bx, by, bz];
+            if feet == last_feet {
+                continue;
+            }
+            last_feet = feet;
+            if world.block(feet).is_some_and(is_pressure_plate) {
+                plates.insert(feet);
+            }
+            let below = [bx, by - 1, bz];
+            if world.block(below).is_some_and(is_pressure_plate) {
+                plates.insert(below);
             }
         }
         if self.scheduled.is_empty()
