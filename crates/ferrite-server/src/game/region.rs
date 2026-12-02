@@ -22831,11 +22831,15 @@ mod tests {
     fn a_zombie_hits_a_player_across_a_region_boundary_and_names_itself() {
         let (ctx, mut signals, player) = listening_context();
         // 8 blocks past a region section edge: the player is owned by another region.
+        ctx.state.lock().unwrap().clock_time = 18_000;
         ctx.positions
             .lock()
             .unwrap()
             .insert(player, [128.5, 65.0, 0.5]);
-        let mut region = Region::default();
+        let mut region = Region {
+            rng: Rng::new(1),
+            ..Region::default()
+        };
         let zombie = region.entities.insert(mob::new_mob(
             MobKind::Zombie,
             ferrite_math::Vec3::new(127.5, 65.0, 0.5),
