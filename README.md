@@ -29,7 +29,7 @@
 
 ---
 
-## ⚡ v1.1.0 Final Benchmarks
+## ⚡ v1.2.0 Final Benchmarks
 
 > Host: 12-vCPU Intel Xeon Platinum 8358 (`2.60GHz`), 62 GiB RAM, Linux, OpenJDK `25.0.5.1`, `rustc` Edition 2024 (`release`, `lto = "fat"`, `mimalloc`).
 
