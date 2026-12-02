@@ -6,9 +6,9 @@ use ferrite_inventory::{ClickInput, Clicker, Crafter, Menu, PlayerInventory, Syn
 use ferrite_item::{HashedSlot, ItemStack};
 use ferrite_protocol::VarInt;
 use ferrite_protocol::packets::play::{
-    ClientboundContainerClose, ContainerButtonClick, ContainerClick, ContainerContent,
+    BlockEvent, ClientboundContainerClose, ContainerButtonClick, ContainerClick, ContainerContent,
     ContainerSetData, ContainerSlot, CreativeSlot, OpenScreen, ServerboundBundleItemSelected,
-    ServerboundContainerSlotStateChanged, SetBeacon, SetCursorItem,
+    ServerboundContainerSlotStateChanged, SetBeacon, SetCursorItem, SoundEffect,
 };
 
 use super::anvil::AnvilChunkSource;
@@ -1365,13 +1365,15 @@ impl Player {
             let _ = plugins.inventory_closed(self.uuid, &self.name);
         }
         self.save_station();
+        if let Some(prev) = self.menus.open_at.take() {
+            self.notify_container_lid(&prev, false);
+        }
         let infinite = self.infinite_materials();
         let maps = self.map_access();
         let mut clicker = Clicker::new(&mut self.inventory, infinite, crafter());
         if let Some(maps) = &maps {
             clicker = clicker.with_maps(maps);
         }
-        self.menus.open_at = None;
         match self.menus.open.take() {
             Some(mut open) => {
                 open.close(&mut clicker);
@@ -1409,8 +1411,122 @@ impl Player {
         // Container data (furnace lit/progress, anvil cost, ...) follows the contents.
         let data = menu.broadcast_changes(&self.inventory);
         self.menus.open = Some(menu);
+        if let Some(ref open_at) = at {
+            self.notify_container_lid(open_at, true);
+        }
         self.menus.open_at = at;
         emit(self, std::iter::once(full).chain(data).collect());
+    }
+
+    /// Broadcasts the vanilla lid animation (`BlockEvent` action 1) and open/close sound
+    /// (`block.chest.open/close`, `block.ender_chest.open/close`, `block.barrel.open/close`,
+    /// `block.shulker_box.open/close`) to all viewers tracking the container's chunk.
+    fn notify_container_lid(&self, at: &OpenAt, open: bool) {
+        let (positions, block_name, sound_name): (Vec<[i32; 3]>, Option<&str>, Option<&str>) =
+            match at {
+                OpenAt::Inventory(opened) => match opened.block {
+                    "minecraft:chest" | "minecraft:trapped_chest" => (
+                        opened.parts.clone(),
+                        Some(opened.block),
+                        Some(if open {
+                            "minecraft:block.chest.open"
+                        } else {
+                            "minecraft:block.chest.close"
+                        }),
+                    ),
+                    "minecraft:barrel" => (
+                        opened.parts.clone(),
+                        None,
+                        Some(if open {
+                            "minecraft:block.barrel.open"
+                        } else {
+                            "minecraft:block.barrel.close"
+                        }),
+                    ),
+                    b if b.ends_with("shulker_box") => (
+                        opened.parts.clone(),
+                        Some(b),
+                        Some(if open {
+                            "minecraft:block.shulker_box.open"
+                        } else {
+                            "minecraft:block.shulker_box.close"
+                        }),
+                    ),
+                    _ => return,
+                },
+                OpenAt::EnderChest(pos) => (
+                    vec![*pos],
+                    Some("minecraft:ender_chest"),
+                    Some(if open {
+                        "minecraft:block.ender_chest.open"
+                    } else {
+                        "minecraft:block.ender_chest.close"
+                    }),
+                ),
+                _ => return,
+            };
+        let Some(&anchor) = positions.first() else {
+            return;
+        };
+        let chunk = (anchor[0].div_euclid(16), anchor[2].div_euclid(16));
+        let block_id =
+            block_name.and_then(|name| ferrite_data::registries::id("minecraft:block", name));
+        let sound_id =
+            sound_name.and_then(|name| ferrite_data::registries::id("minecraft:sound_event", name));
+        let mut packets: Vec<ferrite_net::game::Outbound> = Vec::new();
+        if let Some(block) = block_id {
+            for pos in &positions {
+                let mut buf = Vec::new();
+                ferrite_protocol::encode_packet(
+                    &BlockEvent {
+                        pos: ferrite_protocol::types::BlockPos::new(pos[0], pos[1], pos[2]),
+                        block: VarInt(block),
+                        param_a: 1,
+                        param_b: u8::from(open),
+                    },
+                    &mut buf,
+                );
+                packets.push(ferrite_net::game::Outbound::Packet(buf.into()));
+            }
+        }
+        if let Some(sound) = sound_id {
+            let mut buf = Vec::new();
+            ferrite_protocol::encode_packet(
+                &SoundEffect {
+                    sound: super::commands_extras::sound_holder(sound),
+                    source: VarInt(4),
+                    x: ((anchor[0] as f64 + 0.5) * 8.0) as i32,
+                    y: ((anchor[1] as f64 + 0.5) * 8.0) as i32,
+                    z: ((anchor[2] as f64 + 0.5) * 8.0) as i32,
+                    volume: 0.5,
+                    pitch: 0.95,
+                    seed: 0,
+                },
+                &mut buf,
+            );
+            packets.push(ferrite_net::game::Outbound::Packet(buf.into()));
+        }
+        if packets.is_empty() {
+            return;
+        }
+        let tracking = self.tracking.lock().unwrap();
+        let mut sent_self = false;
+        for (viewer, (world, loaded, outbound)) in tracking.iter() {
+            if *world == self.world_id && loaded.contains(&chunk) {
+                if *viewer == self.uuid {
+                    sent_self = true;
+                }
+                for pkt in &packets {
+                    let _ = outbound.send(pkt.clone());
+                }
+            }
+        }
+        drop(tracking);
+        if !sent_self {
+            for pkt in packets {
+                let _ = self.outbound.send(pkt);
+            }
+        }
     }
 
     /// A plugin's `Player#openInventory`: a chest screen over `items` that belongs to no block,

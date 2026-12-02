@@ -73,6 +73,8 @@ pub enum DamageKind {
     Fireball,
     /// `DamageTypes.FREEZE`: powder snow freezing damage.
     Freeze,
+    /// `DamageTypes.IN_WALL`: suffocation inside a full opaque solid block.
+    InWall,
     /// `DamageTypes.GENERIC_KILL` (`/kill`): bypasses invulnerability and creative mode.
     GenericKill,
     /// `DamageTypes.GENERIC`: generic damage without a specific vanilla cause; armor applies.
@@ -93,6 +95,7 @@ impl DamageKind {
                 | Self::Magic
                 | Self::Wither
                 | Self::Freeze
+                | Self::InWall
                 | Self::GenericKill
         )
     }
@@ -134,6 +137,7 @@ impl DamageKind {
             Self::Arrow => format!("{name} was shot"),
             Self::Fireball => format!("{name} was fireballed"),
             Self::Freeze => format!("{name} froze to death"),
+            Self::InWall => format!("{name} suffocated in a wall"),
             Self::GenericKill => format!("{name} was killed"),
             Self::Generic => format!("{name} died"),
         }

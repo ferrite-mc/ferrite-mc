@@ -188,6 +188,235 @@ impl ClimateSampler {
     }
 }
 
+/// Pre-quantised 6D climate bounding box (plus pre-squared 7th `offset` distance term).
+/// Storing quantised `i64` bounds avoids 14 `f32 -> i64` conversions on every R-tree node visit.
+#[derive(Debug, Clone, Copy)]
+struct QBox {
+    min: [i64; 6],
+    max: [i64; 6],
+    offset_dist_sq: i64,
+}
+
+impl QBox {
+    #[inline]
+    fn from_bounds(b: &[Parameter; 7]) -> Self {
+        let d6 = b[6].distance(0);
+        Self {
+            min: [
+                quantize(b[0].min),
+                quantize(b[1].min),
+                quantize(b[2].min),
+                quantize(b[3].min),
+                quantize(b[4].min),
+                quantize(b[5].min),
+            ],
+            max: [
+                quantize(b[0].max),
+                quantize(b[1].max),
+                quantize(b[2].max),
+                quantize(b[3].max),
+                quantize(b[4].max),
+                quantize(b[5].max),
+            ],
+            offset_dist_sq: d6 * d6,
+        }
+    }
+
+    #[inline]
+    fn from_point(p: &ParameterPoint) -> Self {
+        let off = quantize(p.offset);
+        Self {
+            min: [
+                quantize(p.temperature.min),
+                quantize(p.humidity.min),
+                quantize(p.continentalness.min),
+                quantize(p.erosion.min),
+                quantize(p.depth.min),
+                quantize(p.weirdness.min),
+            ],
+            max: [
+                quantize(p.temperature.max),
+                quantize(p.humidity.max),
+                quantize(p.continentalness.max),
+                quantize(p.erosion.max),
+                quantize(p.depth.max),
+                quantize(p.weirdness.max),
+            ],
+            offset_dist_sq: off * off,
+        }
+    }
+
+    #[inline(always)]
+    fn dist_sq(&self, target: [i64; 6]) -> i64 {
+        let d0 = axis_dist(self.min[0], self.max[0], target[0]);
+        let d1 = axis_dist(self.min[1], self.max[1], target[1]);
+        let d2 = axis_dist(self.min[2], self.max[2], target[2]);
+        let d3 = axis_dist(self.min[3], self.max[3], target[3]);
+        let d4 = axis_dist(self.min[4], self.max[4], target[4]);
+        let d5 = axis_dist(self.min[5], self.max[5], target[5]);
+        d0 * d0 + d1 * d1 + d2 * d2 + d3 * d3 + d4 * d4 + d5 * d5 + self.offset_dist_sq
+    }
+}
+
+#[inline(always)]
+fn axis_dist(min: i64, max: i64, target: i64) -> i64 {
+    let above = target - max;
+    let below = min - target;
+    if above > 0 { above } else { below.max(0) }
+}
+
+#[derive(Debug, Clone, Copy)]
+struct QLeaf {
+    qbox: QBox,
+    id: u32,
+    is_zero_depth: bool,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct FlatNode {
+    bounds: QBox,
+    start: u32,
+    len: u16,
+    is_leaf: bool,
+}
+
+/// Contiguous flat R-tree with pre-quantised integer bounds.
+#[derive(Debug, Clone)]
+struct FlatRTree {
+    nodes: Vec<FlatNode>,
+    leaves: Vec<QLeaf>,
+}
+
+impl FlatRTree {
+    fn from_node(root: &RTreeNode) -> Self {
+        let mut tree = Self {
+            nodes: Vec::new(),
+            leaves: Vec::new(),
+        };
+        tree.flatten(root);
+        tree
+    }
+
+    fn flatten(&mut self, node: &RTreeNode) -> usize {
+        let idx = self.nodes.len();
+        self.nodes.push(FlatNode {
+            bounds: QBox::from_bounds(node.bounds()),
+            start: 0,
+            len: 0,
+            is_leaf: false,
+        });
+        match node {
+            RTreeNode::Leaf { entries, .. } => {
+                let start = self.leaves.len() as u32;
+                for &(point, id) in entries {
+                    self.leaves.push(QLeaf {
+                        qbox: QBox::from_point(&point),
+                        id,
+                        is_zero_depth: point.depth.min == 0.0 && point.depth.max == 0.0,
+                    });
+                }
+                self.nodes[idx].start = start;
+                self.nodes[idx].len = entries.len() as u16;
+                self.nodes[idx].is_leaf = true;
+            }
+            RTreeNode::Branch { children, .. } => {
+                // Allocate all direct children contiguously so branch iteration is a flat slice.
+                let start = self.nodes.len();
+                self.nodes[idx].start = start as u32;
+                self.nodes[idx].len = children.len() as u16;
+                self.nodes[idx].is_leaf = false;
+                for child in children {
+                    self.nodes.push(FlatNode {
+                        bounds: QBox::from_bounds(child.bounds()),
+                        start: 0,
+                        len: 0,
+                        is_leaf: false,
+                    });
+                }
+                for (i, child) in children.iter().enumerate() {
+                    self.populate_existing(start + i, child);
+                }
+            }
+        }
+        idx
+    }
+
+    fn populate_existing(&mut self, idx: usize, node: &RTreeNode) {
+        match node {
+            RTreeNode::Leaf { entries, .. } => {
+                let start = self.leaves.len() as u32;
+                for &(point, id) in entries {
+                    self.leaves.push(QLeaf {
+                        qbox: QBox::from_point(&point),
+                        id,
+                        is_zero_depth: point.depth.min == 0.0 && point.depth.max == 0.0,
+                    });
+                }
+                self.nodes[idx].start = start;
+                self.nodes[idx].len = entries.len() as u16;
+                self.nodes[idx].is_leaf = true;
+            }
+            RTreeNode::Branch { children, .. } => {
+                let start = self.nodes.len();
+                self.nodes[idx].start = start as u32;
+                self.nodes[idx].len = children.len() as u16;
+                self.nodes[idx].is_leaf = false;
+                for child in children {
+                    self.nodes.push(FlatNode {
+                        bounds: QBox::from_bounds(child.bounds()),
+                        start: 0,
+                        len: 0,
+                        is_leaf: false,
+                    });
+                }
+                for (i, child) in children.iter().enumerate() {
+                    self.populate_existing(start + i, child);
+                }
+            }
+        }
+    }
+
+    #[inline]
+    fn search(&self, target: [i64; 6], best: &mut (u32, i64, bool, Option<QLeaf>)) {
+        if self.nodes.is_empty() || best.1 == 0 {
+            return;
+        }
+        self.search_node(0, target, best);
+    }
+
+    fn search_node(
+        &self,
+        idx: usize,
+        target: [i64; 6],
+        best: &mut (u32, i64, bool, Option<QLeaf>),
+    ) {
+        let node = self.nodes[idx];
+        if node.bounds.dist_sq(target) >= best.1 {
+            return;
+        }
+        let start = node.start as usize;
+        let end = start + node.len as usize;
+        if node.is_leaf {
+            for &leaf in &self.leaves[start..end] {
+                let d = leaf.qbox.dist_sq(target);
+                if d < best.1 {
+                    *best = (leaf.id, d, leaf.is_zero_depth, Some(leaf));
+                    if d == 0 {
+                        return;
+                    }
+                }
+            }
+        } else {
+            for child_idx in start..end {
+                self.search_node(child_idx, target, best);
+                if best.1 == 0 {
+                    return;
+                }
+            }
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 enum RTreeNode {
     Leaf {
@@ -205,40 +434,6 @@ impl RTreeNode {
         match self {
             RTreeNode::Leaf { bounds, .. } => bounds,
             RTreeNode::Branch { bounds, .. } => bounds,
-        }
-    }
-
-    fn min_dist(&self, target: [i64; 6]) -> i64 {
-        let b = self.bounds();
-        let d0 = b[0].distance(target[0]);
-        let d1 = b[1].distance(target[1]);
-        let d2 = b[2].distance(target[2]);
-        let d3 = b[3].distance(target[3]);
-        let d4 = b[4].distance(target[4]);
-        let d5 = b[5].distance(target[5]);
-        let d6 = b[6].distance(0);
-        d0 * d0 + d1 * d1 + d2 * d2 + d3 * d3 + d4 * d4 + d5 * d5 + d6 * d6
-    }
-
-    fn search(&self, target: [i64; 6], best: &mut (u32, i64, bool, Option<ParameterPoint>)) {
-        if self.min_dist(target) >= best.1 {
-            return;
-        }
-        match self {
-            RTreeNode::Leaf { entries, .. } => {
-                for &(point, id) in entries {
-                    let d = point.fitness(target);
-                    if d < best.1 {
-                        let is_zero_depth = point.depth.min == 0.0 && point.depth.max == 0.0;
-                        *best = (id, d, is_zero_depth, Some(point));
-                    }
-                }
-            }
-            RTreeNode::Branch { children, .. } => {
-                for child in children {
-                    child.search(target, best);
-                }
-            }
         }
     }
 }
@@ -306,9 +501,9 @@ fn build_rtree(mut entries: Vec<(ParameterPoint, u32)>) -> Option<RTreeNode> {
 #[derive(Debug, Clone)]
 pub struct MultiNoiseBiomeSource {
     pub entries: Vec<(ParameterPoint, u32)>,
-    tree: Option<Box<RTreeNode>>,
-    zero_depth_tree: Option<Box<RTreeNode>>,
-    non_zero_depth_tree: Option<Box<RTreeNode>>,
+    tree: Option<Box<FlatRTree>>,
+    zero_depth_tree: Option<Box<FlatRTree>>,
+    non_zero_depth_tree: Option<Box<FlatRTree>>,
     zero_depth_invariant: bool,
 }
 
@@ -330,13 +525,13 @@ impl MultiNoiseBiomeSource {
                 .filter(|(p, _)| p.depth.min > 0.0)
                 .collect();
             (
-                build_rtree(zero_entries).map(Box::new),
-                build_rtree(non_zero_entries).map(Box::new),
+                build_rtree(zero_entries).map(|n| Box::new(FlatRTree::from_node(&n))),
+                build_rtree(non_zero_entries).map(|n| Box::new(FlatRTree::from_node(&n))),
             )
         } else {
             (None, None)
         };
-        let tree = build_rtree(entries.clone()).map(Box::new);
+        let tree = build_rtree(entries.clone()).map(|n| Box::new(FlatRTree::from_node(&n)));
         Self {
             entries,
             tree,
@@ -369,8 +564,8 @@ impl MultiNoiseBiomeSource {
         let key = std::ptr::from_ref(tree.as_ref()) as usize;
         let mut best = last_rtree_hint(key, q, true);
         tree.search(q, &mut best);
-        if let Some(pt) = best.3 {
-            store_rtree_hint(key, pt, best.0);
+        if let Some(leaf) = best.3 {
+            store_rtree_hint(key, leaf);
         }
         Some((best.0, best.1))
     }
@@ -408,8 +603,8 @@ impl MultiNoiseBiomeSource {
             let key = std::ptr::from_ref(tree.as_ref()) as usize;
             let mut best = last_rtree_hint(key, q, false);
             tree.search(q, &mut best);
-            if let Some(pt) = best.3 {
-                store_rtree_hint(key, pt, best.0);
+            if let Some(leaf) = best.3 {
+                store_rtree_hint(key, leaf);
             }
             return (best.0, self.zero_depth_invariant && best.2);
         }
@@ -431,7 +626,7 @@ impl MultiNoiseBiomeSource {
 thread_local! {
     /// Vanilla `Climate.RTree.lastResult`: thread-local hint used to seed each nearest-neighbor
     /// search so exact distance ties keep the previous winning leaf.
-    static RTREE_LAST: std::cell::Cell<Option<(usize, ParameterPoint, u32)>> =
+    static RTREE_LAST: std::cell::Cell<Option<(usize, QLeaf)>> =
         const { std::cell::Cell::new(None) };
 }
 
@@ -440,19 +635,23 @@ fn last_rtree_hint(
     key: usize,
     target: [i64; 6],
     default_zero: bool,
-) -> (u32, i64, bool, Option<ParameterPoint>) {
-    if let Some((k, pt, id)) = RTREE_LAST.with(std::cell::Cell::get)
+) -> (u32, i64, bool, Option<QLeaf>) {
+    if let Some((k, leaf)) = RTREE_LAST.with(std::cell::Cell::get)
         && k == key
     {
-        let is_zero = pt.depth.min == 0.0 && pt.depth.max == 0.0;
-        return (id, pt.fitness(target), is_zero, Some(pt));
+        return (
+            leaf.id,
+            leaf.qbox.dist_sq(target),
+            leaf.is_zero_depth,
+            Some(leaf),
+        );
     }
     (0u32, i64::MAX, default_zero, None)
 }
 
 #[inline]
-fn store_rtree_hint(key: usize, pt: ParameterPoint, id: u32) {
-    RTREE_LAST.with(|c| c.set(Some((key, pt, id))));
+fn store_rtree_hint(key: usize, leaf: QLeaf) {
+    RTREE_LAST.with(|c| c.set(Some((key, leaf))));
 }
 
 /// Vanilla End biome selection (`TheEndBiomeSource` thresholds on `erosion` / `end/islands`).

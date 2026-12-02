@@ -4938,6 +4938,15 @@ impl World<'_> {
             return;
         }
         let mut state = self.sample_provider(&tree.foliage_provider, random, p);
+        // Vanilla `TreeFeature.updateLeaves` sets leaf distance (1..=6) after placing logs so
+        // generated trees do not decay on random ticks. Vanilla's JSON `foliage_provider` defaults
+        // to `distance=7, persistent=false`, which otherwise causes freshly generated canopies to
+        // decay into sparse fragments.
+        if ferrite_data::blocks::state(state).is_some_and(|(name, props)| {
+            name.ends_with("_leaves") && props.contains(&("distance", "7"))
+        }) {
+            state = set_property(state, "distance", "1");
+        }
         if let Some(existing) = self.block_at(p[0], p[1], p[2])
             && is_water_source(existing)
         {

@@ -244,6 +244,39 @@ impl GenSurfaceEnv<'_> {
 
 impl crate::material::SurfaceEnv for GenSurfaceEnv<'_> {
     #[inline]
+    fn uniform_quart_biome(&self, px: i32, py: i32, pz: i32) -> Option<u32> {
+        let dx = px - self.min_quart_x;
+        let dz = pz - self.min_quart_z;
+        if !(0..5).contains(&dx) || !(0..5).contains(&dz) {
+            return None;
+        }
+        let py0 = py.clamp(self.min_quart_y, self.max_quart_y);
+        let py1 = (py + 1).clamp(self.min_quart_y, self.max_quart_y);
+        let dy0 = (py0 - self.min_quart_y) as usize;
+        let base0 = (dy0 * 6 + dz as usize) * 6 + dx as usize;
+        let b = self.biomes_grid[base0];
+        if b == u32::MAX
+            || self.biomes_grid[base0 + 1] != b
+            || self.biomes_grid[base0 + 6] != b
+            || self.biomes_grid[base0 + 7] != b
+        {
+            return None;
+        }
+        if py1 != py0 {
+            let dy1 = (py1 - self.min_quart_y) as usize;
+            let base1 = (dy1 * 6 + dz as usize) * 6 + dx as usize;
+            if self.biomes_grid[base1] != b
+                || self.biomes_grid[base1 + 1] != b
+                || self.biomes_grid[base1 + 6] != b
+                || self.biomes_grid[base1 + 7] != b
+            {
+                return None;
+            }
+        }
+        Some(b)
+    }
+
+    #[inline]
     fn noise_biome(&mut self, quart_x: i32, quart_y: i32, quart_z: i32) -> u32 {
         let quart_y = quart_y.clamp(self.min_quart_y, self.max_quart_y);
         let dx = quart_x - self.min_quart_x;
@@ -782,6 +815,42 @@ impl NoiseChunkGenerator {
         self.generate_chunk_into_u16_with(chunk_x, chunk_z, blocks, None, false)
     }
 
+    /// Fast path for `ChunkGenerator.getBaseHeight` (`WORLD_SURFACE_WG` and `OCEAN_FLOOR_WG`):
+    /// evaluates only the uncarved 3D noise + aquifer terrain (skipping biomes, surface material
+    /// rules, ore veins, carvers, and `Chunk` allocation).
+    pub fn generate_base_heights(&self, chunk_x: i32, chunk_z: i32) -> (i32, Vec<[i16; 2]>) {
+        thread_local! {
+            static HEIGHT_BLOCKS: std::cell::RefCell<Vec<u16>> =
+                const { std::cell::RefCell::new(Vec::new()) };
+        }
+        let min_y = self.settings.min_y;
+        let chunk_height = self.settings.height;
+        let gen_height = self.settings.gen_height.min(chunk_height) as usize;
+        let (air, water) = (self.settings.palette.air, self.settings.palette.water);
+        let mut raw = HEIGHT_BLOCKS.with(|cell| std::mem::take(&mut *cell.borrow_mut()));
+        let mut eval_cache = take_eval_cache(self.cache_count);
+        let _ = self.fill_base_terrain(chunk_x, chunk_z, &mut raw, None, &mut eval_cache);
+        let mut columns = vec![[0_i16; 2]; 256];
+        for y_idx in (0..gen_height).rev() {
+            let row = &raw[y_idx * 256..(y_idx + 1) * 256];
+            for (column, &block) in columns.iter_mut().zip(row) {
+                if column[0] == 0 && block != air {
+                    column[0] = y_idx as i16 + 1;
+                }
+                if column[1] == 0 && block != air && block != water {
+                    column[1] = y_idx as i16 + 1;
+                }
+            }
+        }
+        HEIGHT_BLOCKS.with(|cell| {
+            let mut slot = cell.borrow_mut();
+            if raw.capacity() > slot.capacity() {
+                *slot = raw;
+            }
+        });
+        (min_y, columns)
+    }
+
     /// [`Self::generate_chunk_into_u16`] with the terrain adaptation of nearby structures (the
     /// beardifier is added to the final density of every block, outside `interpolated`) and,
     /// when `carve` is set, the caves and ravines. The plain variant stays carver-free because
@@ -794,11 +863,18 @@ impl NoiseChunkGenerator {
         beardifier: Option<&crate::beardifier::Beardifier>,
         carve: bool,
     ) -> (Chunk, usize) {
-        let beardifier = beardifier.filter(|b| !b.is_empty());
         let min_y = self.settings.min_y;
         let chunk_height = self.settings.height;
         let gen_height = self.settings.gen_height.min(chunk_height);
-        let mut chunk = Chunk::new(
+        let pal = self.settings.palette;
+        let sea_level = self.settings.sea_level;
+        let dim = self.settings.dimension;
+        let base_x = chunk_x * 16;
+        let base_z = chunk_z * 16;
+        let mut eval_cache = take_eval_cache(self.cache_count);
+        let (max_solid_y, mut aquifer, aquifer_skip_y) =
+            self.fill_base_terrain(chunk_x, chunk_z, blocks, beardifier, &mut eval_cache);
+        let chunk = Chunk::new(
             min_y,
             chunk_height as u32,
             self.settings.palette.air as u32,
@@ -807,6 +883,38 @@ impl NoiseChunkGenerator {
             6,
         )
         .expect("valid chunk dimensions");
+        self.finish_chunk_surface_and_biomes(
+            chunk_x,
+            chunk_z,
+            base_x,
+            base_z,
+            min_y,
+            chunk_height,
+            gen_height,
+            pal,
+            sea_level,
+            dim,
+            carve,
+            &max_solid_y,
+            &mut aquifer,
+            aquifer_skip_y,
+            blocks,
+            chunk,
+        )
+    }
+
+    fn fill_base_terrain<'a>(
+        &'a self,
+        chunk_x: i32,
+        chunk_z: i32,
+        blocks: &mut Vec<u16>,
+        beardifier: Option<&crate::beardifier::Beardifier>,
+        eval_cache: &'a mut EvalCache,
+    ) -> ([i32; 256], Option<Aquifer<'a>>, i32) {
+        let beardifier = beardifier.filter(|b| !b.is_empty());
+        let min_y = self.settings.min_y;
+        let chunk_height = self.settings.height;
+        let gen_height = self.settings.gen_height.min(chunk_height);
 
         let cell_w = self.settings.cell_w.max(1);
         let cell_h = self.settings.cell_h.max(1);
@@ -818,7 +926,6 @@ impl NoiseChunkGenerator {
         let base_z = chunk_z * 16;
 
         // Sample density at cell corners (column-major so 2D caches stay hot across all Y).
-        let mut eval_cache = take_eval_cache(self.cache_count);
         thread_local! {
             static GEN_CORNERS: std::cell::RefCell<Vec<f64>> = const { std::cell::RefCell::new(Vec::new()) };
         }
@@ -895,7 +1002,7 @@ impl NoiseChunkGenerator {
                             let v = inner.compute_cached_clamped(
                                 FunctionContext::new(wx, wy, wz),
                                 &self.noises,
-                                &mut eval_cache,
+                                eval_cache,
                                 f64::NEG_INFINITY,
                                 f64::INFINITY,
                             ) as f32;
@@ -905,7 +1012,7 @@ impl NoiseChunkGenerator {
                             primary.compute_cached_clamped(
                                 FunctionContext::new(wx, wy, wz),
                                 &self.noises,
-                                &mut eval_cache,
+                                eval_cache,
                                 f64::NEG_INFINITY,
                                 f64::INFINITY,
                             )
@@ -980,7 +1087,7 @@ impl NoiseChunkGenerator {
                             .compute_cached_clamped(
                                 FunctionContext::new(wx, wy, wz),
                                 &self.noises,
-                                &mut eval_cache,
+                                eval_cache,
                                 f64::NEG_INFINITY,
                                 f64::INFINITY,
                             );
@@ -1000,11 +1107,11 @@ impl NoiseChunkGenerator {
 
         // Vanilla's aquifer decides the fluid of every non-solid block (overworld only).
         let mut aquifer = if dim == DimensionKind::Overworld {
-            self.settings.aquifer.as_deref().map(|config| {
+            self.settings.aquifer.as_deref().map(move |config| {
                 Aquifer::new(
                     config,
                     &self.noises,
-                    &mut eval_cache,
+                    eval_cache,
                     [base_x, min_y, base_z],
                     [base_x + 15, min_y + gen_height - 1, base_z + 15],
                 )
@@ -1375,6 +1482,31 @@ impl NoiseChunkGenerator {
             }
         }
 
+        (max_solid_y, aquifer, aquifer_skip_y)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn finish_chunk_surface_and_biomes(
+        &self,
+        chunk_x: i32,
+        chunk_z: i32,
+        base_x: i32,
+        base_z: i32,
+        min_y: i32,
+        chunk_height: i32,
+        gen_height: i32,
+        pal: TerrainPalette,
+        sea_level: i32,
+        dim: DimensionKind,
+        carve: bool,
+        max_solid_y: &[i32; 256],
+        aquifer: &mut Option<Aquifer<'_>>,
+        aquifer_skip_y: i32,
+        blocks: &mut [u16],
+        mut chunk: Chunk,
+    ) -> (Chunk, usize) {
+        let _ = (sea_level, max_solid_y);
+        let top_gen_y = min_y + gen_height - 1;
         // The aquifer keeps the terrain cache borrowed until the carvers are done.
         let mut surface_cache = take_eval_cache(self.cache_count);
         // Populate 4x4x4 biome cells (fast 2D path when climate does not depend on Y) and

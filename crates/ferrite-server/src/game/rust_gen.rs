@@ -1446,26 +1446,8 @@ impl RustGenerator {
                     .or_insert_with(|| Arc::new(std::sync::OnceLock::new())),
             )
         };
-        let tops = slot.get_or_init(|| {
-            let mut raw = Vec::new();
-            let (chunk, active) = self
-                .generator_for(dimension)
-                .generate_chunk_into_u16(cx, cz, &mut raw);
-            let (air, water) = (self.deco.air as u16, self.deco.water as u16);
-            let mut columns = vec![[0_i16; 2]; 256];
-            for y_idx in (0..active * 16).rev() {
-                let row = &raw[y_idx * 256..(y_idx + 1) * 256];
-                for (column, &block) in columns.iter_mut().zip(row) {
-                    if column[0] == 0 && block != air {
-                        column[0] = y_idx as i16 + 1;
-                    }
-                    if column[1] == 0 && block != air && block != water {
-                        column[1] = y_idx as i16 + 1;
-                    }
-                }
-            }
-            Arc::new((chunk.min_y(), columns))
-        });
+        let tops = slot
+            .get_or_init(|| Arc::new(self.generator_for(dimension).generate_base_heights(cx, cz)));
         let column = tops.1[(z.rem_euclid(16) * 16 + x.rem_euclid(16)) as usize];
         let top = if ocean_floor { column[1] } else { column[0] };
         tops.0 + i32::from(top)
@@ -1900,9 +1882,31 @@ impl RustGenerator {
                             continue;
                         };
                         let y_shift = if piece.snap_to_surface {
-                            let cx = (piece.bounds[0] + piece.bounds[3]) / 2;
-                            let cz = (piece.bounds[2] + piece.bounds[5]) / 2;
-                            self.base_height(dimension, cx, cz, piece.ocean_floor) - 90
+                            let (min_x, max_x) = (piece.bounds[0], piece.bounds[3]);
+                            let (min_z, max_z) = (piece.bounds[2], piece.bounds[5]);
+                            let cx = (min_x + max_x) / 2;
+                            let cz = (min_z + max_z) / 2;
+                            // Sample corners + center and anchor to the lowest support point
+                            // (matching vanilla `ShipwreckPiece` / surface templates) so sloped
+                            // beaches or seabed ridges never leave shipwrecks floating in mid-air.
+                            let samples = [
+                                (min_x, min_z),
+                                (max_x, min_z),
+                                (min_x, max_z),
+                                (max_x, max_z),
+                                (cx, cz),
+                            ];
+                            let mut ground_y = i32::MAX;
+                            for (sx, sz) in samples {
+                                ground_y = ground_y.min(self.base_height(
+                                    dimension,
+                                    sx,
+                                    sz,
+                                    piece.ocean_floor,
+                                ));
+                            }
+                            let sink = i32::from(piece.location.starts_with("shipwreck/"));
+                            (ground_y - sink) - 90
                         } else {
                             0
                         };

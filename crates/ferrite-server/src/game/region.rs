@@ -2102,6 +2102,7 @@ pub(super) fn damage_cause(kind: DamageKind) -> &'static str {
         DamageKind::Mob => "ENTITY_ATTACK",
         DamageKind::Arrow | DamageKind::Fireball => "PROJECTILE",
         DamageKind::Freeze => "FREEZE",
+        DamageKind::InWall => "SUFFOCATION",
         DamageKind::GenericKill => "KILL",
         DamageKind::Generic => "CUSTOM",
     }
@@ -4657,6 +4658,28 @@ impl Player {
         {
             self.survival.air = air_before;
         }
+        // Vanilla `Entity.DATA_AIR_SUPPLY_ID` (index 1, VarInt): sync oxygen bubbles whenever
+        // air changes so the client HUD displays underwater breath draining and refilling.
+        if self.survival.air != air_before {
+            send(
+                self,
+                &SetEntityData {
+                    id: VarInt(self.entity),
+                    values: vec![MetaEntry {
+                        index: 1,
+                        value: MetaValue::Int(self.survival.air.max(0)),
+                    }],
+                },
+            );
+        }
+        // Vanilla `Entity.isInWall` / `LivingEntity.baseTick`: suffocate when the player's eye
+        // position is inside a full opaque solid block (`is_redstone_conductor && blocks_motion`).
+        if eye_state != 0 && matches!(self.gamemode, 0 | 2) {
+            let props = ferrite_data::block_props::get(eye_state);
+            if !props.is_air && props.blocks_motion && props.is_redstone_conductor {
+                self.hurt(DamageKind::InWall, 1.0);
+            }
+        }
         static SLIME_BLOCK: std::sync::OnceLock<Option<u16>> = std::sync::OnceLock::new();
         static HONEY_BLOCK: std::sync::OnceLock<Option<u16>> = std::sync::OnceLock::new();
         static SCULK_SENSORS: std::sync::OnceLock<[Option<u16>; 2]> = std::sync::OnceLock::new();
@@ -5418,6 +5441,23 @@ impl Player {
             &CenterChunk {
                 x: VarInt(spawn_chunk.0),
                 z: VarInt(spawn_chunk.1),
+            },
+        );
+        send(
+            self,
+            &GameEvent {
+                event: 13,
+                value: 0.0,
+            },
+        );
+        send(
+            self,
+            &SetEntityData {
+                id: VarInt(self.entity),
+                values: vec![MetaEntry {
+                    index: 1,
+                    value: MetaValue::Int(super::survival::MAX_AIR),
+                }],
             },
         );
         let allow_new = self.gamemode != 3 || self.spectators_generate_chunks;
@@ -19439,11 +19479,36 @@ impl Region {
         let bound = radius.saturating_mul(2).saturating_add(1);
         let dx = self.rng.next_int(bound) - radius;
         let dz = self.rng.next_int(bound) - radius;
-        [
-            spawn[0].floor() + f64::from(dx) + 0.5,
-            spawn[1],
-            spawn[2].floor() + f64::from(dz) + 0.5,
-        ]
+        let rx = spawn[0].floor() as i32 + dx;
+        let rz = spawn[2].floor() as i32 + dz;
+        let mut ry = spawn[1];
+        // Match vanilla `PlayerRespawnLogic.getOverworldRespawnPos`: find the surface at `(rx, rz)`
+        // instead of reusing `spawn[1]`, which otherwise buries players inside hills/slopes.
+        if let Some(source) = p.source.as_deref()
+            && !source.is_flat()
+        {
+            let top = (spawn[1].floor() as i32 + 64).min(319);
+            let min_y = p.dimension.min_y();
+            let mut found = None;
+            for y in (min_y..=top).rev() {
+                let Some(state) = source.block(rx, y, rz) else {
+                    break;
+                };
+                if state != 0 {
+                    let props = ferrite_data::block_props::get(state as u16);
+                    if !props.is_air && props.blocks_motion {
+                        found = Some(f64::from(y + 1));
+                        break;
+                    }
+                }
+            }
+            if let Some(surface_y) = found {
+                ry = surface_y;
+            } else if let Some(h) = source.spawn_height(rx, rz) {
+                ry = f64::from(h);
+            }
+        }
+        [f64::from(rx) + 0.5, ry, f64::from(rz) + 0.5]
     }
 
     /// Vanilla `ServerPlayer.die` + `dropAllDeathLoot` + `Player.deathMessage`: drop the

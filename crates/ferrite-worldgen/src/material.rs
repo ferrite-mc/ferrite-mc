@@ -379,6 +379,11 @@ pub fn ore_vein_specs(rule: &Value, worldgen_dir: &Path) -> Vec<OreVeinSpec> {
 pub trait SurfaceEnv {
     /// The biome the biome source reports for a quart position (`BiomeResolver.getNoiseBiome`).
     fn noise_biome(&mut self, quart_x: i32, quart_y: i32, quart_z: i32) -> u32;
+    /// Fast path: returns `Some(biome)` when all 8 corners of the quart cell
+    /// `(px..=px+1, py..=py+1, pz..=pz+1)` are already cached and identical.
+    fn uniform_quart_biome(&self, _px: i32, _py: i32, _pz: i32) -> Option<u32> {
+        None
+    }
     /// `chunk_surface_level` at a block column (the preliminary surface height).
     fn preliminary_surface(&mut self, block_x: i32, block_z: i32) -> f32;
     /// The vein density, richness and filler gap functions of ore vein `vein` at a block.
@@ -624,6 +629,8 @@ struct Ctx<'a, E: SurfaceEnv + ?Sized> {
     secondary: Option<f64>,
     min_surface_level: Option<i32>,
     biome: Option<u32>,
+    quart_jitter_key: (i32, i32, i32),
+    quart_jitter: [[f64; 3]; 8],
     noise_2d: Vec<(i32, f64)>,
     noise_3d: Vec<(i64, f64)>,
 }
@@ -634,7 +641,44 @@ impl<E: SurfaceEnv + ?Sized> Ctx<'_, E> {
         if let Some(b) = self.biome {
             return b;
         }
-        let b = self.sys.biome_at(self.env, self.x, self.y, self.z);
+        let (abs_x, abs_y, abs_z) = (self.x - 2, self.y - 2, self.z - 2);
+        let (px, py, pz) = (abs_x >> 2, abs_y >> 2, abs_z >> 2);
+        let b = if let Some(uniform) = self.env.uniform_quart_biome(px, py, pz) {
+            uniform
+        } else {
+            if self.quart_jitter_key != (px, py, pz) {
+                self.quart_jitter_key = (px, py, pz);
+                let seed = self.sys.biome_zoom_seed;
+                for (i, slot) in self.quart_jitter.iter_mut().enumerate() {
+                    let cx = if i & 4 == 0 { px } else { px + 1 };
+                    let cy = if i & 2 == 0 { py } else { py + 1 };
+                    let cz = if i & 1 == 0 { pz } else { pz + 1 };
+                    *slot = corner_fiddle(seed, cx, cy, cz);
+                }
+            }
+            let (fx, fy, fz) = (
+                f64::from(abs_x & 3) * 0.25,
+                f64::from(abs_y & 3) * 0.25,
+                f64::from(abs_z & 3) * 0.25,
+            );
+            let mut min_i = 0;
+            let mut min_distance = f64::INFINITY;
+            for (i, &[jx, jy, jz]) in self.quart_jitter.iter().enumerate() {
+                let dx = (if i & 4 == 0 { fx } else { fx - 1.0 }) + jx;
+                let dy = (if i & 2 == 0 { fy } else { fy - 1.0 }) + jy;
+                let dz = (if i & 1 == 0 { fz } else { fz - 1.0 }) + jz;
+                let distance = dz * dz + dy * dy + dx * dx;
+                if min_distance > distance {
+                    min_i = i;
+                    min_distance = distance;
+                }
+            }
+            self.env.noise_biome(
+                if min_i & 4 == 0 { px } else { px + 1 },
+                if min_i & 2 == 0 { py } else { py + 1 },
+                if min_i & 1 == 0 { pz } else { pz + 1 },
+            )
+        };
         self.biome = Some(b);
         b
     }
@@ -844,7 +888,7 @@ fn fiddle(rval: i64) -> f64 {
 }
 
 #[inline(always)]
-fn fiddled_distance(seed: i64, x: i32, y: i32, z: i32, dx: f64, dy: f64, dz: f64) -> f64 {
+fn corner_fiddle(seed: i64, x: i32, y: i32, z: i32) -> [f64; 3] {
     let mut r = lcg_next(seed, i64::from(x));
     r = lcg_next(r, i64::from(y));
     r = lcg_next(r, i64::from(z));
@@ -856,6 +900,11 @@ fn fiddled_distance(seed: i64, x: i32, y: i32, z: i32, dx: f64, dy: f64, dz: f64
     let fy = fiddle(r);
     r = lcg_next(r, seed);
     let fz = fiddle(r);
+    [fx, fy, fz]
+}
+
+fn fiddled_distance(seed: i64, x: i32, y: i32, z: i32, dx: f64, dy: f64, dz: f64) -> f64 {
+    let [fx, fy, fz] = corner_fiddle(seed, x, y, z);
     let sq = |v: f64| v * v;
     sq(dz + fz) + sq(dy + fy) + sq(dx + fx)
 }
@@ -944,6 +993,9 @@ impl MaterialSystem {
     pub fn biome_at<E: SurfaceEnv + ?Sized>(&self, env: &mut E, x: i32, y: i32, z: i32) -> u32 {
         let (abs_x, abs_y, abs_z) = (x - 2, y - 2, z - 2);
         let (px, py, pz) = (abs_x >> 2, abs_y >> 2, abs_z >> 2);
+        if let Some(uniform) = env.uniform_quart_biome(px, py, pz) {
+            return uniform;
+        }
         let (fx, fy, fz) = (
             f64::from(abs_x & 3) / 4.0,
             f64::from(abs_y & 3) / 4.0,
@@ -1137,6 +1189,8 @@ impl MaterialSystem {
             secondary: None,
             min_surface_level: None,
             biome: None,
+            quart_jitter_key: (i32::MIN, i32::MIN, i32::MIN),
+            quart_jitter: [[0.0; 3]; 8],
             noise_2d: vec![(i32::MIN, 0.0); self.noises.len()],
             noise_3d: vec![(i64::MIN, 0.0); self.noises.len()],
         }

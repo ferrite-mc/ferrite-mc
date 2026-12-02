@@ -48,7 +48,9 @@ const PLAYER_HEIGHT: f64 = 1.8;
 /// Eye height of a player, added to the player's feet.
 pub const PLAYER_EYE_HEIGHT: f64 = 1.62;
 /// Share of the movement speed used as per-tick acceleration (friction caps terminal speed).
-const WALK_ACCELERATION: f64 = 0.21;
+/// Airborne/water acceleration scale (`LivingEntity.getFlyingSpeed` is `0.02` in air and
+/// `0.02..0.06` in water; using `0.21` gave 15+ blocks/s terminal speed while jumping/swimming).
+const WALK_ACCELERATION: f64 = 0.10;
 /// Vanilla `LivingEntity` step-up height (slabs, stairs, paths, snow layers).
 const MOB_STEP_HEIGHT: f64 = 0.6;
 /// Vanilla creeper trigger radius (`Creeper` starts swelling within 3 blocks).
@@ -3677,8 +3679,15 @@ pub fn tick_full_with_scratch(
                             ferrite_data::blocks::state(s)
                                 .is_some_and(|(n, _)| n == "minecraft:water")
                         });
-                    if !in_water && let Some(vel) = store.vel(key) {
-                        store.set_vel(key, Vec3::new(vel.x, vel.y.max(0.18), vel.z));
+                    // Vanilla `AbstractFish.aiStep`: only flop when stranded on solid ground out
+                    // of water — applying upward velocity while airborne launched fish into the sky.
+                    if !in_water
+                        && was_on_ground
+                        && let Some(vel) = store.vel(key)
+                    {
+                        let fx = f64::from(rng.next_f32() * 2.0 - 1.0) * 0.05;
+                        let fz = f64::from(rng.next_f32() * 2.0 - 1.0) * 0.05;
+                        store.set_vel(key, Vec3::new(vel.x + fx, 0.4, vel.z + fz));
                     }
                     tick_school(store, key, kind, start, rng);
                     // `FollowFlockLeaderGoal`: a follower swims back once it is more than

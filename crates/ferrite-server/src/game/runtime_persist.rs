@@ -195,6 +195,12 @@ pub(super) async fn persist_shutdown(
         }
         sources.extend(source);
     }
+    // Always include every vanilla dimension source (even if no region was active at shutdown,
+    // e.g. after all players disconnected) so dirty/generated `.fworld` / Anvil chunks are never
+    // dropped on clean exit.
+    for dim in super::Dimension::ALL {
+        sources.push(Arc::clone(dimensions.source(dim)));
+    }
     // Sources can be shared (the primary source is also the overworld's); flush each once.
     let mut flushed: BTreeSet<usize> = BTreeSet::new();
     for source in sources {

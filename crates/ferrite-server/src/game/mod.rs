@@ -3003,6 +3003,15 @@ async fn run(
                     if online.remove(&uuid).is_some() {
                         online_spatial_rev = online_spatial_rev.wrapping_add(1);
                         online_membership_rev = online_membership_rev.wrapping_add(1);
+                        if saving_enabled && online.is_empty() {
+                            let mut flushed = std::collections::BTreeSet::new();
+                            for dim in Dimension::ALL {
+                                let dim_source = dimensions.source(dim);
+                                if flushed.insert(Arc::as_ptr(dim_source) as usize) {
+                                    drop(dim_source.spawn_background_flush());
+                                }
+                            }
+                        }
                     }
                     player_worlds.remove(&uuid);
                     mailboxes.remove(&uuid);

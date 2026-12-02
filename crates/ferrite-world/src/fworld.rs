@@ -452,7 +452,7 @@ impl FworldColdStore {
                 .map_err(|e| e.into_error())?
                 .sync_all()?;
         }
-        std::fs::rename(&tmp, path)?;
+        replace_file(&tmp, path)?;
         Ok(())
     }
 
@@ -507,7 +507,7 @@ impl FworldColdStore {
                 .map_err(|e| e.into_error())?
                 .sync_all()?;
         }
-        std::fs::rename(&tmp, path)?;
+        replace_file(&tmp, path)?;
         Ok(())
     }
 
@@ -664,8 +664,20 @@ impl Fworld {
         let encoded = self.encode_to_bytes(compression)?;
         let tmp = path.with_extension("fworld.tmp");
         std::fs::write(&tmp, encoded)?;
-        std::fs::rename(&tmp, path)?;
+        replace_file(&tmp, path)?;
         Ok(())
+    }
+}
+
+fn replace_file(tmp: &Path, dst: &Path) -> std::io::Result<()> {
+    match std::fs::rename(tmp, dst) {
+        Ok(()) => Ok(()),
+        #[cfg(windows)]
+        Err(_) if dst.exists() => {
+            std::fs::remove_file(dst)?;
+            std::fs::rename(tmp, dst)
+        }
+        Err(err) => Err(err),
     }
 }
 
