@@ -75,6 +75,14 @@ pub enum DamageKind {
     Freeze,
     /// `DamageTypes.IN_WALL`: suffocation inside a full opaque solid block.
     InWall,
+    /// `DamageTypes.CACTUS`: contact with a cactus block.
+    Cactus,
+    /// `DamageTypes.SWEET_BERRY_BUSH`: moving inside a sweet berry bush.
+    SweetBerryBush,
+    /// `DamageTypes.HOT_FLOOR`: standing on a magma block without sneaking or frost walker.
+    HotFloor,
+    /// `DamageTypes.CAMPFIRE`: standing in a lit campfire or soul campfire.
+    Campfire,
     /// `DamageTypes.GENERIC_KILL` (`/kill`): bypasses invulnerability and creative mode.
     GenericKill,
     /// `DamageTypes.GENERIC`: generic damage without a specific vanilla cause; armor applies.
@@ -138,6 +146,10 @@ impl DamageKind {
             Self::Fireball => format!("{name} was fireballed"),
             Self::Freeze => format!("{name} froze to death"),
             Self::InWall => format!("{name} suffocated in a wall"),
+            Self::Cactus => format!("{name} was pricked to death"),
+            Self::SweetBerryBush => format!("{name} was poked to death by a sweet berry bush"),
+            Self::HotFloor => format!("{name} discovered the floor was lava"),
+            Self::Campfire => format!("{name} went up in flames"),
             Self::GenericKill => format!("{name} was killed"),
             Self::Generic => format!("{name} died"),
         }
@@ -270,6 +282,12 @@ pub struct Survival {
     pub fire_ticks: i32,
     /// `ticksFrozen` (`Entity.getTicksFrozen`, 0..=140 in powder snow).
     pub freeze_ticks: i32,
+    /// Last synced `Entity` shared-flags byte (index 0: fire, sneak, sprint, glide).
+    pub sent_entity_flags: u8,
+    /// Last synced `Entity` frozen ticks (index 7).
+    pub sent_freeze_ticks: i32,
+    /// Ticks spent continuously asleep in a bed (vanilla skips night at 100 ticks).
+    pub sleep_ticks: u16,
     /// Distance fallen since leaving the ground (`Entity.fallDistance`).
     pub fall_distance: f64,
     /// The distance and start height of the last landing, for `fall_from_height`.
@@ -350,6 +368,9 @@ impl Default for Survival {
             air: MAX_AIR,
             fire_ticks: 0,
             freeze_ticks: 0,
+            sent_entity_flags: 0,
+            sent_freeze_ticks: 0,
+            sleep_ticks: 0,
             fall_distance: 0.0,
             last_fall: None,
             explosion_push: None,

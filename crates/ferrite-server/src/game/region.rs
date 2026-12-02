@@ -2103,6 +2103,10 @@ pub(super) fn damage_cause(kind: DamageKind) -> &'static str {
         DamageKind::Arrow | DamageKind::Fireball => "PROJECTILE",
         DamageKind::Freeze => "FREEZE",
         DamageKind::InWall => "SUFFOCATION",
+        DamageKind::Cactus => "CONTACT",
+        DamageKind::SweetBerryBush => "CONTACT",
+        DamageKind::HotFloor => "HOT_FLOOR",
+        DamageKind::Campfire => "FIRE",
         DamageKind::GenericKill => "KILL",
         DamageKind::Generic => "CUSTOM",
     }
@@ -3055,6 +3059,20 @@ impl Player {
             return false;
         }
         let pos = ferrite_protocol::types::BlockPos::unpack(location);
+        // Broadcast vanilla `LevelEvent.PARTICLES_DESTROY_BLOCK` (2001) to other viewers tracking
+        // the chunk so nearby players see block-break particles and hear the break sound.
+        let chunk = (pos.x.div_euclid(16), pos.z.div_euclid(16));
+        let destroy_event = packet(&LevelEvent {
+            event: 2001,
+            location,
+            data: state as i32,
+            global: false,
+        });
+        for (viewer, (world, loaded, outbound)) in self.tracking.lock().unwrap().iter() {
+            if *viewer != self.uuid && *world == self.world_id && loaded.contains(&chunk) {
+                let _ = outbound.send(destroy_event.clone());
+            }
+        }
         let pos = [pos.x, pos.y, pos.z];
         self.changed_blocks.push(pos);
         if let Some(source) = &self.source {
@@ -4658,17 +4676,39 @@ impl Player {
         {
             self.survival.air = air_before;
         }
-        // Vanilla `Entity.DATA_AIR_SUPPLY_ID` (index 1, VarInt): sync oxygen bubbles whenever
-        // air changes so the client HUD displays underwater breath draining and refilling.
+        // Vanilla `Entity.DATA_SHARED_FLAGS_ID` (index 0) and `DATA_TICKS_FROZEN` (index 7):
+        // sync fire overlay, sneak/sprint/glide flags, and powder-snow freeze border when changed.
+        let mut meta_updates: Vec<MetaEntry> = Vec::new();
+        let flags_byte = u8::from(self.survival.fire_ticks > 0)
+            | (u8::from(self.sneaking) << 1)
+            | (u8::from(self.survival.sprinting) << 3)
+            | (u8::from(self.gliding) << 7);
+        if flags_byte != self.survival.sent_entity_flags {
+            self.survival.sent_entity_flags = flags_byte;
+            meta_updates.push(MetaEntry {
+                index: 0,
+                value: MetaValue::Byte(flags_byte as i8),
+            });
+        }
         if self.survival.air != air_before {
+            meta_updates.push(MetaEntry {
+                index: 1,
+                value: MetaValue::Int(self.survival.air.max(0)),
+            });
+        }
+        if self.survival.freeze_ticks != self.survival.sent_freeze_ticks {
+            self.survival.sent_freeze_ticks = self.survival.freeze_ticks;
+            meta_updates.push(MetaEntry {
+                index: 7,
+                value: MetaValue::Int(self.survival.freeze_ticks),
+            });
+        }
+        if !meta_updates.is_empty() {
             send(
                 self,
                 &SetEntityData {
                     id: VarInt(self.entity),
-                    values: vec![MetaEntry {
-                        index: 1,
-                        value: MetaValue::Int(self.survival.air.max(0)),
-                    }],
+                    values: meta_updates,
                 },
             );
         }
@@ -4678,6 +4718,52 @@ impl Player {
             let props = ferrite_data::block_props::get(eye_state);
             if !props.is_air && props.blocks_motion && props.is_redstone_conductor {
                 self.hurt(DamageKind::InWall, 1.0);
+            }
+        }
+        // Vanilla environmental block contact hazards: cactus, sweet berry bush, magma block,
+        // and lit campfires (skipped in creative/spectator).
+        if matches!(self.gamemode, 0 | 2) {
+            if feet_state != 0
+                && let Some((name, props)) = ferrite_data::blocks::state(feet_state)
+            {
+                match name {
+                    "minecraft:cactus" => {
+                        self.hurt(DamageKind::Cactus, 1.0);
+                    }
+                    "minecraft:sweet_berry_bush" => {
+                        let moved = self.velocity[0] * self.velocity[0]
+                            + self.velocity[2] * self.velocity[2]
+                            > 0.0001;
+                        if moved {
+                            self.hurt(DamageKind::SweetBerryBush, 1.0);
+                        }
+                    }
+                    "minecraft:campfire" | "minecraft:soul_campfire"
+                        if !fire_resistance
+                            && rules.fire_damage
+                            && props.contains(&("lit", "true")) =>
+                    {
+                        let dmg = if name == "minecraft:soul_campfire" {
+                            2.0
+                        } else {
+                            1.0
+                        };
+                        self.hurt(DamageKind::Campfire, dmg);
+                    }
+                    _ => {}
+                }
+            }
+            if self.ground
+                && !self.sneaking
+                && !fire_resistance
+                && rules.fire_damage
+                && frost_walker == 0
+                && let Some(below) = blocks.block_state(feet[0], feet[1] - 1, feet[2])
+                && below != 0
+                && ferrite_data::blocks::state(below)
+                    .is_some_and(|(name, _)| name == "minecraft:magma_block")
+            {
+                self.hurt(DamageKind::HotFloor, 1.0);
             }
         }
         static SLIME_BLOCK: std::sync::OnceLock<Option<u16>> = std::sync::OnceLock::new();
@@ -4716,6 +4802,48 @@ impl Player {
         // `fall_from_height` and `fall_after_explosion` fire when a fall ends, with the
         // distance and start height the survival tick just recorded.
         if let Some((distance, start_y)) = self.survival.last_fall.take() {
+            // Vanilla `FarmBlock.fallOn`: landing from a jump (> 0.5 blocks) tramples farmland to dirt.
+            if distance > 0.5
+                && matches!(self.gamemode, 0 | 2)
+                && let Some(source) = self.source.clone()
+            {
+                let below_y = (self.pos[1] - 0.2).floor() as i32;
+                if let Some(cur) = source.block(feet[0], below_y, feet[2])
+                    && u16::try_from(cur)
+                        .ok()
+                        .and_then(ferrite_data::blocks::state)
+                        .is_some_and(|(name, _)| name == "minecraft:farmland")
+                    && let Some(dirt) = ferrite_data::blocks::default_state("dirt")
+                {
+                    let loc =
+                        ferrite_protocol::types::BlockPos::new(feet[0], below_y, feet[2]).pack();
+                    self.change_block(loc, Some(cur), u32::from(dirt));
+                }
+            }
+            if distance > 3.0 {
+                let fall_sound = if distance > 4.0 {
+                    "minecraft:entity.player.big_fall"
+                } else {
+                    "minecraft:entity.player.small_fall"
+                };
+                if let Some(sound) =
+                    ferrite_data::registries::id("minecraft:sound_event", fall_sound)
+                {
+                    send(
+                        self,
+                        &SoundEffect {
+                            sound: super::commands_extras::sound_holder(sound),
+                            source: VarInt(7),
+                            x: (self.pos[0] * 8.0) as i32,
+                            y: (self.pos[1] * 8.0) as i32,
+                            z: (self.pos[2] * 8.0) as i32,
+                            volume: 1.0,
+                            pitch: 1.0,
+                            seed: 0,
+                        },
+                    );
+                }
+            }
             self.note_plain(super::recipe_unlock::PlainEvent {
                 trigger: "minecraft:fall_from_height",
                 start_y,
@@ -5083,6 +5211,24 @@ impl Player {
             self.clear_effects();
         } else if let Some(food) = food {
             self.survival.food.eat(food.nutrition, food.saturation);
+            if let Some(sound) = ferrite_data::registries::id(
+                "minecraft:sound_event",
+                "minecraft:entity.player.burp",
+            ) {
+                send(
+                    self,
+                    &SoundEffect {
+                        sound: super::commands_extras::sound_holder(sound),
+                        source: VarInt(7),
+                        x: (self.pos[0] * 8.0) as i32,
+                        y: (self.pos[1] * 8.0) as i32,
+                        z: (self.pos[2] * 8.0) as i32,
+                        volume: 0.5,
+                        pitch: 1.0,
+                        seed: 0,
+                    },
+                );
+            }
             if stack.name() == Some("minecraft:suspicious_stew") {
                 // Vanilla `SuspiciousStewEffects`: apply regeneration/saturation fallback when
                 // stew has no explicit potion component decoded.
@@ -5650,8 +5796,10 @@ impl Player {
         // the player sleeps in a bed.
         if self.sleeping.is_some() {
             self.survival.ticks_since_rest = 0;
+            self.survival.sleep_ticks = self.survival.sleep_ticks.saturating_add(1);
         } else {
             self.survival.ticks_since_rest = self.survival.ticks_since_rest.saturating_add(1);
+            self.survival.sleep_ticks = 0;
         }
         if let Some((_, _, elapsed)) = &mut self.breaking {
             *elapsed = elapsed.saturating_add(1);
@@ -16753,6 +16901,26 @@ impl Region {
             arrow::pick_up_arrows(&mut self.entities, &mut picker, &mut |viewer, bytes| {
                 sent.push((viewer, bytes.to_vec()))
             });
+            if !picked.is_empty()
+                && let Some(sound) = ferrite_data::registries::id(
+                    "minecraft:sound_event",
+                    "minecraft:entity.item.pickup",
+                )
+            {
+                send(
+                    p,
+                    &SoundEffect {
+                        sound: super::commands_extras::sound_holder(sound),
+                        source: VarInt(7),
+                        x: (p.pos[0] * 8.0) as i32,
+                        y: (p.pos[1] * 8.0) as i32,
+                        z: (p.pos[2] * 8.0) as i32,
+                        volume: 0.2,
+                        pitch: 1.2,
+                        seed: 0,
+                    },
+                );
+            }
             // An item an allay threw at the player completes the allay delivery advancement.
             for pickup in picked {
                 if pickup.thrower_kind.is_some_and(|kind| {
@@ -17652,6 +17820,7 @@ impl Region {
                 &mut |viewer, bytes| sent.push((viewer, bytes.to_vec())),
             );
             if gained > 0 {
+                let old_level = p.experience_level;
                 p.set_experience_total(i64::from(p.experience_total) + i64::from(gained));
                 send(
                     p,
@@ -17661,6 +17830,45 @@ impl Region {
                         total: VarInt(p.experience_total),
                     },
                 );
+                if let Some(sound) = ferrite_data::registries::id(
+                    "minecraft:sound_event",
+                    "minecraft:entity.experience_orb.pickup",
+                ) {
+                    send(
+                        p,
+                        &SoundEffect {
+                            sound: super::commands_extras::sound_holder(sound),
+                            source: VarInt(7),
+                            x: (p.pos[0] * 8.0) as i32,
+                            y: (p.pos[1] * 8.0) as i32,
+                            z: (p.pos[2] * 8.0) as i32,
+                            volume: 0.1,
+                            pitch: 0.9,
+                            seed: 0,
+                        },
+                    );
+                }
+                if p.experience_level > old_level
+                    && p.experience_level % 5 == 0
+                    && let Some(sound) = ferrite_data::registries::id(
+                        "minecraft:sound_event",
+                        "minecraft:entity.player.levelup",
+                    )
+                {
+                    send(
+                        p,
+                        &SoundEffect {
+                            sound: super::commands_extras::sound_holder(sound),
+                            source: VarInt(7),
+                            x: (p.pos[0] * 8.0) as i32,
+                            y: (p.pos[1] * 8.0) as i32,
+                            z: (p.pos[2] * 8.0) as i32,
+                            volume: 0.75,
+                            pitch: 1.0,
+                            seed: 0,
+                        },
+                    );
+                }
             }
         }
         for (viewer, bytes) in sent {
@@ -20166,6 +20374,43 @@ impl Region {
             } else {
                 // The end fight starts from an empty entity store (it spawns the dragon).
                 self.tick_end_fight(ctx);
+            }
+            // Vanilla `ServerLevel.tick`: when all overworld players in the region have slept for
+            // 100 ticks (5 s) during night or a storm, advance to next morning, clear weather, and wake.
+            if ctx.dimension == super::Dimension::Overworld
+                && !self.players.is_empty()
+                && self.players.values().any(|p| p.sleeping.is_some())
+                && self.players.values().all(|p| {
+                    p.gamemode == 3 || (p.sleeping.is_some() && p.survival.sleep_ticks >= 100)
+                })
+            {
+                let skipped = {
+                    let mut state = lock_game_state(&ctx.state, ctx.profiler.as_deref());
+                    let day_time = state.clock_time.rem_euclid(24_000);
+                    let is_night = day_time >= 12_542;
+                    let is_storm = state.weather != super::commands::Weather::Clear;
+                    if is_night || is_storm {
+                        if is_night {
+                            let next_day = state.clock_time.div_euclid(24_000) + 1;
+                            state.clock_time = next_day * 24_000;
+                        }
+                        state.weather = super::commands::Weather::Clear;
+                        state.rain_duration = 0;
+                        state.thunder_duration = 0;
+                        Some(super::set_time_packet(&state))
+                    } else {
+                        None
+                    }
+                };
+                if let Some(time_pkt) = skipped {
+                    for p in self.players.values_mut() {
+                        if p.sleeping.is_some() {
+                            super::blocks::wake(p);
+                            p.survival.sleep_ticks = 0;
+                        }
+                        send(p, &time_pkt);
+                    }
+                }
             }
             self.raids.tick(
                 &mut self.entities,

@@ -123,7 +123,57 @@ fn toggle_open(player: &mut Player, pos: [i32; 3], state: u16) -> bool {
     {
         change(player, other, other_next);
     }
+    if changed && let Some(block_name) = name(state) {
+        let short_name = short(block_name);
+        let sound = if short_name.ends_with("_trapdoor") {
+            if open {
+                "minecraft:block.wooden_trapdoor.close"
+            } else {
+                "minecraft:block.wooden_trapdoor.open"
+            }
+        } else if short_name.ends_with("_fence_gate") {
+            if open {
+                "minecraft:block.fence_gate.close"
+            } else {
+                "minecraft:block.fence_gate.open"
+            }
+        } else if open {
+            "minecraft:block.wooden_door.close"
+        } else {
+            "minecraft:block.wooden_door.open"
+        };
+        broadcast_block_sound(player, pos, sound, 1.0, 1.0);
+    }
     true
+}
+
+fn broadcast_block_sound(player: &Player, pos: [i32; 3], name: &str, volume: f32, pitch: f32) {
+    let Some(sound) = ferrite_data::registries::id("minecraft:sound_event", name) else {
+        return;
+    };
+    let pkt = packet(&ferrite_protocol::packets::play::SoundEffect {
+        sound: super::commands_extras::sound_holder(sound),
+        source: ferrite_protocol::VarInt(4),
+        x: ((pos[0] as f64 + 0.5) * 8.0) as i32,
+        y: ((pos[1] as f64 + 0.5) * 8.0) as i32,
+        z: ((pos[2] as f64 + 0.5) * 8.0) as i32,
+        volume,
+        pitch,
+        seed: 0,
+    });
+    let chunk = (pos[0].div_euclid(16), pos[2].div_euclid(16));
+    let mut sent_self = false;
+    for (viewer, (world, loaded, outbound)) in player.tracking.lock().unwrap().iter() {
+        if *world == player.world_id && loaded.contains(&chunk) {
+            if *viewer == player.uuid {
+                sent_self = true;
+            }
+            let _ = outbound.send(pkt.clone());
+        }
+    }
+    if !sent_self {
+        let _ = player.outbound.send(pkt);
+    }
 }
 
 fn toggle_powered(player: &mut Player, pos: [i32; 3], state: u16) -> bool {
@@ -131,8 +181,19 @@ fn toggle_powered(player: &mut Player, pos: [i32; 3], state: u16) -> bool {
     if let Some(next) = with_props(
         state,
         &[("powered", if powered { "false" } else { "true" })],
-    ) {
-        change(player, pos, next);
+    ) && change(player, pos, next)
+    {
+        let sound = if is_button(state) {
+            if powered {
+                "minecraft:block.stone_button.click_off"
+            } else {
+                "minecraft:block.stone_button.click_on"
+            }
+        } else {
+            "minecraft:block.lever.click"
+        };
+        let pitch = if powered { 0.5 } else { 0.6 };
+        broadcast_block_sound(player, pos, sound, 0.3, pitch);
     }
     true
 }
@@ -960,6 +1021,9 @@ pub fn use_block(player: &mut Player, location: i64, hand: i32) -> bool {
             || use_jukebox(player, pos, state, name)
             || use_vault(player, pos, state, name)
             || harvest_honey(player, pos, state, name)
+            || use_cake(player, pos, state, name)
+            || use_candle(player, pos, state, name)
+            || use_flower_pot(player, pos, name)
         {
             return true;
         }
@@ -969,6 +1033,112 @@ pub fn use_block(player: &mut Player, location: i64, hand: i32) -> bool {
     }
     let slot = player.hand_slot(hand);
     use_bucket(player, pos, state, slot)
+}
+
+/// Vanilla `CakeBlock.eat`: right-clicking a cake restores 2 hunger + 0.4 saturation and advances
+/// `bites` from 0..=5 (or removes the cake at `bites == 6`).
+fn use_cake(player: &mut Player, pos: [i32; 3], state: u16, block: &str) -> bool {
+    if block != "minecraft:cake" {
+        return false;
+    }
+    if player.gamemode != 1 && player.survival.food.food >= 20 {
+        return false;
+    }
+    let bites: u8 = property(state, "bites")
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(0);
+    let next = if bites < 6 {
+        let next_str = (bites + 1).to_string();
+        let Some(next) = with_props(state, &[("bites", next_str.as_str())]) else {
+            return false;
+        };
+        next
+    } else {
+        0
+    };
+    if !change(player, pos, next) {
+        return false;
+    }
+    player.survival.food.eat(2, 0.4);
+    player.sync_health();
+    broadcast_block_sound(player, pos, "minecraft:entity.generic.eat", 0.5, 1.0);
+    true
+}
+
+/// Vanilla `CandleBlock.useItemOn` / `useWithoutItem`: light with flint & steel or fire charge,
+/// extinguish with an empty hand.
+fn use_candle(player: &mut Player, pos: [i32; 3], state: u16, block: &str) -> bool {
+    let short_name = short(block);
+    if short_name != "candle" && !short_name.ends_with("_candle") {
+        return false;
+    }
+    let lit = property(state, "lit") == Some("true");
+    let held = player.inventory.selected_item();
+    if !lit {
+        match held.name() {
+            Some("minecraft:flint_and_steel") => {
+                if let Some(next) = with_props(state, &[("lit", "true")])
+                    && change(player, pos, next)
+                {
+                    wear_held(player);
+                    broadcast_block_sound(
+                        player,
+                        pos,
+                        "minecraft:item.flintandsteel.use",
+                        1.0,
+                        1.0,
+                    );
+                    return true;
+                }
+            }
+            Some("minecraft:fire_charge") => {
+                if let Some(next) = with_props(state, &[("lit", "true")])
+                    && change(player, pos, next)
+                {
+                    consume_held(player);
+                    broadcast_block_sound(player, pos, "minecraft:item.firecharge.use", 1.0, 1.0);
+                    return true;
+                }
+            }
+            _ => {}
+        }
+    } else if held.is_empty()
+        && let Some(next) = with_props(state, &[("lit", "false")])
+        && change(player, pos, next)
+    {
+        broadcast_block_sound(player, pos, "minecraft:block.candle.extinguish", 1.0, 1.0);
+        return true;
+    }
+    false
+}
+
+/// Vanilla `FlowerPotBlock`: insert a pottable plant/sapling into an empty `flower_pot`, or take
+/// the potted plant back out with an empty hand.
+fn use_flower_pot(player: &mut Player, pos: [i32; 3], block: &str) -> bool {
+    let short_name = short(block);
+    if short_name == "flower_pot" {
+        let Some(item_name) = player.inventory.selected_item().name() else {
+            return false;
+        };
+        let potted_name = format!("potted_{}", short(item_name));
+        let Some(next) = ferrite_data::blocks::default_state(&potted_name) else {
+            return false;
+        };
+        if !change(player, pos, next) {
+            return false;
+        }
+        consume_held(player);
+        return true;
+    }
+    if let Some(plant) = short_name.strip_prefix("potted_")
+        && player.inventory.selected_item().is_empty()
+        && let Some(empty_pot) = ferrite_data::blocks::default_state("flower_pot")
+        && change(player, pos, empty_pot)
+    {
+        give(player, &format!("minecraft:{plant}"));
+        return true;
+    }
+    false
 }
 
 /// Vanilla `ServerGamePacketListenerImpl.handleSignUpdate`: writes `front_text`/`back_text`
