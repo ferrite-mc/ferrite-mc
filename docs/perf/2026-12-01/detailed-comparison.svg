@@ -11,44 +11,44 @@
   </defs>
   <rect width="1120" height="680" fill="url(#bg)" rx="12"/>
 
-  <text x="36" y="42" fill="#f8fafc" font-size="22" font-weight="700">Ferrite v1.1.0 vs Pumpkin · Folia · Paper · Vanilla — Detailed Benchmark (2026-12-01)</text>
+  <text x="36" y="42" fill="#f8fafc" font-size="22" font-weight="700">Ferrite vs Pumpkin · Folia · Paper · Vanilla — Detailed Benchmark (2026-12-02)</text>
   <text x="36" y="66" fill="#94a3b8" font-size="13">12-vCPU Xeon Platinum 8358 · 62 GiB RAM · MC 26.3 (Protocol 777) · Wild seed=0 · view-distance=8 · online-mode=false</text>
 
   <!-- Legend -->
   <g transform="translate(36, 82)" font-size="12" fill="#cbd5e1">
-    <rect x="0" y="0" width="12" height="12" rx="2" fill="#f97316"/><text x="18" y="10" font-weight="700" fill="#fb923c">Ferrite v1.1.0 (Rust)</text>
-    <rect x="155" y="0" width="12" height="12" rx="2" fill="#a855f7"/><text x="173" y="10">Pumpkin 0.2.2 (Rust)</text>
-    <rect x="315" y="0" width="12" height="12" rx="2" fill="#3b82f6"/><text x="333" y="10">Folia 26.3 (Java)</text>
-    <rect x="455" y="0" width="12" height="12" rx="2" fill="#06b6d4"/><text x="473" y="10">Paper 26.3 (Java)</text>
-    <rect x="595" y="0" width="12" height="12" rx="2" fill="#64748b"/><text x="613" y="10">Vanilla 26.3 (Java)</text>
+    <rect x="0" y="0" width="12" height="12" rx="2" fill="#f97316"/><text x="18" y="10" font-weight="700" fill="#fb923c">Ferrite (Rust)</text>
+    <rect x="125" y="0" width="12" height="12" rx="2" fill="#a855f7"/><text x="143" y="10">Pumpkin 0.2.2 (Rust)</text>
+    <rect x="285" y="0" width="12" height="12" rx="2" fill="#3b82f6"/><text x="303" y="10">Folia 26.3 (Java)</text>
+    <rect x="425" y="0" width="12" height="12" rx="2" fill="#06b6d4"/><text x="443" y="10">Paper 26.3 (Java)</text>
+    <rect x="565" y="0" width="12" height="12" rx="2" fill="#64748b"/><text x="583" y="10">Vanilla 26.3 (Java)</text>
   </g>
 
   <!-- Panel 1: SLP Throughput (c=64, 4-proc / multi-client) -->
   <g transform="translate(36, 114)">
     <rect width="510" height="250" rx="10" fill="#1e293b" stroke="#334155"/>
     <text x="20" y="28" fill="#f1f5f9" font-size="15" font-weight="700">1. SLP Throughput (c=64 · Higher is Better)</text>
-    <text x="20" y="46" fill="#94a3b8" font-size="11.5">Ferrite v1.1.0 reaches 15,303/s (4-proc) &amp; 3,199/s at c=1 (2.24x Folia)</text>
+    <text x="20" y="46" fill="#94a3b8" font-size="11.5">Ferrite reaches 16,070/s (4-proc) &amp; 3,384/s at c=1 (2.37x Folia)</text>
 
     <g transform="translate(20, 68)" font-size="12">
       <text x="0" y="18" fill="#fb923c" font-weight="700">Ferrite (4p)</text>
       <rect x="95" y="5" width="295" height="20" rx="4" fill="url(#ferriteBar)"/>
-      <text x="398" y="19" fill="#f8fafc" font-weight="700">15,303 /s (p50 2.6ms)</text>
+      <text x="398" y="19" fill="#f8fafc" font-weight="700">16,070 /s (p50 2.6ms)</text>
 
       <text x="0" y="54" fill="#e2e8f0">Folia (4p)</text>
-      <rect x="95" y="41" width="252" height="20" rx="4" fill="#3b82f6"/>
-      <text x="355" y="55" fill="#cbd5e1">13,099 /s (p50 3.3ms)</text>
+      <rect x="95" y="41" width="241" height="20" rx="4" fill="#3b82f6"/>
+      <text x="344" y="55" fill="#cbd5e1">13,099 /s (p50 3.3ms)</text>
 
       <text x="0" y="90" fill="#e2e8f0">Pumpkin (1p)</text>
-      <rect x="95" y="77" width="120" height="20" rx="4" fill="#a855f7"/>
-      <text x="223" y="91" fill="#cbd5e1">6,241 /s (p50 7.3ms)</text>
+      <rect x="95" y="77" width="115" height="20" rx="4" fill="#a855f7"/>
+      <text x="218" y="91" fill="#cbd5e1">6,241 /s (p50 7.3ms)</text>
 
       <text x="0" y="126" fill="#e2e8f0">Vanilla (1p)</text>
-      <rect x="95" y="113" width="99" height="20" rx="4" fill="#64748b"/>
-      <text x="202" y="127" fill="#cbd5e1">5,131 /s (p50 8.8ms)</text>
+      <rect x="95" y="113" width="94" height="20" rx="4" fill="#64748b"/>
+      <text x="197" y="127" fill="#cbd5e1">5,131 /s (p50 8.8ms)</text>
 
       <text x="0" y="162" fill="#e2e8f0">Paper (1p)</text>
-      <rect x="95" y="149" width="95" height="20" rx="4" fill="#06b6d4"/>
-      <text x="198" y="163" fill="#cbd5e1">4,917 /s (p50 10.2ms)</text>
+      <rect x="95" y="149" width="90" height="20" rx="4" fill="#06b6d4"/>
+      <text x="193" y="163" fill="#cbd5e1">4,917 /s (p50 10.2ms)</text>
     </g>
   </g>
 
@@ -56,12 +56,12 @@
   <g transform="translate(574, 114)">
     <rect width="510" height="250" rx="10" fill="#1e293b" stroke="#334155"/>
     <text x="20" y="28" fill="#f1f5f9" font-size="15" font-weight="700">2. 100-Bot Join -> Play Enter p50 (Lower is Better)</text>
-    <text x="20" y="46" fill="#94a3b8" font-size="11.5">Ferrite v1.1.0 is 2.14x faster than Pumpkin and 64.3x faster than Folia</text>
+    <text x="20" y="46" fill="#94a3b8" font-size="11.5">Ferrite is 2.50x faster than Pumpkin and 75.2x faster than Folia</text>
 
     <g transform="translate(20, 68)" font-size="12">
       <text x="0" y="18" fill="#fb923c" font-weight="700">Ferrite</text>
-      <rect x="95" y="5" width="50" height="20" rx="4" fill="url(#ferriteBar)"/>
-      <text x="153" y="19" fill="#f8fafc" font-weight="700">53.3 ms (p99 97.8 ms)</text>
+      <rect x="95" y="5" width="43" height="20" rx="4" fill="url(#ferriteBar)"/>
+      <text x="146" y="19" fill="#f8fafc" font-weight="700">45.6 ms (p99 60.8 ms)</text>
 
       <text x="0" y="54" fill="#e2e8f0">Pumpkin</text>
       <rect x="95" y="41" width="76" height="20" rx="4" fill="#a855f7"/>
@@ -85,16 +85,16 @@
   <g transform="translate(36, 384)">
     <rect width="510" height="250" rx="10" fill="#1e293b" stroke="#334155"/>
     <text x="20" y="28" fill="#f1f5f9" font-size="15" font-weight="700">3. 100-Bot Peak Memory VmRSS (Lower is Better)</text>
-    <text x="20" y="46" fill="#94a3b8" font-size="11.5">Ferrite v1.1.0 uses 3.6x less RAM than Pumpkin and 15.1x less than Paper</text>
+    <text x="20" y="46" fill="#94a3b8" font-size="11.5">Ferrite uses 4.4x less RAM than Pumpkin (Idle 44.0 MB vs 65.6 MB)</text>
 
     <g transform="translate(20, 68)" font-size="12">
       <text x="0" y="18" fill="#fb923c" font-weight="700">Ferrite</text>
-      <rect x="95" y="5" width="20" height="20" rx="4" fill="url(#ferriteBar)"/>
-      <text x="123" y="19" fill="#f8fafc" font-weight="700">171.8 MB (Idle 81.7 MB)</text>
+      <rect x="95" y="5" width="16" height="20" rx="4" fill="url(#ferriteBar)"/>
+      <text x="119" y="19" fill="#f8fafc" font-weight="700">142.8 MB (Idle 44.0 MB)</text>
 
       <text x="0" y="54" fill="#e2e8f0">Pumpkin</text>
       <rect x="95" y="41" width="72" height="20" rx="4" fill="#a855f7"/>
-      <text x="175" y="55" fill="#cbd5e1">625.0 MB</text>
+      <text x="175" y="55" fill="#cbd5e1">625.0 MB (Idle 65.6 MB)</text>
 
       <text x="0" y="90" fill="#e2e8f0">Vanilla</text>
       <rect x="95" y="77" width="241" height="20" rx="4" fill="#64748b"/>
@@ -114,12 +114,12 @@
   <g transform="translate(574, 384)">
     <rect width="510" height="250" rx="10" fill="#1e293b" stroke="#334155"/>
     <text x="20" y="28" fill="#f1f5f9" font-size="15" font-weight="700">4. Cold Boot to SLP Ready (Lower is Better)</text>
-    <text x="20" y="46" fill="#94a3b8" font-size="11.5">Ferrite v1.1.0 boots in 108.2 ms — faster than Pumpkin (145.6 ms)</text>
+    <text x="20" y="46" fill="#94a3b8" font-size="11.5">Ferrite boots in 69.0 ms — 2.11x faster than Pumpkin (145.6 ms)</text>
 
     <g transform="translate(20, 68)" font-size="12">
       <text x="0" y="18" fill="#fb923c" font-weight="700">Ferrite</text>
-      <rect x="95" y="5" width="7" height="20" rx="3" fill="url(#ferriteBar)"/>
-      <text x="110" y="19" fill="#f8fafc" font-weight="700">108.2 ms (123x faster than Paper)</text>
+      <rect x="95" y="5" width="5" height="20" rx="2" fill="url(#ferriteBar)"/>
+      <text x="108" y="19" fill="#f8fafc" font-weight="700">69.0 ms (193x faster than Paper)</text>
 
       <text x="0" y="54" fill="#e2e8f0">Pumpkin</text>
       <rect x="95" y="41" width="10" height="20" rx="3" fill="#a855f7"/>
@@ -139,5 +139,5 @@
     </g>
   </g>
 
-  <text x="36" y="662" fill="#64748b" font-size="11">Ferrite v1.1.0 &amp; Folia 26.3 measured 2026-12-01 (Rust Edition 2024, LTO=fat, mimalloc) · Pumpkin/Paper/Vanilla baselines measured on same host 2026-11-25</text>
+  <text x="36" y="662" fill="#64748b" font-size="11">Ferrite measured 2026-12-02 &amp; Folia 26.3 measured 2026-12-01 (Rust Edition 2024, LTO=fat, mimalloc) · Pumpkin/Paper/Vanilla baselines measured on same host 2026-11-25</text>
 </svg>

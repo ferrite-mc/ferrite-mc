@@ -8459,11 +8459,12 @@ impl Region {
         self.tick_inhabited();
         // The villager schedule runs before AI so each villager has this tick's activity and
         // destination. `/tick freeze` already guards this call at the region level.
-        let (day_time, game_time, hard, peaceful) = {
+        let (day_time, game_time, difficulty, hard, peaceful) = {
             let state = lock_game_state(&ctx.state, ctx.profiler.as_deref());
             (
                 state.clock_time,
                 state.game_time,
+                state.difficulty,
                 state.difficulty == 3,
                 state.difficulty == 0,
             )
@@ -8478,30 +8479,25 @@ impl Region {
             self.tick_farmer_harvest(ctx, game_time);
         }
         // Read immutable player snapshots across regions without taking another region's state.
-        // Read the two shared maps separately so no locks are held together.
-        // Publish every player's cross-region view in three lock acquisitions instead of three
-        // per player. This runs even when this region has no entities: mobs in other regions
-        // still need the players' modes, gazes and snapshots.
-        let mut untargetable = Vec::with_capacity(self.players.len());
-        let mut gazes = Vec::with_capacity(self.players.len());
-        let mut snapshots = Vec::with_capacity(self.players.len());
-        for p in self.players.values() {
-            untargetable.push((p.uuid, p.gamemode));
-            // Endermen anywhere read where this player looks, and whether a carved pumpkin
-            // hides them.
-            gazes.push((
-                p.uuid,
-                ferrite_entity::enderman::Gaze {
-                    look: ferrite_entity::combat::look_vector(p.yaw, p.pitch),
-                    pumpkin: p.inventory.get(ferrite_inventory::HEAD).name()
-                        == Some("minecraft:carved_pumpkin"),
-                },
-            ));
-            snapshots.push((p.uuid, Self::player_snapshot(p)));
+        // Publish every player's cross-region view directly via iterators (zero Vec allocations).
+        if !self.players.is_empty() {
+            super::targeting::publish_many(self.players.values().map(|p| (p.uuid, p.gamemode)));
+            super::targeting::publish_gazes(self.players.values().map(|p| {
+                (
+                    p.uuid,
+                    ferrite_entity::enderman::Gaze {
+                        look: ferrite_entity::combat::look_vector(p.yaw, p.pitch),
+                        pumpkin: p.inventory.get(ferrite_inventory::HEAD).name()
+                            == Some("minecraft:carved_pumpkin"),
+                    },
+                )
+            }));
+            super::targeting::publish_snapshots(
+                self.players
+                    .values()
+                    .map(|p| (p.uuid, Self::player_snapshot(p))),
+            );
         }
-        super::targeting::publish_many(untargetable);
-        super::targeting::publish_gazes(gazes);
-        super::targeting::publish_snapshots(snapshots);
 
         let mut players = std::mem::take(&mut self.scratch_mob_players);
         players.clear();
@@ -8553,15 +8549,13 @@ impl Region {
         let bright_outside = is_bright_outside(ctx.dimension, day_time);
         // The AI `MobRules` binding shadows `rules` below, so the survival rules the
         // natural-spawn section needs are snapshotted here (live `/gamerule` values).
-        let spawn_rules = {
+        let (spawn_rules, mob_griefing) = {
             let rules = ctx.rules.lock().unwrap_or_else(|error| error.into_inner());
-            SurvivalRules::from(&rules)
+            (
+                SurvivalRules::from(&rules),
+                rules.get_bool("mob_griefing").unwrap_or(true),
+            )
         };
-        let difficulty = ctx
-            .state
-            .lock()
-            .unwrap_or_else(|error| error.into_inner())
-            .difficulty;
         let rules = ai::MobRules {
             untargetable: super::targeting::untargetable(),
             player_info,
@@ -8580,12 +8574,7 @@ impl Region {
                 .filter(|(_, p)| p.sleeping.is_some())
                 .map(|(&id, _)| id)
                 .collect(),
-            griefing: ctx
-                .rules
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .get_bool("mob_griefing")
-                .unwrap_or(true),
+            griefing: mob_griefing,
         };
         // Capture fall distance before AI resets it on landing; the turtle-egg fall-on rule
         // needs to know that the mob actually fell this tick.
@@ -19532,14 +19521,14 @@ impl Region {
                 stage.replace(timings.as_ref().map(|t| t.scope($name)));
             };
         }
-        let rules = SurvivalRules::from(&ctx.rules.lock().unwrap());
+        let (rules, spectator_chunks) = {
+            let guard = ctx.rules.lock().unwrap_or_else(|error| error.into_inner());
+            (
+                SurvivalRules::from(&guard),
+                guard.get_bool("spectators_generate_chunks").unwrap_or(true),
+            )
+        };
         self.universal_anger = rules.universal_anger;
-        let spectator_chunks = ctx
-            .rules
-            .lock()
-            .unwrap_or_else(|error| error.into_inner())
-            .get_bool("spectators_generate_chunks")
-            .unwrap_or(true);
         for player in self.players.values_mut() {
             if player.spectators_generate_chunks != spectator_chunks {
                 player.spectators_generate_chunks = spectator_chunks;
@@ -19617,11 +19606,12 @@ impl Region {
                 [dx, dy, dz]
             };
             if updated {
-                let gateway_blocked = !self.gateway_accepts_teleport([
-                    p.pos[0].floor() as i32,
-                    p.pos[1].floor() as i32,
-                    p.pos[2].floor() as i32,
-                ]);
+                let gateway_blocked = p.dimension == super::Dimension::End
+                    && !self.gateway_accepts_teleport([
+                        p.pos[0].floor() as i32,
+                        p.pos[1].floor() as i32,
+                        p.pos[2].floor() as i32,
+                    ]);
                 p.tick_portal(gateway_blocked, &blocks, &rules);
             }
             if updated {
