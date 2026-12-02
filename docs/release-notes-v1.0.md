@@ -36,6 +36,11 @@
 Measured on a 12-vCPU Intel Xeon Platinum 8358 (`2.60 GHz`, 62 GiB RAM, Linux, OpenJDK
 `25.0.5.1`) with `rustc` Edition 2024, `lto = "fat"`, `codegen-units = 1`, `mimalloc`:
 
+![Ferrite vs Folia, Pumpkin, Paper and Vanilla 26.3](perf/2026-12-01/bench-servers.png)
+![Bot concurrency](perf/2026-12-01/bench-bots.png)
+![Worldgen scaling](perf/2026-12-01/bench-worldgen.png)
+![Engine and storage hot paths](perf/2026-12-01/bench-hotpaths.png)
+
 | Metric | Result |
 |---|---:|
 | Cold boot ready (3-run median) | **69.0 ms** |

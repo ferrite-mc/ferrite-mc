@@ -2,40 +2,57 @@
 
 Current as of **2026-12-02 (`v1.0.0`)**.
 
-## Current references
+## Start here
 
-- [`release-notes-v1.0.md`](release-notes-v1.0.md) — official 1.0.0 release notes and packages.
-- [`../README.md`](../README.md) (English, default) / [`../README.ko.md`](../README.ko.md) (한국어) — v1.0.0 benchmarks, strengths vs Pumpkin & Paper/Folia, worldgen oracle parity, architecture, quick start, and crate map.
-- [`handoff/2026-12-01-worldgen-complete.md`](handoff/2026-12-01-worldgen-complete.md) — v1.0.0 worldgen parity report (Overworld/Nether/End oracle numbers, 20 non-Jigsaw structures, 2.37× optimization).
-- [`handoff/2026-11-29-current-state.md`](handoff/2026-11-29-current-state.md) — 800-bot benchmark, mimalloc & PGO measurements.
-- [`BACKLOG.md`](BACKLOG.md) — single open work queue.
-- [`COMMANDS-STATUS.md`](COMMANDS-STATUS.md) — command-tree parity and remaining command blockers.
-- Gameplay and world:
-  - [`end-dimension.md`](end-dimension.md) — End fight, gateways, credits and remaining gaps.
-  - [`world-interaction-audit.md`](world-interaction-audit.md) — fluids, gravity, neighbors and crops.
-  - [`pistons.md`](pistons.md) — piston behavior and client-only checks.
-  - [`worldgen-host.md`](worldgen-host.md) — Java worldgen host and the deferred Rust worldgen plan.
-- Operations:
-  - [`CONFIG.md`](CONFIG.md), [`CONFIG-PAPER.md`](CONFIG-PAPER.md), [`windows-console.md`](windows-console.md)
-  - [`manual-checklist.md`](manual-checklist.md) — checks that require a real Minecraft 26.3 client.
-  - [`NET-WRITER-OFFLOAD.md`](NET-WRITER-OFFLOAD.md), [`OPTIMIZATIONS.md`](OPTIMIZATIONS.md),
-    [`perf/README.md`](perf/README.md)
+| Document | What it covers |
+|---|---|
+| [`release-notes-v1.0.md`](release-notes-v1.0.md) | Official 1.0.0 notes: highlights, benchmarks, limitations and release packages. |
+| [`../README.md`](../README.md) · [`../README.ko.md`](../README.ko.md) | v1.0.0 benchmark charts, worldgen parity, architecture, quick start and crate map. |
+| [`BACKLOG.md`](BACKLOG.md) | The single open work queue. |
+| [`COMMANDS-STATUS.md`](COMMANDS-STATUS.md) | Command-tree parity and remaining command blockers. |
+
+## Benchmarks & performance
+
+| Document | What it covers |
+|---|---|
+| [`perf/2026-12-01/README.md`](perf/2026-12-01/README.md) | Comprehensive benchmark report: five-way comparison, bot E2E, worldgen scaling, storage and hot-path measurements. |
+| [`perf/2026-11-28/800-bots.md`](perf/2026-11-28/800-bots.md) | 800-bot regression repair and per-stage breakdown. |
+| [`handoff/2026-12-01-worldgen-complete.md`](handoff/2026-12-01-worldgen-complete.md) | Worldgen oracle parity: Overworld, Nether, End and 52 structures. |
+| [`handoff/2026-11-29-current-state.md`](handoff/2026-11-29-current-state.md) | 800-bot baseline, mimalloc and PGO measurements. |
+| [`perf/README.md`](perf/README.md) | Performance baseline and measurement history. |
+
+## Gameplay & world
+
+| Document | What it covers |
+|---|---|
+| [`end-dimension.md`](end-dimension.md) | End fight, gateways, credits and remaining gaps. |
+| [`world-interaction-audit.md`](world-interaction-audit.md) | Fluids, gravity, neighbors and crops. |
+| [`pistons.md`](pistons.md) | Piston behavior and client-only checks. |
+| [`worldgen-host.md`](worldgen-host.md) | Java worldgen host and the deferred Rust worldgen plan. |
+
+## Operations
+
+| Document | What it covers |
+|---|---|
+| [`CONFIG.md`](CONFIG.md) · [`CONFIG-PAPER.md`](CONFIG-PAPER.md) | Server configuration and Paper-compatible settings. |
+| [`windows-console.md`](windows-console.md) | Tauri 2 console and Windows GUI. |
+| [`manual-checklist.md`](manual-checklist.md) | Checks that require a real Minecraft 26.3 client. |
 
 ## Historical notes
 
-These are kept for provenance. They describe earlier branches or one-off sessions and are **not**
-the current work queue. Check the source and `BACKLOG.md` before acting on them.
+These record earlier branches or one-off sessions and are **not** the current work queue.
+Check the source and `BACKLOG.md` before acting on them.
 
-- [`claude-lanes-2026-11-14.md`](claude-lanes-2026-11-14.md) — historical two-lane ownership
-  split; its plugin API lane was removed on 2026-11-18.
-- [`coordinator/remaining-2026-11-11.md`](coordinator/remaining-2026-11-11.md)
-- [`coordinator/cleanup-2026-11-11.md`](coordinator/cleanup-2026-11-11.md)
-- [`coordinator/orca-4lane.md`](coordinator/orca-4lane.md)
-- [`handoff-runtime-worlds-2026-11-11.md`](handoff-runtime-worlds-2026-11-11.md)
-- [`handoff/`](handoff/) — older per-lane briefs, status notes and handoffs (the 2026-11-29
-  current-state handover above is the exception).
-- [`release-notes-v0.1.6.md`](release-notes-v0.1.6.md),
-  [`release-notes-v0.2.1.md`](release-notes-v0.2.1.md) — historical release notes.
+| Document | What it covers |
+|---|---|
+| [`claude-lanes-2026-11-14.md`](claude-lanes-2026-11-14.md) | Historical two-lane ownership split; its plugin API lane was removed on 2026-11-18. |
+| [`coordinator/remaining-2026-11-11.md`](coordinator/remaining-2026-11-11.md) | Coordinator remaining-work snapshot. |
+| [`coordinator/cleanup-2026-11-11.md`](coordinator/cleanup-2026-11-11.md) | Coordinator cleanup snapshot. |
+| [`coordinator/orca-4lane.md`](coordinator/orca-4lane.md) | Four-lane Orca split. |
+| [`handoff-runtime-worlds-2026-11-11.md`](handoff-runtime-worlds-2026-11-11.md) | Runtime and world lifecycle handoff. |
+| [`handoff/`](handoff/) | Older per-lane briefs and status notes (the 2026-11-29 handover above is the exception). |
+| [`OPTIMIZATIONS.md`](OPTIMIZATIONS.md) · [`NET-WRITER-OFFLOAD.md`](NET-WRITER-OFFLOAD.md) | Optimization surveys kept for provenance; current optimization notes live in the [release notes](release-notes-v1.0.md). |
+| [`release-notes-v0.1.6.md`](release-notes-v0.1.6.md) · [`release-notes-v0.2.1.md`](release-notes-v0.2.1.md) | Historical release notes. |
 
 ## Conventions
 

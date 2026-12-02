@@ -3,7 +3,13 @@
 Measured on `Intel(R) Xeon(R) Platinum 8358 CPU @ 2.60GHz` (12 logical CPUs, 62 GiB RAM, Linux, OpenJDK `25.0.5.1`, `rustc` Edition 2024 with `lto = "fat"`, `codegen-units = 1`, `mimalloc`).
 All servers were tested on **Minecraft Java 26.3 (Protocol 777)** with `online-mode = false`, `compression-threshold = 256`, `view-distance = 8` (comparison harness) or `view-distance = 10` (`bots` E2E).
 
-![Ferrite vs Pumpkin, Folia, Paper, Vanilla 26.3 Detailed Comparison](detailed-comparison.png)
+![Ferrite vs Pumpkin, Folia, Paper, Vanilla 26.3 Detailed Comparison](bench-servers.png)
+![Bot concurrency](bench-bots.png)
+![Worldgen scaling](bench-worldgen.png)
+![Engine hot paths](bench-hotpaths.png)
+
+Charts are rendered by [`tools/bench_charts.py`](../../../tools/bench_charts.py) from the values in
+this report. The older `detailed-comparison.png` remains as a historical image.
 
 ## 1. Optimization Summary (`v1.0` → `v1.1.0` → Latest `main`)
 
