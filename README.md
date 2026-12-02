@@ -1,12 +1,12 @@
 <div align="center">
 
-# Ferrite `v1.1.0`
+# Ferrite `v1.2.0`
 
 **A Pure-Rust Minecraft Java 26.3 Server with Folia-Style Regionized Multithreading**  
 <sub>Eliminating the single-threaded tick bottleneck with a parallel native Rust core, worldgen, lighting pool, `.fworld` storage, and plugin host.</sub>
 
 <p>
-  <img src="https://img.shields.io/badge/Release-v1.1.0-ef4444?style=flat-square" alt="Release v1.1.0">
+  <img src="https://img.shields.io/badge/Release-v1.2.0-ef4444?style=flat-square" alt="Release v1.2.0">
   <img src="https://img.shields.io/badge/Rust-Edition%202024-f97316?style=flat-square&logo=rust" alt="Rust Edition 2024">
   <img src="https://img.shields.io/badge/Minecraft-26.3%20(Protocol%20777)-22c55e?style=flat-square" alt="Minecraft 26.3">
   <img src="https://img.shields.io/badge/Worldgen-Pure%20Rust-ea580c?style=flat-square" alt="Pure Rust Worldgen">

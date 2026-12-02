@@ -1,12 +1,12 @@
 <div align="center">
 
-# Ferrite `v1.1.0`
+# Ferrite `v1.2.0`
 
 **Folia 스타일 리전 멀티스레딩 기반 순수 Rust Minecraft Java 26.3 서버**  
 <sub>단일 틱 루프 병목을 없애고, 바닐라 26.3 코어·월드젠·라이팅·스토리지·플러그인 호스트를 네이티브 Rust 병렬 아키텍처로 구현했습니다.</sub>
 
 <p>
-  <img src="https://img.shields.io/badge/Release-v1.1.0-ef4444?style=flat-square" alt="Release v1.1.0">
+  <img src="https://img.shields.io/badge/Release-v1.2.0-ef4444?style=flat-square" alt="Release v1.2.0">
   <img src="https://img.shields.io/badge/Rust-Edition%202024-f97316?style=flat-square&logo=rust" alt="Rust Edition 2024">
   <img src="https://img.shields.io/badge/Minecraft-26.3%20(Protocol%20777)-22c55e?style=flat-square" alt="Minecraft 26.3">
   <img src="https://img.shields.io/badge/Worldgen-Pure%20Rust-ea580c?style=flat-square" alt="Pure Rust Worldgen">
