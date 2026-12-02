@@ -49,6 +49,14 @@
           </button>
         </div>
 
+        <select id="uiLangSelect" class="field-input" aria-label="언어 선택" title="UI 및 로그 언어 전환">
+          <option value="ko" selected>KO</option>
+          <option value="en">EN</option>
+          <option value="ja">JA</option>
+          <option value="zh">ZH</option>
+          <option value="es">ES</option>
+        </select>
+
         <button id="themeButton" class="icon-pill" type="button" aria-label="테마 전환" title="다크/라이트 전환">
           <svg class="icon-moon" viewBox="0 0 16 16" aria-hidden="true"><path d="M12.6 10.2A5.5 5.5 0 0 1 5.8 3.4a5.5 5.5 0 1 0 6.8 6.8Z"/></svg>
           <svg class="icon-sun" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="3"/><path d="M8 1.5v1.6M8 12.9v1.6M1.5 8h1.6M12.9 8h1.6M3.4 3.4l1.1 1.1M11.5 11.5l1.1 1.1M12.6 3.4l-1.1 1.1M4.5 11.5l-1.1 1.1"/></svg>
@@ -130,12 +138,14 @@
               <button class="chip-btn" type="button" data-cmd="list" disabled>list</button>
               <button class="chip-btn" type="button" data-cmd="tps" disabled>tps</button>
               <button class="chip-btn" type="button" data-cmd="save-all" disabled>save-all</button>
+              <button class="chip-btn" type="button" data-cmd="plugins" disabled>plugins</button>
+              <button class="chip-btn" type="button" data-cmd="gpuworldgen" disabled>gpu</button>
               <button class="chip-btn" type="button" data-cmd="help" disabled>help</button>
             </div>
             <span class="spacer"></span>
             <span id="lineCount" class="dock-meta">0 lines</span>
             <span class="dock-sep">·</span>
-            <span class="dock-meta">↑/↓ 기록 · Ctrl+F 검색</span>
+            <span id="logHint" class="dock-meta">↑/↓ 기록 · Ctrl+F 검색</span>
           </div>
           <form id="commandForm" class="command-form">
             <span class="prompt" aria-hidden="true">›</span>
@@ -153,13 +163,31 @@
               <h2>런타임 및 엔진 설정</h2>
               <p>서버가 중지된 상태에서 변경할 수 있으며, 다음 시작 시 즉시 적용됩니다.</p>
             </div>
-            <span id="settingsLockBadge" class="lock-badge">편집 가능</span>
+            <div style="display:flex;gap:8px;align-items:center;">
+              <button id="snapshotButton" class="ghost-pill" type="button" title=".fworld 즉시 스냅샷 백업">스냅샷 백업</button>
+              <button id="saveSettingsButton" class="send-pill" type="button" title="현재 설정을 ferrite.toml에 저장">설정 저장</button>
+              <span id="settingsLockBadge" class="lock-badge">편집 가능</span>
+            </div>
           </div>
 
           <div class="bento-grid">
             <article class="bento-card glass">
               <h3>스토리지 · 멀티스레딩</h3>
               <div class="field-list">
+                <div class="field-row">
+                  <div>
+                    <label for="logLanguageSelect">UI · 콘솔 로그 언어</label>
+                    <span id="logLangSub">GUI와 서버 로그 언어를 즉시 함께 전환합니다</span>
+                  </div>
+                  <select id="logLanguageSelect" class="field-input">
+                    <option value="auto" selected>auto</option>
+                    <option value="ko">ko</option>
+                    <option value="en">en</option>
+                    <option value="ja">ja</option>
+                    <option value="zh">zh</option>
+                    <option value="es">es</option>
+                  </select>
+                </div>
                 <div class="field-row">
                   <div>
                     <label for="storageSelect">월드 저장 백엔드</label>
@@ -197,6 +225,16 @@
                   </div>
                   <label class="ios-switch">
                     <input id="lightingPoolInput" type="checkbox">
+                    <span class="ios-track"></span>
+                  </label>
+                </div>
+                <div class="field-row">
+                  <div>
+                    <label for="gpuAccelInput">GPU 가속 (월드젠 · 폭발)</label>
+                    <span id="gpuAccelHint">wgpu 컴퓨트 셰이더 사용 · 끄면 CPU/AVX2 폴백 (실시간 전환)</span>
+                  </div>
+                  <label class="ios-switch">
+                    <input id="gpuAccelInput" type="checkbox" checked>
                     <span class="ios-track"></span>
                   </label>
                 </div>
@@ -313,6 +351,7 @@
 
     <div id="toast" class="toast glass" role="status"></div>
   </div>
+  <script src="i18n.js"></script>
   <script src="app.js"></script>
   <script src="dashboard.js"></script>
 </body>

@@ -188,6 +188,13 @@ body[data-phase="stopping"] .status-dot {
   gap: 8px;
   height: 100%;
 }
+#uiLangSelect {
+  width: 68px;
+  height: 30px;
+  padding: 0 8px;
+  font-size: 12px;
+  border-radius: 999px;
+}
 .power-group {
   display: inline-flex;
   align-items: center;

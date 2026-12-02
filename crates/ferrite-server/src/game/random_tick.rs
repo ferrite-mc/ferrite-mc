@@ -238,26 +238,40 @@ fn grass_tick(world: &mut dyn RandomWorld, p: Pos, state: u32, rng: &mut Rng) {
         }
     }
 }
-#[derive(Clone)]
+#[derive(Clone, Copy)]
 struct BiomeClimate {
     has_precipitation: bool,
     temperature: f32,
-    temperature_modifier: Option<String>,
+    is_frozen: bool,
+}
+
+impl BiomeClimate {
+    #[inline]
+    fn temperature_at(self, y: i32) -> f32 {
+        let mut temperature = self.temperature;
+        if y > 80 {
+            temperature -= (y - 80) as f32 * 0.05;
+        }
+        if self.is_frozen {
+            temperature -= (y - 64) as f32 * 0.05;
+        }
+        temperature
+    }
 }
 
 /// The generated 26.3 biome files, keyed by path name without `minecraft:`. Falls back to the
 /// hardcoded list below when the vanilla data is unavailable.
-fn biome_climates() -> &'static HashMap<String, BiomeClimate> {
-    static CLIMATES: OnceLock<HashMap<String, BiomeClimate>> = OnceLock::new();
+fn biome_climates() -> &'static super::fx::FxMap<String, BiomeClimate> {
+    static CLIMATES: OnceLock<super::fx::FxMap<String, BiomeClimate>> = OnceLock::new();
     CLIMATES.get_or_init(|| {
         let dir = ferrite_protocol::vanilla_generated_dir(Some(std::path::Path::new(env!(
             "CARGO_MANIFEST_DIR"
         ))))
         .join("data/minecraft/worldgen/biome");
         let Ok(entries) = std::fs::read_dir(&dir) else {
-            return HashMap::new();
+            return super::fx::FxMap::default();
         };
-        let mut out = HashMap::new();
+        let mut out = super::fx::FxMap::default();
         for entry in entries.flatten() {
             let path = entry.path();
             if path.extension().and_then(|ext| ext.to_str()) != Some("json") {
@@ -277,7 +291,7 @@ fn biome_climates() -> &'static HashMap<String, BiomeClimate> {
                 BiomeClimate {
                     has_precipitation: json["has_precipitation"].as_bool().unwrap_or(false),
                     temperature: json["temperature"].as_f64().unwrap_or(0.8) as f32,
-                    temperature_modifier: json["temperature_modifier"].as_str().map(str::to_owned),
+                    is_frozen: json["temperature_modifier"].as_str() == Some("frozen"),
                 },
             );
         }
@@ -289,26 +303,17 @@ fn biome_climates() -> &'static HashMap<String, BiomeClimate> {
 /// block; the `frozen` modifier also cools by 0.05 per block above y=64.
 fn biome_temperature_at(name: &str, y: i32) -> Option<f32> {
     let name = name.strip_prefix("minecraft:").unwrap_or(name);
-    let climate = biome_climates().get(name)?;
-    let mut temperature = climate.temperature;
-    if y > 80 {
-        temperature -= (y - 80) as f32 * 0.05;
-    }
-    if climate.temperature_modifier.as_deref() == Some("frozen") {
-        temperature -= (y - 64) as f32 * 0.05;
-    }
-    Some(temperature)
+    biome_climates()
+        .get(name)
+        .map(|climate| climate.temperature_at(y))
 }
 
 /// Vanilla `Biome#getPrecipitationAt`: snow when the biome has precipitation and its
 /// height-adjusted temperature is below 0.15.
 fn biome_snows_at(name: &str, y: i32) -> bool {
     let name = name.strip_prefix("minecraft:").unwrap_or(name);
-    if let Some(temperature) = biome_temperature_at(name, y) {
-        return biome_climates()
-            .get(name)
-            .is_some_and(|climate| climate.has_precipitation)
-            && temperature < 0.15;
+    if let Some(climate) = biome_climates().get(name) {
+        return climate.has_precipitation && climate.temperature_at(y) < 0.15;
     }
     // Fallback when the generated data is not installed. Deep frozen ocean has temperature 0.5
     // in 26.3, so it rains there.

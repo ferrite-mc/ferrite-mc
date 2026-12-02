@@ -15,8 +15,56 @@ use ferrite_worldgen::vanilla_loader::{
     load_end_generator, load_multi_noise_biomes, load_nether_generator, load_overworld_generator,
 };
 
+use std::hash::{Hash, Hasher};
+
+use parking_lot::RwLock;
+
 use super::Dimension;
+use super::fx::{FxHasher, FxMap};
 use super::generator::{ChunkGenerator, Generated, Placed, StructureStart, TreeContext};
+
+const WORLDGEN_CACHE_SHARDS: usize = 16;
+
+/// 16-way sharded `RwLock<FxMap<K, Arc<OnceLock<V>>>>` cache for concurrent worldgen workers.
+/// Replaces single global `std::sync::Mutex<HashMap<..>>` + whole-cache `clear()` cliffs.
+struct ShardedOnceCache<K, V> {
+    shards: [RwLock<FxMap<K, Arc<std::sync::OnceLock<V>>>>; WORLDGEN_CACHE_SHARDS],
+    max_per_shard: usize,
+}
+
+impl<K: Eq + Hash, V> ShardedOnceCache<K, V> {
+    fn new(total_capacity: usize) -> Self {
+        Self {
+            shards: std::array::from_fn(|_| RwLock::new(FxMap::default())),
+            max_per_shard: (total_capacity / WORLDGEN_CACHE_SHARDS).max(16),
+        }
+    }
+
+    #[inline]
+    fn shard_index(&self, key: &K) -> usize {
+        let mut h = FxHasher::default();
+        key.hash(&mut h);
+        (h.finish() as usize) & (WORLDGEN_CACHE_SHARDS - 1)
+    }
+
+    fn slot(&self, key: K) -> Arc<std::sync::OnceLock<V>> {
+        let idx = self.shard_index(&key);
+        let shard = &self.shards[idx];
+        if let Some(existing) = shard.read().get(&key) {
+            return Arc::clone(existing);
+        }
+        let mut guard = shard.write();
+        if guard.len() >= self.max_per_shard {
+            // Evict only this shard (1/16th of cache) instead of wiping all threads' hot entries.
+            guard.clear();
+        }
+        Arc::clone(
+            guard
+                .entry(key)
+                .or_insert_with(|| Arc::new(std::sync::OnceLock::new())),
+        )
+    }
+}
 
 #[path = "rust_jigsaw_exact.rs"]
 mod assembly;
@@ -1397,24 +1445,10 @@ impl RustGenerator {
         cx: i32,
         cz: i32,
     ) -> Option<&'static str> {
-        type PickSlot = Arc<std::sync::OnceLock<Option<&'static str>>>;
-        type Picks = std::sync::Mutex<HashMap<(u64, u8, &'static str, i32, i32), PickSlot>>;
+        type Picks = ShardedOnceCache<(u64, u8, &'static str, i32, i32), Option<&'static str>>;
         static CACHE: std::sync::OnceLock<Picks> = std::sync::OnceLock::new();
         let key = (self.seed, dimension as u8, set.id, cx, cz);
-        let slot = {
-            let mut cache = CACHE
-                .get_or_init(Default::default)
-                .lock()
-                .unwrap_or_else(|error| error.into_inner());
-            if cache.len() > 4096 {
-                cache.clear();
-            }
-            Arc::clone(
-                cache
-                    .entry(key)
-                    .or_insert_with(|| Arc::new(std::sync::OnceLock::new())),
-            )
-        };
+        let slot = CACHE.get_or_init(|| ShardedOnceCache::new(4096)).slot(key);
         *slot.get_or_init(|| {
             placement::pick(set, self.seed, cx, cz, &mut |member| {
                 self.start_is_valid(dimension, member, cx, cz)
@@ -1427,25 +1461,11 @@ impl RustGenerator {
     /// first free block above the terrain.
     fn base_height(&self, dimension: Dimension, x: i32, z: i32, ocean_floor: bool) -> i32 {
         type TopsVal = Arc<(i32, Vec<[i16; 2]>)>;
-        type TopsSlot = Arc<std::sync::OnceLock<TopsVal>>;
-        type Tops = std::sync::Mutex<HashMap<(u64, u8, i32, i32), TopsSlot>>;
+        type Tops = ShardedOnceCache<(u64, u8, i32, i32), TopsVal>;
         static CACHE: std::sync::OnceLock<Tops> = std::sync::OnceLock::new();
         let (cx, cz) = (x.div_euclid(16), z.div_euclid(16));
         let key = (self.seed, dimension as u8, cx, cz);
-        let slot = {
-            let mut cache = CACHE
-                .get_or_init(Default::default)
-                .lock()
-                .unwrap_or_else(|error| error.into_inner());
-            if cache.len() > 1024 {
-                cache.clear();
-            }
-            Arc::clone(
-                cache
-                    .entry(key)
-                    .or_insert_with(|| Arc::new(std::sync::OnceLock::new())),
-            )
-        };
+        let slot = CACHE.get_or_init(|| ShardedOnceCache::new(1024)).slot(key);
         let tops = slot
             .get_or_init(|| Arc::new(self.generator_for(dimension).generate_base_heights(cx, cz)));
         let column = tops.1[(z.rem_euclid(16) * 16 + x.rem_euclid(16)) as usize];
@@ -1538,27 +1558,13 @@ impl RustGenerator {
         cx: i32,
         cz: i32,
     ) -> Option<Arc<assembly::Start>> {
-        type StartSlot = Arc<std::sync::OnceLock<Option<Arc<assembly::Start>>>>;
-        type Starts = std::sync::Mutex<HashMap<(u64, u8, String, i32, i32), StartSlot>>;
+        type Starts = ShardedOnceCache<(u64, u8, String, i32, i32), Option<Arc<assembly::Start>>>;
         static CACHE: std::sync::OnceLock<Starts> = std::sync::OnceLock::new();
         if !self.assembly.knows(id) {
             return None;
         }
         let key = (self.seed, dimension as u8, id.to_owned(), cx, cz);
-        let slot = {
-            let mut cache = CACHE
-                .get_or_init(Default::default)
-                .lock()
-                .unwrap_or_else(|error| error.into_inner());
-            if cache.len() > 2048 {
-                cache.clear();
-            }
-            Arc::clone(
-                cache
-                    .entry(key)
-                    .or_insert_with(|| Arc::new(std::sync::OnceLock::new())),
-            )
-        };
+        let slot = CACHE.get_or_init(|| ShardedOnceCache::new(2048)).slot(key);
         slot.get_or_init(|| {
             let tag = placement::set_of(id)
                 .and_then(|set| set.members.iter().find(|m| m.id == id))
@@ -1660,18 +1666,12 @@ impl RustGenerator {
 
     /// The memoised piece boxes of the fortress starting in a chunk.
     fn fortress_layout(&self, cx: i32, cz: i32) -> Vec<[i32; 6]> {
-        type Layouts = std::sync::Mutex<HashMap<(u64, i32, i32), Arc<Vec<[i32; 6]>>>>;
+        type Layouts = ShardedOnceCache<(u64, i32, i32), Arc<Vec<[i32; 6]>>>;
         static CACHE: std::sync::OnceLock<Layouts> = std::sync::OnceLock::new();
-        let mut cache = CACHE
-            .get_or_init(Default::default)
-            .lock()
-            .unwrap_or_else(|error| error.into_inner());
-        if cache.len() > 4096 {
-            cache.clear();
-        }
-        cache
-            .entry((self.seed, cx, cz))
-            .or_insert_with(|| Arc::new(fortress::layout(self.seed, cx, cz)))
+        let slot = CACHE
+            .get_or_init(|| ShardedOnceCache::new(4096))
+            .slot((self.seed, cx, cz));
+        slot.get_or_init(|| Arc::new(fortress::layout(self.seed, cx, cz)))
             .as_ref()
             .clone()
     }

@@ -59,6 +59,21 @@ fn compression_and_all_types_roundtrip() {
     }
 }
 #[test]
+fn consecutive_zlib_writes_reuse_the_compressor_from_a_clean_stream() {
+    // The zlib encoder behind `write_compressed` is reused per thread, so every call must reset
+    // the deflate stream instead of appending a continuation of the previous stream.
+    for value in ["first", "second", "third"] {
+        let mut root = Compound::new();
+        root.insert("name".into(), Tag::String(value.into()));
+        let tag = Tag::Compound(root);
+        let data = binary::write_compressed("", &tag, binary::Compression::Zlib).unwrap();
+        assert_eq!(
+            binary::read_compressed(&data, binary::Compression::Zlib).unwrap(),
+            (String::new(), tag)
+        );
+    }
+}
+#[test]
 fn reject_invalid_utf8_and_lengths() {
     for input in [
         &[8, 0, 0, 0, 1, 0][..],

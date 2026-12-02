@@ -1,0 +1,8 @@
+/target
+/logs
+/run
+docs/perf
+.git
+
+# ferrite-data and ferrite-item build scripts compile `vanilla/<version>/generated` into the
+# server. Run `python tools/fetch_vanilla.py` before `docker build` so the context includes it.

@@ -41,6 +41,18 @@ impl LogLang {
         }
     }
 
+    /// The stable two-letter code used by the GUI language selector.
+    #[cfg(any(windows, test))]
+    pub fn code(self) -> &'static str {
+        match self {
+            Self::En => "en",
+            Self::Ko => "ko",
+            Self::Ja => "ja",
+            Self::Zh => "zh",
+            Self::Es => "es",
+        }
+    }
+
     /// Detects the preferred language from `FERRITE_LANG`, `LC_ALL`, or `LANG`.
     pub fn detect_from_env() -> Self {
         for key in ["FERRITE_LANG", "LC_ALL", "LANG"] {
@@ -290,6 +302,19 @@ mod tests {
         assert_eq!(LogLang::parse("es_ES"), Some(LogLang::Es));
         assert_eq!(LogLang::parse("en_US.UTF-8"), Some(LogLang::En));
         assert_eq!(LogLang::parse("unknown"), None);
+    }
+
+    #[test]
+    fn language_codes_round_trip_for_the_gui_selector() {
+        for lang in [
+            LogLang::En,
+            LogLang::Ko,
+            LogLang::Ja,
+            LogLang::Zh,
+            LogLang::Es,
+        ] {
+            assert_eq!(LogLang::parse(lang.code()), Some(lang));
+        }
     }
 
     #[test]

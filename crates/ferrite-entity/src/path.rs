@@ -22,32 +22,74 @@ use crate::physics::BlockGetter;
 use ferrite_data::block_props::{self, FluidKind};
 use ferrite_data::blocks;
 use ferrite_math::Vec3;
-use std::collections::{BinaryHeap, HashMap};
-use std::hash::{BuildHasherDefault, Hasher};
+type FastMap<K, V> = ferrite_math::fx::FxMap<K, V>;
 
+/// Cache-friendly 4-ary min-heap for A* open set (half the tree height of binary heap,
+/// keeping 4 sibling `(f_score, pos)` entries contiguous in a single 64-byte cache line).
 #[derive(Default)]
-struct PathFxHasher(u64);
-
-impl Hasher for PathFxHasher {
-    #[inline]
-    fn finish(&self) -> u64 {
-        self.0
-    }
-    #[inline]
-    fn write(&mut self, bytes: &[u8]) {
-        let mut h = self.0;
-        for &b in bytes {
-            h = (h.rotate_left(5) ^ u64::from(b)).wrapping_mul(0x517c_c1b7_2722_0a95);
-        }
-        self.0 = h;
-    }
-    #[inline]
-    fn write_i64(&mut self, i: i64) {
-        self.0 = (self.0.rotate_left(5) ^ (i as u64)).wrapping_mul(0x517c_c1b7_2722_0a95);
-    }
+struct QuaternaryMinHeap {
+    data: Vec<(u32, [i32; 3])>,
 }
 
-type FastMap<K, V> = HashMap<K, V, BuildHasherDefault<PathFxHasher>>;
+impl QuaternaryMinHeap {
+    #[inline]
+    fn clear(&mut self) {
+        self.data.clear();
+    }
+
+    #[inline]
+    fn reserve(&mut self, additional: usize) {
+        self.data.reserve(additional);
+    }
+
+    #[inline]
+    fn push(&mut self, f: u32, pos: [i32; 3]) {
+        let mut idx = self.data.len();
+        self.data.push((f, pos));
+        while idx > 0 {
+            let parent = (idx - 1) >> 2;
+            if self.data[parent].0 <= f {
+                break;
+            }
+            self.data[idx] = self.data[parent];
+            idx = parent;
+        }
+        self.data[idx] = (f, pos);
+    }
+
+    #[inline]
+    fn pop(&mut self) -> Option<(u32, [i32; 3])> {
+        let top = *self.data.first()?;
+        let last = self.data.pop()?;
+        if self.data.is_empty() {
+            return Some(top);
+        }
+        let len = self.data.len();
+        let mut idx = 0usize;
+        loop {
+            let first = (idx << 2) + 1;
+            if first >= len {
+                break;
+            }
+            let end = (first + 4).min(len);
+            let mut best = first;
+            let mut best_f = self.data[first].0;
+            for (offset, item) in self.data[first + 1..end].iter().enumerate() {
+                if item.0 < best_f {
+                    best_f = item.0;
+                    best = first + 1 + offset;
+                }
+            }
+            if last.0 <= best_f {
+                break;
+            }
+            self.data[idx] = self.data[best];
+            idx = best;
+        }
+        self.data[idx] = last;
+        Some(top)
+    }
+}
 
 #[inline(always)]
 fn pack_pos(p: [i32; 3]) -> i64 {
@@ -719,7 +761,7 @@ struct SearchNode {
 
 #[derive(Default)]
 struct PathScratch {
-    open: BinaryHeap<(std::cmp::Reverse<u32>, [i32; 3])>,
+    open: QuaternaryMinHeap,
     nodes: FastMap<i64, SearchNode>,
     eval_cache: FastMap<i64, Option<NodeEval>>,
     sky_cache: FastMap<i64, bool>,
@@ -805,7 +847,7 @@ pub fn find_path_with(
                 closed: false,
             },
         );
-        open.push((std::cmp::Reverse(weighted_f(0, start)), start));
+        open.push(weighted_f(0, start), start);
         let mut goal_node = None;
         let mut expanded = 0;
 
@@ -855,7 +897,7 @@ pub fn find_path_with(
                             closed: false,
                         },
                     );
-                    open.push((std::cmp::Reverse(weighted_f(tentative, next)), next));
+                    open.push(weighted_f(tentative, next), next);
                 }
             };
 
@@ -1699,5 +1741,32 @@ mod tests {
             find_path_with(&world, [0, 64, 0], [6, 64, 0], 16, &tall).is_empty(),
             "tall mob (>2 blocks) must not squeeze through a 2-high tunnel"
         );
+    }
+
+    #[test]
+    fn quaternary_min_heap_pops_in_exact_ascending_order() {
+        let mut heap = QuaternaryMinHeap::default();
+        assert!(heap.pop().is_none());
+
+        heap.push(42, [1, 2, 3]);
+        assert_eq!(heap.pop(), Some((42, [1, 2, 3])));
+        assert!(heap.pop().is_none());
+
+        let mut expected = Vec::with_capacity(1024);
+        let mut x = 0x9e37_79b9_7f4a_7c15u64;
+        for i in 0..1024u32 {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            let key = (x as u32) % 257; // includes many duplicate keys
+            heap.push(key, [i as i32, 0, 0]);
+            expected.push(key);
+        }
+        expected.sort_unstable();
+        let mut popped = Vec::with_capacity(1024);
+        while let Some((k, _)) = heap.pop() {
+            popped.push(k);
+        }
+        assert_eq!(popped, expected);
     }
 }

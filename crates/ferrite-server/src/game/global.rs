@@ -7,7 +7,8 @@ use ferrite_protocol::{
     packets::{login::Property, play::*},
     types::PlainText,
 };
-use std::sync::{Arc, Condvar, Mutex};
+use parking_lot::{Condvar, Mutex};
+use std::sync::Arc;
 use std::thread::JoinHandle;
 use uuid::Uuid;
 /// What an observer was last told about a target: just the pose, so tracking does not copy a
@@ -331,6 +332,8 @@ struct TrackingJob {
     shared_encoder: Option<Arc<FrameEncoder>>,
     pending_chunks: Vec<(usize, Vec<SeenSet>)>,
     done_chunks: Vec<(usize, Vec<SeenSet>)>,
+    /// Pre-allocated chunk buffers recycled across ticks to avoid per-tick `split_off` allocs.
+    recycled_chunks: Vec<Vec<SeenSet>>,
     active_workers: usize,
     stopping: bool,
 }
@@ -349,6 +352,7 @@ impl TrackingWorkers {
                 shared_encoder: None,
                 pending_chunks: Vec::new(),
                 done_chunks: Vec::new(),
+                recycled_chunks: Vec::with_capacity(threads),
                 active_workers: 0,
                 stopping: false,
             }),
@@ -363,7 +367,7 @@ impl TrackingWorkers {
                 let mut scratch = WorkerScratch::default();
                 loop {
                     let (first, mut chunk, input, shared_encoder) = {
-                        let mut job = lock.lock().unwrap();
+                        let mut job = lock.lock();
                         loop {
                             if let Some((first, chunk)) = job.pending_chunks.pop() {
                                 job.active_workers += 1;
@@ -377,7 +381,7 @@ impl TrackingWorkers {
                             if job.stopping {
                                 return;
                             }
-                            job = work_cv.wait(job).unwrap();
+                            work_cv.wait(&mut job);
                         }
                     };
                     run_tracking_chunk(
@@ -389,7 +393,7 @@ impl TrackingWorkers {
                     );
                     drop(input);
                     drop(shared_encoder);
-                    let mut job = lock.lock().unwrap();
+                    let mut job = lock.lock();
                     job.done_chunks.push((first, chunk));
                     job.active_workers -= 1;
                     if job.pending_chunks.is_empty() && job.active_workers == 0 {
@@ -406,7 +410,7 @@ impl Drop for TrackingWorkers {
     fn drop(&mut self) {
         {
             let (lock, work_cv, _) = &*self.state;
-            let mut job = lock.lock().unwrap();
+            let mut job = lock.lock();
             job.stopping = true;
             work_cv.notify_all();
         }
@@ -1467,7 +1471,7 @@ impl GlobalRegion {
             let per = n_players.div_ceil(threads);
             let (lock, work_cv, done_cv) = &*pool.state;
             {
-                let mut job = lock.lock().unwrap();
+                let mut job = lock.lock();
                 job.seq = job.seq.wrapping_add(1);
                 job.input = Arc::clone(&self.tick_input);
                 job.shared_encoder = self.shared_encoder.clone();
@@ -1478,7 +1482,12 @@ impl GlobalRegion {
                 while self.observed_buf.len() > per {
                     let len = self.observed_buf.len();
                     let split_at = len.saturating_sub(per).max(per);
-                    let chunk = self.observed_buf.split_off(split_at);
+                    let mut chunk = job
+                        .recycled_chunks
+                        .pop()
+                        .unwrap_or_else(|| Vec::with_capacity(len - split_at));
+                    chunk.clear();
+                    chunk.extend(self.observed_buf.drain(split_at..));
                     job.pending_chunks.push((split_at, chunk));
                 }
                 work_cv.notify_all();
@@ -1496,20 +1505,23 @@ impl GlobalRegion {
                 self.visible[slot] = seen;
             }
             {
-                let mut job = lock.lock().unwrap();
+                let mut job = lock.lock();
                 while !job.pending_chunks.is_empty() || job.active_workers > 0 {
-                    job = done_cv.wait(job).unwrap();
+                    done_cv.wait(&mut job);
                 }
                 static EMPTY_INPUT: std::sync::OnceLock<Arc<TickInput>> =
                     std::sync::OnceLock::new();
                 job.input = Arc::clone(EMPTY_INPUT.get_or_init(|| Arc::new(TickInput::default())));
                 job.shared_encoder = None;
-                for (first, chunk) in job.done_chunks.drain(..) {
-                    for (local_i, seen) in chunk.into_iter().enumerate() {
+                let mut completed = std::mem::take(&mut job.done_chunks);
+                for (first, mut chunk) in completed.drain(..) {
+                    for (local_i, seen) in chunk.drain(..).enumerate() {
                         let slot = self.tick_input.players[first + local_i].slot as usize;
                         self.visible[slot] = seen;
                     }
+                    job.recycled_chunks.push(chunk);
                 }
+                job.done_chunks = completed;
             }
         }
     }

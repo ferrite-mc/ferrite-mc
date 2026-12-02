@@ -42,6 +42,7 @@ It has no native title bar.
 - **Command bar** — disabled until the runtime reports that the server is ready. Enter
   sends, Up/Down walk the session history, and the current draft is restored when moving
   past the newest entry.
+- **Settings (GPU acceleration toggle)** — in the **설정** tab (`스토리지 · 멀티스레딩` card), the **GPU 가속 (월드젠 · 폭발)** switch controls `gpu-accel` before launch and also toggles GPU offload live at runtime via `set_gpu_accel` (falling back to CPU/AVX2 when disabled or when `ferrite_gpu_worldgen.dll` is not present).
 - **Footer** — the protocol hint and a compact keyboard reminder.
 
 ## Starting, stopping, and closing

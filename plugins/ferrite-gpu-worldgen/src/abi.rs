@@ -190,6 +190,11 @@ pub extern "C" fn ferrite_plugin_entry() -> *const FerritePluginVTable {
     &VTABLE
 }
 
+/// # Safety
+///
+/// `coords_ptr` must point to `chunk_count` valid [`ChunkCoord`] values, and `out_densities` /
+/// `out_classes` must each be valid for writes of `chunk_count * cell_w * cell_h * cells_y`
+/// `f32` / `u32` values.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn ferrite_gpu_generate_density_batch(
     seed: u64,
@@ -232,6 +237,11 @@ pub unsafe extern "C" fn ferrite_gpu_generate_density_batch(
 }
 
 /// Optional C-ABI hook for GPU 6D climate noise (`chunk_count * 16 * 6` floats).
+///
+/// # Safety
+///
+/// `coords_ptr` must point to `chunk_count` valid [`ChunkCoord`] values, and `out_climate` must
+/// be valid for writes of `chunk_count * 16 * 6` `f32` values.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn ferrite_gpu_generate_climate_batch(
     seed: u64,
@@ -256,6 +266,11 @@ pub unsafe extern "C" fn ferrite_gpu_generate_climate_batch(
 }
 
 /// Optional C-ABI hook for Mega-TNT batch explosion raycasts (`explosion_count * 1352` floats).
+///
+/// # Safety
+///
+/// `specs_ptr` must point to `explosion_count` valid [`ExplosionSpec`] values, and `out_reaches`
+/// must be valid for writes of `explosion_count * 1352` `f32` values.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn ferrite_gpu_explode_batch(
     seed: u64,

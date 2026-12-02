@@ -18,7 +18,6 @@ use crate::physics::{self, BlockGetter};
 use crate::rng::Rng;
 use crate::store::{EntityStore, Flags};
 use ferrite_math::Vec3;
-use std::collections::HashSet;
 use uuid::Uuid;
 
 /// Vanilla `LivingEntity` gravity per tick.
@@ -429,7 +428,7 @@ fn entity_by_uuid(store: &EntityStore, uuid: Uuid) -> Option<crate::EntityKey> {
 
 /// Whether following `key` upwards reaches `uuid` or an existing loop.
 fn caravan_contains(store: &EntityStore, key: crate::EntityKey, uuid: Uuid) -> bool {
-    let mut seen = HashSet::new();
+    let mut seen = ferrite_math::fx::FxSet::default();
     let mut current = Some(key);
     while let Some(key) = current {
         let Some(data) = store.data(key) else {
@@ -447,7 +446,7 @@ fn caravan_contains(store: &EntityStore, key: crate::EntityKey, uuid: Uuid) -> b
 
 fn caravan_chain_len(store: &EntityStore, key: crate::EntityKey) -> usize {
     let mut length = 1;
-    let mut seen = HashSet::new();
+    let mut seen = ferrite_math::fx::FxSet::default();
     let mut current = key;
     while let Some(uuid) = mob::state(store, current).and_then(|state| state.caravan) {
         if length >= CARAVAN_LIMIT || !seen.insert(uuid) {
@@ -465,7 +464,7 @@ fn caravan_chain_len(store: &EntityStore, key: crate::EntityKey) -> usize {
 /// Number of links between `key` and the head of its line (0 for a free llama or head).
 fn caravan_depth(store: &EntityStore, key: crate::EntityKey) -> usize {
     let mut depth = 0;
-    let mut seen = HashSet::new();
+    let mut seen = ferrite_math::fx::FxSet::default();
     let mut current = key;
     while let Some(uuid) = mob::state(store, current).and_then(|state| state.caravan) {
         if depth >= CARAVAN_LIMIT || !seen.insert(uuid) {

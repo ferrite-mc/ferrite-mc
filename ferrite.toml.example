@@ -50,6 +50,14 @@ threads = 0
 # ferrite-light 병렬 라이팅 워커 풀 사용 여부 (기본값: false).
 lighting-pool = false
 
+# GPU 가속 월드젠 및 대량 폭발 오프로드 사용 여부 (ferrite-gpu-worldgen 플러그인 로드 시, 기본값: true).
+# Linux에서는 --gpu-accel / --no-gpu-accel CLI 인수로, Windows에서는 GUI 설정 토글로 제어할 수 있습니다.
+gpu-accel = true
+
+# 자동 .fworld 롤링 스냅샷 백업 주기(분, 0 = 끔) 및 보관 개수.
+backup-interval-mins = 0
+backup-keep = 6
+
 # 플레이어 정보 전달 방식: "none", "velocity", "bungee".
 # 프록시 뒤에서 online-mode 인증은 프록시가 담당하므로 서버의 online-mode는 무시됩니다.
 # velocity를 사용할 때는 프록시의 forwarding.secret 값과 forwarding-secret을 맞추세요.

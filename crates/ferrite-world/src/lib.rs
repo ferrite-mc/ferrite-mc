@@ -742,7 +742,7 @@ pub use network::{
 mod fworld;
 pub use fworld::{
     BlobCompression, BlobError, CompressedChunkRecord, Fworld, FworldColdStore,
-    MAX_FWORLD_UNCOMPRESSED_BYTES,
+    MAX_FWORLD_FILE_UNCOMPRESSED_BYTES, MAX_FWORLD_UNCOMPRESSED_BYTES,
 };
 mod region;
 pub use region::{RegionCompression, RegionError, RegionFile};

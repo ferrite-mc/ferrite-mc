@@ -1273,7 +1273,6 @@ dependencies = [
  "serde-value",
  "thiserror 2.0.21",
  "unicode_names2",
- "uuid",
 ]
 
 [[package]]

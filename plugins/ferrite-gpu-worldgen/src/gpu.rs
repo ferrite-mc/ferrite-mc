@@ -71,6 +71,23 @@ pub struct AsyncBatchHandle {
     cells_per_chunk: usize,
 }
 
+/// Reusable VRAM working buffers + bind groups for `submit_batch_async`.
+/// Eliminates 6 VRAM buffer allocations and 2 bind-group creations per GPU dispatch.
+struct DensityWorkBuffers {
+    seed: u64,
+    coords_cap: u64,
+    out_cap: u64,
+    height_cap: u64,
+    params_buf: wgpu::Buffer,
+    coords_buf: wgpu::Buffer,
+    density_buf: wgpu::Buffer,
+    class_buf: wgpu::Buffer,
+    height_buf: wgpu::Buffer,
+    _dummy_exp: wgpu::Buffer,
+    bg0: wgpu::BindGroup,
+    bg1: wgpu::BindGroup,
+}
+
 pub struct GpuWorldgenEngine {
     adapter_name: String,
     backend_name: String,
@@ -83,6 +100,7 @@ pub struct GpuWorldgenEngine {
     bg0_layout: wgpu::BindGroupLayout,
     bg1_layout: wgpu::BindGroupLayout,
     perm_state: Mutex<(u64, wgpu::Buffer)>,
+    work_bufs: Mutex<Option<DensityWorkBuffers>>,
 }
 
 impl GpuWorldgenEngine {
@@ -151,6 +169,7 @@ impl GpuWorldgenEngine {
             bg0_layout,
             bg1_layout,
             perm_state: Mutex::new((initial_seed, perm_buffer)),
+            work_bufs: Mutex::new(None),
         })
     }
 
@@ -194,43 +213,10 @@ impl GpuWorldgenEngine {
             dimension,
             base_freq: 0.008,
         };
-        let params_buf = self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("worldgen-params"),
-            contents: bytemuck::bytes_of(&params),
-            usage: wgpu::BufferUsages::UNIFORM,
-        });
-        let coords_buf = self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("worldgen-coords"),
-            contents: bytemuck::cast_slice(coords),
-            usage: wgpu::BufferUsages::STORAGE,
-        });
-
+        let coords_bytes_slice: &[u8] = bytemuck::cast_slice(coords);
+        let coords_bytes = (coords_bytes_slice.len().max(8)) as u64;
         let out_bytes = (total_cells * std::mem::size_of::<f32>()) as u64;
         let height_bytes = ((coords.len().max(1) * xz_count) * std::mem::size_of::<f32>()) as u64;
-
-        let density_buf = self.device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("worldgen-densities"),
-            size: out_bytes,
-            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
-            mapped_at_creation: false,
-        });
-        let class_buf = self.device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("worldgen-classes"),
-            size: out_bytes,
-            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
-            mapped_at_creation: false,
-        });
-        let height_buf = self.device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("worldgen-heights"),
-            size: height_bytes,
-            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
-            mapped_at_creation: false,
-        });
-        let dummy_exp = self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("dummy-exp"),
-            contents: bytemuck::bytes_of(&ExplosionSpec { ox: 0.0, oy: 0.0, oz: 0.0, power: 0.0 }),
-            usage: wgpu::BufferUsages::STORAGE,
-        });
 
         let read_density = self.device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("readback-densities"),
@@ -251,31 +237,100 @@ impl GpuWorldgenEngine {
             mapped_at_creation: false,
         });
 
-        let bg0 = {
-            let mut perm_guard = self.perm_state.lock().unwrap_or_else(|p| p.into_inner());
-            if perm_guard.0 != seed {
-                *perm_guard = (seed, create_perm_buffer(&self.device, seed));
+        let mut work_guard = self.work_bufs.lock().unwrap_or_else(|p| p.into_inner());
+        let needs_alloc = match work_guard.as_ref() {
+            Some(b) => {
+                b.seed != seed
+                    || b.coords_cap < coords_bytes
+                    || b.out_cap < out_bytes
+                    || b.height_cap < height_bytes
             }
-            self.device.create_bind_group(&wgpu::BindGroupDescriptor {
-                label: Some("worldgen-bg0"),
-                layout: &self.bg0_layout,
-                entries: &[
-                    wgpu::BindGroupEntry { binding: 0, resource: params_buf.as_entire_binding() },
-                    wgpu::BindGroupEntry { binding: 1, resource: perm_guard.1.as_entire_binding() },
-                    wgpu::BindGroupEntry { binding: 2, resource: coords_buf.as_entire_binding() },
-                    wgpu::BindGroupEntry { binding: 3, resource: density_buf.as_entire_binding() },
-                    wgpu::BindGroupEntry { binding: 4, resource: class_buf.as_entire_binding() },
-                ],
-            })
+            None => true,
         };
-        let bg1 = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("worldgen-bg1"),
-            layout: &self.bg1_layout,
-            entries: &[
-                wgpu::BindGroupEntry { binding: 0, resource: height_buf.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 1, resource: dummy_exp.as_entire_binding() },
-            ],
-        });
+        if needs_alloc {
+            let coords_cap = coords_bytes.next_power_of_two().max(512);
+            let out_cap = out_bytes.next_power_of_two().max(65536);
+            let height_cap = height_bytes.next_power_of_two().max(4096);
+            let params_buf = self.device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("worldgen-params"),
+                size: std::mem::size_of::<BatchParams>() as u64,
+                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+            let coords_buf = self.device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("worldgen-coords"),
+                size: coords_cap,
+                usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+            let density_buf = self.device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("worldgen-densities"),
+                size: out_cap,
+                usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
+                mapped_at_creation: false,
+            });
+            let class_buf = self.device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("worldgen-classes"),
+                size: out_cap,
+                usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
+                mapped_at_creation: false,
+            });
+            let height_buf = self.device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("worldgen-heights"),
+                size: height_cap,
+                usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
+                mapped_at_creation: false,
+            });
+            let dummy_exp = self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("dummy-exp"),
+                contents: bytemuck::bytes_of(&ExplosionSpec { ox: 0.0, oy: 0.0, oz: 0.0, power: 0.0 }),
+                usage: wgpu::BufferUsages::STORAGE,
+            });
+            let bg0 = {
+                let mut perm_guard = self.perm_state.lock().unwrap_or_else(|p| p.into_inner());
+                if perm_guard.0 != seed {
+                    *perm_guard = (seed, create_perm_buffer(&self.device, seed));
+                }
+                self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                    label: Some("worldgen-bg0"),
+                    layout: &self.bg0_layout,
+                    entries: &[
+                        wgpu::BindGroupEntry { binding: 0, resource: params_buf.as_entire_binding() },
+                        wgpu::BindGroupEntry { binding: 1, resource: perm_guard.1.as_entire_binding() },
+                        wgpu::BindGroupEntry { binding: 2, resource: coords_buf.as_entire_binding() },
+                        wgpu::BindGroupEntry { binding: 3, resource: density_buf.as_entire_binding() },
+                        wgpu::BindGroupEntry { binding: 4, resource: class_buf.as_entire_binding() },
+                    ],
+                })
+            };
+            let bg1 = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("worldgen-bg1"),
+                layout: &self.bg1_layout,
+                entries: &[
+                    wgpu::BindGroupEntry { binding: 0, resource: height_buf.as_entire_binding() },
+                    wgpu::BindGroupEntry { binding: 1, resource: dummy_exp.as_entire_binding() },
+                ],
+            });
+            *work_guard = Some(DensityWorkBuffers {
+                seed,
+                coords_cap,
+                out_cap,
+                height_cap,
+                params_buf,
+                coords_buf,
+                density_buf,
+                class_buf,
+                height_buf,
+                _dummy_exp: dummy_exp,
+                bg0,
+                bg1,
+            });
+        }
+        let bufs = work_guard.as_ref().unwrap();
+        self.queue.write_buffer(&bufs.params_buf, 0, bytemuck::bytes_of(&params));
+        if !coords_bytes_slice.is_empty() {
+            self.queue.write_buffer(&bufs.coords_buf, 0, coords_bytes_slice);
+        }
 
         let mut encoder = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("worldgen-encoder"),
@@ -286,7 +341,7 @@ impl GpuWorldgenEngine {
                 timestamp_writes: None,
             });
             pass.set_pipeline(&self.density_pipeline);
-            pass.set_bind_group(0, &bg0, &[]);
+            pass.set_bind_group(0, &bufs.bg0, &[]);
             pass.dispatch_workgroups((cells_x * cells_z).div_ceil(8), cells_y.div_ceil(8), chunk_count);
         }
         {
@@ -296,13 +351,13 @@ impl GpuWorldgenEngine {
                 timestamp_writes: None,
             });
             pass.set_pipeline(&self.skylight_pipeline);
-            pass.set_bind_group(0, &bg0, &[]);
-            pass.set_bind_group(1, &bg1, &[]);
-            pass.dispatch_workgroups((cells_x * cells_z).div_ceil(16), 1, chunk_count);
+            pass.set_bind_group(0, &bufs.bg0, &[]);
+            pass.set_bind_group(1, &bufs.bg1, &[]);
+            pass.dispatch_workgroups((cells_x * cells_z).div_ceil(64), 1, chunk_count);
         }
-        encoder.copy_buffer_to_buffer(&density_buf, 0, &read_density, 0, out_bytes);
-        encoder.copy_buffer_to_buffer(&class_buf, 0, &read_class, 0, out_bytes);
-        encoder.copy_buffer_to_buffer(&height_buf, 0, &read_height, 0, height_bytes);
+        encoder.copy_buffer_to_buffer(&bufs.density_buf, 0, &read_density, 0, out_bytes);
+        encoder.copy_buffer_to_buffer(&bufs.class_buf, 0, &read_class, 0, out_bytes);
+        encoder.copy_buffer_to_buffer(&bufs.height_buf, 0, &read_height, 0, height_bytes);
         self.queue.submit(Some(encoder.finish()));
 
         Ok(AsyncBatchHandle {
@@ -443,7 +498,7 @@ impl GpuWorldgenEngine {
             pass.set_pipeline(&self.climate_pipeline);
             pass.set_bind_group(0, &bg0, &[]);
             pass.set_bind_group(1, &bg1, &[]);
-            pass.dispatch_workgroups(1, 1, chunk_count);
+            pass.dispatch_workgroups((chunk_count.saturating_mul(16)).div_ceil(64), 1, 1);
         }
         encoder.copy_buffer_to_buffer(&out_buf, 0, &read_buf, 0, out_bytes);
         self.queue.submit(Some(encoder.finish()));

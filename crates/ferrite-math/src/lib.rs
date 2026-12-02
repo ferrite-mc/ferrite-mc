@@ -9,6 +9,7 @@
 
 pub mod aabb;
 pub mod direction;
+pub mod fx;
 pub mod mth;
 pub mod pos;
 pub mod raycast;

@@ -1,3 +1,4 @@
+pub mod backup;
 pub mod eula;
 pub mod game;
 pub mod metrics;

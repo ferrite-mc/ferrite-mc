@@ -141,31 +141,69 @@ fn store_cooldown(source: &AnvilChunkSource, [x, y, z]: [i32; 3], cooldown: i32)
     }
 }
 
+/// Zero-allocation slot list for hopper extraction and insertion checks.
+#[derive(Clone, Copy)]
+enum SlotRange {
+    Slice(&'static [usize]),
+    Range(usize),
+    Masked { size: usize, disabled: u16 },
+}
+
+impl SlotRange {
+    #[inline]
+    fn iter(self) -> impl Iterator<Item = usize> {
+        let (slice, limit, disabled) = match self {
+            Self::Slice(s) => (Some(s), s.len(), 0u16),
+            Self::Range(n) => (None, n, 0u16),
+            Self::Masked { size, disabled } => (None, size, disabled),
+        };
+        (0..limit).filter_map(move |i| {
+            let slot = match slice {
+                Some(s) => s[i],
+                None => i,
+            };
+            if disabled != 0 && slot < 16 && (disabled & (1u16 << slot)) != 0 {
+                None
+            } else {
+                Some(slot)
+            }
+        })
+    }
+
+    #[inline]
+    fn with_disabled_mask(self, disabled: u16) -> Self {
+        match self {
+            Self::Range(size) => Self::Masked { size, disabled },
+            other => other,
+        }
+    }
+}
+
 /// The slots a hopper may pull from, given the face of the container it reaches.
-fn extract_slots(name: &str, size: usize) -> Vec<usize> {
+fn extract_slots(name: &str, size: usize) -> SlotRange {
     match name.strip_prefix("minecraft:").unwrap_or(name) {
         // Vanilla `AbstractFurnaceBlockEntity.getSlotsForFace(DOWN)`: the result slot.
-        "furnace" | "blast_furnace" | "smoker" => vec![2],
+        "furnace" | "blast_furnace" | "smoker" => SlotRange::Slice(&[2]),
         // Vanilla `BrewingStandBlockEntity.getSlotsForFace(DOWN)`: the bottle slots.
-        "brewing_stand" => vec![0, 1, 2],
-        _ => (0..size).collect(),
+        "brewing_stand" => SlotRange::Slice(&[0, 1, 2]),
+        _ => SlotRange::Range(size),
     }
 }
 
 /// The slots a hopper may insert into, given the face of the container it enters.
-fn insert_slots(name: &str, face: Face, size: usize) -> Vec<usize> {
+fn insert_slots(name: &str, face: Face, size: usize) -> SlotRange {
     match name.strip_prefix("minecraft:").unwrap_or(name) {
         "furnace" | "blast_furnace" | "smoker" => match face {
-            Face::Top => vec![0],
-            Face::Side => vec![1],
-            Face::Bottom => Vec::new(),
+            Face::Top => SlotRange::Slice(&[0]),
+            Face::Side => SlotRange::Slice(&[1]),
+            Face::Bottom => SlotRange::Slice(&[]),
         },
         "brewing_stand" => match face {
-            Face::Top => vec![3],
-            Face::Side => vec![0, 1, 2, 4],
-            Face::Bottom => Vec::new(),
+            Face::Top => SlotRange::Slice(&[3]),
+            Face::Side => SlotRange::Slice(&[0, 1, 2, 4]),
+            Face::Bottom => SlotRange::Slice(&[]),
         },
-        _ => (0..size).collect(),
+        _ => SlotRange::Range(size),
     }
 }
 
@@ -212,13 +250,13 @@ pub fn insert(items: &mut [ItemStack], mut stack: ItemStack) -> Option<ItemStack
 /// Vanilla `HopperBlockEntity.addItem` restricted to a container's allowed face slots.
 fn insert_into_slots(
     items: &mut [ItemStack],
-    allowed: &[usize],
+    allowed: SlotRange,
     mut stack: ItemStack,
 ) -> Option<ItemStack> {
     if stack.is_empty() {
         return None;
     }
-    for &slot in allowed {
+    for slot in allowed.iter() {
         if stack.is_empty() {
             break;
         }
@@ -235,7 +273,7 @@ fn insert_into_slots(
             stack.count -= moved;
         }
     }
-    for &slot in allowed {
+    for slot in allowed.iter() {
         if stack.is_empty() {
             break;
         }
@@ -265,7 +303,7 @@ pub fn pull(source: &AnvilChunkSource, [x, y, z]: [i32; 3], items: &mut [ItemSta
     };
     let allowed = extract_slots(name, size);
     let mut source_items = block_container::load_slots(source, above, size);
-    let Some(index) = allowed.iter().copied().find(|&index| {
+    let Some(index) = allowed.iter().find(|&index| {
         source_items
             .get(index)
             .is_some_and(|stack| !stack.is_empty())
@@ -308,13 +346,13 @@ pub fn push(source: &AnvilChunkSource, [x, y, z]: [i32; 3], items: &mut [ItemSta
         // hopper above or beside a crafter skips those slots.
         if name == "minecraft:crafter" {
             let disabled = super::dispenser::load(source, target).disabled;
-            allowed.retain(|slot| disabled & (1 << slot) == 0);
+            allowed = allowed.with_disabled_mask(disabled);
         }
         let mut target_items = block_container::load_slots(source, target, size);
         let mut one = items[index].clone();
         one.count = 1;
         if block_container::accepts(name, &one)
-            && insert_into_slots(&mut target_items, &allowed, one).is_none()
+            && insert_into_slots(&mut target_items, allowed, one).is_none()
         {
             items[index].count -= 1;
             if items[index].count <= 0 {
@@ -823,11 +861,44 @@ mod tests {
 
     #[test]
     fn insert_rules_respect_container_faces() {
-        assert_eq!(insert_slots("furnace", Face::Top, 3), vec![0]);
-        assert_eq!(insert_slots("furnace", Face::Side, 3), vec![1]);
-        assert!(insert_slots("furnace", Face::Bottom, 3).is_empty());
-        assert_eq!(insert_slots("brewing_stand", Face::Top, 5), vec![3]);
-        assert_eq!(extract_slots("furnace", 3), vec![2]);
-        assert_eq!(extract_slots("hopper", SIZE), (0..SIZE).collect::<Vec<_>>());
+        assert_eq!(
+            insert_slots("furnace", Face::Top, 3)
+                .iter()
+                .collect::<Vec<_>>(),
+            vec![0]
+        );
+        assert_eq!(
+            insert_slots("furnace", Face::Side, 3)
+                .iter()
+                .collect::<Vec<_>>(),
+            vec![1]
+        );
+        assert!(
+            insert_slots("furnace", Face::Bottom, 3)
+                .iter()
+                .next()
+                .is_none()
+        );
+        assert_eq!(
+            insert_slots("brewing_stand", Face::Top, 5)
+                .iter()
+                .collect::<Vec<_>>(),
+            vec![3]
+        );
+        assert_eq!(
+            extract_slots("furnace", 3).iter().collect::<Vec<_>>(),
+            vec![2]
+        );
+        assert_eq!(
+            extract_slots("hopper", SIZE).iter().collect::<Vec<_>>(),
+            (0..SIZE).collect::<Vec<_>>()
+        );
+        assert_eq!(
+            insert_slots("crafter", Face::Top, 9)
+                .with_disabled_mask(0b10)
+                .iter()
+                .collect::<Vec<_>>(),
+            vec![0, 2, 3, 4, 5, 6, 7, 8]
+        );
     }
 }

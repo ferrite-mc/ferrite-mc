@@ -8,7 +8,7 @@
 //! End (2), with zero-overhead CPU fallback when no GPU plugin or adapter is available.
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use ferrite_dynamic_plugins::{DynamicPluginManager, GpuChunkCoord};
 use parking_lot::RwLock;
@@ -19,6 +19,7 @@ const MAX_CACHED_GPU_CHUNKS: usize = 2048;
 const AUTO_TILE_SIZE: i32 = 8;
 
 static PLUGIN_MANAGER: RwLock<Option<Arc<DynamicPluginManager>>> = RwLock::new(None);
+static GPU_ENABLED: AtomicBool = AtomicBool::new(true);
 static GPU_CHUNKS_GENERATED: AtomicU64 = AtomicU64::new(0);
 static GPU_DISPATCHES: AtomicU64 = AtomicU64::new(0);
 
@@ -27,13 +28,31 @@ pub fn register_plugin_manager(manager: Arc<DynamicPluginManager>) {
     *PLUGIN_MANAGER.write() = Some(manager);
 }
 
-/// Returns `true` when a GPU worldgen native plugin is loaded and exports the batch symbol.
+/// Enables or disables GPU acceleration at runtime (Linux CLI `--gpu-accel` / `--no-gpu-accel`
+/// or Windows Tauri GUI toggle).
+pub fn set_enabled(enabled: bool) {
+    GPU_ENABLED.store(enabled, Ordering::Release);
+}
+
+/// Returns whether GPU acceleration is currently enabled by configuration or UI.
 #[inline]
-pub fn is_available() -> bool {
+pub fn is_enabled() -> bool {
+    GPU_ENABLED.load(Ordering::Acquire)
+}
+
+/// Returns `true` when a GPU worldgen native plugin is loaded (regardless of toggle state).
+#[inline]
+pub fn is_plugin_loaded() -> bool {
     PLUGIN_MANAGER
         .read()
         .as_ref()
         .is_some_and(|mgr| mgr.has_gpu_worldgen())
+}
+
+/// Returns `true` when GPU acceleration is enabled and a GPU worldgen native plugin is loaded.
+#[inline]
+pub fn is_available() -> bool {
+    is_enabled() && is_plugin_loaded()
 }
 
 /// Returns `(total_gpu_chunks_generated, total_gpu_dispatches)` for Prometheus `/metrics` & UI.
@@ -66,6 +85,9 @@ impl GpuBatchPrefetcher {
         cells_y: u32,
         sea_level: i32,
     ) -> usize {
+        if !is_enabled() || coords.is_empty() {
+            return 0;
+        }
         let mgr = {
             let guard = PLUGIN_MANAGER.read();
             let Some(m) = guard.as_ref() else {
@@ -127,6 +149,9 @@ impl GpuBatchPrefetcher {
         cells_y: u32,
         sea_level: i32,
     ) -> Option<Arc<[f32]>> {
+        if !is_enabled() {
+            return None;
+        }
         if let Some(hit) = self.cache.write().remove(&(seed, dimension, cx, cz)) {
             return Some(hit);
         }
@@ -168,7 +193,7 @@ pub fn try_gpu_explode_batch(
     seed: u64,
     specs: &[ferrite_dynamic_plugins::GpuExplosionSpec],
 ) -> Option<Vec<f32>> {
-    if specs.len() < 16 {
+    if !is_enabled() || specs.len() < 16 {
         return None;
     }
     let mgr = {
@@ -193,5 +218,14 @@ mod tests {
         }; 16];
         assert!(try_gpu_explode_batch(1, &specs).is_none());
         assert!(GpuBatchPrefetcher::default().take(1, 0, 0, 0).is_none());
+    }
+
+    #[test]
+    fn toggling_gpu_enabled_gates_availability() {
+        set_enabled(false);
+        assert!(!is_enabled());
+        assert!(!is_available());
+        set_enabled(true);
+        assert!(is_enabled());
     }
 }

@@ -3,15 +3,20 @@
 //! (e.g., Pterodactyl, mcrcon) plus basic GameSpy4 UDP Query responder.
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
+use tokio::sync::Semaphore;
 
 const PACKET_RESPONSE_VALUE: i32 = 0;
 const PACKET_EXEC_COMMAND: i32 = 2;
 const PACKET_AUTH_RESPONSE: i32 = 2;
 const PACKET_AUTH: i32 = 3;
 const MAX_RCON_PACKET_LEN: usize = 16 * 1024;
+const MAX_RCON_CONNECTIONS: usize = 16;
+const RCON_IDLE_TIMEOUT: Duration = Duration::from_secs(60);
+const RCON_AUTH_FAIL_BACKOFF: Duration = Duration::from_millis(250);
 
 /// Configuration for the Source RCON listener.
 #[derive(Debug, Clone)]
@@ -30,15 +35,22 @@ pub async fn spawn_rcon_server(
 ) -> std::io::Result<tokio::task::JoinHandle<()>> {
     let listener = TcpListener::bind(&config.bind_address).await?;
     let password = Arc::new(config.password);
+    let permits = Arc::new(Semaphore::new(MAX_RCON_CONNECTIONS));
     tracing::info!(address = %listener.local_addr()?, "Source RCON listener started");
     Ok(tokio::spawn(async move {
         loop {
             let Ok((stream, peer)) = listener.accept().await else {
                 continue;
             };
+            let Ok(permit) = Arc::clone(&permits).try_acquire_owned() else {
+                tracing::warn!(%peer, "RCON connection rejected: max concurrent limit reached");
+                drop(stream);
+                continue;
+            };
             let pass = Arc::clone(&password);
             let h = Arc::clone(&handler);
             tokio::spawn(async move {
+                let _permit = permit;
                 if let Err(err) = handle_client(stream, &pass, h).await {
                     tracing::debug!(%peer, %err, "RCON client disconnected");
                 }
@@ -101,13 +113,19 @@ async fn handle_client(
 ) -> std::io::Result<()> {
     let mut authed = false;
     loop {
-        let (req_id, kind, body) = read_packet(&mut stream).await?;
+        let (req_id, kind, body) =
+            tokio::time::timeout(RCON_IDLE_TIMEOUT, read_packet(&mut stream))
+                .await
+                .map_err(|_| {
+                    std::io::Error::new(std::io::ErrorKind::TimedOut, "RCON idle timeout")
+                })??;
         match kind {
             PACKET_AUTH => {
                 if !password.is_empty() && constant_time_eq(body.as_bytes(), password.as_bytes()) {
                     authed = true;
                     write_packet(&mut stream, req_id, PACKET_AUTH_RESPONSE, "").await?;
                 } else {
+                    tokio::time::sleep(RCON_AUTH_FAIL_BACKOFF).await;
                     write_packet(&mut stream, -1, PACKET_AUTH_RESPONSE, "").await?;
                     return Ok(());
                 }

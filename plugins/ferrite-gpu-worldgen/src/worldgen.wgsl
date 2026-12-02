@@ -193,7 +193,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
 }
 
 // 2. In-VRAM Skylight & Surface Heightmap Pass (zero extra PCIe upload!)
-@compute @workgroup_size(16, 1, 1)
+@compute @workgroup_size(64, 1, 1)
 fn skylight_heightmap(@builtin(global_invocation_id) gid: vec3<u32>) {
     let xz_count = params.cells_x * params.cells_z;
     let local_xz = gid.x;
@@ -218,12 +218,13 @@ fn skylight_heightmap(@builtin(global_invocation_id) gid: vec3<u32>) {
     aux_out_f32[chunk_idx * xz_count + local_xz] = top_solid_y;
 }
 
-// 3. GPU 6D Climate Noise Pass (T, H, C, E, W, D per 4x4 surface cell)
-@compute @workgroup_size(16, 1, 1)
+// 3. GPU 6D Climate Noise Pass (T, H, C, E, W, D per 4x4 surface cell, 4 chunks/workgroup)
+@compute @workgroup_size(64, 1, 1)
 fn climate_6d(@builtin(global_invocation_id) gid: vec3<u32>) {
-    let local_xz = gid.x; // 0..16
-    let chunk_idx = gid.z;
-    if (local_xz >= 16u || chunk_idx >= params.chunk_count) {
+    let linear = gid.x;
+    let chunk_idx = linear / 16u;
+    let local_xz = linear % 16u;
+    if (chunk_idx >= params.chunk_count) {
         return;
     }
     let bx = local_xz % 4u;

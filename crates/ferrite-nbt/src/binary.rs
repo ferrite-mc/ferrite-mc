@@ -78,13 +78,18 @@ pub enum Compression {
     Gzip,
     Zlib,
 }
+thread_local! {
+    static ZLIB_COMPRESS: std::cell::RefCell<flate2::Compress> =
+        std::cell::RefCell::new(flate2::Compress::new(flate2::Compression::default(), true));
+}
+
 pub fn read_compressed(bytes: &[u8], compression: Compression) -> Result<(String, Tag)> {
     let source: Box<dyn Read + '_> = match compression {
         Compression::None => Box::new(bytes),
         Compression::Gzip => Box::new(flate2::read::GzDecoder::new(bytes)),
         Compression::Zlib => Box::new(flate2::read::ZlibDecoder::new(bytes)),
     };
-    let mut out = Vec::new();
+    let mut out = Vec::with_capacity(bytes.len().saturating_mul(2).min(MAX_BYTES));
     source.take((MAX_BYTES + 1) as u64).read_to_end(&mut out)?;
     read_named(&out)
 }
@@ -93,15 +98,35 @@ pub fn write_compressed(name: &str, tag: &Tag, compression: Compression) -> Resu
     match compression {
         Compression::None => Ok(bytes),
         Compression::Gzip => {
-            let mut w = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+            let cap = (bytes.len() / 2).saturating_add(64);
+            let mut w = flate2::write::GzEncoder::new(
+                Vec::with_capacity(cap),
+                flate2::Compression::default(),
+            );
             w.write_all(&bytes)?;
             Ok(w.finish()?)
         }
-        Compression::Zlib => {
-            let mut w = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::default());
-            w.write_all(&bytes)?;
-            Ok(w.finish()?)
-        }
+        Compression::Zlib => ZLIB_COMPRESS.with(|cell| {
+            let mut comp = cell.borrow_mut();
+            comp.reset();
+            let mut out = Vec::with_capacity((bytes.len() / 2).saturating_add(64));
+            let mut input = bytes.as_slice();
+            loop {
+                if out.len() == out.capacity() {
+                    out.reserve(out.capacity().max(256));
+                }
+                let before_in = comp.total_in();
+                let status = comp
+                    .compress_vec(input, &mut out, flate2::FlushCompress::Finish)
+                    .map_err(|e| std::io::Error::other(e.to_string()))?;
+                let consumed = (comp.total_in() - before_in) as usize;
+                input = &input[consumed..];
+                match status {
+                    flate2::Status::StreamEnd => return Ok(out),
+                    flate2::Status::Ok | flate2::Status::BufError => continue,
+                }
+            }
+        }),
     }
 }
 struct Reader<'a> {

@@ -36,6 +36,9 @@ struct GuiState {
     active: AtomicBool,
     stopping: AtomicBool,
     closing: AtomicBool,
+    /// The language picked in the GUI; forwarded on the next start so `ferrite.toml`
+    /// cannot silently revert an explicit runtime choice.
+    log_lang: Mutex<Option<super::log_i18n::LogLang>>,
 }
 
 impl GuiState {
@@ -58,6 +61,8 @@ struct ServerInfo {
     compression: CompressionMode,
     threads: usize,
     lighting_pool: bool,
+    gpu_accel: bool,
+    gpu_plugin_loaded: bool,
     compression_threshold: i32,
     compression_level: u32,
     skip_incompressible: bool,
@@ -65,14 +70,24 @@ struct ServerInfo {
     batch_linger_ms: u64,
     max_connections: usize,
     available_threads: usize,
+    log_language: String,
 }
 
 #[tauri::command]
-fn server_info() -> ServerInfo {
+fn server_info(state: State<'_, GuiState>) -> ServerInfo {
     let defaults = super::configured_gui_defaults();
     let available_threads = std::thread::available_parallelism()
         .map(std::num::NonZeroUsize::get)
         .unwrap_or(1);
+    let log_language = state
+        .log_lang
+        .lock()
+        .ok()
+        .and_then(|lang| *lang)
+        .map_or_else(
+            || defaults.log_language.clone(),
+            |lang| lang.code().to_owned(),
+        );
     ServerInfo {
         version: env!("CARGO_PKG_VERSION"),
         protocol: ferrite_protocol::PROTOCOL_VERSION,
@@ -81,6 +96,8 @@ fn server_info() -> ServerInfo {
         compression: defaults.compression,
         threads: defaults.threads.unwrap_or(0),
         lighting_pool: defaults.lighting_pool,
+        gpu_accel: defaults.gpu_accel,
+        gpu_plugin_loaded: ferrite_server::game::gpu_worldgen::is_plugin_loaded(),
         compression_threshold: defaults.compression_threshold,
         compression_level: defaults.compression_level,
         skip_incompressible: defaults.skip_incompressible,
@@ -88,6 +105,7 @@ fn server_info() -> ServerInfo {
         batch_linger_ms: defaults.batch_linger_ms,
         max_connections: defaults.max_connections,
         available_threads,
+        log_language,
     }
 }
 
@@ -98,9 +116,18 @@ fn start_server(options: Option<LaunchOptions>, state: State<'_, GuiState>) -> R
     }
     state.stopping.store(false, Ordering::SeqCst);
 
+    let mut options = options.unwrap_or_default();
+    if options.lang.is_none() {
+        let stored = state
+            .log_lang
+            .lock()
+            .map_err(|_| "로그 언어 상태를 읽을 수 없습니다.".to_owned())?;
+        options.lang = *stored;
+    }
+
     let result = state.sender().and_then(|sender| {
         sender
-            .send(Action::Start(options.unwrap_or_default()))
+            .send(Action::Start(options))
             .map_err(|_| "서버 시작 요청을 전달하지 못했습니다.".to_owned())
     });
     if result.is_err() {
@@ -134,6 +161,127 @@ fn send_command(command: String, state: State<'_, GuiState>) -> Result<(), Strin
         .sender()?
         .send(Action::Command(command.to_owned()))
         .map_err(|_| "서버에 명령을 전달하지 못했습니다.".to_owned())
+}
+
+#[tauri::command]
+fn set_gpu_accel(enabled: bool) -> bool {
+    ferrite_server::game::gpu_worldgen::set_enabled(enabled);
+    ferrite_server::game::gpu_worldgen::is_enabled()
+}
+
+/// Switches the live GUI and server log language without restarting the server.
+#[tauri::command]
+fn set_log_language(lang: String, state: State<'_, GuiState>) -> Result<String, String> {
+    let parsed = super::log_i18n::LogLang::parse(&lang)
+        .ok_or_else(|| format!("지원하지 않는 언어 코드입니다: {lang}"))?;
+    *state
+        .log_lang
+        .lock()
+        .map_err(|_| "로그 언어 상태를 저장할 수 없습니다.".to_owned())? = Some(parsed);
+    super::log_i18n::set_active_lang(parsed);
+    Ok(lang)
+}
+
+/// Persists Settings-tab options into `ferrite.toml` (creating `.bak` when overwriting).
+#[tauri::command]
+fn save_settings(options: LaunchOptions, state: State<'_, GuiState>) -> Result<(), String> {
+    if state.active.load(Ordering::SeqCst) {
+        return Err("서버가 실행 중일 때는 설정 파일을 저장할 수 없습니다.".to_owned());
+    }
+    let raw = std::fs::read_to_string("ferrite.toml")
+        .unwrap_or_else(|_| super::DEFAULT_CONFIG.to_owned());
+    let mut table: toml::Table =
+        toml::from_str(&raw).map_err(|e| format!("ferrite.toml 파싱 오류: {e}"))?;
+
+    if let Some(storage) = options.storage {
+        let s = match storage {
+            StorageMode::Fworld => "fworld",
+            StorageMode::Anvil => "anvil",
+        };
+        table.insert("storage".into(), toml::Value::String(s.into()));
+    }
+    if let Some(comp) = options.compression {
+        let s = match comp {
+            CompressionMode::Auto => "auto",
+            CompressionMode::Lz4 => "lz4",
+            CompressionMode::Zlib => "zlib",
+            CompressionMode::Gzip => "gzip",
+            CompressionMode::None => "none",
+        };
+        table.insert("compression".into(), toml::Value::String(s.into()));
+    }
+    if let Some(threads) = options.threads {
+        table.insert("threads".into(), toml::Value::Integer(threads as i64));
+    }
+    if let Some(lp) = options.lighting_pool {
+        table.insert("lighting-pool".into(), toml::Value::Boolean(lp));
+    }
+    if let Some(gpu) = options.gpu_accel {
+        table.insert("gpu-accel".into(), toml::Value::Boolean(gpu));
+    }
+    if let Some(thr) = options.compression_threshold {
+        table.insert(
+            "compression-threshold".into(),
+            toml::Value::Integer(i64::from(thr)),
+        );
+    }
+
+    let net_entry = table
+        .entry("network")
+        .or_insert_with(|| toml::Value::Table(toml::Table::new()));
+    if let Some(net) = net_entry.as_table_mut() {
+        if let Some(lvl) = options.compression_level {
+            net.insert(
+                "compression-level".into(),
+                toml::Value::Integer(i64::from(lvl)),
+            );
+        }
+        if let Some(skip) = options.skip_incompressible {
+            net.insert("skip-incompressible".into(), toml::Value::Boolean(skip));
+        }
+        if let Some(offload) = options.writer_offload_bytes {
+            net.insert(
+                "writer-offload-bytes".into(),
+                toml::Value::Integer(offload as i64),
+            );
+        }
+        if let Some(linger) = options.batch_linger_ms {
+            net.insert(
+                "batch-linger-ms".into(),
+                toml::Value::Integer(linger as i64),
+            );
+        }
+        if let Some(max_c) = options.max_connections {
+            net.insert("max-connections".into(), toml::Value::Integer(max_c as i64));
+        }
+    }
+
+    let rendered = toml::to_string_pretty(&table).map_err(|e| format!("TOML 직렬화 오류: {e}"))?;
+    toml::from_str::<super::Config>(&rendered).map_err(|e| format!("설정 검증 오류: {e}"))?;
+    if std::path::Path::new("ferrite.toml").exists() {
+        let _ = std::fs::copy("ferrite.toml", "ferrite.toml.bak");
+    }
+    std::fs::write("ferrite.toml", rendered).map_err(|e| format!("저장 실패: {e}"))
+}
+
+/// Creates a one-click timestamped `.fworld` snapshot in `backups/`.
+#[tauri::command]
+fn create_snapshot() -> Result<String, String> {
+    let config: super::Config = std::fs::read_to_string("ferrite.toml")
+        .ok()
+        .and_then(|s| toml::from_str(&s).ok())
+        .unwrap_or_default();
+    let world_path = config
+        .world
+        .unwrap_or_else(|| std::path::PathBuf::from("world"));
+    let fworld = ferrite_server::backup::resolve_fworld_path(&world_path);
+    let created = ferrite_server::backup::create_fworld_snapshot(
+        &fworld,
+        std::path::Path::new("backups"),
+        config.backup_keep.max(6),
+    )
+    .map_err(|e| format!("스냅샷 생성 실패: {e}"))?;
+    Ok(created.display().to_string())
 }
 
 #[tauri::command]
@@ -422,12 +570,17 @@ pub(super) fn run() -> anyhow::Result<()> {
             active: AtomicBool::new(false),
             stopping: AtomicBool::new(false),
             closing: AtomicBool::new(false),
+            log_lang: Mutex::new(None),
         })
         .invoke_handler(tauri::generate_handler![
             server_info,
             start_server,
             stop_server,
             send_command,
+            set_gpu_accel,
+            set_log_language,
+            save_settings,
+            create_snapshot,
             dashboard_snapshot,
             read_config_file,
             write_config_file,

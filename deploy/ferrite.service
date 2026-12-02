@@ -1,0 +1,23 @@
+[Unit]
+Description=Ferrite Minecraft Java 26.3 Server
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=ferrite
+Group=ferrite
+WorkingDirectory=/var/lib/ferrite
+ExecStart=/usr/local/bin/ferrite-server --headless --storage fworld --lighting-pool --gpu-accel
+KillSignal=SIGTERM
+TimeoutStopSec=45
+Restart=on-failure
+RestartSec=5
+LimitNOFILE=65536
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/ferrite
+
+[Install]
+WantedBy=multi-user.target

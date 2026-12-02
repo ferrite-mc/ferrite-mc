@@ -36,8 +36,16 @@ const FLAG_CHECKSUM_XXH32: u8 = 0x01;
 const MIN_CHUNK_ENTRY_BYTES: usize = 12;
 const PARALLEL_CHUNK_THRESHOLD: usize = 16;
 
-/// Hard ceiling on uncompressed `.fworld` payload size (512 MiB) to bound decompression bombs.
+/// In-memory ceiling on a `.fworld` blob's uncompressed payload (512 MiB) to bound decompression
+/// bombs for whole-blob [`Fworld::decode_from_bytes`] callers.
 pub const MAX_FWORLD_UNCOMPRESSED_BYTES: usize = 512 * 1024 * 1024;
+
+/// Streaming ceiling for `.fworld` files read from disk (16 GiB, saturating on 32-bit targets).
+///
+/// v4 widened the total-size field to `u64` to cross the v3 4 GiB boundary, so file loads
+/// ([`FworldColdStore::read_file`], [`Fworld::read_file`]) use this larger bound while still
+/// rejecting crafted headers before allocation.
+pub const MAX_FWORLD_FILE_UNCOMPRESSED_BYTES: usize = 16usize.saturating_mul(1024 * 1024 * 1024);
 
 /// Compression algorithm applied to `.fworld` chunk payloads.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -218,19 +226,50 @@ impl FworldColdStore {
             }
             n += read;
         }
-        if n == HEADER_LEN_V3
-            && &hdr[0..4] == MAGIC
-            && u16::from_be_bytes([hdr[4], hdr[5]]) == VERSION_V3
-        {
-            let file_compression = BlobCompression::from_u8(hdr[6])?;
-            if file_compression == target_compression {
-                return Self::decode_v3_cold_stream(&hdr, reader, MAX_FWORLD_UNCOMPRESSED_BYTES);
+        if n == HEADER_LEN_V3 && &hdr[0..4] == MAGIC {
+            let version = u16::from_be_bytes([hdr[4], hdr[5]]);
+            if version == VERSION_V3 {
+                let file_compression = BlobCompression::from_u8(hdr[6])?;
+                if file_compression == target_compression {
+                    let declared_total = u32::from_be_bytes(hdr[24..28].try_into().unwrap()) as u64;
+                    return Self::decode_v3_or_v4_cold_stream(
+                        &hdr,
+                        HEADER_LEN_V3,
+                        declared_total,
+                        reader,
+                        MAX_FWORLD_FILE_UNCOMPRESSED_BYTES,
+                    );
+                }
+            } else if version == VERSION_V4 {
+                let file_compression = BlobCompression::from_u8(hdr[6])?;
+                if file_compression == target_compression {
+                    let mut tail = [0u8; HEADER_LEN_V4 - HEADER_LEN_V3];
+                    reader.read_exact(&mut tail).map_err(|err| {
+                        if err.kind() == std::io::ErrorKind::UnexpectedEof {
+                            BlobError::Truncated
+                        } else {
+                            BlobError::Io(err)
+                        }
+                    })?;
+                    let mut total_bytes = [0u8; 8];
+                    total_bytes[0..4].copy_from_slice(&hdr[24..28]);
+                    total_bytes[4..8].copy_from_slice(&tail);
+                    let declared_total = u64::from_be_bytes(total_bytes);
+                    return Self::decode_v3_or_v4_cold_stream(
+                        &hdr,
+                        HEADER_LEN_V4,
+                        declared_total,
+                        reader,
+                        MAX_FWORLD_FILE_UNCOMPRESSED_BYTES,
+                    );
+                }
             }
         }
         let mut data = Vec::with_capacity(n);
         data.extend_from_slice(&hdr[..n]);
         reader.read_to_end(&mut data)?;
-        let world = Fworld::decode_from_bytes(&data)?;
+        let world =
+            Fworld::decode_from_bytes_with_limit(&data, MAX_FWORLD_FILE_UNCOMPRESSED_BYTES)?;
         let mut store = Self::new(world.spawn, target_compression);
         let entries: Vec<_> = world.chunks.into_iter().collect();
         let workers = parallel_workers(entries.len(), target_compression);
@@ -270,8 +309,10 @@ impl FworldColdStore {
         Ok(store)
     }
 
-    fn decode_v3_cold_stream(
+    fn decode_v3_or_v4_cold_stream(
         hdr: &[u8; HEADER_LEN_V3],
+        header_len: usize,
+        declared_total: u64,
         mut reader: std::io::BufReader<std::fs::File>,
         max_uncompressed_bytes: usize,
     ) -> Result<Self, BlobError> {
@@ -282,8 +323,7 @@ impl FworldColdStore {
             i32::from_be_bytes(hdr[16..20].try_into().unwrap()),
         ];
         let count = u32::from_be_bytes(hdr[20..24].try_into().unwrap()) as usize;
-        let declared_total = u32::from_be_bytes(hdr[24..28].try_into().unwrap()) as usize;
-        if declared_total > max_uncompressed_bytes {
+        if declared_total > max_uncompressed_bytes as u64 {
             return Err(BlobError::PayloadTooLarge {
                 max: max_uncompressed_bytes,
             });
@@ -292,7 +332,7 @@ impl FworldColdStore {
             .get_ref()
             .metadata()
             .ok()
-            .map(|meta| meta.len().saturating_sub(HEADER_LEN_V3 as u64));
+            .map(|meta| meta.len().saturating_sub(header_len as u64));
         if let Some(remaining) = remaining_bytes
             && (count as u64) > remaining / (RECORD_HEADER_LEN_V3 as u64)
         {
@@ -374,17 +414,28 @@ impl FworldColdStore {
                     })?;
             payload_bytes += RECORD_HEADER_LEN_V3 + rec.stored.len();
         }
-        let total_raw_u32 = u32::try_from(total_raw).map_err(|_| BlobError::PayloadTooLarge {
-            max: MAX_FWORLD_UNCOMPRESSED_BYTES,
-        })?;
-        let mut out = Vec::with_capacity(HEADER_LEN_V3 + payload_bytes);
-        write_v3_header(
-            &mut out,
-            self.compression,
-            self.spawn,
-            entries.len() as u32,
-            total_raw_u32,
-        );
+        let use_v4 = total_raw > u32::MAX as usize;
+        let hdr_len = if use_v4 { HEADER_LEN_V4 } else { HEADER_LEN_V3 };
+        let mut out = Vec::with_capacity(hdr_len + payload_bytes);
+        if use_v4 {
+            out.extend_from_slice(MAGIC);
+            out.extend_from_slice(&VERSION_V4.to_be_bytes());
+            out.push(self.compression as u8);
+            out.push(FLAG_CHECKSUM_XXH32);
+            for coord in self.spawn {
+                out.extend_from_slice(&coord.to_be_bytes());
+            }
+            out.extend_from_slice(&(entries.len() as u32).to_be_bytes());
+            out.extend_from_slice(&(total_raw as u64).to_be_bytes());
+        } else {
+            write_v3_header(
+                &mut out,
+                self.compression,
+                self.spawn,
+                entries.len() as u32,
+                total_raw as u32,
+            );
+        }
         for (&(x, z), rec) in entries {
             out.extend_from_slice(&x.to_be_bytes());
             out.extend_from_slice(&z.to_be_bytes());
@@ -405,19 +456,21 @@ impl FworldColdStore {
                 total_raw
                     .checked_add(rec.raw_len as usize)
                     .ok_or(BlobError::PayloadTooLarge {
-                        max: MAX_FWORLD_UNCOMPRESSED_BYTES,
+                        max: MAX_FWORLD_FILE_UNCOMPRESSED_BYTES,
                     })?;
         }
-        let total_raw_u32 = u32::try_from(total_raw).map_err(|_| BlobError::PayloadTooLarge {
-            max: MAX_FWORLD_UNCOMPRESSED_BYTES,
-        })?;
-        let mut hdr = Vec::with_capacity(HEADER_LEN_V3);
-        write_v3_header(
+        let total_raw = total_raw as u64;
+        let mut hdr = Vec::with_capacity(if total_raw > u64::from(u32::MAX) {
+            HEADER_LEN_V4
+        } else {
+            HEADER_LEN_V3
+        });
+        write_v3_or_v4_header(
             &mut hdr,
             self.compression,
             self.spawn,
             entries.len() as u32,
-            total_raw_u32,
+            total_raw,
         );
         writer.write_all(&hdr)?;
         for (&(x, z), rec) in entries {
@@ -576,22 +629,31 @@ impl Fworld {
         self.clone()
     }
 
-    /// Encodes the entire world into a parallel-compressed, integrity-checked `FWRD` v3 `.fworld` blob.
+    /// Encodes the entire world into a parallel-compressed, integrity-checked `FWRD` blob.
+    ///
+    /// Writes v3 while the total uncompressed size fits `u32`; worlds past the 4 GiB boundary are
+    /// emitted as v4 (`u64` total) automatically. Worlds larger than
+    /// [`MAX_FWORLD_FILE_UNCOMPRESSED_BYTES`] must be streamed with
+    /// [`FworldColdStore::encode_into_writer`] instead of materializing one `Vec`.
     pub fn encode_to_bytes(&self, compression: BlobCompression) -> Result<Vec<u8>, BlobError> {
         let mut entries: Vec<(&(i32, i32), &Vec<u8>)> = self.chunks.iter().collect();
         entries.sort_by_key(|&(&(x, z), _)| (z, x));
 
-        let mut total_raw = 0usize;
+        let mut total_raw = 0u64;
         for (_, raw) in &entries {
-            total_raw = total_raw
-                .checked_add(raw.len())
-                .ok_or(BlobError::PayloadTooLarge {
-                    max: MAX_FWORLD_UNCOMPRESSED_BYTES,
-                })?;
+            total_raw =
+                total_raw
+                    .checked_add(raw.len() as u64)
+                    .ok_or(BlobError::PayloadTooLarge {
+                        max: MAX_FWORLD_FILE_UNCOMPRESSED_BYTES,
+                    })?;
         }
-        let total_raw_u32 = u32::try_from(total_raw).map_err(|_| BlobError::PayloadTooLarge {
-            max: MAX_FWORLD_UNCOMPRESSED_BYTES,
-        })?;
+        if total_raw > MAX_FWORLD_FILE_UNCOMPRESSED_BYTES as u64 {
+            return Err(BlobError::PayloadTooLarge {
+                max: MAX_FWORLD_FILE_UNCOMPRESSED_BYTES,
+            });
+        }
+        let use_v4 = total_raw > u64::from(u32::MAX);
 
         let records = compress_entries_parallel(&entries, compression)?;
         let payload_bytes: usize = records
@@ -599,13 +661,14 @@ impl Fworld {
             .map(|(_, _, _, stored)| RECORD_HEADER_LEN_V3 + stored.len())
             .sum();
 
-        let mut out = Vec::with_capacity(HEADER_LEN_V3 + payload_bytes);
-        write_v3_header(
+        let header_len = if use_v4 { HEADER_LEN_V4 } else { HEADER_LEN_V3 };
+        let mut out = Vec::with_capacity(header_len + payload_bytes);
+        write_v3_or_v4_header(
             &mut out,
             compression,
             self.spawn,
             records.len() as u32,
-            total_raw_u32,
+            total_raw,
         );
         for ((x, z), raw_len, checksum, stored) in records {
             out.extend_from_slice(&x.to_be_bytes());
@@ -618,7 +681,7 @@ impl Fworld {
         Ok(out)
     }
 
-    /// Decodes a `.fworld` blob (`FWRD` v3 or legacy v2) into memory using [`MAX_FWORLD_UNCOMPRESSED_BYTES`].
+    /// Decodes a `.fworld` blob (`FWRD` v3/v4 or legacy v2) into memory using [`MAX_FWORLD_UNCOMPRESSED_BYTES`].
     pub fn decode_from_bytes(data: &[u8]) -> Result<Self, BlobError> {
         Self::decode_from_bytes_with_limit(data, MAX_FWORLD_UNCOMPRESSED_BYTES)
     }
@@ -639,7 +702,8 @@ impl Fworld {
         }
         let version = u16::from_be_bytes([data[4], data[5]]);
         match version {
-            VERSION_V3 => decode_v3(data, max_uncompressed_bytes),
+            VERSION_V4 => decode_v3_or_v4(data, HEADER_LEN_V4, max_uncompressed_bytes),
+            VERSION_V3 => decode_v3_or_v4(data, HEADER_LEN_V3, max_uncompressed_bytes),
             VERSION_V2 => decode_v2(data, max_uncompressed_bytes),
             other => Err(BlobError::UnsupportedVersion(other)),
         }
@@ -647,7 +711,7 @@ impl Fworld {
 
     pub fn read_file(path: impl AsRef<Path>) -> Result<Self, BlobError> {
         let bytes = std::fs::read(path)?;
-        Self::decode_from_bytes(&bytes)
+        Self::decode_from_bytes_with_limit(&bytes, MAX_FWORLD_FILE_UNCOMPRESSED_BYTES)
     }
 
     pub fn write_file_atomic(
@@ -705,8 +769,35 @@ fn write_v3_header(
     out.extend_from_slice(&total_raw_len.to_be_bytes());
 }
 
-fn parse_v3_header(data: &[u8], max_uncompressed_bytes: usize) -> Result<HeaderV3, BlobError> {
-    if data.len() < HEADER_LEN_V3 {
+/// Appends an `FWRD` v3 header while the total fits `u32`, otherwise a v4 header with `u64` total.
+fn write_v3_or_v4_header(
+    out: &mut Vec<u8>,
+    compression: BlobCompression,
+    spawn: [i32; 3],
+    count: u32,
+    total_raw: u64,
+) {
+    if total_raw > u64::from(u32::MAX) {
+        out.extend_from_slice(MAGIC);
+        out.extend_from_slice(&VERSION_V4.to_be_bytes());
+        out.push(compression as u8);
+        out.push(FLAG_CHECKSUM_XXH32);
+        for coord in spawn {
+            out.extend_from_slice(&coord.to_be_bytes());
+        }
+        out.extend_from_slice(&count.to_be_bytes());
+        out.extend_from_slice(&total_raw.to_be_bytes());
+    } else {
+        write_v3_header(out, compression, spawn, count, total_raw as u32);
+    }
+}
+
+fn parse_v3_or_v4_header(
+    data: &[u8],
+    header_len: usize,
+    max_uncompressed_bytes: usize,
+) -> Result<HeaderV3, BlobError> {
+    if data.len() < header_len {
         return Err(BlobError::Truncated);
     }
     let compression = BlobCompression::from_u8(data[6])?;
@@ -716,13 +807,17 @@ fn parse_v3_header(data: &[u8], max_uncompressed_bytes: usize) -> Result<HeaderV
         i32::from_be_bytes(data[16..20].try_into().unwrap()),
     ];
     let count = u32::from_be_bytes(data[20..24].try_into().unwrap()) as usize;
-    let declared_total = u32::from_be_bytes(data[24..28].try_into().unwrap()) as usize;
-    if declared_total > max_uncompressed_bytes {
+    let declared_total: u64 = if header_len == HEADER_LEN_V4 {
+        u64::from_be_bytes(data[24..32].try_into().unwrap())
+    } else {
+        u64::from(u32::from_be_bytes(data[24..28].try_into().unwrap()))
+    };
+    if declared_total > max_uncompressed_bytes as u64 {
         return Err(BlobError::PayloadTooLarge {
             max: max_uncompressed_bytes,
         });
     }
-    let remaining_bytes = data.len().saturating_sub(HEADER_LEN_V3);
+    let remaining_bytes = data.len().saturating_sub(header_len);
     if count > remaining_bytes / RECORD_HEADER_LEN_V3 {
         return Err(BlobError::Truncated);
     }
@@ -790,10 +885,14 @@ fn compress_entries_parallel(
 type DecodeJob<'a> = ((i32, i32), usize, u32, &'a [u8]);
 type DecodedChunkBatch = Result<Vec<((i32, i32), Vec<u8>)>, BlobError>;
 
-fn decode_v3(data: &[u8], max_uncompressed_bytes: usize) -> Result<Fworld, BlobError> {
-    let header = parse_v3_header(data, max_uncompressed_bytes)?;
+fn decode_v3_or_v4(
+    data: &[u8],
+    header_len: usize,
+    max_uncompressed_bytes: usize,
+) -> Result<Fworld, BlobError> {
+    let header = parse_v3_or_v4_header(data, header_len, max_uncompressed_bytes)?;
     let check_crc = (data[7] & FLAG_CHECKSUM_XXH32) != 0;
-    let mut cursor = HEADER_LEN_V3;
+    let mut cursor = header_len;
     let mut total_raw = 0usize;
     let mut jobs: Vec<DecodeJob<'_>> = Vec::with_capacity(header.count);
     for _ in 0..header.count {
@@ -1176,5 +1275,86 @@ mod tests {
         );
         let _ = (s1, s2);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn fworld_v4_decode_and_cold_stream_roundtrip() {
+        let mut store = FworldColdStore::new([12, 70, -8], BlobCompression::Lz4);
+        let payload = b"ferrite-v4-chunk-payload-roundtrip";
+        store.insert_raw(3, -5, payload).unwrap();
+        let mut v4_bytes = Vec::new();
+        store.encode_into_writer_v4(&mut v4_bytes).unwrap();
+        assert_eq!(&v4_bytes[0..4], MAGIC);
+        assert_eq!(u16::from_be_bytes([v4_bytes[4], v4_bytes[5]]), VERSION_V4);
+
+        let decoded = Fworld::decode_from_bytes(&v4_bytes).unwrap();
+        assert_eq!(decoded.spawn, [12, 70, -8]);
+        assert_eq!(
+            decoded.chunks.get(&(3, -5)).map(Vec::as_slice),
+            Some(&payload[..])
+        );
+
+        let path =
+            std::env::temp_dir().join(format!("ferrite-v4-rt-{}.fworld", std::process::id()));
+        std::fs::write(&path, &v4_bytes).unwrap();
+        let cold = FworldColdStore::read_file(&path, BlobCompression::Lz4).unwrap();
+        assert_eq!(cold.spawn, [12, 70, -8]);
+        assert_eq!(cold.get_raw(3, -5).unwrap().as_deref(), Some(&payload[..]));
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn header_auto_selects_v4_past_the_u32_total_boundary() {
+        let mut v3 = Vec::new();
+        write_v3_or_v4_header(
+            &mut v3,
+            BlobCompression::Lz4,
+            [0, 64, 0],
+            1,
+            u64::from(u32::MAX),
+        );
+        assert_eq!(v3.len(), HEADER_LEN_V3);
+        assert_eq!(u16::from_be_bytes([v3[4], v3[5]]), VERSION_V3);
+        assert_eq!(u32::from_be_bytes(v3[24..28].try_into().unwrap()), u32::MAX);
+
+        let mut v4 = Vec::new();
+        write_v3_or_v4_header(
+            &mut v4,
+            BlobCompression::Lz4,
+            [0, 64, 0],
+            1,
+            u64::from(u32::MAX) + 1,
+        );
+        assert_eq!(v4.len(), HEADER_LEN_V4);
+        assert_eq!(u16::from_be_bytes([v4[4], v4[5]]), VERSION_V4);
+        assert_eq!(
+            u64::from_be_bytes(v4[24..32].try_into().unwrap()),
+            u64::from(u32::MAX) + 1
+        );
+    }
+
+    #[test]
+    fn accepts_v4_total_beyond_u32_when_records_stay_small() {
+        let mut blob = Vec::new();
+        write_v3_or_v4_header(
+            &mut blob,
+            BlobCompression::None,
+            [0, 64, 0],
+            1,
+            u64::from(u32::MAX) + 1,
+        );
+        blob.extend_from_slice(&0i32.to_be_bytes());
+        blob.extend_from_slice(&0i32.to_be_bytes());
+        blob.extend_from_slice(&5u32.to_be_bytes());
+        blob.extend_from_slice(&5u32.to_be_bytes());
+        blob.extend_from_slice(&xxh32(b"hello", 0).to_be_bytes());
+        blob.extend_from_slice(b"hello");
+
+        let world = Fworld::decode_from_bytes_with_limit(&blob, MAX_FWORLD_FILE_UNCOMPRESSED_BYTES)
+            .unwrap();
+        assert_eq!(
+            world.chunks.get(&(0, 0)).map(Vec::as_slice),
+            Some(&b"hello"[..])
+        );
     }
 }

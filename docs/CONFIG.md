@@ -20,6 +20,9 @@ Ferrite는 실행 디렉터리의 `ferrite.toml`을 읽습니다. 파일이 없�
 | `compression` | 문자열 (`auto`, `lz4`, `zlib`, `gzip`, `none`) | `"auto"` | 청크 압축 방식. `"auto"`는 Anvil에서 `zlib`, `.fworld`에서 `lz4`를 선택합니다. |
 | `threads` | 정수 (`usize`) | `0` (`auto`) | Tokio 런타임 및 `ferrite-region` 스케줄러 워커 스레드 수. `0` 또는 생략 시 시스템 병렬도(CPU 코어 수)를 사용합니다. |
 | `lighting-pool` | 불리언 (`bool`) | `false` | `ferrite-light`의 `LightPool`을 이용한 배치 병렬 라이팅 및 생성 청크 초기 라이트 계산을 활성화합니다. |
+| `gpu-accel` | 불리언 (`bool`) | `true` | `ferrite-gpu-worldgen` 플러그인 로드 시 GPU 가속 월드젠 및 대량 폭발 오프로드를 활성화합니다 (`false` 시 CPU/AVX2 폴백). |
+| `backup-interval-mins` | 정수 (`u64`) | `0` | 자동 `.fworld` 롤링 스냅샷 백업 주기(분). `0`이면 비활성화됩니다. |
+| `backup-keep` | 정수 (`usize`) | `6` | `backups/`에 유지할 최근 `.fworld` 스냅샷 개수. |
 | `forwarding` | 문자열 (`none`, `velocity`, `bungee`) | `"none"` | 프록시 플레이어 포워딩 방식. |
 | `whitelist` | 불리언 (`bool`) | `false` | `whitelist.json` 사용 여부. |
 
@@ -57,6 +60,8 @@ Ferrite는 실행 디렉터리의 `ferrite.toml`을 읽습니다. 파일이 없�
 - `--max-connections <N>`: 최대 동시 TCP 연결 수 (`0` = 무제한)
 - `--threads <N>`: Tokio 및 리전 스케줄러 워커 스레드 수 지정 (`0` = 자동)
 - `--lighting-pool`: `ferrite-light` 병렬 라이팅 풀 활성화
+- `--gpu-accel[=<true|false>]`: GPU 가속 월드젠/폭발 오프로드 켜기/끄기 (기본값 `true`)
+- `--no-gpu-accel`: GPU 가속 비활성화 (CPU/AVX2 폴백)
 - `--world <PATH>`: 월드 디렉터리 또는 `.fworld` 블롭 경로 지정
 - `--generator <rust|superflat>`: 지형 생성기 선택
 - `-h`, `--help`: CLI 도움말 출력
