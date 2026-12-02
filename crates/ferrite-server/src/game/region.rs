@@ -3075,6 +3075,25 @@ impl Player {
         }
         let pos = [pos.x, pos.y, pos.z];
         self.changed_blocks.push(pos);
+        if self.gamemode == 0
+            && u16::try_from(state).is_ok_and(|s| {
+                usize::from(s) < ferrite_data::blocks::STATE_COUNT
+                    && ferrite_data::block_props::get(s).hardness > 0.0
+            })
+        {
+            let selected = self.inventory.selected;
+            let cost = if self
+                .inventory
+                .selected_item()
+                .name()
+                .is_some_and(|n| n.ends_with("_sword") || n == "minecraft:trident")
+            {
+                2
+            } else {
+                1
+            };
+            self.wear_slot_by(selected, cost, false);
+        }
         if let Some(source) = &self.source {
             let name = u16::try_from(state)
                 .ok()
@@ -3911,7 +3930,6 @@ impl Player {
         );
         self.sync_containers();
     }
-
     /// Writes plugin item metadata onto the stack in a slot; an empty slot is ignored.
     fn set_item_meta(&mut self, slot: u8, meta: &ItemMetaFields) {
         let slot = usize::from(slot);
@@ -3929,7 +3947,6 @@ impl Player {
         );
         self.sync_containers();
     }
-
     /// Points the filled map in `slot` at saved map `id`; any other stack is left alone.
     fn set_item_map_id(&mut self, slot: u8, id: i32) {
         let slot = usize::from(slot);
@@ -3949,7 +3966,6 @@ impl Player {
         );
         self.sync_containers();
     }
-
     /// Sets the wear of the stack in a slot; an empty slot or an item that cannot wear is ignored.
     fn set_item_damage(&mut self, slot: u8, damage: i32) {
         let slot = usize::from(slot);
@@ -3968,6 +3984,121 @@ impl Player {
             },
         );
         self.sync_containers();
+    }
+
+    /// Broadcasts `pkt` to every other player currently tracking this player's chunk.
+    fn broadcast_chunk_others(&self, pkt: Outbound) {
+        let chunk = (self.chunk.0, self.chunk.1);
+        for (viewer, (world, loaded, outbound)) in self.tracking.lock().unwrap().iter() {
+            if *viewer != self.uuid && *world == self.world_id && loaded.contains(&chunk) {
+                let _ = outbound.send(pkt.clone());
+            }
+        }
+    }
+
+    /// Broadcasts all 6 player equipment slots (`SetEquipment`) to other players tracking this chunk.
+    pub(crate) fn broadcast_equipment(&self) {
+        let slots = vec![
+            (0u8, self.inventory.selected_item().clone()),
+            (1u8, self.inventory.get(ferrite_inventory::OFFHAND).clone()),
+            (2u8, self.inventory.get(ferrite_inventory::FEET).clone()),
+            (3u8, self.inventory.get(ferrite_inventory::LEGS).clone()),
+            (4u8, self.inventory.get(ferrite_inventory::CHEST).clone()),
+            (5u8, self.inventory.get(ferrite_inventory::HEAD).clone()),
+        ];
+        self.broadcast_chunk_others(packet(&SetEquipment {
+            entity_id: VarInt(self.entity),
+            slots,
+        }));
+    }
+
+    /// Wears `slot` by `amount` durability (respecting `Unbreaking` and creative mode),
+    /// removing the item and playing `entity.item.break` if it reaches `max_damage`.
+    pub(crate) fn wear_slot_by(&mut self, slot: usize, amount: i32, is_armor: bool) {
+        if self.gamemode == 1 || amount <= 0 {
+            return;
+        }
+        let stack = self.inventory.get(slot).clone();
+        let Some(max) = ferrite_item::item_defaults(stack.item).and_then(|d| d.max_damage) else {
+            return;
+        };
+        if stack.is_empty() || max <= 0 {
+            return;
+        }
+        let unbreaking = combat::enchantment_level(&stack, "minecraft:unbreaking").max(0);
+        let mut applied = 0i32;
+        for _ in 0..amount {
+            let skip = if unbreaking > 0 {
+                if is_armor {
+                    // Vanilla `DigDurabilityEnchantment`: armor ignores damage with 40/(L+1)% neg -> 60 + 40/(L+1)% chance to apply.
+                    self.rng.next_f32() >= 0.6 && self.rng.next_int(unbreaking + 1) > 0
+                } else {
+                    self.rng.next_int(unbreaking + 1) > 0
+                }
+            } else {
+                false
+            };
+            if !skip {
+                applied += 1;
+            }
+        }
+        if applied == 0 {
+            return;
+        }
+        let item_name = stack.name().map(str::to_owned);
+        let next_damage = stack.damage() + applied;
+        let broke = next_damage >= max;
+        let updated = if broke {
+            ferrite_item::ItemStack::empty()
+        } else {
+            match worn_stack(stack, next_damage) {
+                Some(s) => s,
+                None => return,
+            }
+        };
+        self.inventory.set(slot, updated.clone());
+        send(
+            self,
+            &SetPlayerInventory {
+                slot: VarInt(slot as i32),
+                item: updated,
+            },
+        );
+        self.sync_containers();
+        if broke {
+            if let Some(sound) =
+                ferrite_data::registries::id("minecraft:sound_event", "minecraft:entity.item.break")
+            {
+                let pkt = packet(&SoundEffect {
+                    sound: super::commands_extras::sound_holder(sound),
+                    source: VarInt(7),
+                    x: (self.pos[0] * 8.0) as i32,
+                    y: (self.pos[1] * 8.0) as i32,
+                    z: (self.pos[2] * 8.0) as i32,
+                    volume: 0.8,
+                    pitch: 0.9,
+                    seed: 0,
+                });
+                let _ = self.outbound.send(pkt.clone());
+                self.broadcast_chunk_others(pkt);
+            }
+            if matches!(
+                slot,
+                ferrite_inventory::FEET
+                    | ferrite_inventory::LEGS
+                    | ferrite_inventory::CHEST
+                    | ferrite_inventory::HEAD
+                    | ferrite_inventory::OFFHAND
+            ) || slot == self.inventory.selected
+            {
+                self.broadcast_equipment();
+            }
+        }
+        self.note_plain(super::recipe_unlock::PlainEvent {
+            trigger: "minecraft:item_durability_changed",
+            item: item_name,
+            ..Default::default()
+        });
     }
 
     /// `/give`: places the stack back in the inventory, dropping what does not fit.
@@ -4213,6 +4344,7 @@ impl Player {
         }
         // `LivingEntity.getDamageAfterArmorAbsorb`: armor defense + toughness when not bypassed,
         // followed by Resistance potion and Protection enchantments (`getDamageAfterMagicAbsorb`).
+        let raw_amount = amount;
         let armor = combat::armor_stats(&[
             self.inventory.get(ferrite_inventory::FEET),
             self.inventory.get(ferrite_inventory::LEGS),
@@ -4254,6 +4386,18 @@ impl Player {
         if !self.survival.damage(kind, amount) {
             return false;
         }
+        // Vanilla `LivingEntity.hurtArmor`: non-bypassing damage wears equipped armor pieces.
+        if !kind.bypasses_armor() && raw_amount > 0.0 {
+            let armor_wear = (raw_amount / 4.0).floor().max(1.0) as i32;
+            for slot in [
+                ferrite_inventory::FEET,
+                ferrite_inventory::LEGS,
+                ferrite_inventory::CHEST,
+                ferrite_inventory::HEAD,
+            ] {
+                self.wear_slot_by(slot, armor_wear, true);
+            }
+        }
         // `Player.hurt` -> `causeFoodExhaustion(source.getFoodExhaustion())`.
         self.survival.food.add_exhaustion(exhaustion);
         self.breaking = None;
@@ -4265,13 +4409,12 @@ impl Player {
         }
         // Vanilla `ServerPlayer.die` sends the combat-kill packet before the zero-health update,
         // so fatal damage is synced by the region's death processing instead.
-        send(
-            self,
-            &HurtAnimation {
-                id: VarInt(self.entity),
-                yaw: self.yaw,
-            },
-        );
+        let hurt_pkt = packet(&HurtAnimation {
+            id: VarInt(self.entity),
+            yaw: self.yaw,
+        });
+        let _ = self.outbound.send(hurt_pkt.clone());
+        self.broadcast_chunk_others(hurt_pkt);
         let hurt_sound = if self.survival.dead {
             "minecraft:entity.player.death"
         } else if kind.is_fire() {
@@ -4282,19 +4425,18 @@ impl Player {
             "minecraft:entity.player.hurt"
         };
         if let Some(sound) = ferrite_data::registries::id("minecraft:sound_event", hurt_sound) {
-            send(
-                self,
-                &SoundEffect {
-                    sound: super::commands_extras::sound_holder(sound),
-                    source: VarInt(7), // SoundSource.PLAYERS
-                    x: (self.pos[0] * 8.0) as i32,
-                    y: (self.pos[1] * 8.0) as i32,
-                    z: (self.pos[2] * 8.0) as i32,
-                    volume: 1.0,
-                    pitch: 1.0,
-                    seed: 0,
-                },
-            );
+            let sound_pkt = packet(&SoundEffect {
+                sound: super::commands_extras::sound_holder(sound),
+                source: VarInt(7), // SoundSource.PLAYERS
+                x: (self.pos[0] * 8.0) as i32,
+                y: (self.pos[1] * 8.0) as i32,
+                z: (self.pos[2] * 8.0) as i32,
+                volume: 1.0,
+                pitch: 1.0,
+                seed: 0,
+            });
+            let _ = self.outbound.send(sound_pkt.clone());
+            self.broadcast_chunk_others(sound_pkt);
         }
         if !self.survival.dead {
             self.sync_health();
@@ -6665,10 +6807,19 @@ impl Player {
             match msg {
                 ServerboundPlay::PlayerAction(p) if matches!(p.status.0, 3..=6) => {
                     match p.status.0 {
-                        3 => self.drop_selected(true),
-                        4 => self.drop_selected(false),
+                        3 => {
+                            self.drop_selected(true);
+                            self.broadcast_equipment();
+                        }
+                        4 => {
+                            self.drop_selected(false);
+                            self.broadcast_equipment();
+                        }
                         5 => self.release_use(),
-                        _ => self.swap_hands(),
+                        _ => {
+                            self.swap_hands();
+                            self.broadcast_equipment();
+                        }
                     }
                 }
                 ServerboundPlay::Attack(p) => self.attacks.push(p.entity_id.0),
@@ -6683,6 +6834,7 @@ impl Player {
                     if trader.refresh(self) {
                         self.handle_container_click(p);
                         trader.commit(self);
+                        self.broadcast_equipment();
                     }
                 }
                 ServerboundPlay::ContainerButtonClick(p) => self.handle_container_button(p),
@@ -7016,14 +7168,21 @@ impl Player {
                 ServerboundPlay::ContainerSlotStateChanged(p) => {
                     self.handle_container_slot_state(p);
                 }
-                ServerboundPlay::Punch | ServerboundPlay::ClientTickEnd => {}
+                ServerboundPlay::Punch => {
+                    self.broadcast_chunk_others(packet(&Animate {
+                        id: VarInt(self.entity),
+                        action: 0,
+                    }));
+                }
+                ServerboundPlay::ClientTickEnd => {}
                 ServerboundPlay::SetHeldItem(p) => {
                     // Vanilla `handleSetCarriedItem` ignores slots outside the hotbar.
                     if (0..=8).contains(&p.slot) {
+                        let changed = p.slot as usize != self.inventory.selected;
                         self.using_bow = false;
                         self.bow_charge = 0;
                         self.blocking = false;
-                        if p.slot as usize != self.inventory.selected
+                        if changed
                             && self
                                 .survival
                                 .eating
@@ -7032,9 +7191,15 @@ impl Player {
                             self.survival.eating = None;
                         }
                         self.inventory.selected = p.slot as usize;
+                        if changed {
+                            self.broadcast_equipment();
+                        }
                     }
                 }
-                ServerboundPlay::CreativeSlot(p) => self.handle_creative_slot(p),
+                ServerboundPlay::CreativeSlot(p) => {
+                    self.handle_creative_slot(p);
+                    self.broadcast_equipment();
+                }
                 ServerboundPlay::Confirm(p) => {
                     if self.pending_teleport == Some(p.id.0) {
                         self.pending_teleport = None;
@@ -15177,6 +15342,7 @@ impl Region {
                     },
                 );
             }
+            let hit_any = !hurt_keys.is_empty() || !pvp_hits.is_empty();
             for (key, critical, swept, died, strength) in hurt_keys {
                 let Some(data) = self.entities.data(key) else {
                     continue;
@@ -15253,6 +15419,18 @@ impl Region {
                 {
                     victim.survival.fire_ticks = victim.survival.fire_ticks.max(fire_lvl * 80);
                 }
+            }
+            if hit_any && let Some(p) = self.players.get_mut(&uuid) {
+                let selected = p.inventory.selected;
+                let cost = if stack
+                    .name()
+                    .is_some_and(|n| n.ends_with("_sword") || n == "minecraft:trident")
+                {
+                    1
+                } else {
+                    2
+                };
+                p.wear_slot_by(selected, cost, false);
             }
             // A broken end crystal explodes with power 6 and no fire.
             for at in crystals {
