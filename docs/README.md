@@ -1,10 +1,11 @@
 # Documentation map
 
-Current as of **2026-12-01 (`v1.1.0`)**.
+Current as of **2026-12-02 (`v1.0.0`)**.
 
 ## Current references
 
-- [`../README.md`](../README.md) (English, default) / [`../README.ko.md`](../README.ko.md) (한국어) — v1.1.0 benchmarks, strengths vs Pumpkin & Paper/Folia, worldgen oracle parity, architecture, quick start, and crate map.
+- [`release-notes-v1.0.md`](release-notes-v1.0.md) — official 1.0.0 release notes and packages.
+- [`../README.md`](../README.md) (English, default) / [`../README.ko.md`](../README.ko.md) (한국어) — v1.0.0 benchmarks, strengths vs Pumpkin & Paper/Folia, worldgen oracle parity, architecture, quick start, and crate map.
 - [`handoff/2026-12-01-worldgen-complete.md`](handoff/2026-12-01-worldgen-complete.md) — v1.0.0 worldgen parity report (Overworld/Nether/End oracle numbers, 20 non-Jigsaw structures, 2.37× optimization).
 - [`handoff/2026-11-29-current-state.md`](handoff/2026-11-29-current-state.md) — 800-bot benchmark, mimalloc & PGO measurements.
 - [`BACKLOG.md`](BACKLOG.md) — single open work queue.

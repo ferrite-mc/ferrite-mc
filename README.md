@@ -29,11 +29,11 @@
 
 ---
 
-## ⚡ v1.2.0 Final Benchmarks
+## ⚡ v1.0.0 Final Benchmarks
 
 > Host: 12-vCPU Intel Xeon Platinum 8358 (`2.60GHz`), 62 GiB RAM, Linux, OpenJDK `25.0.5.1`, `rustc` Edition 2024 (`release`, `lto = "fat"`, `mimalloc`).
 
-### 1) `v1.2.0` E2E Concurrency (`bots`, 30 s walk, `2026-12-02`)
+### 1) `v1.0.0` E2E Concurrency (`bots`, 30 s walk, `2026-12-02`)
 
 | Workload / Bots | Joined / Walked | Join `p50` / `p99` | Avg MSPT (`p50` / `p99`) | RSS | Cache Hit | Throughput |
 |---|---:|---:|---:|---:|---:|---:|
@@ -71,7 +71,7 @@
 | **100-Bot Play Enter (`p50` / `p99`)** | **`45.59 / 60.82 ms`** | `3,427.23 / 6,571.28 ms` | `113.98 / 219.90 ms` | `602.62 / 2,526.74 ms` | `181.73 / 730.64 ms` |
 | **100-Bot Peak `VmRSS`** | **`142.8 MB`** | `2,526.85 MB` | `624.95 MB` | `2,585.61 MB` | `2,095.33 MB` |
 
-<sub>Detailed reports: [2026-12-02 Comprehensive Benchmark](docs/perf/2026-12-01/README.md) · [2026-11-28 800-Bot Analysis](docs/perf/2026-11-28/800-bots.md) · [2026-11-25 Baseline](docs/perf/2026-11-25/README.md) · [2026-11-21 Lighting Pool](docs/perf/2026-11-21/lighting-bench.md)</sub>
+<sub>Measured on the v1.0.0 release tree; the detailed 2026-12-02 report retains its original v1.2.0 label. Detailed reports: [2026-12-02 Comprehensive Benchmark](docs/perf/2026-12-01/README.md) · [2026-11-28 800-Bot Analysis](docs/perf/2026-11-28/800-bots.md) · [2026-11-25 Baseline](docs/perf/2026-11-25/README.md) · [2026-11-21 Lighting Pool](docs/perf/2026-11-21/lighting-bench.md)</sub>
 
 ---
 
