@@ -5,6 +5,7 @@ pub mod proxy_protocol;
 pub mod rate_limit;
 mod raw;
 pub mod settings;
+pub mod stats;
 mod wire;
 use anyhow::{Context, Result, bail, ensure};
 use ferrite_protocol::{
@@ -302,6 +303,7 @@ pub async fn serve(listener: TcpListener, config: ServerConfig) -> Result<()> {
             && !limiter.check(peer.ip(), std::time::Instant::now())
         {
             tracing::warn!(%peer, "dropping TCP connection: IP connection rate limit exceeded");
+            stats::connection_dropped();
             continue;
         }
         let permit = match &conn_slots {
@@ -309,6 +311,7 @@ pub async fn serve(listener: TcpListener, config: ServerConfig) -> Result<()> {
                 Ok(permit) => Some(permit),
                 Err(_) => {
                     tracing::warn!(%peer, "dropping TCP connection: max_connections limit reached");
+                    stats::connection_dropped();
                     continue;
                 }
             },
@@ -324,9 +327,11 @@ pub async fn serve(listener: TcpListener, config: ServerConfig) -> Result<()> {
         let config = Arc::clone(&shared_config);
         tokio::spawn(async move {
             let _permit = permit;
+            stats::connection_opened();
             if let Err(error) = handle_connection(Wire::new(stream), config, key, peer.ip()).await {
                 tracing::info!(%peer, %error, "connection closed");
             }
+            stats::connection_closed();
         });
     }
 }
@@ -360,6 +365,7 @@ async fn read_play_packet<R: tokio::io::AsyncRead + Unpin>(
         if n == 0 {
             bail!("connection closed");
         }
+        stats::add_in(n);
     }
 }
 
@@ -1396,6 +1402,7 @@ async fn flush_bodies_with<W: wire::BatchWriter>(
         work_bytes += body.work_bytes(enc_cfg, encrypted);
         out_cap += body.wire_len(enc_cfg);
     }
+    stats::add_out(out_cap);
     if work_bytes >= offload_bytes {
         let enc = Arc::clone(encoder);
         let mut cipher = writer.take_cipher();

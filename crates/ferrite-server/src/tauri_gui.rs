@@ -137,6 +137,34 @@ fn send_command(command: String, state: State<'_, GuiState>) -> Result<(), Strin
 }
 
 #[tauri::command]
+fn dashboard_snapshot() -> ferrite_server::metrics::Dashboard {
+    ferrite_server::metrics::dashboard()
+}
+
+/// The raw `ferrite.toml` for the advanced editor (empty when it does not exist yet).
+#[tauri::command]
+fn read_config_file() -> Result<String, String> {
+    match std::fs::read_to_string("ferrite.toml") {
+        Ok(text) => Ok(text),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(String::new()),
+        Err(error) => Err(format!("ferrite.toml을 읽을 수 없습니다: {error}")),
+    }
+}
+
+/// Validates `text` as a `Config` before replacing `ferrite.toml`, keeping a `.bak` copy.
+#[tauri::command]
+fn write_config_file(text: String, state: State<'_, GuiState>) -> Result<(), String> {
+    if state.active.load(Ordering::SeqCst) {
+        return Err("서버가 실행 중일 때는 설정 파일을 저장할 수 없습니다.".to_owned());
+    }
+    toml::from_str::<super::Config>(&text).map_err(|error| format!("설정 형식 오류: {error}"))?;
+    if std::path::Path::new("ferrite.toml").exists() {
+        let _ = std::fs::copy("ferrite.toml", "ferrite.toml.bak");
+    }
+    std::fs::write("ferrite.toml", text).map_err(|error| format!("저장 실패: {error}"))
+}
+
+#[tauri::command]
 fn request_close(app: AppHandle) {
     begin_shutdown(&app);
 }
@@ -332,17 +360,19 @@ fn server_manager(actions: Receiver<Action>, messages: Sender<UiMessage>) {
 }
 
 fn forward_messages(app: AppHandle, messages: Receiver<UiMessage>) {
-    // The dashboard chip shows live TPS / MSPT once a second while a world is running.
+    // The dashboard chip and graphs refresh once a second while the app is open.
     let metrics_app = app.clone();
     thread::spawn(move || {
         loop {
             thread::sleep(Duration::from_secs(1));
-            if let Some((tps, mspt)) = ferrite_server::metrics::snapshot() {
+            let dashboard = ferrite_server::metrics::dashboard();
+            if dashboard.running {
                 let _ = metrics_app.emit(
                     "server-metrics",
-                    serde_json::json!({ "tps": tps, "mspt": mspt }),
+                    serde_json::json!({ "tps": dashboard.tps_5s, "mspt": dashboard.mspt_avg }),
                 );
             }
+            let _ = metrics_app.emit("server-dashboard", dashboard);
         }
     });
     while let Ok(message) = messages.recv() {
@@ -398,6 +428,9 @@ pub(super) fn run() -> anyhow::Result<()> {
             start_server,
             stop_server,
             send_command,
+            dashboard_snapshot,
+            read_config_file,
+            write_config_file,
             request_close
         ])
         .setup(move |app| {

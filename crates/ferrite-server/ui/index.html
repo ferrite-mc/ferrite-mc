@@ -31,7 +31,9 @@
       <nav class="nav-dock" id="navDock" aria-label="화면 전환">
         <span class="dock-indicator" id="navIndicator" aria-hidden="true"></span>
         <button class="dock-tab active" type="button" data-view="console">콘솔</button>
+        <button class="dock-tab" type="button" data-view="dashboard">대시보드</button>
         <button class="dock-tab" type="button" data-view="settings">설정</button>
+        <button class="dock-tab" type="button" data-view="config">고급</button>
       </nav>
 
       <!-- Right Power + Theme + Window Controls -->
@@ -259,10 +261,59 @@
           </div>
         </div>
       </section>
+
+      <!-- VIEW 3: LIVE PERFORMANCE DASHBOARD -->
+      <section class="view view-dashboard" id="viewDashboard" aria-label="성능 대시보드">
+        <div class="dash-wrap">
+          <div class="dash-kpis">
+            <div class="kpi glass"><span>TPS (5s)</span><strong id="kpiTps">–</strong></div>
+            <div class="kpi glass"><span>MSPT 평균</span><strong id="kpiMspt">–</strong></div>
+            <div class="kpi glass"><span>MSPT p95 / p99</span><strong id="kpiP95">–</strong></div>
+            <div class="kpi glass"><span>접속자</span><strong id="kpiConns">0</strong></div>
+            <div class="kpi glass"><span>수신 / 송신</span><strong id="kpiNetRate">0 / 0 KB/s</strong></div>
+            <div class="kpi glass"><span>월드젠 속도</span><strong id="kpiChunkRate">0 청크/s</strong></div>
+          </div>
+          <div class="dash-grid">
+            <article class="chart-card glass"><h3>TPS</h3><canvas id="chartTps" width="560" height="170"></canvas></article>
+            <article class="chart-card glass"><h3>MSPT (평균 · p95 · p99)</h3><canvas id="chartMspt" width="560" height="170"></canvas></article>
+            <article class="chart-card glass"><h3>네트워크 (KB/s, 수신 / 송신)</h3><canvas id="chartNet" width="560" height="170"></canvas></article>
+            <article class="chart-card glass"><h3>월드젠 (청크/s · 청크당 ms)</h3><canvas id="chartGen" width="560" height="170"></canvas></article>
+          </div>
+          <div class="dash-foot glass">
+            <span>누적 생성 청크 <b id="statChunks">0</b></span>
+            <span>청크당 평균 <b id="statGenAvg">0.0 ms</b></span>
+            <span>최근 <b id="statGenLast">0.0 ms</b></span>
+            <span>최대 <b id="statGenMax">0.0 ms</b></span>
+            <span>총 수신 <b id="statBytesIn">0 B</b></span>
+            <span>총 송신 <b id="statBytesOut">0 B</b></span>
+            <span>누적 접속 <b id="statAccepted">0</b></span>
+            <span>차단된 접속 <b id="statDropped">0</b></span>
+          </div>
+        </div>
+      </section>
+
+      <!-- VIEW 4: ADVANCED ferrite.toml EDITOR -->
+      <section class="view view-config" id="viewConfig" aria-label="고급 설정">
+        <div class="config-wrap">
+          <div class="settings-head">
+            <div>
+              <h2>고급 설정 (ferrite.toml)</h2>
+              <p>월드 시드, 시야 거리, 최대 인원, MOTD, 온라인 모드, RCON 등 모든 설정을 직접 편집합니다. 저장 시 형식을 검증하고 <code>ferrite.toml.bak</code>을 남깁니다.</p>
+            </div>
+            <span id="configStatus" class="lock-badge">불러오는 중</span>
+          </div>
+          <textarea id="configEditor" class="config-editor glass" spellcheck="false" autocomplete="off"></textarea>
+          <div class="config-actions">
+            <button id="configReload" class="ghost-pill" type="button">다시 불러오기</button>
+            <button id="configSave" class="send-pill" type="button">저장</button>
+          </div>
+        </div>
+      </section>
     </main>
 
     <div id="toast" class="toast glass" role="status"></div>
   </div>
   <script src="app.js"></script>
+  <script src="dashboard.js"></script>
 </body>
 </html>

@@ -2879,7 +2879,9 @@ fn load_or_generate_column(
                 Some(column) => column,
                 None => {
                     if let Some(terrain) = &source.terrain {
+                        let started = std::time::Instant::now();
                         let generated = terrain.generate(source.dimension, x, z)?;
+                        crate::metrics::record_chunk_gen(started.elapsed());
                         let light = if source.lighting_pool.load(Ordering::Relaxed) {
                             super::lighting::compute_initial_light(
                                 source.dimension,

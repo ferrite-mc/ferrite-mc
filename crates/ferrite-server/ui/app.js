@@ -98,15 +98,19 @@
   }
 
   function setView(viewName) {
-    state.view = viewName === 'settings' ? 'settings' : 'console';
+    const views = ['console', 'settings', 'dashboard', 'config'];
+    state.view = views.includes(viewName) ? viewName : 'console';
     document.body.dataset.view = state.view;
     el.viewConsole.classList.toggle('active', state.view === 'console');
     el.viewSettings.classList.toggle('active', state.view === 'settings');
+    $('#viewDashboard')?.classList.toggle('active', state.view === 'dashboard');
+    $('#viewConfig')?.classList.toggle('active', state.view === 'config');
     for (const tab of el.navTabs) {
       const active = tab.dataset.view === state.view;
       tab.classList.toggle('active', active);
       if (active) moveIndicator(el.navIndicator, tab, 3);
     }
+    window.dispatchEvent(new CustomEvent('ferrite-view', { detail: state.view }));
     if (state.view === 'console' && state.phase === 'running') {
       el.command.focus();
     }

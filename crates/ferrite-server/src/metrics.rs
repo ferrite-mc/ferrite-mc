@@ -4,6 +4,7 @@
 //! never touch the game loop.
 
 use crate::game::profile::Profiler;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
@@ -26,6 +27,75 @@ pub fn snapshot() -> Option<(f64, f64)> {
     let profiler = current()?;
     let monitor = profiler.monitor();
     Some((monitor.tps().last_5s, monitor.mspt().last_10s.avg))
+}
+
+static CHUNKS_GENERATED: AtomicU64 = AtomicU64::new(0);
+static CHUNK_GEN_NANOS: AtomicU64 = AtomicU64::new(0);
+static CHUNK_GEN_LAST_NANOS: AtomicU64 = AtomicU64::new(0);
+static CHUNK_GEN_MAX_NANOS: AtomicU64 = AtomicU64::new(0);
+
+/// Records one freshly generated chunk's wall time (called by the chunk workers).
+pub fn record_chunk_gen(elapsed: std::time::Duration) {
+    let nanos = u64::try_from(elapsed.as_nanos()).unwrap_or(u64::MAX);
+    CHUNKS_GENERATED.fetch_add(1, Ordering::Relaxed);
+    CHUNK_GEN_NANOS.fetch_add(nanos, Ordering::Relaxed);
+    CHUNK_GEN_LAST_NANOS.store(nanos, Ordering::Relaxed);
+    CHUNK_GEN_MAX_NANOS.fetch_max(nanos, Ordering::Relaxed);
+}
+
+/// Everything the desktop dashboard graphs, sampled once per call.
+#[derive(Debug, Clone, Default, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Dashboard {
+    pub running: bool,
+    pub tps_5s: f64,
+    pub tps_1m: f64,
+    pub tps_5m: f64,
+    pub mspt_avg: f64,
+    pub mspt_p50: f64,
+    pub mspt_p95: f64,
+    pub mspt_p99: f64,
+    pub mspt_max: f64,
+    pub bytes_in: u64,
+    pub bytes_out: u64,
+    pub connections: u64,
+    pub accepted: u64,
+    pub dropped: u64,
+    pub chunks_generated: u64,
+    pub chunk_gen_total_ms: f64,
+    pub chunk_gen_last_ms: f64,
+    pub chunk_gen_max_ms: f64,
+}
+
+pub fn dashboard() -> Dashboard {
+    let net = ferrite_net::stats::snapshot();
+    let mut out = Dashboard {
+        bytes_in: net.bytes_in,
+        bytes_out: net.bytes_out,
+        connections: net.connections,
+        accepted: net.accepted,
+        dropped: net.dropped,
+        chunks_generated: CHUNKS_GENERATED.load(Ordering::Relaxed),
+        chunk_gen_total_ms: CHUNK_GEN_NANOS.load(Ordering::Relaxed) as f64 / 1.0e6,
+        chunk_gen_last_ms: CHUNK_GEN_LAST_NANOS.load(Ordering::Relaxed) as f64 / 1.0e6,
+        chunk_gen_max_ms: CHUNK_GEN_MAX_NANOS.load(Ordering::Relaxed) as f64 / 1.0e6,
+        ..Dashboard::default()
+    };
+    if let Some(profiler) = current() {
+        let monitor = profiler.monitor();
+        let tps = monitor.tps();
+        let mspt = monitor.mspt().last_10s;
+        out.running = true;
+        out.tps_5s = tps.last_5s;
+        out.tps_1m = tps.last_1m;
+        out.tps_5m = tps.last_5m;
+        out.mspt_avg = mspt.avg;
+        out.mspt_p50 = mspt.p50;
+        out.mspt_p95 = mspt.p95;
+        out.mspt_p99 = mspt.p99;
+        out.mspt_max = mspt.max;
+    }
+    out
 }
 
 /// The Prometheus text of the running world, or `None` when no world is up.
