@@ -58,7 +58,7 @@
 ### 3) 5-Way Server Comparison (`seed=0` Wild World, `view=8`, `2026-12-02`)
 
 <p align="center">
-  <img src="docs/perf/2026-12-01/detailed-comparison.svg" alt="Ferrite vs Pumpkin, Folia, Paper, Vanilla 26.3 — Detailed Benchmark" width="100%">
+  <img src="docs/perf/2026-12-01/detailed-comparison.png" alt="Ferrite vs Pumpkin, Folia, Paper, Vanilla 26.3 — Detailed Benchmark" width="100%">
 </p>
 
 | Metric | **Ferrite (Rust)** | **Folia 26.3** *(12-01)* | Pumpkin 0.2.2 *(11-25)* | Paper 26.3 *(11-25)* | Vanilla 26.3 *(11-25)* |
