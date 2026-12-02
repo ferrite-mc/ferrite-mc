@@ -288,6 +288,9 @@ pub async fn serve(listener: TcpListener, config: ServerConfig) -> Result<()> {
         rate_limit::IpConnectionLimiter::new(limit, config.limit_loopback_connections)
     });
     let shared_config = Arc::new(config);
+    // Walk the synchronized registries and tags once, before accepting, so no login
+    // pays for the file walk (and concurrent logins cannot repeat it).
+    let _ = tokio::task::spawn_blocking(registry::prewarm).await;
     loop {
         let (stream, peer) = match listener.accept().await {
             Ok(accepted) => accepted,
@@ -535,6 +538,28 @@ async fn handle_connection(
     }
     StatusRequest::decode(&mut body)?;
     let cached_status = status_wire_frame(&config);
+    // Vanilla sends the ping request right after the status request. When both already
+    // arrived, answer them in one write instead of waiting for the status reply.
+    if let Some((s, e)) = decoder.next_uncompressed_range()? {
+        let mut body = &decoder.raw_buf()[s..e];
+        if VarInt::decode(&mut body)?.0 == PingRequest::ID {
+            let ping = PingRequest::decode(&mut body)?;
+            let mut pong_body = Vec::with_capacity(10);
+            encode_packet(
+                &PongResponse {
+                    payload: ping.payload,
+                },
+                &mut pong_body,
+            );
+            let mut pong = Vec::with_capacity(pong_body.len() + 2);
+            FrameEncoder::default().encode(&pong_body, &mut pong);
+            let mut wire = Vec::with_capacity(cached_status.len() + pong.len());
+            wire.extend_from_slice(&cached_status);
+            wire.extend_from_slice(&pong);
+            stream.write_all(&wire).await.context("send status")?;
+            return Ok(());
+        }
+    }
     stream
         .write_all(&cached_status)
         .await

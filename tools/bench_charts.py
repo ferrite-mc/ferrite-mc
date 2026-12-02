@@ -267,9 +267,66 @@ def hotpaths():
     save(fig, "bench-hotpaths.png")
 
 
+def fixes():
+    fig, axes = plt.subplots(1, 2, figsize=(10.5, 3.5), gridspec_kw={"width_ratios": [1, 1]})
+    fig.subplots_adjust(left=0.19, right=0.97, top=0.8, bottom=0.17, wspace=0.55)
+
+    join = [("Before", 44.26), ("Ferrite 1.0.0", 4.27)]
+    hbars(
+        axes[0],
+        [n for n, _ in join],
+        [v for _, v in join],
+        [GRAY, FER],
+        lambda v: f"{v:.2f} ms",
+        log=True,
+    )
+    axes[0].axvline(28.62, color=ORANGE, linestyle="--", linewidth=1.2)
+    axes[0].text(
+        28.62 * 1.06,
+        1.62,
+        "Pumpkin 28.62",
+        color=ORANGE,
+        fontsize=7.5,
+        fontweight="bold",
+    )
+    frame(axes[0], "20-bot join `p50` — lower is better (log)")
+
+    slp = [("Before", 9_887.1), ("Ferrite 1.0.0", 11_857.7)]
+    hbars(
+        axes[1],
+        [n for n, _ in slp],
+        [v for _, v in slp],
+        [GRAY, FER],
+        lambda v: f"{v:,.0f}/s",
+    )
+    axes[1].text(
+        0.99,
+        0.06,
+        "+19.9%",
+        transform=axes[1].transAxes,
+        ha="right",
+        color=FER,
+        fontsize=9,
+        fontweight="bold",
+    )
+    frame(axes[1], "Pipelined SLP `c=1` — higher is better")
+
+    fig.text(
+        0.01,
+        0.005,
+        "Ferrite v1.0.0 · repo harness, 2026-12-02 · 20 bots superflat, 2 ms stagger · "
+        "2,000 status connections; join `p99` 45.11 → 21.13 ms · Pumpkin reference from the "
+        "five-way table (different harness)",
+        fontsize=7.2,
+        color=MUTED,
+    )
+    save(fig, "bench-fixes.png")
+
+
 if __name__ == "__main__":
     OUT.mkdir(parents=True, exist_ok=True)
     bots()
     worldgen()
     servers()
     hotpaths()
+    fixes()

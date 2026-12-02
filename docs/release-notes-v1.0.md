@@ -30,6 +30,10 @@
   offload, pooled `TrackScratch`, dense slot tracking, and lock-free hot paths.
 - **Fast join pipeline**: Lazy `RuntimeRegistry` tables, cached configuration bundle, batched
   `PlayerInfo`, and pre-compressed permission-cached command frames.
+- **Warm join and pipelined status replies**: registry directories and the 883 tag files load
+  in parallel before `serve` accepts, and a vanilla `status_request` + `ping_request` pair is
+  answered in one write. Repo-harness 20-bot join `p50` **44.26 → 4.27 ms**; pipelined SLP
+  `c=1` **9,887 → 11,858 req/s** (2026-12-02).
 
 ## Verified benchmarks
 
@@ -40,12 +44,14 @@ Measured on a 12-vCPU Intel Xeon Platinum 8358 (`2.60 GHz`, 62 GiB RAM, Linux, O
 ![Bot concurrency](perf/2026-12-01/bench-bots.png)
 ![Worldgen scaling](perf/2026-12-01/bench-worldgen.png)
 ![Engine and storage hot paths](perf/2026-12-01/bench-hotpaths.png)
+![Join and status pipeline fixes](perf/2026-12-01/bench-fixes.png)
 
 | Metric | Result |
 |---|---:|
 | Cold boot ready (3-run median) | **69.0 ms** |
 | Idle `VmRSS` | **44.0 MB** |
 | 100-bot play-enter `p50` / `p99` | **45.59 / 60.82 ms** |
+| 20-bot join `p50`, before → after (repo harness) | 44.26 → **4.27 ms** |
 | 400-bot `superflat` / `fixture` avg MSPT | **1.460 / 3.882 ms** |
 | 800-bot `superflat` / `fixture` avg MSPT (2026-11-29) | **4.848 / 4.893 ms** |
 | SLP `c=32` (4 processes) | **14,854.8 req/s** |

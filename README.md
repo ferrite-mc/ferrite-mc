@@ -81,6 +81,18 @@ v1.2.0 label. Storage and hot-path measurements live in the
 [2026-11-25 baseline](docs/perf/2026-11-25/README.md) ·
 [2026-11-21 lighting pool](docs/perf/2026-11-21/lighting-bench.md)</sub>
 
+### 4) 1.0.0 join & status pipeline fixes (`2026-12-02`)
+
+<p align="center">
+  <img src="docs/perf/2026-12-01/bench-fixes.png" alt="Ferrite 20-bot join p50 before and after, and pipelined SLP throughput" width="100%">
+</p>
+
+The repo harness measures 20-bot join `p50` at **4.27 ms**, down from **44.26 ms**, with
+`p99` at 21.13 ms (from 45.11 ms). Pipelined SLP `c=1` reaches **11,857.7 req/s**, up from
+**9,887.1** (**+19.9%**). Pumpkin's 20-bot join `p50` is 28.62 ms in the five-way table;
+the harnesses differ, so treat it as a reference point rather than a controlled A/B.
+Methodology and optimization notes are in the [release notes](docs/release-notes-v1.0.md).
+
 ---
 
 ## 🌍 Vanilla 26.3 Worldgen Oracle Parity (`2026-12-01`)

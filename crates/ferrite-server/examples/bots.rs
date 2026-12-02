@@ -143,6 +143,9 @@ impl Bot {
     }
     async fn join(addr: std::net::SocketAddr, name: &str) -> Self {
         let stream = TcpStream::connect(addr).await.unwrap();
+        // Like a real client: small login/configuration replies must not wait for Nagle's
+        // delayed-ACK window, which adds ~40 ms to every join measured by this harness.
+        stream.set_nodelay(true).unwrap();
         let mut b = Self {
             stream,
             encoder: FrameEncoder::default(),

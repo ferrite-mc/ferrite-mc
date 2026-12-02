@@ -103,6 +103,9 @@ fn resolve(
     Ok(result)
 }
 static VANILLA_CACHE: OnceLock<Arc<VanillaData>> = OnceLock::new();
+/// Serializes the first load: without it every login that arrives during the file walk
+/// starts its own walk and they all finish around the same, slow, time.
+static VANILLA_LOAD_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 /// Returns the already-cached vanilla registry data if initialized.
 pub fn try_cached_vanilla() -> Option<Arc<VanillaData>> {
@@ -114,9 +117,21 @@ pub fn cached_vanilla() -> Result<Arc<VanillaData>> {
     if let Some(cached) = VANILLA_CACHE.get() {
         return Ok(Arc::clone(cached));
     }
+    let _guard = VANILLA_LOAD_LOCK
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    if let Some(cached) = VANILLA_CACHE.get() {
+        return Ok(Arc::clone(cached));
+    }
     let loaded = Arc::new(load_vanilla_uncached()?);
     let _ = VANILLA_CACHE.set(Arc::clone(&loaded));
     Ok(VANILLA_CACHE.get().map_or(loaded, Arc::clone))
+}
+
+/// Loads the synchronized registry and tag tables before the first login, so the
+/// configuration phase only encodes and compresses them.
+pub fn prewarm() {
+    let _ = cached_vanilla();
 }
 
 #[cfg(test)]
@@ -129,17 +144,36 @@ fn load_vanilla_uncached() -> Result<VanillaData> {
     let data = root.join("data/minecraft");
     let report: serde_json::Value =
         serde_json::from_slice(&fs::read(root.join("reports/registries.json"))?)?;
-    let mut registries = BTreeMap::new();
-    for name in SYNCHRONIZED {
-        let entries = json_files(&data.join(name))?
-            .into_iter()
-            .map(|(n, _)| format!("minecraft:{n}"))
-            .collect::<Vec<_>>();
-        if entries.is_empty() {
-            bail!("empty synchronized registry {name}");
+    // The 32 registry directories hold ~7,500 files. Walk them in parallel; a sequential
+    // walk is long enough to dominate the first login's configuration phase.
+    let registries = std::thread::scope(|scope| {
+        let mut tasks = Vec::with_capacity(SYNCHRONIZED.len());
+        for name in SYNCHRONIZED {
+            let dir = data.join(name);
+            tasks.push((
+                *name,
+                scope.spawn(move || -> Result<Vec<String>> {
+                    let entries = json_files(&dir)?
+                        .into_iter()
+                        .map(|(n, _)| format!("minecraft:{n}"))
+                        .collect::<Vec<_>>();
+                    if entries.is_empty() {
+                        bail!("empty synchronized registry {name}");
+                    }
+                    Ok(entries)
+                }),
+            ));
         }
-        registries.insert(format!("minecraft:{name}"), entries);
-    }
+        let mut registries = BTreeMap::new();
+        for (name, task) in tasks {
+            registries.insert(
+                format!("minecraft:{name}"),
+                task.join()
+                    .map_err(|_| anyhow::anyhow!("registry scan panicked"))??,
+            );
+        }
+        anyhow::Ok(registries)
+    })?;
     let mut maps = BTreeMap::<String, BTreeMap<String, i32>>::new();
     for (name, value) in report.as_object().context("registry report root")? {
         if let Some(entries) = value["entries"].as_object() {
@@ -164,60 +198,81 @@ fn load_vanilla_uncached() -> Result<VanillaData> {
                 .collect(),
         );
     }
-    let mut registry_tags = Vec::new();
-    for (registry, ids) in maps {
-        let Some(path) = registry.strip_prefix("minecraft:") else {
-            continue;
-        };
-        let files = json_files(&data.join("tags").join(path))?;
-        if files.is_empty() {
-            continue;
-        }
-        let mut tags = BTreeMap::new();
-        for (name, path) in files {
-            let value: serde_json::Value = serde_json::from_slice(&fs::read(&path)?)?;
-            let mut values = Vec::new();
-            for item in value["values"]
-                .as_array()
-                .with_context(|| format!("invalid tag {}", path.display()))?
-            {
-                let id = item
-                    .as_str()
-                    .or_else(|| item["id"].as_str())
-                    .context("tag id")?;
-                let required = item["required"].as_bool().unwrap_or(true);
-                let id = if id.starts_with('#') {
-                    let s = id.trim_start_matches('#');
-                    format!(
-                        "#{}",
-                        if s.contains(':') {
-                            s.to_string()
-                        } else {
-                            format!("minecraft:{s}")
+    // The 883 tag files are independent per registry; parse and resolve them in parallel
+    // instead of serializing the first login on ~5-15 ms of JSON.
+    let tags_root = data.join("tags");
+    let tags_root = &tags_root;
+    let registry_tags = std::thread::scope(|scope| {
+        let mut tasks = Vec::new();
+        for (registry, ids) in &maps {
+            let Some(path) = registry.strip_prefix("minecraft:") else {
+                continue;
+            };
+            tasks.push((
+                registry.clone(),
+                scope.spawn(move || -> Result<Option<RegistryTags>> {
+                    let files = json_files(&tags_root.join(path))?;
+                    if files.is_empty() {
+                        return Ok(None);
+                    }
+                    let mut tags = BTreeMap::new();
+                    for (name, path) in files {
+                        let value: serde_json::Value = serde_json::from_slice(&fs::read(&path)?)?;
+                        let mut values = Vec::new();
+                        for item in value["values"]
+                            .as_array()
+                            .with_context(|| format!("invalid tag {}", path.display()))?
+                        {
+                            let id = item
+                                .as_str()
+                                .or_else(|| item["id"].as_str())
+                                .context("tag id")?;
+                            let required = item["required"].as_bool().unwrap_or(true);
+                            let id = if id.starts_with('#') {
+                                let s = id.trim_start_matches('#');
+                                format!(
+                                    "#{}",
+                                    if s.contains(':') {
+                                        s.to_string()
+                                    } else {
+                                        format!("minecraft:{s}")
+                                    }
+                                )
+                            } else if id.contains(':') {
+                                id.to_string()
+                            } else {
+                                format!("minecraft:{id}")
+                            };
+                            values.push((id, required));
                         }
-                    )
-                } else if id.contains(':') {
-                    id.to_string()
-                } else {
-                    format!("minecraft:{id}")
-                };
-                values.push((id, required));
+                        tags.insert(format!("minecraft:{name}"), values);
+                    }
+                    let mut resolved = Vec::new();
+                    for name in tags.keys() {
+                        resolved.push(Tag {
+                            name: name.clone(),
+                            entries: resolve(name, &tags, ids, &mut BTreeSet::new())
+                                .with_context(|| format!("registry {registry}"))?,
+                        });
+                    }
+                    Ok(Some(RegistryTags {
+                        registry: registry.clone(),
+                        tags: resolved,
+                    }))
+                }),
+            ));
+        }
+        let mut by_registry = BTreeMap::new();
+        for (registry, task) in tasks {
+            if let Some(tags) = task
+                .join()
+                .map_err(|_| anyhow::anyhow!("tag scan panicked"))??
+            {
+                by_registry.insert(registry, tags);
             }
-            tags.insert(format!("minecraft:{name}"), values);
         }
-        let mut resolved = Vec::new();
-        for name in tags.keys() {
-            resolved.push(Tag {
-                name: name.clone(),
-                entries: resolve(name, &tags, &ids, &mut BTreeSet::new())
-                    .with_context(|| format!("registry {registry}"))?,
-            });
-        }
-        registry_tags.push(RegistryTags {
-            registry,
-            tags: resolved,
-        });
-    }
+        anyhow::Ok(by_registry.into_values().collect::<Vec<_>>())
+    })?;
     Ok(VanillaData {
         registries,
         tags: UpdateTags {

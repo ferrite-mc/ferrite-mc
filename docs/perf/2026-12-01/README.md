@@ -28,15 +28,18 @@ this report. The older `detailed-comparison.png` remains as a historical image.
 |---|---:|---:|---:|---:|---:|
 | **Cold Boot Ready (3-run median)** | **`69.0 ms`** *(67.6–91.6)* | 11,645.8 ms *(11,637–12,124)* | 145.6 ms | 13,331.4 ms | 9,106.0 ms |
 | **Idle `VmRSS` / Threads** | **`44.0 MB`** *(52 th)* | 2,254.8 MB *(75 th)* | 65.6 MB | 2,209.9 MB | 1,735.9 MB |
-| **SLP `c=1` (1 proc, 400 reqs)** | **`3,384.4/s`** *(p50 0.204 / p99 0.314 ms)* | 1,425.3/s *(p50 0.592 / p99 1.031 ms)* | 3,492.1/s *(p50 0.228)* | 976.5/s *(p50 0.902)* | 1,139.6/s *(p50 0.747)* |
+| **SLP `c=1` (1 proc, 400 reqs)** † | **`3,384.4/s`** *(p50 0.204 / p99 0.314 ms)* | 1,425.3/s *(p50 0.592 / p99 1.031 ms)* | 3,492.1/s *(p50 0.228)* | 976.5/s *(p50 0.902)* | 1,139.6/s *(p50 0.747)* |
 | **SLP `c=32` (4 procs, 4k reqs)** | **`14,854.8/s`** *(p50 1.367 / p99 2.350 ms)* | 8,643.2/s *(p50 2.574 / p99 9.333 ms)* | — | — | — |
 | **SLP `c=64` (1 proc, 4k reqs)** | **`6,493.4/s`** *(p50 5.793 / p99 11.753 ms)* | 5,531.1/s *(p50 7.188 / p99 16.070 ms)* | 6,241.0/s *(p50 7.278)* | 4,917.3/s *(p50 10.247)* | 5,131.0/s *(p50 8.791)* |
 | **SLP `c=64` (4 procs, 8k reqs)** | **`16,069.5/s`** *(p50 2.592 / p99 3.720 ms)* | 13,098.6/s *(p50 3.337 / p99 8.311 ms)* | — | — | — |
 | **SLP `c=256` (4 procs, 12k reqs)** | **`13,176.5/s`** *(p50 9.052 / p99 41.270 ms)* | 13,663.7/s *(p50 10.697 ms)* | — | — | — |
-| **20 Bots Peak RSS / Join `p50` (`p99`)** | **`129.8 MB`** / 53.1 ms *(70.2 ms)* | 2,450.9 MB / 2,886.0 ms *(11-25)* | 225.3 MB / **28.6 ms** | 2,460.9 MB / 1,491.6 ms | 1,899.1 MB / 1,861.4 ms |
+| **20 Bots Peak RSS / Join `p50` (`p99`)** † | **`129.8 MB`** / 53.1 ms *(70.2 ms)* | 2,450.9 MB / 2,886.0 ms *(11-25)* | 225.3 MB / **28.6 ms** | 2,460.9 MB / 1,491.6 ms | 1,899.1 MB / 1,861.4 ms |
 | **50 Bots Peak RSS / Join `p50` (`p99`)** | **`132.8 MB`** / **`47.8 ms`** *(63.2 ms)* | 2,471.2 MB / 1,697.1 ms *(11-25)* | 405.2 MB / 74.7 ms | 2,518.1 MB / 424.4 ms | 1,994.7 MB / 148.9 ms |
 | **100 Bots Join `p50` / `p90` / `p99`** | **`45.59 / 54.73 / 60.82 ms`** | 3,427.2 / — / 6,571.3 ms *(11-25)* | 113.98 / — / 219.90 ms | 602.62 / — / 2,526.74 ms | 181.73 / — / 730.64 ms |
 | **100 Bots Peak `VmRSS`** | **`142.8 MB`** | 2,526.9 MB *(11-25)* | 625.0 MB | 2,585.6 MB | 2,095.3 MB |
+
+† The 20-bot join and SLP `c=1` rows predate the 1.0.0 registry-prewarm and pipelined
+status fixes. §6 has the before/after on the repo harness.
 
 ## 3. E2E Multi-Bot Concurrency & Per-Stage Tick Breakdown (`bots`, 30 s walk)
 
@@ -90,3 +93,27 @@ this report. The older `detailed-comparison.png` remains as a historical image.
 | **200-Player Chunk Fan-out (`SharedFrame`, 62,397 B)** | per-socket zlib `62.21 ms` → **`0.32 ms`** (**192.5× speedup**) |
 | **`1,000×` `Chunk::recompute_heightmaps` (6 kinds)** | `17.59 ms` total (**`17.6 µs/chunk`**) |
 | **`50,000×` Lazy DDA `raycast_shapes` (6-block range)** | `1.86 ms` total (**`37.2 ns/ray`**) |
+
+## 6. 1.0.0 Join & Status Pipeline Follow-up (`2026-12-02`)
+
+![Join and status pipeline fixes](bench-fixes.png)
+
+Measured after the v1.2.0 run on the v1.0.0 tree with the repo harnesses
+(`crates/ferrite-server/examples/bots.rs` and `status_load.rs`). The external harness
+behind section 2 is not bundled, so the five-way columns keep their original values; the
+reference line for Pumpkin's 20-bot join `p50` (`28.62 ms`) is from that run.
+
+| Workload | Before | 1.0.0 | Change |
+|---|---:|---:|---:|
+| **20 bots, superflat, 30 s walk — join `p50`** | `44.26 ms` | **`4.27 ms`** | **10.4× lower** |
+| 20 bots — join `p99` | `45.11 ms` | **`21.13 ms`** | 2.1× lower |
+| **SLP `c=1`, vanilla-style pipeline — req/s** | `9,887.1/s` | **`11,857.7/s`** | **+19.9%** |
+| SLP `c=1`, sequential — req/s | `9,064.4/s` | `9,021.5/s` | within noise |
+
+Method: 12-vCPU Xeon 8358, 20 bots with `BOTS_STAGGER_MS=2`, `BOTS_PROBES=0`,
+`BOTS_ONLY_SUPERFLAT=1`; SLP runs 2,000 sequential connections, restarting the server
+per run, with the pipelined client sending the handshake, `status_request` and
+`ping_request` together. Server changes: the configuration registry prewarms before accept,
+registry directories and 883 tag files load in parallel, and the status handler answers a
+pipelined status+ping pair with one write (`crates/ferrite-net/src/registry.rs`,
+`crates/ferrite-net/src/lib.rs`).
