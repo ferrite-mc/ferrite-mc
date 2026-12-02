@@ -1,4 +1,4 @@
-# Ferrite (MC 26.3) — Comprehensive Benchmark Report (2026-12-02)
+# Ferrite `v1.2.0` (MC 26.3) — Comprehensive Benchmark Report (2026-12-02)
 
 Measured on `Intel(R) Xeon(R) Platinum 8358 CPU @ 2.60GHz` (12 logical CPUs, 62 GiB RAM, Linux, OpenJDK `25.0.5.1`, `rustc` Edition 2024 with `lto = "fat"`, `codegen-units = 1`, `mimalloc`).
 All servers were tested on **Minecraft Java 26.3 (Protocol 777)** with `online-mode = false`, `compression-threshold = 256`, `view-distance = 8` (comparison harness) or `view-distance = 10` (`bots` E2E).
@@ -38,20 +38,20 @@ All servers were tested on **Minecraft Java 26.3 (Protocol 777)** with `online-m
 |---|---:|---:|---:|---:|---:|---:|
 | **`superflat` 100 Bots** | **100 / 100** | **56.3 / 62.2 ms** | **`0.551 ms`** *(0.517 / 0.745 / 0.890 / 1.037)* | **154.0 MiB** | **98.6%** | `2.18 MiB/s` |
 | **`fixture` 100 Bots** | **100 / 100** | **48.8 / 51.8 ms** | **`1.828 ms`** *(1.314 / 3.063 / 10.208 / 16.501)* | **270.6 MiB** | **97.4%** | `3.47 MiB/s` |
-| **`superflat` 400 Bots** | **400 / 400** | **78.3 / 1,094.9 ms** | **`1.735 ms`** *(1.717 / 1.973 / 2.566 / 5.609)* | **321.7 MiB** | **99.9%** | `32.55 MiB/s` |
-| **`fixture` 400 Bots** | **400 / 400** | **58.5 / 1,101.0 ms** | **`3.944 ms`** *(3.376 / 5.803 / 12.303 / 22.911)* | **542.6 MiB** | **98.7%** | `36.31 MiB/s` |
+| **`superflat` 400 Bots** | **400 / 400** | **65.1 / 1,106.0 ms** | **`1.460 ms`** *(1.423 / 1.646 / 2.118 / 6.485)* | **307.6 MiB** | **99.8%** | `32.54 MiB/s` |
+| **`fixture` 400 Bots** | **400 / 400** | **59.3 / 1,084.6 ms** | **`3.882 ms`** *(3.314 / 5.727 / 12.619 / 25.155)* | **571.2 MiB** | **99.9%** | `36.46 MiB/s` |
 
-### 400-Bot `fixture` Per-Stage Tick Timings (`685 ticks`)
+### 400-Bot `fixture` Per-Stage Tick Timings (`686 ticks`)
 
-| Stage | `v1.1.0` | **Latest `main`** | Change |
+| Stage | `v1.1.0` | **`v1.2.0`** | Change |
 |---|---:|---:|---:|
-| `global-tick/entity-tracking` | `1,552.9 ms` | **`1,357.3 ms`** | **-12.6%** |
-| `region-tick/entities` | `899.2 ms` | **`922.0 ms`** | ~0% |
-| `region-tick/players` (self) | `635.0 ms` | **`562.2 ms`** | **-11.5%** |
-| `region-tick/track-entities` | `646.6 ms` | **`320.1 ms`** | **-50.5% (2.02×)** |
-| `region-tick/gravity-redstone` | `297.4 ms` | **`294.6 ms`** | -0.9% |
-| `region-tick/buttons-and-block-updates` | `80.2 ms` | **`73.3 ms`** | -8.6% |
-| `region-fluids` | `16.8 ms` | **`16.6 ms`** | -1.2% |
+| `global-tick/entity-tracking` | `1,552.9 ms` | **`1,327.7 ms`** | **-14.5%** |
+| `region-tick/entities` | `899.2 ms` | **`916.8 ms`** | ~0% |
+| `region-tick/players` (self) | `635.0 ms` | **`400.5 ms`** | **-36.9%** |
+| `region-tick/track-entities` | `646.6 ms` | **`462.2 ms`** | **-28.5%** |
+| `region-tick/gravity-redstone` | `297.4 ms` | **`270.9 ms`** | **-8.9%** |
+| `region-tick/buttons-and-block-updates` | `80.2 ms` | **`75.8 ms`** | -5.5% |
+| `region-fluids` | `16.8 ms` | **`16.4 ms`** | -2.4% |
 
 ## 4. Pure-Rust Worldgen Multi-Core Scaling (`worldgen_bench`, Full 26.3 Features + 20 Structures)
 

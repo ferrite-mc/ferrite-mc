@@ -33,14 +33,14 @@
 
 > Host: 12-vCPU Intel Xeon Platinum 8358 (`2.60GHz`), 62 GiB RAM, Linux, OpenJDK `25.0.5.1`, `rustc` Edition 2024 (`release`, `lto = "fat"`, `mimalloc`).
 
-### 1) E2E Concurrency (`bots`, 30 s walk, `2026-12-02`)
+### 1) `v1.2.0` E2E Concurrency (`bots`, 30 s walk, `2026-12-02`)
 
 | Workload / Bots | Joined / Walked | Join `p50` / `p99` | Avg MSPT (`p50` / `p99`) | RSS | Cache Hit | Throughput |
 |---|---:|---:|---:|---:|---:|---:|
 | **`superflat` 100 Bots** | **100 / 100** | **56.3 / 62.2 ms** | **`0.551 ms`** *(0.517 / 0.890 ms)* | **154.0 MiB** | **98.6%** | `2.18 MiB/s` |
 | **`fixture` 100 Bots** | **100 / 100** | **48.8 / 51.8 ms** | **`1.828 ms`** *(1.314 / 10.208 ms)* | **270.6 MiB** | **97.4%** | `3.47 MiB/s` |
-| **`superflat` 400 Bots** | **400 / 400** | **78.3 / 1,094.9 ms** | **`1.735 ms`** *(1.717 / 2.566 ms)* | **321.7 MiB** | **99.9%** | `32.55 MiB/s` |
-| **`fixture` 400 Bots** | **400 / 400** | **58.5 / 1,101.0 ms** | **`3.944 ms`** *(3.376 / 12.303 ms)* | **542.6 MiB** | **98.7%** | `36.31 MiB/s` |
+| **`superflat` 400 Bots** | **400 / 400** | **65.1 / 1,106.0 ms** | **`1.460 ms`** *(1.423 / 2.118 ms)* | **307.6 MiB** | **99.8%** | `32.54 MiB/s` |
+| **`fixture` 400 Bots** | **400 / 400** | **59.3 / 1,084.6 ms** | **`3.882 ms`** *(3.314 / 12.619 ms)* | **571.2 MiB** | **99.9%** | `36.46 MiB/s` |
 
 - **800-bot scale (`2026-11-29`, `view=10`, `mimalloc`)**: `superflat` **`4.848 ms`** / `fixture` **`4.893 ms`** avg (800/800 joined). PGO release builds cut mean MSPT by an additional **`-12.4% ~ -13.1%`** ([details](docs/handoff/2026-11-29-current-state.md)).
 

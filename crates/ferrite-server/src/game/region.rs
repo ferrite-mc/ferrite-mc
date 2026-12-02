@@ -8565,9 +8565,26 @@ impl Region {
                     )
                 }),
         );
-        // The batch above already published every local player, so the global snapshot is
-        // complete without a second per-player clone-and-insert pass.
-        let player_info = super::targeting::snapshots();
+        let mut has_enderman = false;
+        let mut needs_player_info = false;
+        for &key in self.entities.keys() {
+            if let Some(m) = mob::state(&self.entities, key) {
+                match m.kind {
+                    MobKind::Enderman => has_enderman = true,
+                    MobKind::Piglin | MobKind::Witch | MobKind::Fox => needs_player_info = true,
+                    _ => {}
+                }
+                if has_enderman && needs_player_info {
+                    break;
+                }
+            }
+        }
+        // Only clone the global 400-player snapshot table when a mob in this region reads it.
+        let player_info = if needs_player_info {
+            super::targeting::snapshots()
+        } else {
+            HashMap::new()
+        };
         let bright_outside = is_bright_outside(ctx.dimension, day_time);
         // The AI `MobRules` binding shadows `rules` below, so the survival rules the
         // natural-spawn section needs are snapshotted here (live `/gamerule` values).
@@ -8578,9 +8595,6 @@ impl Region {
                 rules.get_bool("mob_griefing").unwrap_or(true),
             )
         };
-        let has_enderman = self.entities.keys().iter().any(|&key| {
-            mob::state(&self.entities, key).is_some_and(|m| m.kind == MobKind::Enderman)
-        });
         let rules = ai::MobRules {
             untargetable: super::targeting::untargetable(),
             player_info,
@@ -17909,10 +17923,60 @@ impl Region {
 
     /// Ticks the region's redstone network after this tick's block changes, mirroring
     /// `Level.tickBlockEntities` + `Level.tickBlocks` + scheduled block ticks.
-    fn tick_redstone(&mut self, ctx: &TickContext, changed: &mut Vec<[i32; 3]>) {
+    fn tick_redstone(
+        &mut self,
+        ctx: &TickContext,
+        blocks: &TickBlocks,
+        changed: &mut Vec<[i32; 3]>,
+    ) {
         let Some(source) = ctx.source.as_deref() else {
             return;
         };
+        // Fast path: when redstone has no active circuits, no block changes, no delayed piston
+        // updates, and no active frames/chests, probe pressure plates directly through the
+        // already-warm `TickBlocks` cache without constructing `RegionFluidWorld` or allocating
+        // an `occupants` Vec.
+        if self.delayed_updates.is_empty()
+            && changed.is_empty()
+            && self.redstone.is_idle()
+            && !self.redstone.has_frames()
+            && !self.redstone.has_chests()
+            && self.players.values().all(|p| p.menus.open_at.is_none())
+            && item_frame_outputs(&self.entities).is_empty()
+        {
+            self.moving_pistons.advance();
+            let held = &self.held_chunks;
+            let mut last_chunk = (i32::MIN, i32::MIN, false);
+            let mut read_owned = |pos: [i32; 3]| {
+                let cx = pos[0].div_euclid(16);
+                let cz = pos[2].div_euclid(16);
+                let owned = if last_chunk.0 == cx && last_chunk.1 == cz {
+                    last_chunk.2
+                } else {
+                    let ok = held.contains_key(&ChunkPos(cx, cz));
+                    last_chunk = (cx, cz, ok);
+                    ok
+                };
+                if !owned {
+                    return None;
+                }
+                blocks.block_state(pos[0], pos[1], pos[2])
+            };
+            self.redstone.probe_plates(
+                &mut read_owned,
+                self.players
+                    .values()
+                    .map(|p| p.pos)
+                    .chain(self.entities.keys().iter().filter_map(|&key| {
+                        let at = self.entities.pos(key)?;
+                        Some([at.x, at.y, at.z])
+                    })),
+            );
+            if self.redstone.is_idle() {
+                self.redstone.advance_idle_clock();
+                return;
+            }
+        }
         let now = self.tick_clock;
         let mut world =
             super::fluid::RegionFluidWorld::new(source, &self.held_chunks, &ctx.tracking)
@@ -19939,7 +20003,7 @@ impl Region {
         }
         stage!("gravity-redstone");
         self.tick_gravity(ctx);
-        self.tick_redstone(ctx, &mut changed);
+        self.tick_redstone(ctx, &blocks, &mut changed);
         self.tick_dispensers(ctx);
         self.tick_command_blocks(ctx, &changed);
         let blocks = TickBlocks {
@@ -29716,16 +29780,19 @@ pub(crate) fn item_frame_outputs(
     entities: &ferrite_entity::EntityStore,
 ) -> Vec<([i32; 3], ferrite_math::Direction, u8)> {
     use ferrite_protocol::packets::play::MetaValue;
-    let kinds: Vec<u16> = ["minecraft:item_frame", "minecraft:glow_item_frame"]
-        .iter()
-        .filter_map(|name| ferrite_data::entity_props::by_name(name).map(|props| props.id))
-        .collect();
+    static FRAME_KINDS: std::sync::OnceLock<[Option<u16>; 2]> = std::sync::OnceLock::new();
+    let kinds = FRAME_KINDS.get_or_init(|| {
+        [
+            ferrite_data::entity_props::by_name("minecraft:item_frame").map(|props| props.id),
+            ferrite_data::entity_props::by_name("minecraft:glow_item_frame").map(|props| props.id),
+        ]
+    });
     let mut out = Vec::new();
     for &key in entities.keys() {
         let (Some(at), Some(data)) = (entities.pos(key), entities.data(key)) else {
             continue;
         };
-        if !kinds.contains(&data.kind) {
+        if kinds[0] != Some(data.kind) && kinds[1] != Some(data.kind) {
             continue;
         }
         let Some(&facing) = usize::try_from(data.spawn_data)

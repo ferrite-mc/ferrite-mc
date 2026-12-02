@@ -1891,6 +1891,51 @@ impl Redstone {
         !self.plates.is_empty()
     }
 
+    /// Whether the redstone engine has no scheduled ticks, dirty blocks, wires, plates, or
+    /// daylight detectors active.
+    #[inline]
+    pub fn is_idle(&self) -> bool {
+        self.scheduled.is_empty()
+            && self.dirty.is_empty()
+            && self.wires.is_empty()
+            && self.plates.is_empty()
+            && self.daylights.is_empty()
+    }
+
+    /// Advances the internal redstone clock when an idle fast-path tick completes without
+    /// activating any plates or components.
+    #[inline]
+    pub fn advance_idle_clock(&mut self) {
+        self.clock = self.clock.wrapping_add(1);
+    }
+
+    /// Probes feet and feet-below blocks for pressure plates using a caller-supplied block
+    /// lookup (e.g. the tick's already-warm `TickBlocks` cache).
+    pub fn probe_plates(
+        &mut self,
+        mut read: impl FnMut([i32; 3]) -> Option<u16>,
+        positions: impl IntoIterator<Item = [f64; 3]>,
+    ) {
+        let mut last_feet = [i32::MIN; 3];
+        for pos_f in positions {
+            let bx = pos_f[0].floor() as i32;
+            let by = pos_f[1].floor() as i32;
+            let bz = pos_f[2].floor() as i32;
+            let feet = [bx, by, bz];
+            if feet == last_feet {
+                continue;
+            }
+            last_feet = feet;
+            if read(feet).is_some_and(is_pressure_plate) {
+                self.plates.insert(feet);
+            }
+            let below = [bx, by - 1, bz];
+            if read(below).is_some_and(is_pressure_plate) {
+                self.plates.insert(below);
+            }
+        }
+    }
+
     /// Keep tick data with the half of the region that still owns it (`RegionData::split`).
     pub fn split(&mut self, keep: impl Fn(i32, i32) -> bool) -> Self {
         let mut out = Self {
