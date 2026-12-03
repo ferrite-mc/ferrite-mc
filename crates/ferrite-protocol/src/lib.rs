@@ -7,6 +7,7 @@ pub mod codec;
 mod compress;
 pub mod frame;
 pub mod packets;
+pub mod particle;
 pub mod types;
 
 pub use codec::{Decode, DecodeError, Encode, RestBytes, VarInt, VarLong};

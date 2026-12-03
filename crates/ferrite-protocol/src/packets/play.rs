@@ -534,12 +534,15 @@ pub enum MetaValue {
     /// Vanilla `WEATHERING_COPPER_STATE`: `0=unaffected, 1=exposed, 2=weathered, 3=oxidized`.
     WeatheringCopperState(i32),
     /// Vanilla `PARTICLE`: a particle type registry id, plus the ARGB colour that tinted
-    /// particles (`entity_effect`, protocol id 28) carry as their only option. Particles with
-    /// other options (dust, block, item ...) are not modelled.
+    /// particles (`entity_effect`, protocol id 28) carry as their only option. Every other
+    /// particle with options (dust, block, item ...) is [`MetaValue::ParticleWithOptions`].
     Particle {
         id: i32,
         argb: Option<i32>,
     },
+    /// Vanilla `PARTICLE` for a particle type with option data other than the entity effect
+    /// colour (see [`crate::particle::ParticleData`]).
+    ParticleWithOptions(crate::types::ParticleOptions),
 }
 /// `minecraft:entity_effect` in the particle type registry (26.3): its option is one ARGB int.
 const PARTICLE_ENTITY_EFFECT: i32 = 28;
@@ -561,7 +564,7 @@ impl MetaValue {
             Self::OptionalUuid(_) => 13,
             Self::BlockState(_) => 14,
             Self::OptionalBlockState(_) => 15,
-            Self::Particle { .. } => 16,
+            Self::Particle { .. } | Self::ParticleWithOptions(_) => 16,
             Self::VillagerData { .. } => 18,
             Self::OptionalUnsignedInt(_) => 19,
             Self::Pose(_) => 20,
@@ -661,6 +664,7 @@ impl Encode for MetaEntry {
                     argb.encode(out);
                 }
             }
+            MetaValue::ParticleWithOptions(particle) => particle.encode(out),
         }
     }
 }
@@ -704,12 +708,20 @@ impl MetaEntry {
             }
             16 => {
                 let id = VarInt::decode(buf)?.0;
-                let argb = if id == PARTICLE_ENTITY_EFFECT {
-                    Some(i32::decode(buf)?)
+                if id == PARTICLE_ENTITY_EFFECT {
+                    MetaValue::Particle {
+                        id,
+                        argb: Some(i32::decode(buf)?),
+                    }
+                } else if crate::particle::ParticleData::has_options(id) {
+                    let (_, raw) = crate::particle::ParticleData::decode_raw(id, buf)?;
+                    MetaValue::ParticleWithOptions(crate::types::ParticleOptions::with_data(
+                        id,
+                        raw.to_vec(),
+                    ))
                 } else {
-                    None
-                };
-                MetaValue::Particle { id, argb }
+                    MetaValue::Particle { id, argb: None }
+                }
             }
             18 => MetaValue::VillagerData {
                 kind: VarInt::decode(buf)?.0,
@@ -2648,7 +2660,7 @@ mod interaction_tests {
             );
         }
         // A cloud's particle: serializer 16, the type id, and an ARGB int for entity_effect.
-        for (id, argb) in [(28, Some(0x80FF_0000_u32 as i32)), (15, None)] {
+        for (id, argb) in [(28, Some(0x80FF_0000_u32 as i32)), (0, None)] {
             let mut bytes = Vec::new();
             MetaEntry {
                 index: 10,
@@ -2661,6 +2673,38 @@ mod interaction_tests {
                 MetaEntry::decode_at(10, &mut &bytes[1..]).unwrap().value,
                 MetaValue::Particle { id, argb }
             );
+        }
+        // Particles with options other than the entity effect colour keep their option bytes.
+        for particle in [
+            crate::types::ParticleOptions::from_data(
+                21,
+                &crate::particle::ParticleData::Dust {
+                    color: 0xff0000,
+                    scale: 2.0,
+                },
+            ),
+            crate::types::ParticleOptions::from_data(
+                15,
+                &crate::particle::ParticleData::Power { power: 1.0 },
+            ),
+            crate::types::ParticleOptions::from_data(
+                1,
+                &crate::particle::ParticleData::Block { state: 77 },
+            ),
+        ] {
+            let mut bytes = Vec::new();
+            MetaEntry {
+                index: 10,
+                value: MetaValue::ParticleWithOptions(particle.clone()),
+            }
+            .encode(&mut bytes);
+            assert_eq!(bytes[..2], [10, 16]);
+            let mut rest = &bytes[1..];
+            assert_eq!(
+                MetaEntry::decode_at(10, &mut rest).unwrap().value,
+                MetaValue::ParticleWithOptions(particle)
+            );
+            assert!(rest.is_empty());
         }
         // Additional 26.3 serializers: BlockPos, BlockState, OptionalUnsignedInt, Cat/WolfVariant, HumanoidArm.
         roundtrip(SetEntityData {
@@ -3621,7 +3665,7 @@ mod command_feedback_tests {
             sound: None,
         });
         rt(LevelParticles {
-            particle: crate::types::ParticleOptions::new(9),
+            particle: crate::types::ParticleOptions::new(3),
             speed_y: 0.2,
             speed_z: 0.2,
             randomization: VarInt(0),
