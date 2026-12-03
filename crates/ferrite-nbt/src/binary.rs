@@ -81,16 +81,90 @@ pub enum Compression {
 thread_local! {
     static ZLIB_COMPRESS: std::cell::RefCell<flate2::Compress> =
         std::cell::RefCell::new(flate2::Compress::new(flate2::Compression::default(), true));
+    static ZLIB_DECOMPRESS: std::cell::RefCell<flate2::Decompress> =
+        std::cell::RefCell::new(flate2::Decompress::new(true));
+}
+
+/// Zlib-compresses `bytes` with this thread's reusable encoder (the deflate state is reset, not
+/// reallocated, per call). The output is the same stream a fresh `ZlibEncoder` writes.
+pub fn zlib_compress(bytes: &[u8]) -> std::io::Result<Vec<u8>> {
+    ZLIB_COMPRESS.with(|cell| {
+        let mut comp = cell.borrow_mut();
+        comp.reset();
+        let mut out = Vec::with_capacity((bytes.len() / 2).saturating_add(64));
+        let mut input = bytes;
+        loop {
+            if out.len() == out.capacity() {
+                out.reserve(out.capacity().max(256));
+            }
+            let before_in = comp.total_in();
+            let status = comp
+                .compress_vec(input, &mut out, flate2::FlushCompress::Finish)
+                .map_err(|e| std::io::Error::other(e.to_string()))?;
+            let consumed = (comp.total_in() - before_in) as usize;
+            input = &input[consumed..];
+            match status {
+                flate2::Status::StreamEnd => return Ok(out),
+                flate2::Status::Ok | flate2::Status::BufError => continue,
+            }
+        }
+    })
+}
+
+/// Inflates a zlib stream with this thread's reusable decoder. Output past `limit` bytes stops
+/// the inflate and is returned truncated to `limit + 1` bytes, so the caller can reject it
+/// without ever holding more than a bounded amount (the `take(limit + 1)` contract).
+/// `size_hint` is the expected output size, used for the first allocation. Bytes after the end
+/// of the stream are ignored; a stream that ends early is an `UnexpectedEof` error.
+pub fn zlib_decompress(bytes: &[u8], limit: usize, size_hint: usize) -> std::io::Result<Vec<u8>> {
+    ZLIB_DECOMPRESS.with(|cell| {
+        let mut decomp = cell.borrow_mut();
+        decomp.reset(true);
+        let mut out = Vec::with_capacity(size_hint.min(limit.saturating_add(1)));
+        let mut input = bytes;
+        loop {
+            if out.len() == out.capacity() {
+                out.reserve(out.capacity().clamp(4096, 1 << 22));
+            }
+            let (before_in, before_out) = (decomp.total_in(), decomp.total_out());
+            let status = decomp
+                .decompress_vec(input, &mut out, flate2::FlushDecompress::None)
+                .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
+            let consumed = (decomp.total_in() - before_in) as usize;
+            input = &input[consumed..];
+            if out.len() > limit {
+                out.truncate(limit.saturating_add(1));
+                return Ok(out);
+            }
+            match status {
+                flate2::Status::StreamEnd => return Ok(out),
+                flate2::Status::Ok | flate2::Status::BufError => {
+                    if consumed == 0
+                        && decomp.total_out() == before_out
+                        && out.len() < out.capacity()
+                    {
+                        return Err(std::io::ErrorKind::UnexpectedEof.into());
+                    }
+                }
+            }
+        }
+    })
 }
 
 pub fn read_compressed(bytes: &[u8], compression: Compression) -> Result<(String, Tag)> {
-    let source: Box<dyn Read + '_> = match compression {
-        Compression::None => Box::new(bytes),
-        Compression::Gzip => Box::new(flate2::read::GzDecoder::new(bytes)),
-        Compression::Zlib => Box::new(flate2::read::ZlibDecoder::new(bytes)),
+    let hint = bytes.len().saturating_mul(2).min(MAX_BYTES);
+    let out = match compression {
+        Compression::Zlib => zlib_decompress(bytes, MAX_BYTES, hint)?,
+        Compression::None | Compression::Gzip => {
+            let source: Box<dyn Read + '_> = match compression {
+                Compression::Gzip => Box::new(flate2::read::GzDecoder::new(bytes)),
+                _ => Box::new(bytes),
+            };
+            let mut out = Vec::with_capacity(hint);
+            source.take((MAX_BYTES + 1) as u64).read_to_end(&mut out)?;
+            out
+        }
     };
-    let mut out = Vec::with_capacity(bytes.len().saturating_mul(2).min(MAX_BYTES));
-    source.take((MAX_BYTES + 1) as u64).read_to_end(&mut out)?;
     read_named(&out)
 }
 pub fn write_compressed(name: &str, tag: &Tag, compression: Compression) -> Result<Vec<u8>> {
@@ -106,27 +180,7 @@ pub fn write_compressed(name: &str, tag: &Tag, compression: Compression) -> Resu
             w.write_all(&bytes)?;
             Ok(w.finish()?)
         }
-        Compression::Zlib => ZLIB_COMPRESS.with(|cell| {
-            let mut comp = cell.borrow_mut();
-            comp.reset();
-            let mut out = Vec::with_capacity((bytes.len() / 2).saturating_add(64));
-            let mut input = bytes.as_slice();
-            loop {
-                if out.len() == out.capacity() {
-                    out.reserve(out.capacity().max(256));
-                }
-                let before_in = comp.total_in();
-                let status = comp
-                    .compress_vec(input, &mut out, flate2::FlushCompress::Finish)
-                    .map_err(|e| std::io::Error::other(e.to_string()))?;
-                let consumed = (comp.total_in() - before_in) as usize;
-                input = &input[consumed..];
-                match status {
-                    flate2::Status::StreamEnd => return Ok(out),
-                    flate2::Status::Ok | flate2::Status::BufError => continue,
-                }
-            }
-        }),
+        Compression::Zlib => Ok(zlib_compress(&bytes)?),
     }
 }
 struct Reader<'a> {
