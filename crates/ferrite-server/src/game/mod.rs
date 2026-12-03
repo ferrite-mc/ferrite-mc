@@ -1682,6 +1682,8 @@ pub struct WorldSettings {
     /// Whether it is currently raining, for fire and cauldron rules.
     pub raining: bool,
     pub max_players: i32,
+    /// `simulation-distance`: the radius (in chunks) clients are told entities and blocks tick in.
+    pub simulation_distance: i32,
     pub ops: Vec<Operator>,
     /// Plugin event and command hooks; `None` when the server runs without plugins.
     pub plugins: Option<Arc<dyn crate::game::plugin_types::ServerHooks>>,
@@ -1737,6 +1739,7 @@ impl Default for WorldSettings {
             dimension: Dimension::Overworld,
             raining: false,
             max_players: 20,
+            simulation_distance: 10,
             ops: Vec::new(),
             plugins: None,
             plugin_event_errors: PluginEventPolicy::Allow,
@@ -3270,7 +3273,7 @@ async fn run(
                            entity,
                        );
                    }
-                   emit(&outbound,&PlayLogin{entity_id:entity,hardcore:false,dimensions:Dimension::ALL.iter().map(|d| d.key().to_owned()).collect(),max_players:VarInt(max_players as i32),view_distance:VarInt(view_distance as i32),simulation_distance:VarInt(view_distance as i32),reduced_debug,respawn_screen:true,limited_crafting,dimension_type:VarInt(start_dimension.dimension_type_id()),dimension:start_dimension.key().into(),seed,game_mode:VarInt(start_mode),previous_game_mode:VarInt(0),debug:false,flat,death_location:None,portal_cooldown:VarInt(0),sea_level:VarInt(start_dimension.sea_level()),online_mode,secure_chat});
+                   emit(&outbound,&PlayLogin{entity_id:entity,hardcore:false,dimensions:Dimension::ALL.iter().map(|d| d.key().to_owned()).collect(),max_players:VarInt(max_players as i32),view_distance:VarInt(view_distance as i32),simulation_distance:VarInt(settings.simulation_distance),reduced_debug,respawn_screen:true,limited_crafting,dimension_type:VarInt(start_dimension.dimension_type_id()),dimension:start_dimension.key().into(),seed,game_mode:VarInt(start_mode),previous_game_mode:VarInt(0),debug:false,flat,death_location:None,portal_cooldown:VarInt(0),sea_level:VarInt(start_dimension.sea_level()),online_mode,secure_chat});
                    emit(&outbound, &ChangeDifficulty { difficulty: VarInt(difficulty), locked: false });
                    emit(&outbound, &region::abilities_for_mode(start_mode));
                    if let Some(cmd_packet) = cached_commands.get(&permission) {

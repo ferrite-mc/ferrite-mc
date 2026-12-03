@@ -1205,6 +1205,7 @@ async fn run_server(
         moved_too_quickly_multiplier,
         moved_wrongly_threshold,
         spawn_protection,
+        simulation_distance,
     ) = match ferrite_config::FerriteConfig::load(&startup_dirs.config) {
         Ok(config) => {
             let unsupported = &config.paper_global().unsupported_settings;
@@ -1218,6 +1219,7 @@ async fn run_server(
                 config.spigot().settings.moved_too_quickly_multiplier,
                 config.spigot().settings.moved_wrongly_threshold,
                 config.server_properties().spawn_protection,
+                config.server_properties().simulation_distance,
             )
         }
         Err(error) => {
@@ -1228,6 +1230,7 @@ async fn run_server(
                 game::movement::DEFAULT_MULTIPLIER,
                 game::movement::DEFAULT_MOVED_WRONGLY_THRESHOLD,
                 16,
+                10,
             )
         }
     };
@@ -1272,6 +1275,7 @@ async fn run_server(
             GameMode::Creative => 1,
         },
         max_players: i32::try_from(config.max_players).unwrap_or(i32::MAX),
+        simulation_distance: simulation_distance.clamp(2, 32),
         ops,
         plugins: plugin_hooks.clone(),
         plugin_event_errors: game::PluginEventPolicy::Allow,
