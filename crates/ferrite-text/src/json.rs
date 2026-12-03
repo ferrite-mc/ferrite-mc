@@ -413,6 +413,9 @@ fn click_to_json(event: &ClickEvent) -> Value {
         ClickEvent::ShowDialog { dialog } => {
             object.insert("dialog".to_owned(), Value::String(dialog.clone()));
         }
+        ClickEvent::ShowInlineDialog { dialog } => {
+            object.insert("dialog".to_owned(), tag_to_json(dialog));
+        }
         ClickEvent::Custom { id, payload } => {
             object.insert("id".to_owned(), Value::String(id.clone()));
             if let Some(payload) = payload {
@@ -444,7 +447,12 @@ fn click_from_json(value: &Value) -> Result<ClickEvent> {
         "copy_to_clipboard" => Ok(ClickEvent::copy_to_clipboard(required_string(
             object, "value",
         )?)),
-        "show_dialog" => Ok(ClickEvent::show_dialog(required_string(object, "dialog")?)),
+        "show_dialog" => match object.get("dialog") {
+            Some(inline @ Value::Object(_)) => {
+                Ok(ClickEvent::show_inline_dialog(json_to_tag(inline)?))
+            }
+            _ => Ok(ClickEvent::show_dialog(required_string(object, "dialog")?)),
+        },
         "custom" => {
             let id = required_string(object, "id")?.to_owned();
             let payload = object.get("payload").map(json_to_tag).transpose()?;
@@ -715,6 +723,12 @@ mod tests {
             ClickEvent::change_page(3),
             ClickEvent::copy_to_clipboard("copied"),
             ClickEvent::show_dialog("minecraft:server_links"),
+            ClickEvent::show_inline_dialog(Tag::Compound({
+                let mut dialog = Compound::new();
+                dialog.insert("type".to_owned(), Tag::String("minecraft:notice".into()));
+                dialog.insert("title".to_owned(), Tag::String("Hi".into()));
+                dialog
+            })),
             ClickEvent::custom("mypack:action").with_payload(Tag::String("data".into())),
         ];
         for event in events {

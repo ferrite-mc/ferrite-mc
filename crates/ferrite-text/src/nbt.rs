@@ -424,6 +424,9 @@ fn click_to_tag(event: &ClickEvent) -> Tag {
         ClickEvent::ShowDialog { dialog } => {
             compound.insert("dialog".to_owned(), Tag::String(dialog.clone()));
         }
+        ClickEvent::ShowInlineDialog { dialog } => {
+            compound.insert("dialog".to_owned(), dialog.clone());
+        }
         ClickEvent::Custom { id, payload } => {
             compound.insert("id".to_owned(), Tag::String(id.clone()));
             if let Some(payload) = payload {
@@ -458,9 +461,12 @@ fn click_from_tag(compound: &Compound) -> Result<ClickEvent> {
         "copy_to_clipboard" => Ok(ClickEvent::copy_to_clipboard(required_string(
             compound, "value",
         )?)),
-        "show_dialog" => Ok(ClickEvent::show_dialog(required_string(
-            compound, "dialog",
-        )?)),
+        "show_dialog" => match compound.get("dialog") {
+            Some(inline @ Tag::Compound(_)) => Ok(ClickEvent::show_inline_dialog(inline.clone())),
+            _ => Ok(ClickEvent::show_dialog(required_string(
+                compound, "dialog",
+            )?)),
+        },
         "custom" => {
             let id = required_string(compound, "id")?.to_owned();
             Ok(ClickEvent::Custom {
@@ -664,6 +670,12 @@ mod tests {
             ClickEvent::change_page(3),
             ClickEvent::copy_to_clipboard("copied"),
             ClickEvent::show_dialog("minecraft:server_links"),
+            ClickEvent::show_inline_dialog(Tag::Compound({
+                let mut dialog = Compound::new();
+                dialog.insert("type".to_owned(), Tag::String("minecraft:notice".into()));
+                dialog.insert("title".to_owned(), Tag::String("Hi".into()));
+                dialog
+            })),
             ClickEvent::custom("mypack:action").with_payload(Tag::Int(7)),
         ];
         for event in clicks {

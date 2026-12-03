@@ -385,9 +385,13 @@ pub enum ClickEvent {
     CopyToClipboard {
         value: String,
     },
-    /// A dialog identifier. Inline dialog definitions are not modelled here.
+    /// A dialog identifier.
     ShowDialog {
         dialog: String,
+    },
+    /// A dialog defined in place (the `dialog` field holds the definition compound).
+    ShowInlineDialog {
+        dialog: Tag,
     },
     Custom {
         id: String,
@@ -428,6 +432,10 @@ impl ClickEvent {
         }
     }
 
+    pub fn show_inline_dialog(dialog: Tag) -> Self {
+        Self::ShowInlineDialog { dialog }
+    }
+
     pub fn custom(id: impl Into<String>) -> Self {
         Self::Custom {
             id: id.into(),
@@ -452,7 +460,7 @@ impl ClickEvent {
             Self::SuggestCommand { .. } => "suggest_command",
             Self::ChangePage { .. } => "change_page",
             Self::CopyToClipboard { .. } => "copy_to_clipboard",
-            Self::ShowDialog { .. } => "show_dialog",
+            Self::ShowDialog { .. } | Self::ShowInlineDialog { .. } => "show_dialog",
             Self::Custom { .. } => "custom",
         }
     }
