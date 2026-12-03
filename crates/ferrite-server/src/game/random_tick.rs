@@ -1822,7 +1822,6 @@ impl RandomTicks {
         &mut self,
         source: &AnvilChunkSource,
         held: &HashMap<ChunkPos, usize>,
-        ticking: Option<&std::collections::HashSet<ChunkPos>>,
         tracking: &Tracking,
         signals: UnboundedSender<Signal>,
         options: RandomTickOptions,
@@ -1847,10 +1846,6 @@ impl RandomTicks {
         let mut turtle_eggs = Vec::new();
         let mut sections = Vec::with_capacity(24);
         for chunk in held.keys() {
-            // Chunks outside the simulation distance are loaded but frozen.
-            if ticking.is_some_and(|ticking| !ticking.contains(chunk)) {
-                continue;
-            }
             // Vanilla runs precipitation before the section tick loop, once per random-tick
             // speed iteration, and independently of whether the chunk has ticking sections.
             for _ in 0..speed {

@@ -1205,7 +1205,6 @@ async fn run_server(
         moved_too_quickly_multiplier,
         moved_wrongly_threshold,
         spawn_protection,
-        simulation_distance,
     ) = match ferrite_config::FerriteConfig::load(&startup_dirs.config) {
         Ok(config) => {
             let unsupported = &config.paper_global().unsupported_settings;
@@ -1219,7 +1218,6 @@ async fn run_server(
                 config.spigot().settings.moved_too_quickly_multiplier,
                 config.spigot().settings.moved_wrongly_threshold,
                 config.server_properties().spawn_protection,
-                config.server_properties().simulation_distance,
             )
         }
         Err(error) => {
@@ -1230,7 +1228,6 @@ async fn run_server(
                 game::movement::DEFAULT_MULTIPLIER,
                 game::movement::DEFAULT_MOVED_WRONGLY_THRESHOLD,
                 16,
-                10,
             )
         }
     };
@@ -1297,7 +1294,6 @@ async fn run_server(
         moved_too_quickly_multiplier,
         moved_wrongly_threshold,
         spawn_protection,
-        simulation_distance,
     };
     // POSTWORLD plugins see a ready world and load before the game coordinator builds its
     // command tree and before the network listener accepts players.
