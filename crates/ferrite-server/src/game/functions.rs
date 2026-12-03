@@ -8,7 +8,7 @@
 use super::commands::Source;
 use ferrite_command::{
     ArgumentType, ArgumentValue, CommandContext, CommandDispatcher, CommandError, NodeBuilder,
-    argument, literal,
+    NodeId, argument, literal,
 };
 use ferrite_nbt::{Compound, Tag, snbt};
 use std::collections::{BTreeMap, BTreeSet};
@@ -791,7 +791,8 @@ fn trace_into(source: &Source, raw: &str, dir: &Path) -> Result<(usize, String),
 /// Adds `/function` and `/return` to the server tree.
 pub fn register(tree: &mut CommandDispatcher<Source>) {
     tree.register(function_builder());
-    tree.register(return_builder());
+    let root = tree.root();
+    tree.register(return_builder(root));
 }
 
 fn function_builder() -> NodeBuilder<Source> {
@@ -951,7 +952,7 @@ fn execute_with_arguments(ctx: &CommandContext<Source>) -> Result<i32, CommandEr
     run_command(ctx.source(), name_arg(ctx)?, Some(&arguments))
 }
 
-fn return_builder() -> NodeBuilder<Source> {
+fn return_builder(root: NodeId) -> NodeBuilder<Source> {
     literal::<Source>("return")
         .requires(|source| source.permission >= 2)
         .restricted(true)
@@ -962,23 +963,17 @@ fn return_builder() -> NodeBuilder<Source> {
             }),
         )
         .then(literal("fail").executes(|_| return_value(0, 0)))
-        .then(literal("run").then(
-            argument::<Source>("command", ArgumentType::greedy_string()).executes(|ctx| {
-                let command = ctx.string("command").unwrap_or_default();
-                let Some(tree) = ctx.source().tree.clone() else {
-                    return Err(CommandError::failed(
-                        "functions need a running command dispatcher",
-                    ));
-                };
-                // The function returns what the command returned; a command that fails (as
-                // opposed to one that does not parse) makes it return fail.
-                match tree.execute(command, ctx.source().clone()) {
+        // Vanilla's `return run`: a root redirect whose modifier captures the result of the
+        // command parsed after it, so a bad command fails at parse time like any other.
+        .then(
+            literal::<Source>("run")
+                .redirect(root)
+                .captures(|_, outcome| match outcome {
                     Ok(result) => return_value(result, result),
-                    Err(CommandError::Syntax(error)) => Err(CommandError::Syntax(error)),
+                    // A command that fails at run time makes the function return fail.
                     Err(_) => return_value(0, 0),
-                }
-            }),
-        ))
+                }),
+        )
 }
 
 /// Ends the running function with `returned`; halts any remaining fork branches in the command.
@@ -1404,6 +1399,36 @@ mod tests {
             tree.execute("function test:fork_ret", source).unwrap(),
             9,
             "return halts the fork on the first branch and returns 9"
+        );
+        assert!(broadcasts(&mut received).is_empty());
+    }
+
+    #[test]
+    fn return_run_is_a_root_redirect_that_captures_the_inner_result() {
+        let functions = store(&[(
+            "test:bad",
+            "return run data merge storage t {a:1}\nsay after",
+        )]);
+        let tree = Arc::new(crate::game::commands::dispatcher());
+        let (source, mut received) = source(&tree, functions);
+        // The inner command is parsed with the line, so a bad one fails as a syntax error.
+        assert!(
+            tree.execute("return run nonsense", source.clone()).is_err(),
+            "unknown inner command"
+        );
+        let node = tree.find_node(&["return", "run"]).unwrap();
+        assert_eq!(tree.node(node).redirect(), Some(tree.root()));
+        assert!(tree.node(node).children().is_empty());
+        // The first run changes storage (result 1); the function returns that and stops.
+        assert_eq!(
+            tree.execute("function test:bad", source.clone()).unwrap(),
+            1
+        );
+        assert!(broadcasts(&mut received).is_empty());
+        // A command failing at run time makes the function return fail (0).
+        assert_eq!(
+            tree.execute("function test:bad", source.clone()).unwrap(),
+            0
         );
         assert!(broadcasts(&mut received).is_empty());
     }

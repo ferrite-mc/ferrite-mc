@@ -35,9 +35,9 @@ pub(super) const ALLOWED: &[(&str, &str, char, &str)] = &[
     ),
     (
         "return",
-        "return run command: only in ferrite",
+        "return run: redirect vanilla=false ferrite=true",
         'a',
-        "Ferrite parses `command` as `brigadier:string` (greedy) and re-dispatches through the root; vanilla carries an omitted root redirect with a custom return-capture modifier",
+        "vanilla's `commands.json` omits `redirect` when the target is the root; Ferrite's live `run` node carries the root redirect and a result-capturing modifier as in Brigadier",
     ),
     // Non-vanilla roots.
     (
