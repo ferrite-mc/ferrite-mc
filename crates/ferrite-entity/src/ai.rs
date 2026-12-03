@@ -1674,7 +1674,15 @@ pub fn tick_full_with_scratch(
                 let skeleton_flee_wolf = kind
                     .is_skeleton_like()
                     .then(|| {
-                        flee_scattered(store, key, start, wolves.as_slice(), WOLF_AVOID_RADIUS, rng)
+                        flee_scattered(
+                            store,
+                            key,
+                            start,
+                            wolves.as_slice(),
+                            WOLF_AVOID_RADIUS,
+                            blocks,
+                            rng,
+                        )
                     })
                     .flatten();
                 if let Some(away) = skeleton_flee_wolf {
@@ -2622,6 +2630,7 @@ pub fn tick_full_with_scratch(
                                 start,
                                 player_positions.as_slice(),
                                 8.0,
+                                blocks,
                                 rng,
                             ) {
                                 walking = Some(yaw_towards(away.x, away.z));
@@ -3803,7 +3812,15 @@ pub fn tick_full_with_scratch(
                     .filter(|(_, strength)| *strength >= rng.next_int(5))
                     .map(|(p, _)| *p)
                     .collect();
-                flee_scattered(store, key, start, &scary, WOLF_LLAMA_AVOID_RADIUS, rng)
+                flee_scattered(
+                    store,
+                    key,
+                    start,
+                    &scary,
+                    WOLF_LLAMA_AVOID_RADIUS,
+                    blocks,
+                    rng,
+                )
             })
             .flatten();
             if let Some(away) = wolf_flee_llama {
@@ -4137,6 +4154,7 @@ pub fn tick_full_with_scratch(
                     start,
                     villager_threats.as_slice(),
                     VILLAGER_PANIC_RADIUS,
+                    blocks,
                     rng,
                 )
             {
@@ -5476,6 +5494,30 @@ fn pos_away_offset(
 /// range, or [`FLEE_REPATH`] ticks pass, and rejected when it is closer to the threat than the
 /// mob is. Returns the horizontal direction towards that destination.
 const FLEE_REPATH: u16 = 100;
+/// Vertical range of `getPosAway(mob, 16, 7, ..)`.
+const FLEE_VERTICAL: i32 = 7;
+
+/// `LandRandomPos`'s ground rule for a flee destination: a spot inside solid ground is moved up
+/// to the air above it, and one in fluid or fire is refused. Unloaded blocks pass, since the mob
+/// cannot tell. Returns the destination's y.
+fn flee_ground(blocks: &impl BlockGetter, x: f64, y: f64, z: f64) -> Option<f64> {
+    let (bx, bz) = (x.floor() as i32, z.floor() as i32);
+    for by in (y.floor() as i32..).take(8) {
+        let Some(state) = blocks.block_state(bx, by, bz) else {
+            return Some(f64::from(by));
+        };
+        if !crate::spawn::is_solid(state) {
+            let name = ferrite_data::blocks::state(state).map_or("", |(name, _)| name);
+            let hostile = name.contains("water")
+                || name.contains("lava")
+                || name.contains("fire")
+                || name == "minecraft:cactus"
+                || name == "minecraft:magma_block";
+            return (!hostile).then_some(f64::from(by));
+        }
+    }
+    None
+}
 
 fn flee_scattered(
     store: &mut EntityStore,
@@ -5483,6 +5525,7 @@ fn flee_scattered(
     pos: Vec3,
     threats: &[Vec3],
     radius: f64,
+    blocks: &impl BlockGetter,
     rng: &mut Rng,
 ) -> Option<Vec3> {
     let Some(away) = flee_entity_direction(pos, threats, radius) else {
@@ -5509,8 +5552,14 @@ fn flee_scattered(
             })
             .unwrap_or(pos);
         let half_pi = std::f64::consts::FRAC_PI_2;
-        let offset = (0..10).find_map(|_| pos_away_offset(pos, threat, FLEE_RANGE, half_pi, rng));
-        let target = offset.map(|(dx, dz)| Vec3::new(pos.x + dx, pos.y, pos.z + dz));
+        // `DefaultRandomPos.getPosAway(mob, 16, 7, ..)`: the offset also gets a random height of
+        // up to 7 blocks either way, and the spot must be standable (see `flee_ground`).
+        let target = (0..10).find_map(|_| {
+            let (dx, dz) = pos_away_offset(pos, threat, FLEE_RANGE, half_pi, rng)?;
+            let dy = rng.next_int(2 * FLEE_VERTICAL + 1) - FLEE_VERTICAL;
+            let y = flee_ground(blocks, pos.x + dx, pos.y + f64::from(dy), pos.z + dz)?;
+            Some(Vec3::new(pos.x + dx, y, pos.z + dz))
+        });
         // `AvoidEntityGoal`: a destination nearer the threat than the mob is no escape.
         let valid = target.filter(|t| {
             (t.x - threat.x).powi(2) + (t.z - threat.z).powi(2)
@@ -11512,6 +11561,48 @@ mod tests {
         assert_eq!(cached, Some(Vec3::new(12.5, 64.0, 3.5)));
     }
 
+    const OPEN: Field = Field {
+        ground_y: -1000,
+        water: None,
+    };
+
+    /// Open air everywhere, with optional ground at and below `ground_y` and water at `water`.
+    struct Field {
+        ground_y: i32,
+        water: Option<[i32; 3]>,
+    }
+
+    impl BlockGetter for Field {
+        fn block_state(&self, x: i32, y: i32, z: i32) -> Option<u16> {
+            if self.water == Some([x, y, z]) {
+                return ferrite_data::blocks::default_state("minecraft:water");
+            }
+            ferrite_data::blocks::default_state(if y <= self.ground_y {
+                "minecraft:stone"
+            } else {
+                "minecraft:air"
+            })
+        }
+    }
+
+    #[test]
+    fn a_flee_destination_is_lifted_out_of_ground_and_refused_in_water() {
+        let ground = Field {
+            ground_y: 63,
+            water: None,
+        };
+        // A spot inside the stone is moved up to the first free block.
+        assert_eq!(flee_ground(&ground, 5.5, 60.0, 5.5), Some(64.0));
+        assert_eq!(flee_ground(&ground, 5.5, 70.0, 5.5), Some(70.0));
+        // Deep in the ground there is no free block within reach.
+        assert_eq!(flee_ground(&ground, 5.5, 50.0, 5.5), None);
+        let wet = Field {
+            ground_y: 63,
+            water: Some([5, 64, 5]),
+        };
+        assert_eq!(flee_ground(&wet, 5.5, 64.0, 5.5), None);
+    }
+
     #[test]
     fn a_flee_path_keeps_its_scattered_angle_until_the_threat_is_gone() {
         let mut store = EntityStore::default();
@@ -11528,6 +11619,7 @@ mod tests {
             Vec3::new(0.5, 64.0, 0.5),
             &threat,
             8.0,
+            &OPEN,
             &mut rng,
         )
         .unwrap();
@@ -11537,6 +11629,7 @@ mod tests {
             Vec3::new(0.5, 64.0, 0.5),
             &threat,
             8.0,
+            &OPEN,
             &mut rng,
         )
         .unwrap();
@@ -11552,6 +11645,7 @@ mod tests {
                 Vec3::new(50.0, 64.0, 0.5),
                 &threat,
                 8.0,
+                &OPEN,
                 &mut rng
             )
             .is_none()
@@ -11568,7 +11662,8 @@ mod tests {
         for _ in 0..200 {
             let mut store = EntityStore::default();
             let key = store.insert(new_mob(MobKind::Villager, origin, &mut rng));
-            let Some(dir) = flee_scattered(&mut store, key, origin, &[threat], 8.0, &mut rng)
+            let Some(dir) =
+                flee_scattered(&mut store, key, origin, &[threat], 8.0, &OPEN, &mut rng)
             else {
                 continue;
             };
