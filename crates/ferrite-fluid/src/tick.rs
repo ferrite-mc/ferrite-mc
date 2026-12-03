@@ -83,6 +83,9 @@ pub struct FluidTicks {
     wheel_mask: u64,
     queue: BinaryHeap<Reverse<(u64, u64, Position)>>,
     pending: FastPosMap<(u64, u64)>,
+    /// Entries of the slot being drained that are not due yet. Swapped with the slot's own
+    /// buffer afterwards, so the two keep their capacity and no slot allocates per tick.
+    scratch: Vec<(u64, u64, Position)>,
     /// State of the generator behind `LavaFluid.getSpreadDelay`'s one-in-four roll.
     rolls: u64,
 }
@@ -95,6 +98,7 @@ impl Default for FluidTicks {
             wheel_mask: 0,
             queue: BinaryHeap::new(),
             pending: FastPosMap::default(),
+            scratch: Vec::new(),
             rolls: 0,
         }
     }
@@ -168,7 +172,8 @@ impl FluidTicks {
             let slot = (cursor & 63) as usize;
             if self.wheel_mask & (1u64 << slot) != 0 {
                 let mut entries = std::mem::take(&mut self.wheel[slot]);
-                let mut remaining = Vec::new();
+                let mut remaining = std::mem::take(&mut self.scratch);
+                remaining.clear();
                 for (due, seq, pos) in entries.drain(..) {
                     if due <= cursor {
                         if self.pending.get(&pos) == Some(&(due, seq)) {
@@ -184,6 +189,7 @@ impl FluidTicks {
                     self.wheel_mask &= !(1u64 << slot);
                 }
                 self.wheel[slot] = remaining;
+                self.scratch = entries;
             }
             while let Some(&Reverse((due, seq, pos))) = self.queue.peek() {
                 if due > cursor {
