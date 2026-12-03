@@ -353,8 +353,9 @@ Blocks / IO / network:
   block set (`TickingChunks::block_set`), so the per-tick cost is one `HashSet` lookup per due item and none
   when every held chunk ticks. Tests: one per system (`*_outside_the_simulation_distance_*`, `*_frozen_*`),
   plus a region-tick test (`gravity_follows_the_simulation_distance_in_the_region_tick`).
-  Still open: command-block chains that reach a frozen chain block drop that link instead of waiting;
-  piston move animations are client-only and always advance; mob spawners, trial spawners and raids only
+  Command-block chains that reach a frozen chain block now park that link in `CommandBlocks::deferred` and run it
+  when the chunk ticks again (`a_chain_link_in_a_frozen_chunk_waits_instead_of_being_dropped`).
+  Still open: piston move animations are client-only and always advance; mob spawners, trial spawners and raids only
   look near players so they need no filter; `tick_mobs` side systems (villager schedule on parked-in-range
   edge cases) are unchanged. Entities parked mid-tick are invisible to queries of ticking mobs
   (targeting/breeding across the border). Chunk loading/unloading is still the view square (no level-33 ring).

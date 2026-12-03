@@ -387,6 +387,8 @@ pub trait Runner {
 pub struct CommandBlocks {
     tracked: HashSet<[i32; 3]>,
     pending: VecDeque<([i32; 3], bool)>,
+    /// Chain blocks woken while their chunk was frozen; they run when it ticks again.
+    deferred: Vec<([i32; 3], bool)>,
     /// Output of the last tick, drained by the region when `command_block_output` is on.
     outputs: Vec<([i32; 3], bool, String)>,
 }
@@ -414,12 +416,18 @@ impl CommandBlocks {
             self.tracked.remove(&pos);
             result.tracked.insert(pos);
         }
+        let (moving, staying): (Vec<_>, Vec<_>) = std::mem::take(&mut self.deferred)
+            .into_iter()
+            .partition(|(pos, _)| keep(pos[0], pos[2]));
+        self.deferred = staying;
+        result.deferred = moving;
         result
     }
 
     /// Absorbs another region's tracked blocks (`RegionData::merge`).
     pub fn merge(&mut self, other: Self) {
         self.tracked.extend(other.tracked);
+        self.deferred.extend(other.deferred);
     }
 
     /// Picks up command blocks whose neighbours changed (a lever next to an impulse block, a
@@ -472,6 +480,8 @@ impl CommandBlocks {
         let mut positions: Vec<[i32; 3]> = self.tracked.iter().copied().collect();
         positions.sort_unstable();
         self.pending.clear();
+        // Links that waited on a frozen chunk go first, once it ticks again.
+        self.pending.extend(std::mem::take(&mut self.deferred));
         for pos in positions {
             if !ticking(pos[0], pos[2]) {
                 continue;
@@ -514,7 +524,7 @@ impl CommandBlocks {
                 updated.push((pos, entity));
             }
         }
-        self.run_chain(source, runner, game_time, &mut updated);
+        self.run_chain(source, runner, game_time, ticking, &mut updated);
         updated
     }
 
@@ -524,10 +534,15 @@ impl CommandBlocks {
         source: &AnvilChunkSource,
         runner: &mut dyn Runner,
         game_time: i64,
+        ticking: &dyn Fn(i32, i32) -> bool,
         updated: &mut Vec<([i32; 3], BlockEntity)>,
     ) {
         let mut budget = MAX_CHAIN;
         while let Some((pos, predecessor_ok)) = self.pending.pop_front() {
+            if !ticking(pos[0], pos[2]) {
+                self.deferred.push((pos, predecessor_ok));
+                continue;
+            }
             if budget == 0 {
                 tracing::warn!(
                     limit = MAX_CHAIN,
@@ -867,6 +882,38 @@ mod tests {
         assert_eq!(runner.runs.len(), 1, "it resumes");
     }
 
+    /// A chain block whose chunk is frozen when its predecessor runs waits for the chunk instead
+    /// of losing the link.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_chain_link_in_a_frozen_chunk_waits_instead_of_being_dropped() {
+        let source = source().await;
+        let head = [1, 70, 0];
+        let link = [1, 70, 1];
+        place(&source, head, BLOCKS[2], "south");
+        write(&source, head, BLOCKS[2], |state| {
+            state.command = "say head".into();
+            state.auto = true;
+            state.update_last_execution = false;
+        });
+        place(&source, link, BLOCKS[1], "south");
+        write(&source, link, BLOCKS[1], |state| {
+            state.command = "say link".into();
+        });
+        let mut blocks = CommandBlocks::default();
+        blocks.track(head);
+        let power = HashMap::new();
+        let mut runner = Recorder::default();
+        // The head's column ticks, the link's does not.
+        blocks.tick_in(&source, &power_grid(&power), &mut runner, 1, &|_, z| z == 0);
+        assert_eq!(runner.runs.len(), 1, "only the head ran");
+        blocks.tick_in(&source, &power_grid(&power), &mut runner, 2, &|_, z| z == 1);
+        assert!(
+            runner.runs.iter().any(|(_, pos)| *pos == link),
+            "the link ran once its chunk ticked: {:?}",
+            runner.runs
+        );
+    }
+
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn repeat_runs_every_tick_while_powered_and_auto_bypasses_redstone() {
         let source = source().await;
@@ -1043,7 +1090,7 @@ mod tests {
         // Seed the loop through the public queue by running a predecessor chain trigger.
         blocks.pending.push_back((first, true));
         let mut runner = Recorder::default();
-        blocks.run_chain(&source, &mut runner, 30, &mut Vec::new());
+        blocks.run_chain(&source, &mut runner, 30, &|_, _| true, &mut Vec::new());
         assert_eq!(
             runner.runs.len(),
             MAX_CHAIN,
