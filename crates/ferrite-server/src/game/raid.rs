@@ -203,6 +203,7 @@ impl RaidManager {
 
     /// One region tick: starts raids for Bad Omen players and advances or finishes the live
     /// raids of this dimension.
+    #[allow(clippy::too_many_arguments)]
     pub fn tick(
         &mut self,
         store: &mut EntityStore,
