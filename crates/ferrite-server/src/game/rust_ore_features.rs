@@ -2156,6 +2156,24 @@ pub(super) fn decoration_random(
 /// A state with one property changed, when the block has it.
 /// `pos.relative(Direction.getRandom(random))`: `Direction.values()` is down, up, north, south,
 /// west, east.
+/// `Direction.values()` order: down, up, north, south, west, east.
+const MF_DIRECTIONS: [(&str, [i32; 3]); 6] = [
+    ("down", [0, -1, 0]),
+    ("up", [0, 1, 0]),
+    ("north", [0, 0, -1]),
+    ("south", [0, 0, 1]),
+    ("west", [-1, 0, 0]),
+    ("east", [1, 0, 0]),
+];
+
+/// `Util.shuffle`: Fisher-Yates from the back.
+fn shuffle_list<T>(list: &mut [T], random: &mut WorldgenRandom) {
+    for i in (2..=list.len()).rev() {
+        let swap_to = random.next_i32_bound(i as i32) as usize;
+        list.swap(i - 1, swap_to);
+    }
+}
+
 fn random_direction_step(random: &mut WorldgenRandom, pos: [i32; 3]) -> [i32; 3] {
     const STEPS: [[i32; 3]; 6] = [
         [0, -1, 0],
@@ -4211,8 +4229,218 @@ impl World<'_> {
         }
     }
 
-    /// `MultifaceGrowthFeature.place`: `glow_lichen`, `sculk_vein`.
+    /// `MultifaceGrowthFeature.place` with the default `MultifaceSpreader` (`glow_lichen`).
     fn place_multiface_growth(
+        &mut self,
+        cfg: &MultifaceGrowth,
+        random: &mut WorldgenRandom,
+        origin: [i32; 3],
+    ) {
+        let name = ferrite_data::blocks::state(cfg.block).map_or("", |(n, _)| n);
+        if name == "minecraft:sculk_vein" {
+            // `SculkVeinBlock` has its own spreader configuration; not ported.
+            self.place_multiface_growth_approx(cfg, random, origin);
+            return;
+        }
+        let air_or_water = |s: u16| {
+            ferrite_data::block_props::get(s).is_air
+                || ferrite_data::blocks::state(s).is_some_and(|(n, _)| n == "minecraft:water")
+        };
+        let Some(here) = self.block_at(origin[0], origin[1], origin[2]) else {
+            return;
+        };
+        if !air_or_water(here) {
+            return;
+        }
+        // `validDirections`: up, down, then the horizontal plane (north, east, south, west);
+        // directions are indices into `MF_DIRECTIONS`.
+        let mut valid: Vec<usize> = Vec::new();
+        if cfg.can_place_on_ceiling {
+            valid.push(1);
+        }
+        if cfg.can_place_on_floor {
+            valid.push(0);
+        }
+        if cfg.can_place_on_wall {
+            valid.extend([2, 5, 3, 4]);
+        }
+        let mut search = valid.clone();
+        shuffle_list(&mut search, random);
+        if self.mf_place_growth(cfg, origin, here, random, &search) {
+            return;
+        }
+        for &direction in &search {
+            let mut placement: Vec<usize> = valid
+                .iter()
+                .copied()
+                .filter(|&d| d != (direction ^ 1))
+                .collect();
+            shuffle_list(&mut placement, random);
+            // Vanilla re-derives the position from the origin on every step, so the range only
+            // repeats the same test.
+            let step = MF_DIRECTIONS[direction].1;
+            let pos = [
+                origin[0] + step[0],
+                origin[1] + step[1],
+                origin[2] + step[2],
+            ];
+            let Some(state) = self.block_at(pos[0], pos[1], pos[2]) else {
+                continue;
+            };
+            let is_block = ferrite_data::blocks::state(state).is_some_and(|(n, _)| n == name);
+            if !air_or_water(state) && !is_block {
+                continue;
+            }
+            if self.mf_place_growth(cfg, pos, state, random, &placement) {
+                return;
+            }
+        }
+    }
+
+    /// `MultifaceGrowthFeature.placeGrowthIfPossible`.
+    fn mf_place_growth(
+        &mut self,
+        cfg: &MultifaceGrowth,
+        pos: [i32; 3],
+        old: u16,
+        random: &mut WorldgenRandom,
+        directions: &[usize],
+    ) -> bool {
+        for &direction in directions {
+            let step = MF_DIRECTIONS[direction].1;
+            let neighbour = self.block_at(pos[0] + step[0], pos[1] + step[1], pos[2] + step[2]);
+            let allowed = neighbour
+                .and_then(ferrite_data::blocks::state)
+                .is_some_and(|(n, _)| cfg.can_be_placed_on.contains(n));
+            if !allowed {
+                continue;
+            }
+            let Some(new_state) = self.mf_state_for_placement(cfg, old, pos, direction) else {
+                return false;
+            };
+            self.set_world_block(pos[0], pos[1], pos[2], new_state);
+            if random.next_f32() < cfg.chance_of_spreading {
+                self.mf_spread_toward_random_direction(cfg, new_state, pos, direction, random);
+            }
+            return true;
+        }
+        false
+    }
+
+    fn mf_has_face(state: u16, direction: usize) -> bool {
+        ferrite_data::blocks::state(state).is_some_and(|(_, props)| {
+            props
+                .iter()
+                .any(|(k, v)| *k == MF_DIRECTIONS[direction].0 && *v == "true")
+        })
+    }
+
+    /// `MultifaceBlock.canAttachTo`: the neighbour's face towards the block is full.
+    fn mf_can_attach(&self, pos: [i32; 3], direction: usize) -> bool {
+        let step = MF_DIRECTIONS[direction].1;
+        self.block_at(pos[0] + step[0], pos[1] + step[1], pos[2] + step[2])
+            .is_some_and(|s| {
+                let props = ferrite_data::block_props::get(s);
+                props.full_collision || props.full_occlusion
+            })
+    }
+
+    /// `MultifaceBlock.getStateForPlacement(oldState, level, pos, direction)`.
+    fn mf_state_for_placement(
+        &self,
+        cfg: &MultifaceGrowth,
+        old: u16,
+        pos: [i32; 3],
+        direction: usize,
+    ) -> Option<u16> {
+        let name = ferrite_data::blocks::state(cfg.block).map(|(n, _)| n)?;
+        let old_is_block = ferrite_data::blocks::state(old).is_some_and(|(n, _)| n == name);
+        if (old_is_block && Self::mf_has_face(old, direction))
+            || !self.mf_can_attach(pos, direction)
+        {
+            return None;
+        }
+        let base = if old_is_block {
+            old
+        } else if is_water_source(old) {
+            set_property(cfg.block, "waterlogged", "true")
+        } else {
+            cfg.block
+        };
+        Some(set_property(base, MF_DIRECTIONS[direction].0, "true"))
+    }
+
+    /// `MultifaceSpreader.spreadFromFaceTowardRandomDirection`: the first direction (in shuffled
+    /// order) that spreads wins.
+    fn mf_spread_toward_random_direction(
+        &mut self,
+        cfg: &MultifaceGrowth,
+        state: u16,
+        pos: [i32; 3],
+        from_face: usize,
+        random: &mut WorldgenRandom,
+    ) {
+        let mut order: Vec<usize> = (0..6).collect();
+        shuffle_list(&mut order, random);
+        for spread in order {
+            if self.mf_spread_toward(cfg, state, pos, from_face, spread) {
+                return;
+            }
+        }
+    }
+
+    /// `MultifaceSpreader.spreadFromFaceTowardDirection`.
+    fn mf_spread_toward(
+        &mut self,
+        cfg: &MultifaceGrowth,
+        state: u16,
+        pos: [i32; 3],
+        from_face: usize,
+        spread: usize,
+    ) -> bool {
+        if spread / 2 == from_face / 2
+            || !Self::mf_has_face(state, from_face)
+            || Self::mf_has_face(state, spread)
+        {
+            return false;
+        }
+        let add = |p: [i32; 3], d: usize| {
+            let s = MF_DIRECTIONS[d].1;
+            [p[0] + s[0], p[1] + s[1], p[2] + s[2]]
+        };
+        // `SAME_POSITION`, `SAME_PLANE`, `WRAP_AROUND`.
+        let candidates = [
+            (pos, spread),
+            (add(pos, spread), from_face),
+            (add(add(pos, spread), from_face), spread ^ 1),
+        ];
+        let name = ferrite_data::blocks::state(cfg.block).map_or("", |(n, _)| n);
+        for (target, face) in candidates {
+            let Some(existing) = self.block_at(target[0], target[1], target[2]) else {
+                continue;
+            };
+            let replaceable = ferrite_data::block_props::get(existing).is_air
+                || ferrite_data::blocks::state(existing).is_some_and(|(n, _)| {
+                    n == name || (n == "minecraft:water" && is_water_source(existing))
+                });
+            if !replaceable
+                || self
+                    .mf_state_for_placement(cfg, existing, target, face)
+                    .is_none()
+            {
+                continue;
+            }
+            let Some(new_state) = self.mf_state_for_placement(cfg, existing, target, face) else {
+                continue;
+            };
+            self.set_world_block(target[0], target[1], target[2], new_state);
+            return true;
+        }
+        false
+    }
+
+    /// The approximation kept for `sculk_vein`.
+    fn place_multiface_growth_approx(
         &mut self,
         cfg: &MultifaceGrowth,
         random: &mut WorldgenRandom,
@@ -8025,6 +8253,68 @@ mod tests {
                     "{behind_name} behind a spike"
                 );
             }
+        }
+    }
+
+    #[test]
+    fn glow_lichen_grows_on_the_faces_of_allowed_blocks_and_spreads() {
+        let data = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../vanilla/26.3/generated");
+        let root = data.join("data/minecraft");
+        let Some(feature) = read_json(&root.join("worldgen/feature/glow_lichen.json")) else {
+            return;
+        };
+        let Some(Kind::MultifaceGrowth(cfg)) = parse_kind(&root, &feature) else {
+            panic!("glow_lichen is a multiface_growth");
+        };
+        let stone = ferrite_data::blocks::default_state("minecraft:stone").unwrap();
+        let air = ferrite_data::blocks::default_state("minecraft:air").unwrap();
+        let host = VoidHost;
+        let run = |seed: u64| {
+            let mut blocks = cave_blocks(16, 4, 12, stone, air);
+            let mut scratch = Scratch::default();
+            let mut overlay = HashMap::new();
+            let mut world = World {
+                seed: 1,
+                chunk: (0, 0),
+                origin: (0, 0),
+                min_y: 0,
+                depth: 16,
+                blocks: &mut blocks,
+                host: &host,
+                scratch: &mut scratch,
+                climates: &HashMap::new(),
+                overlay: &mut overlay,
+            };
+            let mut random = WorldgenRandom::new(seed);
+            for _ in 0..40 {
+                world.place_multiface_growth(&cfg, &mut random, [8, 11, 8]);
+            }
+            blocks
+        };
+        let blocks = run(11);
+        assert_eq!(blocks, run(11), "deterministic");
+        let lichen: Vec<usize> = (0..blocks.len())
+            .filter(|&i| {
+                ferrite_data::blocks::state(blocks[i])
+                    .is_some_and(|(n, _)| n == "minecraft:glow_lichen")
+            })
+            .collect();
+        assert!(!lichen.is_empty(), "lichen grows on the cave walls");
+        let (floor_min, ceil_max) = (4usize, 12usize);
+        for &i in &lichen {
+            let y = i / 256;
+            assert!(y > floor_min && y < ceil_max, "lichen only inside the cave");
+            let (_, props) = ferrite_data::blocks::state(blocks[i]).unwrap();
+            // `can_place_on_floor` is false, so the `down` face is never set.
+            assert!(
+                !props.iter().any(|(k, v)| *k == "down" && *v == "true"),
+                "{props:?}"
+            );
+            assert!(
+                props
+                    .iter()
+                    .any(|(k, v)| *k != "waterlogged" && *v == "true")
+            );
         }
     }
 
