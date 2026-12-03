@@ -561,6 +561,11 @@ impl Placer<'_> {
             bounds,
             snap_to_surface: false,
             ocean_floor: false,
+            mossiness: 0.0,
+            air_pocket: false,
+            ruined_portal: false,
+            overgrown: false,
+            feature_index: 0,
         });
     }
 
