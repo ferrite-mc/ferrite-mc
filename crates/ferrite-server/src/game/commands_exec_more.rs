@@ -430,12 +430,10 @@ fn condition_entity_inventory(
             }
         }
     }
-    if !matched {
-        if players {
-            return Err(CommandError::failed(
-                "execute if items|slots entity can read a player's inventory only for a command typed by a player or the console: it is owned by the player's region and was not read for this execution",
-            ));
-        }
+    if !matched && players {
+        return Err(CommandError::failed(
+            "execute if items|slots entity can read a player's inventory only for a command typed by a player or the console: it is owned by the player's region and was not read for this execution",
+        ));
     }
     passed(ctx, unless, matched)
 }
