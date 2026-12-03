@@ -5233,6 +5233,100 @@ mod tests {
         }
     }
 
+    /// Per block name: oracle count, our count and same-cell count over the full chunks around
+    /// `HIST_CHUNK=cx,cz` (radius `HIST_RADIUS`, default 4), y -64..320. Regions in
+    /// `FERRITE_OVERWORLD_REGIONS`.
+    #[test]
+    #[ignore = "needs an oracle world"]
+    fn debug_block_histogram() {
+        let files = std::env::var("FERRITE_OVERWORLD_REGIONS").unwrap();
+        let at = std::env::var("HIST_CHUNK").unwrap_or_else(|_| "0,0".to_owned());
+        let radius: i32 = std::env::var("HIST_RADIUS")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(4);
+        let (sx, sz): (i32, i32) = {
+            let mut it = at.split(',').map(|v| v.parse().unwrap());
+            (it.next().unwrap(), it.next().unwrap())
+        };
+        let base = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../vanilla/26.3/generated");
+        let registry = Arc::new(RuntimeRegistry::load(&base).unwrap());
+        let g = RustGenerator::with_vanilla_data(777, Arc::clone(&registry), &base);
+        let mut regions = HashMap::new();
+        for file in files.split(',') {
+            let name = Path::new(file)
+                .file_name()
+                .unwrap()
+                .to_string_lossy()
+                .into_owned();
+            let parts: Vec<&str> = name.trim_end_matches(".mca").split('.').collect();
+            let (rx, rz): (i32, i32) = (parts[1].parse().unwrap(), parts[2].parse().unwrap());
+            regions.insert(
+                (rx, rz),
+                ferrite_world::RegionFile::open(Path::new(file), rx, rz).unwrap(),
+            );
+        }
+        let mut per_kind: HashMap<String, (usize, usize, usize)> = HashMap::new();
+        let mut chunks = 0usize;
+        let mut confusion: HashMap<(String, String), usize> = HashMap::new();
+        for cz in sz - radius..=sz + radius {
+            for cx in sx - radius..=sx + radius {
+                let Some(region) = regions.get(&(cx.div_euclid(32), cz.div_euclid(32))) else {
+                    continue;
+                };
+                let Ok(Some(bytes)) = region.read_chunk(cx, cz) else {
+                    continue;
+                };
+                let (_, tag) = ferrite_nbt::binary::read_named(&bytes).unwrap();
+                if !matches!(&tag, Tag::Compound(c)
+                    if matches!(c.get("Status"), Some(Tag::String(s)) if s.ends_with("full")))
+                {
+                    continue;
+                }
+                chunks += 1;
+                let van = ferrite_world::chunk_from_nbt(&tag, -64, 384, registry.as_ref()).unwrap();
+                let ours = g.generate(Dimension::Overworld, cx, cz).unwrap().chunk;
+                for z in 0..16u8 {
+                    for x in 0..16u8 {
+                        for y in -64..320 {
+                            let (sa, sb) = (van.block(x, y, z), ours.block(x, y, z));
+                            let nm = |s: Option<u32>| {
+                                s.and_then(|s| ferrite_data::blocks::state(s as u16))
+                                    .map_or_else(
+                                        || "?".to_owned(),
+                                        |(n, _)| n.trim_start_matches("minecraft:").to_owned(),
+                                    )
+                            };
+                            let (a, b) = (nm(sa), nm(sb));
+                            if a != b && (a == "cave_air" || b == "cave_air") {
+                                *confusion.entry((a.clone(), b.clone())).or_default() += 1;
+                            }
+                            per_kind.entry(a.clone()).or_default().0 += 1;
+                            per_kind.entry(b.clone()).or_default().1 += 1;
+                            if a == b {
+                                per_kind.entry(a).or_default().2 += 1;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        let mut kinds: Vec<_> = per_kind.into_iter().collect();
+        kinds.sort_by_key(|(_, (v, o, m))| std::cmp::Reverse(v.abs_diff(*o) + (v - m)));
+        for (name, (v, o, m)) in kinds {
+            if name == "air" || v + o < 20 {
+                continue;
+            }
+            eprintln!("HIST {name:32} oracle {v:8} ours {o:8} same {m:8}");
+        }
+        let mut conf: Vec<_> = confusion.into_iter().collect();
+        conf.sort_by_key(|(_, n)| std::cmp::Reverse(*n));
+        for ((a, b), n) in conf.into_iter().take(12) {
+            eprintln!("HIST cave_air-diff oracle {a} ours {b}: {n}");
+        }
+        eprintln!("HIST chunks {chunks}");
+    }
+
     /// Compares the underground water and lava blocks of the full chunks around
     /// `SPRING_CHUNK=cx,cz` (radius `SPRING_RADIUS`, default 3) with an oracle world. Only blocks
     /// below the column's first non-fluid block are counted, so the sea is left out. Regions in
