@@ -77,6 +77,14 @@ mod configuration_tests {
         roundtrip(RegistryData {
             registry: "minecraft:dimension_type".into(),
             entries: vec!["minecraft:overworld".into()],
+            entry_data: Vec::new(),
+        });
+        let mut data = ferrite_nbt::Compound::new();
+        data.insert("ultrawarm".into(), ferrite_nbt::Tag::Byte(0));
+        roundtrip(RegistryData {
+            registry: "minecraft:dimension_type".into(),
+            entries: vec!["minecraft:overworld".into(), "minecraft:the_end".into()],
+            entry_data: vec![Some(ferrite_nbt::Tag::Compound(data)), None],
         });
         roundtrip(UpdateTags {
             registries: vec![RegistryTags {
