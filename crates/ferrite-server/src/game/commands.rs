@@ -358,6 +358,41 @@ impl GameState {
         }
     }
 
+    /// The time and weather as vanilla's `level.dat` stores them.
+    pub fn world_clock(&self) -> super::anvil::WorldClock {
+        let clear = self.weather == Weather::Clear;
+        super::anvil::WorldClock {
+            game_time: self.game_time,
+            day_time: self.clock_time,
+            raining: self.weather != Weather::Clear,
+            thundering: self.weather == Weather::Thunder,
+            rain_time: self.rain_duration,
+            thunder_time: self.thunder_duration,
+            clear_weather_time: if clear { self.weather_duration } else { 0 },
+        }
+    }
+
+    /// Restores the time and weather read from `level.dat`.
+    pub fn restore_world_clock(&mut self, clock: &super::anvil::WorldClock) {
+        self.game_time = clock.game_time;
+        self.clock_time = clock.day_time;
+        self.rain_duration = clock.rain_time.max(0);
+        self.thunder_duration = clock.thunder_time.max(0);
+        if clock.thundering {
+            self.weather = Weather::Thunder;
+            self.weather_duration = self.thunder_duration;
+        } else if clock.raining {
+            self.weather = Weather::Rain;
+            self.weather_duration = self.rain_duration;
+        } else {
+            self.weather = Weather::Clear;
+            self.rain_duration = 0;
+            self.thunder_duration = 0;
+            self.weather_duration = clock.clear_weather_time.max(0);
+        }
+        self.weather_sent = None;
+    }
+
     /// The `game_event` packets (event, value) that tell clients the weather, when it changed
     /// since the last call or `force` asks for a refresh (joiners and new dimensions).
     pub fn weather_events(&mut self, force: bool) -> Vec<(u8, f32)> {
@@ -4848,5 +4883,52 @@ mod tests {
             state.weather_events(false),
             vec![(1, 0.0), (7, 1.0), (8, 0.0)]
         );
+    }
+}
+
+#[cfg(test)]
+mod world_clock_tests {
+    use super::*;
+
+    #[test]
+    fn time_and_weather_survive_a_level_dat_round_trip() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut state = GameState::new(0, 0, 20);
+        state.game_time = 123_456;
+        state.clock_time = 7_890;
+        state.weather = Weather::Thunder;
+        state.thunder_duration = 3_000;
+        state.rain_duration = 9_000;
+        state.weather_duration = 3_000;
+        super::super::anvil::write_spawn(dir.path(), [1, 2, 3]).unwrap();
+        super::super::anvil::write_clock(dir.path(), &state.world_clock()).unwrap();
+        // The spawn written earlier is still there.
+        assert_eq!(
+            super::super::anvil::read_spawn(dir.path()).unwrap(),
+            [1, 2, 3]
+        );
+        let clock = super::super::anvil::read_clock(dir.path()).unwrap();
+        let mut fresh = GameState::new(0, 0, 20);
+        fresh.restore_world_clock(&clock);
+        assert_eq!(fresh.game_time, 123_456);
+        assert_eq!(fresh.clock_time, 7_890);
+        assert_eq!(fresh.weather, Weather::Thunder);
+        assert_eq!(fresh.thunder_duration, 3_000);
+        assert_eq!(fresh.rain_duration, 9_000);
+        assert_eq!(fresh.weather_duration, 3_000);
+    }
+
+    #[test]
+    fn clear_weather_keeps_its_countdown_and_a_new_world_has_no_clock() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(super::super::anvil::read_clock(dir.path()).is_none());
+        let mut state = GameState::new(0, 0, 20);
+        state.weather = Weather::Clear;
+        state.weather_duration = 42_000;
+        super::super::anvil::write_clock(dir.path(), &state.world_clock()).unwrap();
+        let mut fresh = GameState::new(0, 0, 20);
+        fresh.restore_world_clock(&super::super::anvil::read_clock(dir.path()).unwrap());
+        assert_eq!(fresh.weather, Weather::Clear);
+        assert_eq!(fresh.weather_duration, 42_000);
     }
 }

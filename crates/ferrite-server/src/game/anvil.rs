@@ -3072,6 +3072,87 @@ fn write_level(
     Ok(())
 }
 
+/// World time and weather as vanilla keeps them in `level.dat`'s `Data` compound.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct WorldClock {
+    /// `Time`: total world ticks.
+    pub game_time: i64,
+    /// `DayTime`: the overworld clock.
+    pub day_time: i64,
+    pub raining: bool,
+    pub thundering: bool,
+    pub rain_time: i32,
+    pub thunder_time: i32,
+    pub clear_weather_time: i32,
+}
+
+/// Merges `clock` into the world's `level.dat`, keeping every other field. Creates a minimal
+/// file when there is none.
+pub fn write_clock(world: &Path, clock: &WorldClock) -> anyhow::Result<()> {
+    let path = world.join("level.dat");
+    let mut root = match std::fs::read(&path)
+        .ok()
+        .and_then(|bytes| binary::read_compressed(&bytes, binary::Compression::Gzip).ok())
+    {
+        Some((_, Tag::Compound(root))) => root,
+        _ => ferrite_nbt::Compound::new(),
+    };
+    let mut data = match root.shift_remove("Data") {
+        Some(Tag::Compound(data)) => data,
+        _ => ferrite_nbt::Compound::new(),
+    };
+    data.insert("Time".into(), Tag::Long(clock.game_time));
+    data.insert("DayTime".into(), Tag::Long(clock.day_time));
+    data.insert("raining".into(), Tag::Byte(clock.raining.into()));
+    data.insert("thundering".into(), Tag::Byte(clock.thundering.into()));
+    data.insert("rainTime".into(), Tag::Int(clock.rain_time));
+    data.insert("thunderTime".into(), Tag::Int(clock.thunder_time));
+    data.insert(
+        "clearWeatherTime".into(),
+        Tag::Int(clock.clear_weather_time),
+    );
+    data.entry("DataVersion".into()).or_insert(Tag::Int(5023));
+    root.insert("Data".into(), Tag::Compound(data));
+    let bytes = binary::write_compressed("", &Tag::Compound(root), binary::Compression::Gzip)?;
+    std::fs::create_dir_all(world)?;
+    let tmp = world.join("level.dat.tmp");
+    std::fs::write(&tmp, bytes)?;
+    std::fs::rename(&tmp, &path)?;
+    Ok(())
+}
+
+/// The clock saved by [`write_clock`] (or by vanilla), or `None` when `level.dat` has no `Time`.
+pub fn read_clock(world: &Path) -> Option<WorldClock> {
+    let bytes = std::fs::read(world.join("level.dat")).ok()?;
+    let (_, Tag::Compound(root)) =
+        binary::read_compressed(&bytes, binary::Compression::Gzip).ok()?
+    else {
+        return None;
+    };
+    let Some(Tag::Compound(data)) = root.get("Data") else {
+        return None;
+    };
+    let long = |key: &str| match data.get(key) {
+        Some(Tag::Long(v)) => Some(*v),
+        _ => None,
+    };
+    let int = |key: &str| match data.get(key) {
+        Some(Tag::Int(v)) => *v,
+        _ => 0,
+    };
+    let flag = |key: &str| matches!(data.get(key), Some(Tag::Byte(v)) if *v != 0);
+    let game_time = long("Time")?;
+    Some(WorldClock {
+        game_time,
+        day_time: long("DayTime").unwrap_or(game_time),
+        raining: flag("raining"),
+        thundering: flag("thundering"),
+        rain_time: int("rainTime"),
+        thunder_time: int("thunderTime"),
+        clear_weather_time: int("clearWeatherTime"),
+    })
+}
+
 /// The seed recorded by [`write_spawn_seed_and_dimension`], or `None` for a `level.dat` that has none
 /// (worlds created before seeds were stored).
 pub fn read_seed(world: &Path) -> anyhow::Result<Option<i64>> {
