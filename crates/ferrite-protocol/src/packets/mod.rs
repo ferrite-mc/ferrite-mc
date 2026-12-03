@@ -171,6 +171,9 @@ mod play_tests {
             x: VarInt(0),
             z: VarInt(0),
         });
+        rt(SetSimulationDistance {
+            simulation_distance: VarInt(8),
+        });
         rt(PositionSync {
             teleport_id: VarInt(1),
             x: 0.5,

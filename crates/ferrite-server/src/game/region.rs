@@ -1488,6 +1488,8 @@ pub struct Player {
     pub menus: super::container::Containers,
     pub breaking: Option<(i64, u32, u32)>,
     pub view: i32,
+    /// The simulation distance this client was last told (login or `SetSimulationDistance`).
+    pub simulation_sent: i32,
     pub pending_teleport: Option<i32>,
     pub next_teleport: i32,
     pub loaded: FxSet<(i32, i32)>,
@@ -1669,6 +1671,16 @@ pub struct Region {
     /// Monotonic per-region tick counter, the `LastExecution` clock command blocks use.
     tick_clock: i64,
     held_chunks: HashMap<ChunkPos, usize>,
+    /// Bumped whenever the set of held chunks changes; part of the key [`Self::ticking`] caches on.
+    held_epoch: u64,
+    /// Which held chunks are inside the simulation distance this tick; refreshed once per
+    /// [`Region::tick`] by `refresh_ticking`.
+    ticking: super::chunk_level::TickingChunks,
+    /// Entities of chunks outside the simulation distance, set aside while the tick runs so no
+    /// entity system touches them; put back before they are tracked.
+    parked: EntityStore,
+    scratch_centers: Vec<(i32, i32)>,
+    scratch_forced: Vec<(i32, i32)>,
     /// Ticks each held chunk has been inhabited by a player, vanilla `ChunkAccess.inhabitedTime`.
     /// Local difficulty reads it; a region split carries the counters with the chunks.
     inhabited: HashMap<ChunkPos, i64>,
@@ -1717,6 +1729,7 @@ impl RegionData for Region {
         for (chunk, count) in other.held_chunks {
             *self.held_chunks.entry(chunk).or_default() += count;
         }
+        self.held_epoch += 1;
         for (chunk, ticks) in other.inhabited {
             let entry = self.inhabited.entry(chunk).or_default();
             *entry = (*entry).max(ticks);
@@ -1849,6 +1862,11 @@ impl RegionData for Region {
             }),
             tick_clock: self.tick_clock,
             held_chunks: HashMap::new(),
+            held_epoch: 0,
+            ticking: Default::default(),
+            parked: EntityStore::default(),
+            scratch_centers: Vec::new(),
+            scratch_forced: Vec::new(),
             inhabited: HashMap::new(),
             pending_chunk_loads: Vec::new(),
             gen_checked: HashSet::new(),
@@ -1895,6 +1913,7 @@ impl RegionData for Region {
                 .held_chunks
                 .insert(c, self.held_chunks.remove(&c).unwrap());
         }
+        self.held_epoch += 1;
         let moving_inhabited: Vec<_> = self
             .inhabited
             .keys()
@@ -7521,6 +7540,9 @@ struct SeamInfo {
 impl Region {
     pub fn hold_chunk(&mut self, chunk: ChunkPos) {
         let first = !self.held_chunks.contains_key(&chunk);
+        if first {
+            self.held_epoch += 1;
+        }
         *self.held_chunks.entry(chunk).or_default() += 1;
         if first && !self.pending_chunk_loads.contains(&chunk) {
             self.pending_chunk_loads.push(chunk);
@@ -7536,12 +7558,104 @@ impl Region {
         }
     }
 
+    /// Works out which held chunks are inside the simulation distance (vanilla's entity and block
+    /// ticking levels) and tells clients whose simulation distance changed. Runs once per tick;
+    /// the sets are only rebuilt when a player changes chunk, a hold changes or the distance does.
+    fn refresh_ticking(&mut self, ctx: &TickContext, spectator_chunks: bool) {
+        let (simulation, mut forced) = {
+            let state = lock_game_state(&ctx.state, ctx.profiler.as_deref());
+            let key = ctx.dimension.key();
+            let mut forced = std::mem::take(&mut self.scratch_forced);
+            forced.clear();
+            forced.extend(
+                state
+                    .more
+                    .forced
+                    .iter()
+                    .filter(|(dimension, _, _)| dimension == key)
+                    .map(|&(_, x, z)| (x, z)),
+            );
+            (state.more.simulation_distance, forced)
+        };
+        forced.sort_unstable();
+        forced.dedup();
+        let mut centers = std::mem::take(&mut self.scratch_centers);
+        centers.clear();
+        if simulation > super::chunk_level::UNLIMITED {
+            // Every player of the world counts, including the ones another region owns. Vanilla
+            // gives no tickets for a spectator when `spectators_generate_chunks` is off.
+            centers.extend(
+                self.players
+                    .values()
+                    .filter(|p| p.gamemode != 3 || spectator_chunks)
+                    .map(|p| (p.chunk.0, p.chunk.1)),
+            );
+            let tracking = ctx.tracking.lock().unwrap();
+            let positions = ctx.positions.lock().unwrap();
+            centers.extend(
+                positions
+                    .iter()
+                    .filter(|(uuid, _)| {
+                        !self.players.contains_key(*uuid)
+                            && tracking
+                                .get(*uuid)
+                                .is_some_and(|(world, _, _)| *world == ctx.world_id)
+                    })
+                    .map(|(_, pos)| {
+                        (
+                            (pos[0].floor() as i32).div_euclid(16),
+                            (pos[2].floor() as i32).div_euclid(16),
+                        )
+                    }),
+            );
+            centers.sort_unstable();
+            centers.dedup();
+        }
+        let epoch = (self.held_epoch << 24) | self.held_chunks.len() as u64;
+        self.ticking
+            .update(simulation, epoch, &self.held_chunks, &centers, &forced);
+        self.scratch_centers = centers;
+        forced.clear();
+        self.scratch_forced = forced;
+        if simulation > super::chunk_level::UNLIMITED {
+            let notice = SetSimulationDistance {
+                simulation_distance: VarInt(simulation),
+            };
+            for player in self.players.values_mut() {
+                if player.simulation_sent != simulation {
+                    player.simulation_sent = simulation;
+                    send(player, &notice);
+                }
+            }
+        }
+    }
+
+    /// Sets aside the entities outside the simulation distance so nothing ticks them.
+    fn park_frozen_entities(&mut self) {
+        if self.ticking.all_entity_ticking() || self.entities.is_empty() {
+            return;
+        }
+        let ticking = &self.ticking;
+        self.parked = self
+            .entities
+            .split(|(x, z)| !ticking.entity_ticking(ChunkPos(x, z)));
+    }
+
+    /// Puts the entities set aside by [`Self::park_frozen_entities`] back, unchanged.
+    fn unpark_frozen_entities(&mut self) {
+        if !self.parked.is_empty() {
+            let parked = std::mem::take(&mut self.parked);
+            self.entities.merge(parked);
+        }
+    }
+
     /// Drops one viewer's hold; the chunk leaves the region when the last one goes.
     pub fn release_chunk(&mut self, chunk: ChunkPos) {
         if let Some(count) = self.held_chunks.get_mut(&chunk) {
             *count -= 1;
             if *count == 0 {
                 self.held_chunks.remove(&chunk);
+                self.held_epoch += 1;
                 self.pending_chunk_loads.retain(|&pending| pending != chunk);
             }
         }
@@ -7900,6 +8014,7 @@ impl Region {
         let turtle_eggs = self.random_ticks.tick(
             source,
             &self.held_chunks,
+            self.ticking.block_set(),
             tracking,
             signals,
             options,
@@ -7952,6 +8067,12 @@ impl Region {
         for (pos, kind) in due {
             let chunk = ChunkPos(pos[0].div_euclid(16), pos[2].div_euclid(16));
             if !self.held_chunks.contains_key(&chunk) {
+                continue;
+            }
+            if !self.ticking.block_ticking(chunk) {
+                // Outside the simulation distance a scheduled tick waits for a player to come
+                // back instead of running.
+                self.block_ticks.schedule(pos, kind, 1);
                 continue;
             }
             let Some(state) = source
@@ -9784,9 +9905,11 @@ impl Region {
                 state.seed,
             )
         };
+        // Natural spawning only runs on entity-ticking chunks.
         let spawn_chunks: Vec<(i32, i32)> = self
             .held_chunks
             .keys()
+            .filter(|chunk| self.ticking.entity_ticking(**chunk))
             .map(|chunk| (chunk.0, chunk.1))
             .collect();
         let held: HashSet<ChunkPos> = self.held_chunks.keys().copied().collect();
@@ -20071,6 +20194,7 @@ impl Region {
             )
         };
         self.universal_anger = rules.universal_anger;
+        self.refresh_ticking(ctx, spectator_chunks);
         for player in self.players.values_mut() {
             if player.spectators_generate_chunks != spectator_chunks {
                 player.spectators_generate_chunks = spectator_chunks;
@@ -20391,6 +20515,8 @@ impl Region {
         }
         changed.extend(vault_changed);
         stage!("hoppers");
+        // Entities of chunks beyond the simulation distance sit this tick out.
+        self.park_frozen_entities();
         // Vanilla `HopperBlockEntity` ticks as a block entity; a region keeps only the
         // hoppers it has seen and ticks them every game tick (their own cooldown gates moves).
         if let Some(source) = ctx.source.as_deref() {
@@ -20662,6 +20788,7 @@ impl Region {
             self.tick_dolphin_treasure(ctx);
         }
         self.scratch_alive = alive;
+        self.unpark_frozen_entities();
         stage!("containers");
         self.tick_beacons(ctx);
         self.tick_conduits(ctx);
@@ -23017,6 +23144,127 @@ mod tests {
         }
     }
 
+    fn simulation_region(ctx: &TickContext, simulation: i32) -> (Region, Uuid) {
+        ctx.state.lock().unwrap().more.simulation_distance = simulation;
+        let mut region = Region::default();
+        for x in 0..=8 {
+            region.hold_chunk(ChunkPos(x, 0));
+        }
+        let uuid = Uuid::from_u128(0x51d1);
+        region
+            .players
+            .insert(uuid, test_player(uuid, 3001, [8.0, 100.0, 8.0], 1, ctx));
+        (region, uuid)
+    }
+
+    fn sim_cow(region: &mut Region, x: f64) -> ferrite_entity::EntityKey {
+        region.entities.insert(mob::new_mob(
+            MobKind::Cow,
+            ferrite_math::Vec3::new(x, 100.0, 8.0),
+            &mut region.rng,
+        ))
+    }
+
+    /// Vanilla entity ticking level: a mob in a chunk beyond the simulation distance stays held
+    /// and visible but does not move, while one inside it falls as usual.
+    #[test]
+    fn mobs_beyond_the_simulation_distance_are_frozen_and_those_inside_tick() {
+        let ctx = tick_context();
+        let (mut region, _) = simulation_region(&ctx, 2);
+        let near = sim_cow(&mut region, 8.0);
+        let far = sim_cow(&mut region, 8.0 * 16.0 + 8.0);
+        let near_uuid = region.entities.data(near).unwrap().uuid;
+        let far_uuid = region.entities.data(far).unwrap().uuid;
+        for _ in 0..10 {
+            region.tick(&ctx);
+        }
+        let y_of = |region: &Region, uuid| {
+            region
+                .entities
+                .keys()
+                .iter()
+                .find(|&&k| region.entities.data(k).unwrap().uuid == uuid)
+                .and_then(|&k| region.entities.pos(k))
+                .map(|p| p.y)
+        };
+        let near_y = y_of(&region, near_uuid);
+        let far_y = y_of(&region, far_uuid);
+        assert!(near_y.unwrap() < 100.0, "a cow inside the distance falls");
+        assert_eq!(far_y, Some(100.0), "a cow beyond it stays where it was");
+        assert!(region.parked.is_empty(), "nothing stays parked after a tick");
+        assert_eq!(region.entities.len(), 2);
+        region.entities.check_invariants().unwrap();
+    }
+
+    #[test]
+    fn a_mob_far_from_everyone_ticks_again_once_a_player_walks_up() {
+        let ctx = tick_context();
+        let (mut region, uuid) = simulation_region(&ctx, 2);
+        let far = sim_cow(&mut region, 8.0 * 16.0 + 8.0);
+        let far_uuid = region.entities.data(far).unwrap().uuid;
+        let y_of = |region: &Region| {
+            region
+                .entities
+                .keys()
+                .iter()
+                .find(|&&k| region.entities.data(k).unwrap().uuid == far_uuid)
+                .and_then(|&k| region.entities.pos(k))
+                .map(|p| p.y)
+                .unwrap()
+        };
+        for _ in 0..5 {
+            region.tick(&ctx);
+        }
+        assert_eq!(y_of(&region), 100.0);
+        let player = region.players.get_mut(&uuid).unwrap();
+        player.pos = [8.0 * 16.0 + 8.0, 100.0, 8.0];
+        player.chunk = ChunkPos(8, 0);
+        for _ in 0..5 {
+            region.tick(&ctx);
+        }
+        assert!(y_of(&region) < 100.0);
+    }
+
+    #[test]
+    fn a_forceloaded_chunk_ticks_without_a_player_but_a_plain_hold_does_not() {
+        let ctx = tick_context();
+        ctx.state.lock().unwrap().more.simulation_distance = 2;
+        let mut region = Region::default();
+        region.hold_chunk(ChunkPos(0, 0));
+        region.hold_chunk(ChunkPos(1, 0));
+        ctx.state.lock().unwrap().more.forced.insert((
+            ctx.dimension.key().to_owned(),
+            0,
+            0,
+        ));
+        let forced = sim_cow(&mut region, 8.0);
+        let held_only = sim_cow(&mut region, 16.0 + 8.0);
+        let held_uuid = region.entities.data(held_only).unwrap().uuid;
+        let _ = forced;
+        for _ in 0..10 {
+            region.tick(&ctx);
+        }
+        for &key in region.entities.keys() {
+            let y = region.entities.pos(key).unwrap().y;
+            if region.entities.data(key).unwrap().uuid == held_uuid {
+                assert_eq!(y, 100.0, "a chunk that is only held stays frozen");
+            } else {
+                assert!(y < 100.0, "a forceloaded chunk ticks");
+            }
+        }
+    }
+
+    #[test]
+    fn clients_hear_about_a_changed_simulation_distance_once() {
+        let ctx = tick_context();
+        let (mut region, uuid) = simulation_region(&ctx, 6);
+        region.tick(&ctx);
+        assert_eq!(region.players[&uuid].simulation_sent, 6);
+        ctx.state.lock().unwrap().more.simulation_distance = 4;
+        region.tick(&ctx);
+        assert_eq!(region.players[&uuid].simulation_sent, 4);
+    }
+
     /// Vanilla `PhantomSpawner` through the real region tick: an insomniac player under the
     /// night sky gets a phantom group 20–34 blocks above, and `spawn_phantoms false` stops it.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -23885,6 +24133,7 @@ mod tests {
             menus: Default::default(),
             breaking: None,
             view: 8,
+            simulation_sent: 0,
             pending_teleport: None,
             next_teleport: 1,
             loaded: FxSet::default(),
@@ -28219,6 +28468,7 @@ mod tests {
             menus: Default::default(),
             breaking: None,
             view: 8,
+            simulation_sent: 0,
             pending_teleport: None,
             next_teleport: 1,
             loaded: FxSet::default(),
@@ -31296,6 +31546,44 @@ mod sapling_growth_tests {
             }
         }
         source
+    }
+
+    /// Random ticks follow the simulation distance: a sapling in a chunk beyond it is never
+    /// picked, one inside it is.
+    #[tokio::test]
+    async fn random_ticks_skip_chunks_beyond_the_simulation_distance() {
+        let (_host, source) = loaded_with_host(&[(0, 0), (6, 0)]).await;
+        let tracking = Arc::new(Mutex::new(HashMap::new()));
+        let mut region = Region::default();
+        region.hold_chunk(ChunkPos(0, 0));
+        region.hold_chunk(ChunkPos(6, 0));
+        let air = u32::from(state_u16("air"));
+        let grass = u32::from(state_u16("grass_block"));
+        for x in [8, 6 * 16 + 8] {
+            source.set_block(x, 64, 8, grass).unwrap();
+            for y in 65..=75 {
+                source.set_block(x, y, 8, air).unwrap();
+            }
+            source
+                .set_block(x, 65, 8, stage1_sapling("oak_sapling"))
+                .unwrap();
+        }
+        let held = region.held_chunks.clone();
+        region
+            .ticking
+            .update(2, 1, &held, &[(0, 0)], &[]);
+        let (signals, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let mut near = false;
+        for _ in 0..60 {
+            region.tick_random(&source, &tracking, signals.clone(), random_options());
+            while let Ok(signal) = rx.try_recv() {
+                if let Signal::GrowSapling { origin, .. } = signal {
+                    assert_eq!(origin[0].div_euclid(16), 0, "only the near chunk ticks");
+                    near = true;
+                }
+            }
+        }
+        assert!(near, "the chunk inside the distance still random-ticks");
     }
 
     fn stage1_sapling(name: &str) -> u32 {

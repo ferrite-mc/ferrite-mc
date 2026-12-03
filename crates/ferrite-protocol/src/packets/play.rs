@@ -17,6 +17,7 @@ packet!(CustomChatCompletions,23,Clientbound,{action:VarInt,entries:Vec<String>}
 packet!(BlockDestruction,5,Clientbound,{entity_id:VarInt,position:i64,progress:i8});
 packet!(ChunkBatchFinished,11,Clientbound,{size:VarInt});
 packet!(CenterChunk,96,Clientbound,{x:VarInt,z:VarInt});
+packet!(SetSimulationDistance,113,Clientbound,{simulation_distance:VarInt});
 packet!(DefaultSpawn,99,Clientbound,{dimension:String,position:i64,yaw:f32,pitch:f32});
 packet!(PlayKeepAlive,45,Clientbound,{id:i64});
 packet!(ClientKeepAlive,28,Serverbound,{id:i64});
