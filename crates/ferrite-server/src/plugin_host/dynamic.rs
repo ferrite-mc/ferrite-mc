@@ -62,6 +62,15 @@ impl DynamicPluginHooks {
         }
     }
 
+    /// Runs a converted plugin in the interpreter, for jars whose native library could not be
+    /// built (no Rust compiler on the server).
+    pub fn register_interpreted(
+        &self,
+        plugin: &ferrite_dynamic_plugins::InterpretedPlugin,
+    ) -> Result<(), ferrite_dynamic_plugins::InterpretError> {
+        self.manager.register_interpreted(plugin).map(|_| ())
+    }
+
     /// Attaches the game-loop `PlayerCommand` sender used to refresh client command trees after
     /// live hot-load / hot-unload / hot-reload events and to execute C-ABI v2 host callbacks.
     pub fn set_command_sender(&self, tx: UnboundedSender<PlayerCommand>) {
@@ -862,6 +871,9 @@ mod tests {
     use std::io::Write;
     use zip::write::SimpleFileOptions;
 
+    /// The host bridge is process-wide, so tests that install one run one at a time.
+    static BRIDGE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
     fn build_perm_cmd_class() -> Vec<u8> {
         struct Cp(Vec<Vec<u8>>);
         impl Cp {
@@ -963,6 +975,7 @@ mod tests {
 
     #[test]
     fn auto_converted_jar_compiles_loads_into_dynamic_host_and_enforces_permissions() {
+        let _bridge = BRIDGE_LOCK.lock().unwrap_or_else(|p| p.into_inner());
         let dir = std::env::temp_dir().join(format!(
             "ferrite-dyn-e2e-{}-{}",
             std::process::id(),
@@ -996,6 +1009,90 @@ mod tests {
         assert!(lib_path.is_file());
 
         let hooks = DynamicPluginHooks::for_dir(&native_dir);
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        hooks.set_command_sender(tx);
+        let player = Uuid::from_u128(0xBEEF_1234);
+
+        // Non-OP player is denied `admin.vip` by the auto-generated C-ABI v2 permission guard!
+        let _ = hooks
+            .run_plugin_command(CommandSender::Player(player), "/vip")
+            .unwrap();
+        let msg = rx.try_recv().expect("expected denial message via bridge");
+        match msg {
+            PlayerCommand::Message {
+                content: MessageContent::Plain(text),
+                ..
+            }
+            | PlayerCommand::Message {
+                content: MessageContent::AdventureJson(text),
+                ..
+            } => assert!(
+                text.contains("No permission"),
+                "expected No permission, got {text}"
+            ),
+            other => panic!("unexpected PlayerCommand: {other:?}"),
+        }
+
+        // Promote to OP -> command succeeds and sends "VIP Welcome!" through live bridge!
+        hooks.set_player_op(player, true);
+        let res = hooks
+            .run_plugin_command(CommandSender::Player(player), "/vip")
+            .unwrap();
+        assert!(res.handled);
+        let msg = rx.try_recv().expect("expected VIP message via bridge");
+        match msg {
+            PlayerCommand::Message {
+                content: MessageContent::Plain(text),
+                ..
+            }
+            | PlayerCommand::Message {
+                content: MessageContent::AdventureJson(text),
+                ..
+            } => assert!(
+                text.contains("VIP Welcome!"),
+                "expected VIP Welcome!, got {text}"
+            ),
+            other => panic!("unexpected PlayerCommand: {other:?}"),
+        }
+
+        hooks.shutdown();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn interpreted_conversion_enforces_permissions_without_a_compiler() {
+        let dir = std::env::temp_dir().join(format!(
+            "ferrite-dyn-interp-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let native_dir = dir.join("native");
+        std::fs::create_dir_all(&native_dir).unwrap();
+        let jar_path = dir.join("VipPlugin.jar");
+        {
+            let f = std::fs::File::create(&jar_path).unwrap();
+            let mut zip = zip::ZipWriter::new(f);
+            let opts = SimpleFileOptions::default();
+            zip.start_file("plugin.yml", opts).unwrap();
+            zip.write_all(
+                b"name: VipPlugin\nversion: 1.0.0\nmain: com.example.VipPlugin\ncommands:\n  vip:\n    description: VIP command\n",
+            )
+            .unwrap();
+            zip.start_file("com/example/VipPlugin.class", opts).unwrap();
+            zip.write_all(&build_perm_cmd_class()).unwrap();
+            zip.finish().unwrap();
+        }
+
+        // No compiler involved: the plan's handlers run in the interpreter.
+        let plan = ferrite_plugin_convert::analyze_jar_for_auto_convert(&jar_path).unwrap();
+        assert!(plan.auto_convertible, "{:?}", plan.fallback_reason);
+        let interpreted = crate::plugin_host::interpreted_from_plan(&plan);
+
+        let hooks = DynamicPluginHooks::for_dir(&native_dir);
+        hooks.register_interpreted(&interpreted).unwrap();
         let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
         hooks.set_command_sender(tx);
         let player = Uuid::from_u128(0xBEEF_1234);

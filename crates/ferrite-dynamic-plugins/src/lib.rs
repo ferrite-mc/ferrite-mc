@@ -9,6 +9,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::SystemTime;
 
+mod interp;
+pub use interp::{Act, CommandHandler, Event, InterpretError, InterpretedPlugin, SLOT_COUNT};
+
 use libloading::{Library, Symbol};
 use thiserror::Error;
 use uuid::Uuid;
@@ -1923,6 +1926,9 @@ fn read_utf8(ptr: *const u8, len: usize) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+    /// The host bridge is process-wide, so tests that install one run one at a time.
+    pub(crate) static BRIDGE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
     use super::*;
     use std::process::Command;
     use std::sync::atomic::AtomicBool;
@@ -2241,6 +2247,7 @@ pub extern "C" fn ferrite_plugin_entry() -> *const FerritePluginVTable {{
 
     #[test]
     fn c_abi_v2_host_callbacks_forward_to_bridge() {
+        let _bridge = BRIDGE_LOCK.lock().unwrap_or_else(|p| p.into_inner());
         use std::sync::Mutex as StdMutex;
 
         let _bridge_guard = HOST_BRIDGE_TEST_LOCK
@@ -2365,6 +2372,7 @@ pub extern "C" fn ferrite_plugin_entry() -> *const FerritePluginVTable {{
 
     #[test]
     fn abi_v2_extended_hooks_and_new_callbacks_work() {
+        let _bridge = BRIDGE_LOCK.lock().unwrap_or_else(|p| p.into_inner());
         use std::sync::Mutex as StdMutex;
         static CHUNK_LOADS: AtomicU64 = AtomicU64::new(0);
 
