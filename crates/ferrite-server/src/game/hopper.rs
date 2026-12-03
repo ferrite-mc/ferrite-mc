@@ -302,24 +302,22 @@ pub fn pull(source: &AnvilChunkSource, [x, y, z]: [i32; 3], items: &mut [ItemSta
         return false;
     };
     let allowed = extract_slots(name, size);
-    let mut source_items = block_container::load_slots(source, above, size);
-    let Some(index) = allowed.iter().find(|&index| {
-        source_items
-            .get(index)
-            .is_some_and(|stack| !stack.is_empty())
-    }) else {
+    // Only the slot that gets pulled is decoded, not the whole inventory.
+    let Some((index, mut stack)) =
+        block_container::first_filled_slot(source, above, size, allowed.iter())
+    else {
         return false;
     };
-    let mut one = source_items[index].clone();
+    let mut one = stack.clone();
     one.count = 1;
     if insert(items, one).is_some() {
         return false;
     }
-    source_items[index].count -= 1;
-    if source_items[index].count <= 0 {
-        source_items[index] = ItemStack::empty();
+    stack.count -= 1;
+    if stack.count <= 0 {
+        stack = ItemStack::empty();
     }
-    block_container::store_slots(source, above, name, &source_items);
+    block_container::set_slot(source, above, index, &stack);
     true
 }
 
@@ -462,12 +460,43 @@ fn entities_near(store: &EntityStore, [x, y, z]: [i32; 3]) -> bool {
     !store.query_vec(area).is_empty()
 }
 
+/// The in-memory transfer cooldown of a hopper.
+///
+/// The cooldown counts down here instead of rewriting the block entity (and with it the whole
+/// chunk packet) eight times per move. `persisted` is the `TransferCooldown` value this hopper
+/// last read from or wrote to the block entity: while the NBT still holds it nobody else touched
+/// the block entity, so `cooldown` is authoritative; any other NBT value (the hopper was
+/// replaced, edited by a command, or this is the first tick) is adopted instead. The block
+/// entity is written when a move starts the cooldown and when it reaches zero.
+#[derive(Clone, Copy, Debug)]
+struct Known {
+    cooldown: i32,
+    persisted: i32,
+}
+
+impl Known {
+    /// A hopper nothing is known about yet: its first tick reads the block entity.
+    const UNSYNCED: Self = Self {
+        cooldown: 0,
+        persisted: i32::MIN,
+    };
+
+    /// The cooldown to use given the `TransferCooldown` currently stored.
+    fn current(self, stored: i32) -> i32 {
+        if self.persisted == stored {
+            self.cooldown
+        } else {
+            stored
+        }
+    }
+}
+
 /// The hoppers a region ticks, with their transfer cooldown.
 #[derive(Debug, Default)]
 pub struct Hoppers {
     // [PATCH NOTE: HOPPER-FXMAP-SORT-CACHE] FxMap + cached sorted position list avoids
     // per-tick Vec allocation & O(H log H) sorting when hopper membership is unchanged.
-    known: FxMap<[i32; 3], i32>,
+    known: FxMap<[i32; 3], Known>,
     /// Lithium-style idle cache: the combined write epoch of the hopper, the container above
     /// and the facing block when a scan found nothing to move. While it is unchanged (and no
     /// item entity is near) the slot scans are skipped.
@@ -492,7 +521,7 @@ impl Hoppers {
         match name_at(source, pos) {
             Some("minecraft:hopper") => {
                 if let std::collections::hash_map::Entry::Vacant(slot) = self.known.entry(pos) {
-                    slot.insert(0);
+                    slot.insert(Known::UNSYNCED);
                     self.sorted_dirty = true;
                 }
             }
@@ -540,18 +569,37 @@ impl Hoppers {
                 self.sorted_dirty = true;
                 continue;
             }
-            let cooldown = number(
-                source.block_entity(pos[0], pos[1], pos[2]).as_ref(),
-                "TransferCooldown",
-            );
+            // A borrowed read of the stored cooldown: no NBT clone, no write lock.
+            let stored = source
+                .with_block_entity(pos[0], pos[1], pos[2], |entity| {
+                    number(entity, "TransferCooldown")
+                })
+                .unwrap_or(0);
+            let known = self.known.get(&pos).copied().unwrap_or(Known::UNSYNCED);
+            let cooldown = known.current(stored);
             if cooldown > 0 {
                 let next = cooldown - 1;
-                store_cooldown(source, pos, next);
-                self.known.insert(pos, next);
+                let persisted = if next == 0 {
+                    store_cooldown(source, pos, 0);
+                    0
+                } else {
+                    stored
+                };
+                self.known.insert(
+                    pos,
+                    Known {
+                        cooldown: next,
+                        persisted,
+                    },
+                );
                 continue;
             }
+            let idle_known = Known {
+                cooldown: 0,
+                persisted: stored,
+            };
             if !enabled(source, pos) {
-                self.known.insert(pos, 0);
+                self.known.insert(pos, idle_known);
                 continue;
             }
             let epoch = scan_epoch(source, pos);
@@ -592,7 +640,17 @@ impl Hoppers {
                 // Taken after the (unchanged) scan; any later write bumps the epoch.
                 self.idle.insert(pos, scan_epoch(source, pos));
             }
-            self.known.insert(pos, data.cooldown);
+            self.known.insert(
+                pos,
+                if moved {
+                    Known {
+                        cooldown: data.cooldown,
+                        persisted: data.cooldown,
+                    }
+                } else {
+                    idle_known
+                },
+            );
         }
         self.sorted_positions = positions;
     }
@@ -750,6 +808,118 @@ mod tests {
             block_container::load_slots(&source, [8, 63, 8], 27)[0].count,
             2
         );
+    }
+
+    /// The cooldown counts down in memory: no block entity write (so no chunk re-encode) between
+    /// the move that starts it and the tick it reaches zero, and the stored value ends at zero.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn the_cooldown_counts_down_without_writing_the_block_entity() {
+        let source = loaded().await;
+        chest(&source, [6, 66, 6]);
+        source
+            .set_block(6, 65, 6, hopper_state("down", "true"))
+            .unwrap();
+        chest(&source, [6, 64, 6]);
+        fill_chest(
+            &source,
+            [6, 66, 6],
+            ItemStack::from_name("stone").unwrap().copy_with_count(8),
+        );
+        let mut hoppers = Hoppers::default();
+        hoppers.blocks_changed(&source, &[[6, 65, 6]]);
+        let mut entities = EntityStore::default();
+        let mut rng = Rng::default();
+        hoppers.tick(&source, &mut entities, &mut rng);
+        assert_eq!(load(&source, [6, 65, 6]).cooldown, COOLDOWN);
+        let epoch = source.mutation_epoch(0, 0);
+        for _ in 0..(COOLDOWN - 1) {
+            hoppers.tick(&source, &mut entities, &mut rng);
+        }
+        assert_eq!(
+            source.mutation_epoch(0, 0),
+            epoch,
+            "no write while counting"
+        );
+        assert_eq!(load(&source, [6, 65, 6]).cooldown, COOLDOWN);
+        // The last tick of the cooldown stores zero; the next one moves again.
+        hoppers.tick(&source, &mut entities, &mut rng);
+        assert_eq!(load(&source, [6, 65, 6]).cooldown, 0);
+        hoppers.tick(&source, &mut entities, &mut rng);
+        assert_eq!(load(&source, [6, 65, 6]).cooldown, COOLDOWN);
+        assert_eq!(
+            block_container::load_slots(&source, [6, 64, 6], 27)[0].count,
+            2
+        );
+    }
+
+    /// A hopper replaced mid-cooldown is a new block entity with no cooldown, as before.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_replaced_hopper_forgets_the_in_memory_cooldown() {
+        let source = loaded().await;
+        chest(&source, [10, 66, 10]);
+        source
+            .set_block(10, 65, 10, hopper_state("down", "true"))
+            .unwrap();
+        chest(&source, [10, 64, 10]);
+        fill_chest(
+            &source,
+            [10, 66, 10],
+            ItemStack::from_name("stone").unwrap().copy_with_count(8),
+        );
+        let mut hoppers = Hoppers::default();
+        hoppers.blocks_changed(&source, &[[10, 65, 10]]);
+        let mut entities = EntityStore::default();
+        let mut rng = Rng::default();
+        hoppers.tick(&source, &mut entities, &mut rng);
+        hoppers.tick(&source, &mut entities, &mut rng);
+        // Drop the block entity as breaking and re-placing the hopper does.
+        source
+            .update_block_entity(10, 65, 10, |entity| {
+                *entity = None;
+                (true, ())
+            })
+            .unwrap();
+        hoppers.tick(&source, &mut entities, &mut rng);
+        assert_eq!(
+            block_container::load_slots(&source, [10, 64, 10], 27)[0].count,
+            2,
+            "a fresh hopper moves on its first tick"
+        );
+    }
+
+    /// Timing probe (`cargo test --release -p ferrite-server --lib hopper_tick_cost -- --ignored --nocapture`):
+    /// one hopper moving items from a full chest to an empty one for 4000 ticks.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    #[ignore = "timing probe"]
+    async fn hopper_tick_cost() {
+        let source = loaded().await;
+        chest(&source, [6, 66, 6]);
+        source
+            .set_block(6, 65, 6, hopper_state("down", "true"))
+            .unwrap();
+        chest(&source, [6, 64, 6]);
+        let mut items = vec![ItemStack::empty(); 27];
+        for (i, slot) in items.iter_mut().enumerate() {
+            let mut stack = ItemStack::from_name(if i % 2 == 0 { "stone" } else { "dirt" })
+                .unwrap()
+                .copy_with_count(64);
+            stack.components.insert(
+                ferrite_item::component_ids::REPAIR_COST,
+                ferrite_item::Component::RepairCost(i as i32),
+            );
+            *slot = stack;
+        }
+        block_container::store_slots(&source, [6, 66, 6], "minecraft:chest", &items);
+        let mut hoppers = Hoppers::default();
+        hoppers.blocks_changed(&source, &[[6, 65, 6]]);
+        let mut entities = EntityStore::default();
+        let mut rng = Rng::default();
+        let start = std::time::Instant::now();
+        for _ in 0..4000 {
+            hoppers.tick(&source, &mut entities, &mut rng);
+        }
+        let elapsed = start.elapsed();
+        eprintln!("HOPPER 4000 ticks: {elapsed:?} ({:?}/tick)", elapsed / 4000);
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

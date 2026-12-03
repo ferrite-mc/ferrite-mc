@@ -1078,6 +1078,19 @@ impl AnvilChunkSource {
         })
         .flatten()
     }
+    /// Runs `f` on the block entity at a position without cloning its NBT (read lock only).
+    pub fn with_block_entity<R>(
+        &self,
+        x: i32,
+        y: i32,
+        z: i32,
+        f: impl FnOnce(Option<&ferrite_world::BlockEntity>) -> R,
+    ) -> Option<R> {
+        let local = (x.rem_euclid(16) as u8, y, z.rem_euclid(16) as u8);
+        self.with_loaded_chunk(x.div_euclid(16), z.div_euclid(16), |chunk| {
+            f(chunk.block_entities.get(&local))
+        })
+    }
     /// Every block entity in the loaded chunks, with its world position. Used by the beacon
     /// scan, which has to find block entities no player has opened.
     pub fn block_entities(&self) -> Vec<([i32; 3], ferrite_world::BlockEntity)> {
