@@ -1,14 +1,36 @@
 //! Item stacks: counts, component resolution, stacking rules and the NBT save format.
 
+use std::collections::BTreeMap;
+use std::sync::OnceLock;
+
 use ferrite_nbt::{Compound, Tag};
 
 use crate::Error;
 use crate::component::{Component, ComponentPatch, Rarity};
 use crate::component_ids as ids;
-use crate::defaults::{AIR, default_components, item_defaults, item_id, item_name};
+use crate::defaults::{AIR, default_components, item_count, item_defaults, item_id, item_name};
 
 /// Vanilla's hard limit on a stack's count.
 pub const MAX_COUNT: i32 = 99;
+
+/// An item's default components decoded into typed values.
+type TypedDefaults = BTreeMap<u16, Component>;
+
+/// The typed default components of an item, decoded from the embedded NBT table once per item.
+fn typed_defaults(item: u16) -> Option<&'static TypedDefaults> {
+    static CACHE: OnceLock<Box<[OnceLock<Option<TypedDefaults>>]>> = OnceLock::new();
+    let cache = CACHE.get_or_init(|| (0..item_count()).map(|_| OnceLock::new()).collect());
+    let slot = cache.get(usize::from(item))?;
+    slot.get_or_init(|| {
+        default_components(item).map(|defaults| {
+            defaults
+                .into_iter()
+                .map(|(id, value)| (id, Component::from_nbt(id, &value)))
+                .collect()
+        })
+    })
+    .as_ref()
+}
 
 /// A stack of one item.
 ///
@@ -126,7 +148,7 @@ impl ItemStack {
     /// the component is absent or removed.
     ///
     /// Returns typed values when the shape is known and [`Component::Opaque`] otherwise. The
-    /// default is decoded from the embedded table on each call.
+    /// default is decoded from the embedded table once per item and cached.
     pub fn effective_component(&self, id: u16) -> Option<Component> {
         if let Some(component) = self.components.get(id) {
             return Some(component.clone());
@@ -134,9 +156,7 @@ impl ItemStack {
         if self.components.is_removed(id) {
             return None;
         }
-        let mut defaults = default_components(self.item)?;
-        let value = defaults.remove(&id)?;
-        Some(Component::from_nbt(id, &value))
+        typed_defaults(self.item)?.get(&id).cloned()
     }
 
     /// Whether two stacks are of the same item, ignoring count and components.
@@ -529,6 +549,56 @@ mod tests {
         removed.components.remove(ids::MAX_DAMAGE);
         assert_eq!(removed.max_damage(), None);
         assert_eq!(removed.effective_component(ids::MAX_DAMAGE), None);
+    }
+
+    /// The cache returns exactly what decoding the table on every call returned.
+    #[test]
+    fn cached_defaults_equal_a_fresh_decode_for_every_item() {
+        for item in crate::items() {
+            let stack = ItemStack::new(item.id);
+            let fresh = default_components(item.id).unwrap_or_default();
+            for (&id, value) in &fresh {
+                assert_eq!(
+                    stack.effective_component(id),
+                    Some(Component::from_nbt(id, value)),
+                    "{} component {id}",
+                    item.name
+                );
+            }
+            // A component the item does not default stays absent.
+            let absent = (0..crate::component::COMPONENT_COUNT as u16)
+                .find(|id| !fresh.contains_key(id))
+                .unwrap();
+            assert_eq!(stack.effective_component(absent), None);
+        }
+        assert_eq!(ItemStack::new(u16::MAX).effective_component(0), None);
+    }
+
+    /// `cargo test --release -p ferrite-item effective_component_cost -- --ignored --nocapture`.
+    #[test]
+    #[ignore = "benchmark; run explicitly in release mode"]
+    fn effective_component_cost() {
+        use std::hint::black_box;
+        use std::time::Instant;
+        const N: u32 = 100_000;
+        let stack = sword();
+        let start = Instant::now();
+        for _ in 0..N {
+            let mut defaults = default_components(black_box(stack.item)).unwrap();
+            let value = defaults.remove(&ids::ATTRIBUTE_MODIFIERS).unwrap();
+            black_box(Component::from_nbt(ids::ATTRIBUTE_MODIFIERS, &value));
+        }
+        let before = start.elapsed();
+        let start = Instant::now();
+        for _ in 0..N {
+            black_box(black_box(&stack).effective_component(ids::ATTRIBUTE_MODIFIERS));
+        }
+        let after = start.elapsed();
+        println!(
+            "EFFECTIVE before (decode each call) {:.1} ns, after (cached) {:.1} ns per call",
+            before.as_nanos() as f64 / f64::from(N),
+            after.as_nanos() as f64 / f64::from(N)
+        );
     }
 
     #[test]
