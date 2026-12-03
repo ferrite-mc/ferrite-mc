@@ -221,6 +221,12 @@ enum StateProvider {
         variety: (i32, i32),
         states: Vec<u16>,
     },
+    /// `RandomizedIntStateProvider`: a source state with one integer property replaced.
+    RandomizedInt {
+        source: Box<StateProvider>,
+        property: String,
+        values: IntProvider,
+    },
 }
 
 struct SubPlaced {
@@ -978,6 +984,11 @@ fn state_provider(data_root: Option<&Path>, value: &Value) -> Option<StateProvid
                 },
             )
         }
+        "randomized_int" => Some(StateProvider::RandomizedInt {
+            source: Box::new(state_provider(data_root, &value["source"])?),
+            property: value["property"].as_str()?.to_owned(),
+            values: int_provider(&value["values"])?,
+        }),
         "dual_noise" | "dual_noise_provider" => {
             let seed = value["seed"].as_i64()? as u64;
             let scale = value["scale"].as_f64()? as f32;
@@ -1973,7 +1984,9 @@ impl WorldgenRandom {
     pub(super) fn next_f64(&mut self) -> f64 {
         let upper = i64::from(self.next(26));
         let lower = i64::from(self.next(27));
-        ((upper << 27) + lower) as f64 * 1.110_223_024_625_156_5e-16
+        // `BitRandomSource.nextDouble` is `long * 1.110223E-16F`: Java promotes both operands to
+        // `float`, so the product is rounded to f32 before it is widened back to double.
+        (((upper << 27) + lower) as f32 * 1.110_223e-16_f32) as f64
     }
 }
 
@@ -2952,6 +2965,22 @@ impl World<'_> {
                 })
             }
             "minecraft:pumpkin" | "minecraft:melon" => true,
+            // `SeagrassBlock`/`TallSeagrassBlock.mayPlaceOn`: a sturdy top face that is not
+            // `CANNOT_SUPPORT_SEAGRASS`; the tall lower half also needs full water.
+            "minecraft:seagrass" | "minecraft:tall_seagrass" => {
+                let sturdy = below.is_some_and(|s| {
+                    ferrite_data::block_props::get(s).full_collision
+                        && !Self::tag_has("minecraft:cannot_support_seagrass", s)
+                });
+                if name == "minecraft:tall_seagrass" {
+                    sturdy
+                        && self
+                            .block_at(pos[0], pos[1], pos[2])
+                            .is_some_and(is_full_water)
+                } else {
+                    sturdy
+                }
+            }
             _ => below.is_some_and(|s| Self::tag_has("minecraft:supports_vegetation", s)),
         }
     }
@@ -3115,6 +3144,15 @@ impl World<'_> {
                     f64::from(pos[2]) * s,
                 ) as f32;
                 pick_by_noise(&pool, v)
+            }
+            StateProvider::RandomizedInt {
+                source,
+                property,
+                values,
+            } => {
+                let base = self.sample_provider(source, random, pos);
+                let n = values.sample(random);
+                set_property(base, property, &n.to_string())
             }
         }
     }

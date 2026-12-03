@@ -101,3 +101,57 @@ locally with Vineflower; nothing from Mojang is committed.
 * Nether biome ties (23) depend on vanilla's thread-local RTree `lastResult`, i.e. on which thread
   searched what before; two vanilla runs can disagree, so there is no fixed oracle.
 * The village's own chunk uses placeholder houses; chest loot seeds are not vanilla's.
+
+## 2026-12-02 update — ruined portal processors
+
+`rust_pieces` now runs the `RuinedPortalPiece` processor chain instead of stamping the raw template:
+
+- `BlockIgnoreProcessor.STRUCTURE_AND_AIR` when `air_pocket` is false, so template air no
+  longer deletes the ocean water inside the piece box (`STRUCTURE_BLOCK` otherwise).
+- `RuleProcessor`: gold block to air 30%, ocean-floor lava to magma, netherrack to magma 7%.
+- `BlockAgeProcessor`: a `Mth.getSeed(worldPos)`-seeded random per block, both stair arrays
+  drawn eagerly before the mossiness/pick draws, stone/stone bricks/chiseled stone bricks to
+  cracked or mossy bricks/stairs, stairs/slabs/walls to mossy variants, obsidian to crying
+  obsidian 15%.
+- `mossiness`, `air_pocket` and the portal-only flag live on `TemplatePiece`; other template
+  structures keep the plain placement they had.
+
+`RuinedPortalPiece.postProcess` is modelled too: `spread_ruined_portal` runs the vanilla
+`spreadNetherrack` loop (14x14 diamond around `BoundingBox.getCenter()`, the
+`{1,1,1,1,1,1,1,.9,.9,.8,.7,.6,.4,.2}` distance probabilities, `rank = nextInt(8 - width/2)`,
+`OCEAN_FLOOR_WG` surface heights, `|y - minY| <= 3`, 7% magma) and
+`addNetherrackDripColumnsBelowPortal` / `addNetherrackDripColumn` (netherrack columns under the
+frame at `minY`, 8-step drip at 50%). The random is the structure's
+`setFeatureSeed(seed, 33, 4)` stream: `ruined_portal_ocean` is the 34th surface structure and
+`SURFACE_STRUCTURES` is step 4. Cells outside the chunk being written still consume their draws
+(vanilla only places the piece in the chunk that contains its bounding-box center).
+
+Measured on the portal piece box (world x 17..30, y 38..46, z 16..24) of the seed
+`-540760265` fixture chunk (1,1): 1,116 of 1,134 cells differed before the processor chain, 246
+after it, and **100 after the spread/drip and the feature pass (91.2% of the box matches,
+1,034/1,134)**. The frame matches exactly for obsidian (15), crying obsidian (2), mossy stone
+brick walls (3) and the aged stairs/bricks. The randomised kelp/seagrass feature pass is live
+(`randomized_int` age, the `block_column` heights and the `can_survive` rules).
+
+Two exact-behaviour fixes moved the box from 152 to 100 differences:
+
+- `BoundingBox.getCenter()` is the integer midpoint of the corners, `(minX + maxX) / 2`, not
+  `minX + (maxX - minX + 1) / 2`; the spread's diamond was one block off on x (the actual
+  portal piece is `[19, 38, 16, 32, 46, 24]`, centre x 25). This took 152 to 126.
+- `placeNetherrackOrMagma` runs `BubbleColumnBlock.updateColumn` for every magma block placed
+  under water (`setBlockAndUpdate`), so the spread's magma cells get bubble columns up to the
+  water surface. Replaying that after the spread took 126 to 100 and fixed 48 bubble cells.
+
+What remains is dominated by the spread's **neighbour-chunk reads**: vanilla's `WorldGenRegion`
+sees the neighbour chunks' post-carver blocks and their decoration writes, while our generator
+only writes the chunk being generated and treats every cell outside it as replaceable seabed.
+That shifts the shared float stream, so 12 magma/netherrack cells differ, and the 29 bubble
+columns above the spread's wrong magma set and the ~45 kelp/seagrass cells next to them follow
+from those cells. The rest is five terrain-vs-template cells at the x=17 edge, one aged stair
+at the frame, and two `waterlogged`-related water-vs-air cells where a gold-block rule output
+is not re-watered the way the fixture is.
+
+**100% parity is not reached yet.** The blocker is not the feature system any more; it is
+neighbour-aware generation. The spread's RNG stream depends on reads of the 3x3 chunk region,
+so matching it needs a final-block cache for neighbour chunks (and carvers/structures/features
+already applied there) instead of the current per-chunk generator. That is the next milestone.

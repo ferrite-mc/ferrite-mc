@@ -1775,6 +1775,7 @@ impl RustGenerator {
     /// Stamps real vanilla NBT template pieces (`ruined_portal*`, `nether_fossil`, `shipwreck*`,
     /// `igloo`, `ocean_ruin_*`, `mansion`, `end_city`) overlapping chunk `(x, z)` directly into
     /// `raw_blocks`.
+    #[allow(clippy::too_many_arguments)]
     fn place_template_structures(
         &self,
         dimension: Dimension,
@@ -1783,6 +1784,7 @@ impl RustGenerator {
         min_y: i32,
         height_blocks: u32,
         raw_blocks: &mut [u16],
+        terrain_floors: Option<&[i32; 256]>,
     ) {
         use super::structure_template::{Mirror, Rotation, Template, transform_state};
         type PiecesCache = std::sync::Mutex<
@@ -1796,7 +1798,18 @@ impl RustGenerator {
         let (base_x, base_z) = (x * 16, z * 16);
         let structure_void = ferrite_data::blocks::default_state("minecraft:structure_void");
         let jigsaw_block = ferrite_data::blocks::default_state("minecraft:jigsaw");
+        let air_states = [
+            ferrite_data::blocks::default_state("minecraft:air"),
+            ferrite_data::blocks::default_state("minecraft:cave_air"),
+            ferrite_data::blocks::default_state("minecraft:void_air"),
+        ];
         let mut seen: Vec<(&str, i32, i32)> = Vec::new();
+        // Vanilla `getSurfaceY` reads the proto-chunk's `OCEAN_FLOOR_WG` heightmap, which neither
+        // feature nor template writes during decoration update. Prefer the pre-decoration terrain
+        // floors; recomputing here would count the portal's own frame and earlier features.
+        let base_floors = terrain_floors
+            .copied()
+            .unwrap_or_else(|| self.ocean_floor_of(raw_blocks, min_y));
         for spec in STRUCTURE_SPECS.iter().filter(|s| s.dimension == dimension) {
             let short = spec.id.strip_prefix("minecraft:").unwrap_or(spec.id);
             if !pieces::has_template_pieces(short) {
@@ -1920,6 +1933,10 @@ impl RustGenerator {
                             if Some(st) == structure_void || Some(st) == jigsaw_block {
                                 continue;
                             }
+                            // `BlockIgnoreProcessor.STRUCTURE_AND_AIR` when there is no air pocket.
+                            if !piece.air_pocket && air_states.contains(&Some(st)) {
+                                continue;
+                            }
                             let tr =
                                 pieces::transform(rel, piece.mirror, piece.rotation, piece.pivot);
                             let wx = piece.origin[0] + tr[0];
@@ -1937,7 +1954,36 @@ impl RustGenerator {
                             let lx = (wx - base_x) as usize;
                             let lz = (wz - base_z) as usize;
                             let idx = (wy - min_y) as usize * 256 + lz * 16 + lx;
-                            raw_blocks[idx] = transform_state(st, rot, mirror);
+                            // Processors see the template state; the mirror/rotation is applied
+                            // to the processed state afterwards (vanilla `processBlockInfos`).
+                            let mut placed = st;
+                            if piece.ruined_portal {
+                                placed = pieces::apply_rules(placed, piece.ocean_floor, wx, wy, wz);
+                                placed = pieces::age_block(placed, piece.mossiness, wx, wy, wz);
+                            }
+                            raw_blocks[idx] = transform_state(placed, rot, mirror);
+                        }
+                        if piece.ruined_portal {
+                            // Neighbour columns read that chunk's terrain-only `OCEAN_FLOOR_WG`
+                            // heightmap, not the noise-only `generate_base_heights` estimate.
+                            let base_surface = |wx: i32, wz: i32| {
+                                let terrain = self.terrain_of(wx.div_euclid(16), wz.div_euclid(16));
+                                let col = ((wz & 15) * 16 + (wx & 15)) as usize;
+                                terrain.floors[col] - 1
+                            };
+                            pieces::spread_ruined_portal(
+                                piece,
+                                raw_blocks,
+                                &base_floors,
+                                min_y,
+                                height_blocks as usize,
+                                base_x,
+                                base_z,
+                                self.seed,
+                                x,
+                                z,
+                                base_surface,
+                            );
                         }
                     }
                 }
@@ -3345,7 +3391,15 @@ impl ChunkGenerator for RustGenerator {
             &mut raw_blocks,
             &surface_h,
         );
-        self.place_template_structures(dimension, x, z, min_y, height_blocks, &mut raw_blocks);
+        self.place_template_structures(
+            dimension,
+            x,
+            z,
+            min_y,
+            height_blocks,
+            &mut raw_blocks,
+            terrain_floors.as_ref(),
+        );
         let procedural_entities = self.place_procedural_structures(
             dimension,
             x,
@@ -7211,5 +7265,91 @@ mod tests {
             found_loot_chest,
             "expected a dungeon chest with simple_dungeon LootTable"
         );
+    }
+
+    #[test]
+    #[ignore = "temporary measurement harness"]
+    fn debug_ruined_portal_box() {
+        use std::collections::BTreeMap;
+        let base = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../vanilla/26.3/generated");
+        let registry = Arc::new(RuntimeRegistry::load(&base).unwrap());
+        let seed = -540_760_265i64 as u64;
+        let g = RustGenerator::with_vanilla_data(seed, Arc::clone(&registry), &base);
+        let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join(
+            "../../vanilla/26.3/fixture-world/world/dimensions/minecraft/overworld/region/r.0.0.mca",
+        );
+        let region = ferrite_world::RegionFile::open(&fixture, 0, 0).unwrap();
+        let bytes = region
+            .read_chunk(1, 1)
+            .unwrap()
+            .expect("fixture chunk (1,1)");
+        let (_, tag) = ferrite_nbt::binary::read_named(&bytes).unwrap();
+        let van = ferrite_world::chunk_from_nbt(&tag, -64, 384, registry.as_ref()).unwrap();
+        let ours = g.generate(Dimension::Overworld, 1, 1).unwrap().chunk;
+        let name = |c: &ferrite_world::Chunk, x: u8, y: i32, z: u8| {
+            c.block(x, y, z)
+                .and_then(|s| ferrite_data::blocks::state(s as u16))
+                .map_or("?", |(n, _)| n.trim_start_matches("minecraft:"))
+        };
+        let mut total = 0usize;
+        let mut same = 0usize;
+        let mut pairs: BTreeMap<(String, String), usize> = BTreeMap::new();
+        let mut coords: BTreeMap<(String, String), Vec<[i32; 3]>> = BTreeMap::new();
+        for y in 38..=46 {
+            for z in 16..=24 {
+                for x in 17..=30 {
+                    total += 1;
+                    let a = name(&van, (x & 15) as u8, y, (z & 15) as u8);
+                    let b = name(&ours, (x & 15) as u8, y, (z & 15) as u8);
+                    if std::env::var_os("FERRITE_DEBUG_SPREAD").is_some()
+                        && (a == "netherrack"
+                            || b == "netherrack"
+                            || a == "magma_block"
+                            || b == "magma_block")
+                    {
+                        eprintln!("VCELL {x},{y},{z} vanilla {a} ours {b}");
+                    }
+                    if std::env::var_os("FERRITE_DEBUG_CELLS").is_some()
+                        && (a.starts_with("kelp")
+                            || b.starts_with("kelp")
+                            || a.starts_with("seagrass")
+                            || b.starts_with("seagrass")
+                            || a.starts_with("tall_seagrass")
+                            || b.starts_with("tall_seagrass"))
+                    {
+                        eprintln!("CELL {x},{y},{z} vanilla {a} ours {b}");
+                    }
+                    if a == b {
+                        same += 1;
+                    } else {
+                        let e = pairs.entry((a.to_owned(), b.to_owned())).or_default();
+                        *e += 1;
+                        coords
+                            .entry((a.to_owned(), b.to_owned()))
+                            .or_default()
+                            .push([x, y, z]);
+                    }
+                }
+            }
+        }
+        eprintln!("PORTAL total {total} same {same} diff {}", total - same);
+        for ((a, b), n) in pairs {
+            let at = coords
+                .get(&(a.clone(), b.clone()))
+                .map(|v| v.iter().take(6).collect::<Vec<_>>())
+                .unwrap_or_default();
+            eprintln!("PAIR vanilla {a:22} ours {b:22} {n:4}  {at:?}");
+        }
+        // Compare the decoration stream with the vanilla xoroshiro port.
+        let mut rr = ore_features::decoration_random(seed, 1, 1, 33, 4);
+        let adj = rr.next_i32_bound(3);
+        let doubles: Vec<f64> = (0..6).map(|_| rr.next_f64()).collect();
+        eprintln!("RNG adj {adj} doubles {doubles:?}");
+        let pieces = g
+            .template_pieces(Dimension::Overworld, "ruined_portal_ocean", 1, 1)
+            .unwrap();
+        for p in &pieces {
+            eprintln!("PIECE origin {:?} bounds {:?}", p.origin, p.bounds);
+        }
     }
 }
