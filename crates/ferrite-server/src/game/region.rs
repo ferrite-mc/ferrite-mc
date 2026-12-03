@@ -1359,6 +1359,26 @@ impl BlockGetter for TickBlocks<'_> {
         Some(SpawnEnv::light(self, x, y, z))
     }
 
+    fn sky_light_level(&self, x: i32, y: i32, z: i32) -> Option<u8> {
+        self.source?.sky_and_block(x, y, z).map(|(sky, _)| sky)
+    }
+
+    /// `Level.isRainingAt` minus the global weather: full sky light, nothing motion-blocking at
+    /// or above `y`, and a biome whose precipitation at `y` is rain.
+    fn rain_at(&self, x: i32, y: i32, z: i32) -> Option<bool> {
+        let source = self.source?;
+        let (sky, _) = source.sky_and_block(x, y, z)?;
+        if sky < 15 {
+            return Some(false);
+        }
+        let top = source.heightmap_y(x, z, ferrite_world::HeightmapKind::MotionBlocking)? + 1;
+        if top > y {
+            return Some(false);
+        }
+        let biome = source.biome_name(x, y, z)?;
+        Some(super::random_tick::biome_rains_at(&biome, y))
+    }
+
     fn block_state(&self, x: i32, y: i32, z: i32) -> Option<u16> {
         let source = self.source?;
         self.seen
@@ -19770,16 +19790,25 @@ impl Region {
                 }
                 _ => 0,
             };
-            let record = bobber::cast(p.uuid, p.entity, eye, p.yaw, p.pitch, lure, &mut self.rng);
+            let mut record =
+                bobber::cast(p.uuid, p.entity, eye, p.yaw, p.pitch, lure, &mut self.rng);
+            if let Some(state) = record.data.bobber.as_mut() {
+                state.luck = super::drops::rod_luck_of_the_sea(&rod).max(0);
+            }
             self.entities.insert(record);
             return;
         };
         let at = self.entities.pos(key).unwrap_or(eye);
+        let hook = self.entities.data(key).and_then(|data| data.bobber);
         let Some(outcome) = bobber::reel(&mut self.entities, key, feet) else {
             return;
         };
         if let bobber::Reel::Caught { .. } = outcome {
-            for stack in super::drops::fishing_catch(&rod, &mut self.rng) {
+            // The loot luck is the hook's Luck of the Sea level plus the player's luck.
+            let luck =
+                hook.map_or(0, |state| state.luck) as f32 + p.effects.attributes().luck as f32;
+            let open_water = hook.is_none_or(|state| state.open_water);
+            for stack in super::drops::fishing_catch(&rod, open_water, luck, &mut self.rng) {
                 // `FishingHook.retrieve` -> `FISHING_ROD_HOOKED`: the `item` predicate is tried
                 // against each caught stack.
                 super::recipe_unlock::push_plain(

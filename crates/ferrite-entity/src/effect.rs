@@ -584,7 +584,7 @@ impl ActiveEffects {
             mining_speed: (1.0 + 0.1 * f64::from(haste) - 0.1 * f64::from(fatigue)).max(0.0),
             damage_reduction: (0.2 * f64::from(self.level(Effect::Resistance))).min(1.0),
             jump_boost: self.level(Effect::JumpBoost),
-            luck: f64::from(self.level(Effect::Luck)),
+            luck: f64::from(self.level(Effect::Luck)) - f64::from(self.level(Effect::Unluck)),
         }
     }
 
@@ -633,6 +633,15 @@ mod tests {
             );
             assert_eq!(Effect::from_id(effect.id()), effect);
         }
+    }
+
+    #[test]
+    fn luck_and_unluck_move_the_luck_attribute_in_opposite_directions() {
+        let mut effects = ActiveEffects::default();
+        effects.add(MobEffectInstance::new(Effect::Luck.id(), 600, 1));
+        assert_eq!(effects.attributes().luck, 2.0);
+        effects.add(MobEffectInstance::new(Effect::Unluck.id(), 600, 2));
+        assert_eq!(effects.attributes().luck, -1.0);
     }
 
     #[test]

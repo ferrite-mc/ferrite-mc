@@ -1,11 +1,13 @@
 //! Fishing bobber (vanilla `FishingHook`): cast, fly, float, bite, hook an entity, reel in and
 //! despawn.
 //!
-//! The constants and the bite timeline follow vanilla's `FishingHook` as remembered, not as
-//! checked against the 26.3 jar: gravity 0.03, a 0.92 drag, a 100 to 600 tick wait that each
-//! level of Lure shortens by 100 ticks, a 20 to 80 tick approach and a 20 to 40 tick nibble.
-//! Rain, sky light and open-water checks are not modelled, and luck is not applied to the
-//! catch. Players cannot be hooked. The rod animation is client-only and is not checked here.
+//! The bite timeline is `FishingHook.catchingFish` of the 26.3 jar: a 100 to 600 tick wait
+//! (`Mth.nextInt`, inclusive) minus 100 ticks per Lure level, a 20 to 80 tick approach and a 20 to
+//! 40 tick nibble. Rain (`Level.isRainingAt` above the bobber) and a roof (no full sky light)
+//! change how fast those counters run. The cast, buoyancy, drag, open-water scan and the
+//! Luck of the Sea level the loot context takes (`luck`) follow `FishingHook` too. Particles and
+//! sounds are not produced here. Players cannot be hooked.
+//! The rod animation is client-only and is not checked here.
 //!
 //! Vanilla marks the bobber as not serializable, so it is never saved; the region drops it
 //! when its owner is gone.
@@ -28,15 +30,14 @@ pub const MAX_DISTANCE_SQ: f64 = 1024.0;
 const GRAVITY: f64 = 0.03;
 const DRAG: f64 = 0.92;
 const SIZE: f64 = 0.25;
-const SPEED: f64 = 1.5;
 const WAIT_MIN: i32 = 100;
-const WAIT_SPAN: i32 = 500;
+/// `Mth.nextInt(random, 100, 600)` draws from `nextInt(600 - 100 + 1)`.
+const WAIT_SPAN: i32 = 501;
 const LURE_TICKS: i32 = 100;
-const MIN_WAIT: i32 = 20;
 const APPROACH_MIN: i32 = 20;
-const APPROACH_SPAN: i32 = 60;
+const APPROACH_SPAN: i32 = 61;
 const NIBBLE_MIN: i32 = 20;
-const NIBBLE_SPAN: i32 = 20;
+const NIBBLE_SPAN: i32 = 21;
 /// Rod damage of a plain retrieve, a fish or junk, a pulled entity and a bobber on the ground.
 pub const DAMAGE_CATCH: i32 = 1;
 pub const DAMAGE_ENTITY: i32 = 5;
@@ -70,6 +71,11 @@ pub struct BobberState {
     pub lure: i32,
     /// Whether the bobber is currently in open water (`FishingHook.openWater`, 5×4×5 check).
     pub open_water: bool,
+    /// Ticks the bobbing hook has spent out of water, 0 to 10 (`FishingHook.outOfWaterTime`).
+    pub out_of_water_time: i32,
+    /// Luck of the Sea level of the rod (`FishingHook.luck`); the loot context adds the player's
+    /// own luck.
+    pub luck: i32,
 }
 
 /// Entity type id of `minecraft:fishing_bobber`.
@@ -93,23 +99,31 @@ pub fn cast(
     lure: i32,
     rng: &mut Rng,
 ) -> EntityRecord {
-    let rad = std::f64::consts::PI / 180.0;
-    let (sin_yaw, cos_yaw) = (f64::from(yaw) * rad).sin_cos();
-    let (sin_pitch, cos_pitch) = (f64::from(pitch) * rad).sin_cos();
-    let aim = Vec3::new(-sin_yaw * cos_pitch, -sin_pitch, cos_yaw * cos_pitch);
-    // A little spread, as the cast is never perfectly straight.
-    let vel = Vec3::new(
-        aim.x * SPEED + rng.range(-0.0103, 0.0103),
-        aim.y * SPEED + rng.range(-0.0103, 0.0103),
-        aim.z * SPEED + rng.range(-0.0103, 0.0103),
+    // `FishingHook(Player, Level, luck, lureSpeed)`: the bobber starts at the eye, 0.3 behind
+    // the look direction, and flies along `(-sin, clamp(-tan(pitch), -5, 5), -cos)` rescaled to
+    // `0.6 / length` plus a triangular spread of 0.5 +- 0.0103365 on every axis.
+    let rad = std::f32::consts::PI / 180.0;
+    let yaw_arg = -yaw * rad - std::f32::consts::PI;
+    let cos_yaw = f64::from(yaw_arg.cos() as f32);
+    let sin_yaw = f64::from(yaw_arg.sin() as f32);
+    let cos_pitch = -f64::from((-pitch * rad).cos());
+    let sin_pitch = f64::from((-pitch * rad).sin());
+    let aim = Vec3::new(
+        -sin_yaw,
+        (-(sin_pitch / cos_pitch)).clamp(-5.0, 5.0),
+        -cos_yaw,
     );
+    let length = aim.length();
+    let mut scale = || 0.6 / length + rng.triangle(0.5, 0.010_336_5);
+    let vel = Vec3::new(aim.x * scale(), aim.y * scale(), aim.z * scale());
     let mut data = EntityData::new(allocate_id(), random_uuid(), bobber_type(), SIZE, SIZE);
     data.metadata.define(meta::HOOKED_ENTITY, MetaValue::Int(0));
     data.metadata
         .define(meta::BITING, MetaValue::Boolean(false));
     data.spawn_data = owner_id;
-    data.yaw = yaw;
-    data.pitch = pitch;
+    // `Projectile` rotation follows the initial movement (`Mth.atan2` in degrees).
+    data.yaw = (vel.x.atan2(vel.z) * 57.295_776_367_187_5) as f32;
+    data.pitch = (vel.y.atan2(vel.x.hypot(vel.z)) * 57.295_776_367_187_5) as f32;
     data.bobber = Some(BobberState {
         owner,
         phase: Phase::Flying,
@@ -119,13 +133,11 @@ pub fn cast(
         time_until_hooked: 0,
         lure: lure.clamp(0, 5),
         open_water: true,
+        out_of_water_time: 0,
+        luck: 0,
     });
     EntityRecord {
-        pos: Vec3::new(
-            eye.x + aim.x * 0.3,
-            eye.y - 0.1 + aim.y * 0.3,
-            eye.z + aim.z * 0.3,
-        ),
+        pos: Vec3::new(eye.x - sin_yaw * 0.3, eye.y, eye.z - cos_yaw * 0.3),
         vel,
         flags: Flags::default(),
         data,
@@ -183,6 +195,10 @@ pub fn tick(
 }
 
 /// Advances one bobber one tick with weather (`raining`). Returns `false` once it was discarded.
+///
+/// This is `FishingHook.tick` after the owner checks the region makes: the ground life counter,
+/// the flying, hooked and bobbing states, buoyancy, gravity outside water, the move and the 0.92
+/// drag.
 pub fn tick_with_weather(
     store: &mut EntityStore,
     key: EntityKey,
@@ -199,6 +215,18 @@ pub fn tick_with_weather(
     {
         return false;
     }
+    let on_ground = store
+        .flags(key)
+        .is_some_and(|flags| flags.has(Flags::ON_GROUND));
+    if on_ground {
+        state.grounded += 1;
+        if state.grounded >= GROUND_LIFETIME {
+            discard(store, key);
+            return false;
+        }
+    } else {
+        state.grounded = 0;
+    }
     if let Phase::Hooked(id) = state.phase {
         let target = store.key_of(id).filter(|k| mob::is_mob(store, *k));
         match target.and_then(|k| Some((store.pos(k)?, store.data(k)?.height))) {
@@ -212,54 +240,68 @@ pub fn tick_with_weather(
             None => state.phase = Phase::Flying,
         }
     }
-    let Some(bbox) = store.bbox(key) else {
+    let Some(pos) = store.pos(key) else {
         return false;
     };
-    let wet = physics::fluid_height(blocks, bbox, false) > 0.0;
+    let bp = [
+        pos.x.floor() as i32,
+        pos.y.floor() as i32,
+        pos.z.floor() as i32,
+    ];
+    let fluid_height = water_height(blocks, bp);
+    let in_water = fluid_height > 0.0;
     let mut vel = store.vel(key).unwrap_or_default();
-    match (state.phase, wet) {
-        (Phase::Flying, true) => {
-            vel = Vec3::new(vel.x * 0.3, vel.y * 0.2, vel.z * 0.3);
+    match state.phase {
+        Phase::Flying if in_water => {
+            // `FLYING` and in water: damp the motion and start bobbing; nothing else this tick.
+            store.set_vel(key, Vec3::new(vel.x * 0.3, vel.y * 0.2, vel.z * 0.3));
             state.phase = Phase::Bobbing;
+            store_state(store, key, state);
+            sync(store, key);
+            return true;
         }
-        (Phase::Bobbing, false) => state.phase = Phase::Flying,
+        Phase::Bobbing => {
+            let mut d = pos.y + vel.y - f64::from(bp[1]) - f64::from(fluid_height);
+            if d.abs() < 0.01 {
+                d += d.signum() * 0.1;
+            }
+            vel = Vec3::new(
+                vel.x * 0.9,
+                vel.y - d * f64::from(rng.next_f32()) * 0.2,
+                vel.z * 0.9,
+            );
+            state.open_water = if state.nibble <= 0 && state.time_until_hooked <= 0 {
+                true
+            } else {
+                state.open_water && state.out_of_water_time < 10 && calculate_open_water(blocks, bp)
+            };
+            if in_water {
+                state.out_of_water_time = (state.out_of_water_time - 1).max(0);
+                if state.nibble > 0 {
+                    vel.y += -0.1 * f64::from(rng.next_f32()) * f64::from(rng.next_f32());
+                }
+                catch_fish(&mut state, blocks, bp, raining, rng);
+            } else {
+                state.out_of_water_time = (state.out_of_water_time + 1).min(10);
+            }
+        }
         _ => {}
     }
-    match state.phase {
-        Phase::Bobbing => {
-            // Buoyancy: rise while submerged deeper than the bobber's height, sink above.
-            let depth = physics::fluid_height(blocks, bbox, false);
-            vel.y += (depth - SIZE * 0.5).clamp(-0.05, 0.05) * 0.5;
-            vel = Vec3::new(vel.x * 0.9, vel.y * 0.9, vel.z * 0.9);
-            let pos = store.pos(key).unwrap_or_default();
-            let bp = [
-                pos.x.floor() as i32,
-                pos.y.floor() as i32,
-                pos.z.floor() as i32,
-            ];
-            state.open_water = calculate_open_water(blocks, bp);
-            catch_fish(&mut state, blocks, bp, raining, rng);
-        }
-        _ => {
-            vel.y -= GRAVITY;
-            vel = Vec3::new(vel.x * DRAG, vel.y * DRAG, vel.z * DRAG);
-            state.nibble = 0;
-            state.time_until_lured = 0;
-            state.time_until_hooked = 0;
-        }
+    if !in_water && !on_ground {
+        vel.y -= GRAVITY;
     }
     store.set_vel(key, vel);
     physics::move_entity(store, key, vel, blocks);
+    let flags = store.flags(key);
+    let collided =
+        flags.is_some_and(|f| f.has(Flags::ON_GROUND) || f.has(Flags::HORIZONTAL_COLLISION));
+    let mut vel = store.vel(key).unwrap_or_default();
+    if state.phase == Phase::Flying && collided {
+        vel = Vec3::ZERO;
+    }
+    store.set_vel(key, Vec3::new(vel.x * DRAG, vel.y * DRAG, vel.z * DRAG));
     if state.phase == Phase::Flying {
-        let grounded = store
-            .flags(key)
-            .is_some_and(|flags| flags.has(Flags::ON_GROUND));
-        state.grounded = if grounded { state.grounded + 1 } else { 0 };
-        if state.grounded >= GROUND_LIFETIME {
-            discard(store, key);
-            return false;
-        }
-        // Hook the first mob the bobber touches.
+        // `checkCollision`: hook the first mob the bobber touches.
         if let Some(bbox) = store.bbox(key)
             && let Some(target) = store
                 .query_vec(bbox)
@@ -273,6 +315,30 @@ pub fn tick_with_weather(
     store_state(store, key, state);
     sync(store, key);
     true
+}
+
+/// `FluidState.getHeight` of the water at `bp`: the block's own level over 9, or 1 under more
+/// water; 0 when the block holds no water.
+fn water_height(blocks: &impl BlockGetter, bp: [i32; 3]) -> f32 {
+    let amount = |x: i32, y: i32, z: i32| {
+        blocks
+            .block_state(x, y, z)
+            .filter(|state| usize::from(*state) < ferrite_data::blocks::STATE_COUNT)
+            .and_then(|state| ferrite_data::block_props::get(state).fluid)
+            .and_then(|(kind, amount, _)| {
+                matches!(
+                    kind,
+                    ferrite_data::block_props::FluidKind::Water
+                        | ferrite_data::block_props::FluidKind::FlowingWater
+                )
+                .then_some(amount)
+            })
+    };
+    match amount(bp[0], bp[1], bp[2]) {
+        None => 0.0,
+        Some(_) if amount(bp[0], bp[1] + 1, bp[2]).is_some() => 1.0,
+        Some(amount) => amount as f32 / 9.0,
+    }
 }
 
 fn store_state(store: &mut EntityStore, key: EntityKey, state: BobberState) {
@@ -328,17 +394,22 @@ pub fn calculate_open_water(blocks: &impl BlockGetter, center: [i32; 3]) -> bool
                 }
             }
         }
-        if layer == OpenWaterType::InsideWater && prev == OpenWaterType::AboveWater {
-            return false;
+        match layer {
+            // The lowest checked layer cannot be dry, and a dry layer needs water below it.
+            OpenWaterType::AboveWater if prev == OpenWaterType::Invalid => return false,
+            OpenWaterType::InsideWater if prev == OpenWaterType::AboveWater => return false,
+            _ => {}
         }
         prev = layer;
     }
     true
 }
 
-/// Whether the column above `(x, y, z)` has no solid roof within 64 blocks.
+/// Whether the column above `(x, y, z)` has no block in the way of the sky up to the build
+/// limit. Worlds that know their light use [`BlockGetter::sky_light`] instead (see
+/// [`sees_sky`]).
 pub fn can_see_sky(blocks: &impl BlockGetter, x: i32, y: i32, z: i32) -> bool {
-    for dy in 1..=64 {
+    for dy in 1..=(320 - y).max(0) {
         if let Some(st) = blocks.block_state(x, y + dy, z)
             && !ferrite_data::block_props::get(st).is_air
         {
@@ -348,7 +419,17 @@ pub fn can_see_sky(blocks: &impl BlockGetter, x: i32, y: i32, z: i32) -> bool {
     true
 }
 
-/// `FishingHook.catchingFish` with vanilla rain acceleration and non-sky-exposed slowdown.
+/// `BlockAndLightGetter.canSeeSky(pos)`: full sky light (15) at `pos`.
+fn sees_sky(blocks: &impl BlockGetter, pos: [i32; 3]) -> bool {
+    blocks.sky_light_level(pos[0], pos[1], pos[2]).map_or_else(
+        || can_see_sky(blocks, pos[0], pos[1] - 1, pos[2]),
+        |l| l >= 15,
+    )
+}
+
+/// `FishingHook.catchingFish`: the counters run `step` per tick (faster in rain under open sky,
+/// stalled half the time under a roof), then one phase advances: the nibble counts down, the
+/// approaching fish nears, the lure timer runs, or a new wait is rolled.
 fn catch_fish(
     state: &mut BobberState,
     blocks: &impl BlockGetter,
@@ -356,29 +437,37 @@ fn catch_fish(
     raining: bool,
     rng: &mut Rng,
 ) {
+    let above = [bp[0], bp[1] + 1, bp[2]];
+    let mut step = 1;
+    if rng.next_f32() < 0.25
+        && raining
+        && blocks
+            .rain_at(above[0], above[1], above[2])
+            .unwrap_or_else(|| sees_sky(blocks, above))
+    {
+        step += 1;
+    }
+    if rng.next_f32() < 0.5 && !sees_sky(blocks, above) {
+        step -= 1;
+    }
     if state.nibble > 0 {
         state.nibble -= 1;
+        if state.nibble <= 0 {
+            state.time_until_lured = 0;
+            state.time_until_hooked = 0;
+        }
     } else if state.time_until_hooked > 0 {
-        state.time_until_hooked -= 1;
-        if state.time_until_hooked == 0 {
+        state.time_until_hooked -= step;
+        if state.time_until_hooked <= 0 {
             state.nibble = NIBBLE_MIN + rng.next_int(NIBBLE_SPAN);
         }
     } else if state.time_until_lured > 0 {
-        let sky = can_see_sky(blocks, bp[0], bp[1], bp[2]);
-        let mut step = 1;
-        if raining && sky && rng.next_int(4) == 0 {
-            step += 1;
-        }
-        if !sky && rng.next_int(2) == 0 {
-            step -= 1;
-        }
-        state.time_until_lured = (state.time_until_lured - step).max(0);
-        if state.time_until_lured == 0 {
+        state.time_until_lured -= step;
+        if state.time_until_lured <= 0 {
             state.time_until_hooked = APPROACH_MIN + rng.next_int(APPROACH_SPAN);
         }
     } else {
-        let wait = WAIT_MIN + rng.next_int(WAIT_SPAN) - state.lure * LURE_TICKS;
-        state.time_until_lured = wait.max(MIN_WAIT);
+        state.time_until_lured = WAIT_MIN + rng.next_int(WAIT_SPAN) - state.lure * LURE_TICKS;
     }
 }
 
@@ -758,6 +847,8 @@ mod tests {
             time_until_hooked: 0,
             lure: 0,
             open_water: true,
+            out_of_water_time: 0,
+            luck: 0,
         };
         let mut rain_state = dry_state;
         let mut rng_dry = Rng::new(42);
@@ -767,5 +858,105 @@ mod tests {
             catch_fish(&mut rain_state, &deep_pond, [0, 64, 0], true, &mut rng_rain);
         }
         assert!(rain_state.time_until_lured < dry_state.time_until_lured);
+    }
+
+    fn state_with(nibble: i32, lured: i32, hooked: i32, lure: i32) -> BobberState {
+        BobberState {
+            owner: Uuid::nil(),
+            phase: Phase::Bobbing,
+            grounded: 0,
+            nibble,
+            time_until_lured: lured,
+            time_until_hooked: hooked,
+            lure,
+            open_water: true,
+            out_of_water_time: 0,
+            luck: 0,
+        }
+    }
+
+    #[test]
+    fn the_approach_timer_runs_faster_in_rain_and_a_nibble_ends_the_bite() {
+        let pond = Pond {
+            surface: 65,
+            floor: 60,
+        };
+        // Approaching fish: dry decrements by at most one per tick, and the fish bites at <= 0.
+        let mut dry = state_with(0, 0, 3, 0);
+        let mut rng = Rng::new(1);
+        let mut ticks = 0;
+        while dry.nibble == 0 {
+            catch_fish(&mut dry, &pond, [0, 64, 0], false, &mut rng);
+            ticks += 1;
+            assert!(ticks < 50);
+        }
+        assert!((NIBBLE_MIN..NIBBLE_MIN + NIBBLE_SPAN).contains(&dry.nibble));
+        // When the nibble runs out both timers reset so a new wait is rolled.
+        let mut nibbling = state_with(1, 7, 9, 0);
+        catch_fish(&mut nibbling, &pond, [0, 64, 0], false, &mut rng);
+        assert_eq!(
+            (
+                nibbling.nibble,
+                nibbling.time_until_lured,
+                nibbling.time_until_hooked
+            ),
+            (0, 0, 0)
+        );
+    }
+
+    #[test]
+    fn a_new_wait_is_rolled_inclusively_and_lure_is_not_clamped() {
+        let pond = Pond {
+            surface: 65,
+            floor: 60,
+        };
+        let mut rng = Rng::new(3);
+        let (mut lo, mut hi) = (i32::MAX, i32::MIN);
+        for _ in 0..4000 {
+            let mut state = state_with(0, 0, 0, 0);
+            catch_fish(&mut state, &pond, [0, 64, 0], false, &mut rng);
+            lo = lo.min(state.time_until_lured);
+            hi = hi.max(state.time_until_lured);
+        }
+        assert!(lo >= 100 && hi <= 600, "{lo}..{hi}");
+        assert!(
+            hi > 590 && lo < 110,
+            "covers the 100..=600 span: {lo}..{hi}"
+        );
+        // Lure V (500 ticks) can roll a wait of zero or less, which vanilla then re-rolls.
+        let mut state = state_with(0, 0, 0, 5);
+        catch_fish(&mut state, &pond, [0, 64, 0], false, &mut rng);
+        assert!(state.time_until_lured <= 100);
+    }
+
+    #[test]
+    fn the_cast_flies_along_the_look_direction_at_vanilla_speed() {
+        let mut rng = Rng::new(11);
+        let eye = Vec3::new(0.5, 65.62, 0.5);
+        let record = cast(OWNER, 3, eye, 0.0, 0.0, 0, &mut rng);
+        // Facing +z: `0.6 / 1 + triangle(0.5, 0.0103365)` along z, nothing sideways or up.
+        assert!(
+            (1.0896..=1.1104).contains(&record.vel.z),
+            "{:?}",
+            record.vel
+        );
+        assert!(record.vel.y.abs() < 1.0e-5);
+        assert!(record.vel.x.abs() < 1.0e-5);
+        // The bobber starts 0.3 in front of the player at eye height.
+        assert!((record.pos.z - 0.8).abs() < 1.0e-6 && (record.pos.y - eye.y).abs() < 1.0e-9);
+        // Looking 45 degrees up the vertical part equals the horizontal part.
+        let up = cast(OWNER, 3, eye, 0.0, -45.0, 0, &mut rng);
+        assert!((up.vel.y - up.vel.z).abs() < 0.03, "{:?}", up.vel);
+    }
+
+    #[test]
+    fn the_lowest_open_water_layer_cannot_be_dry() {
+        // Water only below y = 61: the layer at dy = -1 is air above the water.
+        let pond = Pond {
+            surface: 61,
+            floor: 50,
+        };
+        assert!(!calculate_open_water(&pond, [0, 63, 0]));
+        assert!(calculate_open_water(&pond, [0, 60, 0]));
     }
 }
