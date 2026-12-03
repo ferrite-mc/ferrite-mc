@@ -9,6 +9,7 @@
 //! that reached a neighbour first are not seen. A spring writes only its own block, so it is run
 //! for the chunk itself only.
 
+use ferrite_data::block_props::FluidKind;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::Path;
 use std::sync::Arc;
@@ -57,6 +58,7 @@ pub(super) trait Host {
     }
 }
 
+#[derive(Debug, PartialEq)]
 enum IntProvider {
     Constant(i32),
     Uniform(i32, i32),
@@ -68,6 +70,54 @@ enum IntProvider {
         min: i32,
         max: i32,
     },
+    /// `ClampedNormalInt`: `(int) clamp(mean + (float) gaussian * deviation, min, max)`.
+    ClampedNormal {
+        mean: f32,
+        deviation: f32,
+        min: f32,
+        max: f32,
+    },
+}
+
+/// A vanilla `FloatProvider`.
+#[derive(Clone, Debug, PartialEq)]
+enum FloatProvider {
+    Constant(f32),
+    /// `UniformFloat`: `[min, max)`.
+    Uniform(f32, f32),
+    ClampedNormal {
+        mean: f32,
+        deviation: f32,
+        min: f32,
+        max: f32,
+    },
+}
+
+impl FloatProvider {
+    fn sample(&self, random: &mut WorldgenRandom) -> f32 {
+        match *self {
+            FloatProvider::Constant(v) => v,
+            FloatProvider::Uniform(min, max) => random.next_f32() * (max - min) + min,
+            FloatProvider::ClampedNormal {
+                mean,
+                deviation,
+                min,
+                max,
+            } => clamped_normal(random, mean, deviation, min, max),
+        }
+    }
+}
+
+/// `ClampedNormalFloat.sample`: `Mth.clamp(Mth.normal(random, mean, deviation), min, max)`.
+fn clamped_normal(
+    random: &mut WorldgenRandom,
+    mean: f32,
+    deviation: f32,
+    min: f32,
+    max: f32,
+) -> f32 {
+    let value = mean + random.next_gaussian() as f32 * deviation;
+    if value < min { min } else { value.min(max) }
 }
 
 impl IntProvider {
@@ -107,6 +157,12 @@ impl IntProvider {
                 entries.last().map_or(0, |(_, p)| p.sample(random))
             }
             IntProvider::Clamped { source, min, max } => source.sample(random).clamp(*min, *max),
+            IntProvider::ClampedNormal {
+                mean,
+                deviation,
+                min,
+                max,
+            } => clamped_normal(random, *mean, *deviation, *min, *max) as i32,
         }
     }
 }
@@ -593,14 +649,38 @@ struct TemplateFeatureCfg {
     templates: Vec<(i32, String)>,
 }
 
+/// The blocks shared by `SpeleothemFeature` and `SpeleothemClusterFeature`.
+struct SpeleothemBlocks {
+    base: u16,
+    base_name: &'static str,
+    pointed: u16,
+    pointed_name: &'static str,
+    replaceable: Arc<Vec<bool>>,
+}
+
+/// `SpeleothemFeature` (`pointed_dripstone` and the `sulfur_spike` sub-features).
+struct Speleothem {
+    blocks: SpeleothemBlocks,
+    chance_of_taller_generation: f32,
+    chance_of_directional_spread: f32,
+    chance_of_spread_radius2: f32,
+    chance_of_spread_radius3: f32,
+}
+
+/// `SpeleothemClusterFeature`: `dripstone_cluster` and `sulfur_spike_cluster`.
 struct SpeleothemCluster {
-    base_block: u16,
-    pointed_block: u16,
+    blocks: SpeleothemBlocks,
     floor_to_ceiling_search_range: i32,
     height: IntProvider,
     radius: IntProvider,
-    max_distance_from_edge_affecting_chance_of_dripstone_column: i32,
+    max_stalagmite_stalactite_height_diff: i32,
+    height_deviation: i32,
+    layer_thickness: IntProvider,
+    density: FloatProvider,
+    wetness: FloatProvider,
     chance_at_max_dist: f32,
+    max_distance_from_edge: i32,
+    max_distance_from_center_height_bias: i32,
 }
 
 struct RootSystem {
@@ -650,6 +730,7 @@ enum Kind {
         amount_per_charge: i32,
         spread_attempts: i32,
     },
+    Speleothem(Box<Speleothem>),
     SpeleothemCluster(Box<SpeleothemCluster>),
     LargeDripstone,
     RootSystem(Box<RootSystem>),
@@ -781,10 +862,36 @@ fn int_provider(value: &Value) -> Option<IntProvider> {
                 .collect::<Option<Vec<_>>>()?;
             (!entries.is_empty()).then_some(IntProvider::WeightedList(entries))
         }
+        "clamped_normal" => Some(IntProvider::ClampedNormal {
+            mean: value["mean"].as_f64()? as f32,
+            deviation: value["deviation"].as_f64()? as f32,
+            min: value["min_inclusive"].as_f64()? as f32,
+            max: value["max_inclusive"].as_f64()? as f32,
+        }),
         "clamped" => Some(IntProvider::Clamped {
             source: Box::new(int_provider(&value["source"])?),
             min: value["min_inclusive"].as_i64()? as i32,
             max: value["max_inclusive"].as_i64()? as i32,
+        }),
+        _ => None,
+    }
+}
+
+fn float_provider(value: &Value) -> Option<FloatProvider> {
+    if let Some(v) = value.as_f64() {
+        return Some(FloatProvider::Constant(v as f32));
+    }
+    match value["type"].as_str()?.trim_start_matches("minecraft:") {
+        "constant" => Some(FloatProvider::Constant(value["value"].as_f64()? as f32)),
+        "uniform" => Some(FloatProvider::Uniform(
+            value["min_inclusive"].as_f64()? as f32,
+            value["max_exclusive"].as_f64()? as f32,
+        )),
+        "clamped_normal" => Some(FloatProvider::ClampedNormal {
+            mean: value["mean"].as_f64()? as f32,
+            deviation: value["deviation"].as_f64()? as f32,
+            min: value["min"].as_f64()? as f32,
+            max: value["max"].as_f64()? as f32,
         }),
         _ => None,
     }
@@ -1504,6 +1611,19 @@ fn parse_tree(data_root: &Path, value: &Value) -> Option<Tree> {
     })
 }
 
+fn speleothem_blocks(value: &Value) -> Option<SpeleothemBlocks> {
+    let base = super::structure_blocks::parse_state_json(&value["base_block"])?;
+    let pointed = super::structure_blocks::parse_state_json(&value["pointed_block"])?;
+    let name = |state: u16| ferrite_data::blocks::state(state).map(|(name, _)| name);
+    Some(SpeleothemBlocks {
+        base,
+        base_name: name(base)?,
+        pointed,
+        pointed_name: name(pointed)?,
+        replaceable: tag_bitmap(value["replaceable_blocks"].as_str()?)?,
+    })
+}
+
 fn parse_kind(data_root: &Path, value: &Value) -> Option<Kind> {
     let ty = value["type"].as_str()?.trim_start_matches("minecraft:");
     match ty {
@@ -1666,30 +1786,37 @@ fn parse_kind(data_root: &Path, value: &Value) -> Option<Kind> {
             amount_per_charge: value["amount_per_charge"].as_i64().unwrap_or(32) as i32,
             spread_attempts: value["spread_attempts"].as_i64().unwrap_or(64) as i32,
         }),
-        "speleothem_cluster" => {
-            let base_block = super::structure_blocks::parse_state_json(&value["base_block"])
-                .or_else(|| ferrite_data::blocks::default_state("minecraft:dripstone_block"))?;
-            let pointed_block = value
-                .get("pointed_block")
-                .and_then(super::structure_blocks::parse_state_json)
-                .or_else(|| ferrite_data::blocks::default_state("minecraft:pointed_dripstone"))?;
-            Some(Kind::SpeleothemCluster(Box::new(SpeleothemCluster {
-                base_block,
-                pointed_block,
-                floor_to_ceiling_search_range: value["floor_to_ceiling_search_range"]
-                    .as_i64()
-                    .unwrap_or(12) as i32,
-                height: int_provider(&value["height"]).unwrap_or(IntProvider::Uniform(3, 6)),
-                radius: int_provider(&value["radius"]).unwrap_or(IntProvider::Uniform(2, 8)),
-                max_distance_from_edge_affecting_chance_of_dripstone_column:
-                    value["max_distance_from_edge_affecting_chance_of_dripstone_column"]
-                        .as_i64()
-                        .unwrap_or(3) as i32,
-                chance_at_max_dist: value["chance_of_speleothem_at_max_distance_from_center"]
-                    .as_f64()
-                    .unwrap_or(0.1) as f32,
-            })))
-        }
+        "speleothem" => Some(Kind::Speleothem(Box::new(Speleothem {
+            blocks: speleothem_blocks(value)?,
+            chance_of_taller_generation: value["chance_of_taller_generation"]
+                .as_f64()
+                .unwrap_or(0.2) as f32,
+            chance_of_directional_spread: value["chance_of_directional_spread"]
+                .as_f64()
+                .unwrap_or(0.7) as f32,
+            chance_of_spread_radius2: value["chance_of_spread_radius2"].as_f64().unwrap_or(0.5)
+                as f32,
+            chance_of_spread_radius3: value["chance_of_spread_radius3"].as_f64().unwrap_or(0.5)
+                as f32,
+        }))),
+        "speleothem_cluster" => Some(Kind::SpeleothemCluster(Box::new(SpeleothemCluster {
+            blocks: speleothem_blocks(value)?,
+            floor_to_ceiling_search_range: value["floor_to_ceiling_search_range"].as_i64()? as i32,
+            height: int_provider(&value["height"])?,
+            radius: int_provider(&value["radius"])?,
+            max_stalagmite_stalactite_height_diff: value["max_stalagmite_stalactite_height_diff"]
+                .as_i64()? as i32,
+            height_deviation: value["height_deviation"].as_i64()? as i32,
+            layer_thickness: int_provider(&value["speleothem_block_layer_thickness"])?,
+            density: float_provider(&value["density"])?,
+            wetness: float_provider(&value["wetness"])?,
+            chance_at_max_dist: value["chance_of_speleothem_at_max_distance_from_center"]
+                .as_f64()? as f32,
+            max_distance_from_edge: value["max_distance_from_edge_affecting_chance_of_speleothem"]
+                .as_i64()? as i32,
+            max_distance_from_center_height_bias:
+                value["max_distance_from_center_affecting_height_bias"].as_i64()? as i32,
+        }))),
         "large_dripstone" => Some(Kind::LargeDripstone),
         "root_system" => {
             let feature = parse_sub_placed(data_root, &value["feature"])?;
@@ -1943,11 +2070,11 @@ pub(super) fn sorted_step(
 
 /// `WorldgenRandom` over a xoroshiro source: vanilla builds every draw on `next(bits)` (the high
 /// bits of one xoroshiro `nextLong`), the legacy bit-random way, not on xoroshiro's own methods.
-pub(super) struct WorldgenRandom(XoroshiroRandom);
+pub(super) struct WorldgenRandom(XoroshiroRandom, Option<f64>);
 
 impl WorldgenRandom {
     fn new(seed: u64) -> Self {
-        Self(XoroshiroRandom::from_seed(seed))
+        Self(XoroshiroRandom::from_seed(seed), None)
     }
 
     fn next(&mut self, bits: u32) -> i32 {
@@ -1981,6 +2108,24 @@ impl WorldgenRandom {
         self.next(24) as f32 * 5.960_464_5e-8
     }
 
+    /// `MarsagliaPolarGaussian.nextGaussian`: the second value of each pair is cached.
+    pub(super) fn next_gaussian(&mut self) -> f64 {
+        if let Some(cached) = self.1.take() {
+            return cached;
+        }
+        loop {
+            let d = 2.0 * self.next_f64() - 1.0;
+            let e = 2.0 * self.next_f64() - 1.0;
+            let f = d * d + e * e;
+            if f >= 1.0 || f == 0.0 {
+                continue;
+            }
+            let g = (-2.0 * f.ln() / f).sqrt();
+            self.1 = Some(e * g);
+            return d * g;
+        }
+    }
+
     pub(super) fn next_f64(&mut self) -> f64 {
         let upper = i64::from(self.next(26));
         let lower = i64::from(self.next(27));
@@ -2009,6 +2154,21 @@ pub(super) fn decoration_random(
 }
 
 /// A state with one property changed, when the block has it.
+/// `pos.relative(Direction.getRandom(random))`: `Direction.values()` is down, up, north, south,
+/// west, east.
+fn random_direction_step(random: &mut WorldgenRandom, pos: [i32; 3]) -> [i32; 3] {
+    const STEPS: [[i32; 3]; 6] = [
+        [0, -1, 0],
+        [0, 1, 0],
+        [0, 0, -1],
+        [0, 0, 1],
+        [-1, 0, 0],
+        [1, 0, 0],
+    ];
+    let step = STEPS[random.next_i32_bound(6) as usize];
+    [pos[0] + step[0], pos[1] + step[1], pos[2] + step[2]]
+}
+
 fn set_property(state: u16, key: &str, value: &str) -> u16 {
     let Some((name, props)) = ferrite_data::blocks::state(state) else {
         return state;
@@ -2461,6 +2621,7 @@ impl World<'_> {
                     random,
                     pos,
                 ),
+                Kind::Speleothem(cfg) => self.place_speleothem(cfg, random, pos),
                 Kind::SpeleothemCluster(cfg) => self.place_speleothem_cluster(cfg, random, pos),
                 Kind::LargeDripstone => self.place_large_dripstone(random, pos),
                 Kind::RootSystem(cfg) => self.place_root_system(cfg, biomes, random, pos),
@@ -2907,6 +3068,11 @@ impl World<'_> {
         let Some((name, _)) = ferrite_data::blocks::state(state) else {
             return false;
         };
+        // `BlockState.canSurvive` is true by default: only plant-like blocks (no full collision
+        // box) have a support rule, so a full block such as `potent_sulfur` always survives.
+        if ferrite_data::block_props::get(state).full_collision {
+            return true;
+        }
         let below = self.block_at(pos[0], pos[1] - 1, pos[2]);
         let above = self.block_at(pos[0], pos[1] + 1, pos[2]);
         let below_name = below.and_then(ferrite_data::blocks::state).map(|(n, _)| n);
@@ -4131,6 +4297,239 @@ impl World<'_> {
         }
     }
 
+    fn speleo_is_base(&self, state: u16, b: &SpeleothemBlocks) -> bool {
+        ferrite_data::blocks::state(state).is_some_and(|(name, _)| name == b.base_name)
+            || b.replaceable
+                .get(usize::from(state))
+                .copied()
+                .unwrap_or(false)
+    }
+
+    fn speleo_empty_or_water(&self, pos: [i32; 3]) -> bool {
+        self.block_at(pos[0], pos[1], pos[2]).is_some_and(|s| {
+            ferrite_data::block_props::get(s).is_air
+                || ferrite_data::blocks::state(s).is_some_and(|(n, _)| n == "minecraft:water")
+        })
+    }
+
+    /// `FluidState.is(FluidTags.WATER)` (also true for waterlogged blocks).
+    fn speleo_water_at(&self, pos: [i32; 3]) -> bool {
+        self.block_at(pos[0], pos[1], pos[2]).is_some_and(|s| {
+            matches!(
+                ferrite_data::block_props::get(s).fluid,
+                Some((FluidKind::Water | FluidKind::FlowingWater, _, _))
+            )
+        })
+    }
+
+    /// `SpeleothemUtils.placeBaseBlockIfPossible`.
+    fn speleo_place_base(&mut self, pos: [i32; 3], b: &SpeleothemBlocks) -> bool {
+        let replaceable = self
+            .block_at(pos[0], pos[1], pos[2])
+            .is_some_and(|s| b.replaceable.get(usize::from(s)).copied().unwrap_or(false));
+        if replaceable {
+            self.set_world_block(pos[0], pos[1], pos[2], b.base);
+        }
+        replaceable
+    }
+
+    /// `SpeleothemUtils.growSpeleothem`: `tip` is +1 (up) or -1 (down).
+    fn speleo_grow(
+        &mut self,
+        start: [i32; 3],
+        tip: i32,
+        height: i32,
+        merged_tip: bool,
+        b: &SpeleothemBlocks,
+    ) {
+        let base_ok = self
+            .block_at(start[0], start[1] - tip, start[2])
+            .is_some_and(|s| self.speleo_is_base(s, b));
+        if !base_ok {
+            return;
+        }
+        // `buildBaseToTipColumn`: base, middles, frustum, tip.
+        let mut thicknesses: Vec<&str> = Vec::new();
+        if height >= 3 {
+            thicknesses.push("base");
+            thicknesses.extend(std::iter::repeat_n("middle", (height - 3) as usize));
+        }
+        if height >= 2 {
+            thicknesses.push("frustum");
+        }
+        if height >= 1 {
+            thicknesses.push(if merged_tip { "tip_merge" } else { "tip" });
+        }
+        let direction = if tip > 0 { "up" } else { "down" };
+        let mut pos = start;
+        for thickness in thicknesses {
+            let waterlogged = if self.speleo_water_at(pos) {
+                "true"
+            } else {
+                "false"
+            };
+            let state = ferrite_data::blocks::state_id(
+                b.pointed_name,
+                &[
+                    ("thickness", thickness),
+                    ("vertical_direction", direction),
+                    ("waterlogged", waterlogged),
+                ],
+            )
+            .unwrap_or(b.pointed);
+            self.set_world_block(pos[0], pos[1], pos[2], state);
+            pos[1] += tip;
+        }
+    }
+
+    /// `SpeleothemFeature.place`.
+    fn place_speleothem(
+        &mut self,
+        cfg: &Speleothem,
+        random: &mut WorldgenRandom,
+        origin: [i32; 3],
+    ) {
+        let b = &cfg.blocks;
+        let base_at = |w: &Self, y: i32| {
+            w.block_at(origin[0], y, origin[2])
+                .is_some_and(|s| w.speleo_is_base(s, b))
+        };
+        let (above, below) = (base_at(self, origin[1] + 1), base_at(self, origin[1] - 1));
+        let tip = match (above, below) {
+            (true, true) => {
+                if random.next_bool() {
+                    -1
+                } else {
+                    1
+                }
+            }
+            (true, false) => -1,
+            (false, true) => 1,
+            (false, false) => return,
+        };
+        // `createPatchOfBaseBlocks` at the root (the block behind the tip).
+        let root = [origin[0], origin[1] - tip, origin[2]];
+        self.speleo_place_base(root, b);
+        const HORIZONTAL: [[i32; 3]; 4] = [[0, 0, -1], [1, 0, 0], [0, 0, 1], [-1, 0, 0]];
+        for step in HORIZONTAL {
+            if random.next_f32() > cfg.chance_of_directional_spread {
+                continue;
+            }
+            let pos1 = [root[0] + step[0], root[1], root[2] + step[2]];
+            self.speleo_place_base(pos1, b);
+            if random.next_f32() > cfg.chance_of_spread_radius2 {
+                continue;
+            }
+            let pos2 = random_direction_step(random, pos1);
+            self.speleo_place_base(pos2, b);
+            if random.next_f32() > cfg.chance_of_spread_radius3 {
+                continue;
+            }
+            let pos3 = random_direction_step(random, pos2);
+            self.speleo_place_base(pos3, b);
+        }
+        let taller = random.next_f32() < cfg.chance_of_taller_generation
+            && self.speleo_empty_or_water([origin[0], origin[1] + tip, origin[2]]);
+        self.speleo_grow(origin, tip, if taller { 2 } else { 1 }, false, b);
+    }
+
+    /// `Column.scan` with `isEmptyOrWater` inside and "neither empty nor water" edges. Returns
+    /// `(floor, ceiling)`.
+    fn speleo_scan(&self, pos: [i32; 3], range: i32) -> Option<(Option<i32>, Option<i32>)> {
+        if !self.speleo_empty_or_water(pos) {
+            return None;
+        }
+        let edge = |dir: i32| {
+            let mut y = pos[1];
+            let mut i = 1;
+            while i < range && self.speleo_empty_or_water([pos[0], y, pos[2]]) {
+                y += dir;
+                i += 1;
+            }
+            let at = [pos[0], y, pos[2]];
+            let solid_edge = self
+                .block_at(at[0], at[1], at[2])
+                .is_some_and(|_| !self.speleo_empty_or_water(at));
+            solid_edge.then_some(y)
+        };
+        Some((edge(-1), edge(1)))
+    }
+
+    /// `SpeleothemClusterFeature.canPlacePool`.
+    fn speleo_can_place_pool(&self, pos: [i32; 3], b: &SpeleothemBlocks) -> bool {
+        let Some(state) = self.block_at(pos[0], pos[1], pos[2]) else {
+            return false;
+        };
+        let name = ferrite_data::blocks::state(state).map_or("", |(n, _)| n);
+        if name == "minecraft:water" || name == b.base_name || name == b.pointed_name {
+            return false;
+        }
+        if self.speleo_water_at([pos[0], pos[1] + 1, pos[2]]) {
+            return false;
+        }
+        let adjacent_ok = |p: [i32; 3]| {
+            self.block_at(p[0], p[1], p[2]).is_some_and(|s| {
+                Self::tag_has("minecraft:base_stone_overworld", s)
+                    || matches!(
+                        ferrite_data::block_props::get(s).fluid,
+                        Some((FluidKind::Water | FluidKind::FlowingWater, _, _))
+                    )
+            })
+        };
+        [[0, 0, -1], [1, 0, 0], [0, 0, 1], [-1, 0, 0]]
+            .iter()
+            .all(|d| adjacent_ok([pos[0] + d[0], pos[1], pos[2] + d[2]]))
+            && adjacent_ok([pos[0], pos[1] - 1, pos[2]])
+    }
+
+    /// `SpeleothemClusterFeature.replaceBlocksWithBaseBlocks`.
+    fn speleo_replace_with_base(
+        &mut self,
+        first: [i32; 3],
+        max_count: i32,
+        dir: i32,
+        b: &SpeleothemBlocks,
+    ) {
+        let mut pos = first;
+        for _ in 0..max_count {
+            if !self.speleo_place_base(pos, b) {
+                return;
+            }
+            pos[1] += dir;
+        }
+    }
+
+    /// `SpeleothemClusterFeature.getSpeleothemHeight`.
+    fn speleo_height(
+        cfg: &SpeleothemCluster,
+        random: &mut WorldgenRandom,
+        dx: i32,
+        dz: i32,
+        density: f32,
+        max_height: i32,
+    ) -> i32 {
+        if random.next_f32() > density {
+            return 0;
+        }
+        let distance = f64::from(dx.abs() + dz.abs());
+        let t = distance / f64::from(cfg.max_distance_from_center_height_bias);
+        let from = f64::from(max_height) / 2.0;
+        let mean = if t < 0.0 {
+            from
+        } else if t > 1.0 {
+            0.0
+        } else {
+            from + t * (0.0 - from)
+        } as f32;
+        clamped_normal(
+            random,
+            mean,
+            cfg.height_deviation as f32,
+            0.0,
+            max_height as f32,
+        ) as i32
+    }
+
     /// `SpeleothemClusterFeature.place`: `dripstone_cluster` and `sulfur_spike_cluster`.
     fn place_speleothem_cluster(
         &mut self,
@@ -4138,80 +4537,126 @@ impl World<'_> {
         random: &mut WorldgenRandom,
         origin: [i32; 3],
     ) {
-        let rx = cfg.radius.sample(random);
-        let rz = cfg.radius.sample(random);
-        for dx in -rx..=rx {
-            for dz in -rz..=rz {
-                let dist = ((dx * dx + dz * dz) as f32).sqrt();
-                let max_r = rx.max(rz).max(1) as f32;
-                if dist > max_r {
-                    continue;
-                }
-                let prob = if (max_r - dist)
-                    < cfg.max_distance_from_edge_affecting_chance_of_dripstone_column as f32
-                {
+        if !self.speleo_empty_or_water(origin) {
+            return;
+        }
+        let height = cfg.height.sample(random);
+        let wetness = cfg.wetness.sample(random);
+        let density = cfg.density.sample(random);
+        let x_radius = cfg.radius.sample(random);
+        let z_radius = cfg.radius.sample(random);
+        for dx in -x_radius..=x_radius {
+            for dz in -z_radius..=z_radius {
+                // `getChanceOfStalagmiteOrStalactite`: `Mth.clampedMap` in `float`.
+                let distance_from_edge = (x_radius - dx.abs()).min(z_radius - dz.abs());
+                let t = distance_from_edge as f32 / cfg.max_distance_from_edge as f32;
+                let chance = if t < 0.0 {
                     cfg.chance_at_max_dist
+                } else if t > 1.0 {
+                    1.0
                 } else {
-                    0.5
+                    cfg.chance_at_max_dist + t * (1.0 - cfg.chance_at_max_dist)
                 };
-                if random.next_f32() > prob {
-                    continue;
-                }
-                let wx = origin[0] + dx;
-                let wz = origin[2] + dz;
-                // Find floor and ceiling within search range
-                let mut floor_y = None;
-                let mut ceil_y = None;
-                for dy in 0..=cfg.floor_to_ceiling_search_range {
-                    if floor_y.is_none()
-                        && let Some(s) = self.block_at(wx, origin[1] - dy, wz)
-                        && !ferrite_data::block_props::get(s).is_air
-                    {
-                        floor_y = Some(origin[1] - dy);
-                    }
-                    if ceil_y.is_none()
-                        && let Some(s) = self.block_at(wx, origin[1] + dy, wz)
-                        && !ferrite_data::block_props::get(s).is_air
-                    {
-                        ceil_y = Some(origin[1] + dy);
-                    }
-                }
-                let h = cfg.height.sample(random).clamp(1, 6);
-                if let Some(fy) = floor_y {
-                    if let Some(at) = self.index(wx, fy, wz) {
-                        self.blocks[at] = cfg.base_block;
-                    }
-                    let st_up = set_property(cfg.pointed_block, "vertical_direction", "up");
-                    for i in 1..=h {
-                        if self
-                            .block_at(wx, fy + i, wz)
-                            .is_some_and(|s| ferrite_data::block_props::get(s).is_air)
-                            && let Some(at) = self.index(wx, fy + i, wz)
-                        {
-                            self.blocks[at] = st_up;
-                        } else {
-                            break;
-                        }
-                    }
-                }
-                if let Some(cy) = ceil_y {
-                    if let Some(at) = self.index(wx, cy, wz) {
-                        self.blocks[at] = cfg.base_block;
-                    }
-                    let st_dn = set_property(cfg.pointed_block, "vertical_direction", "down");
-                    for i in 1..=h {
-                        if self
-                            .block_at(wx, cy - i, wz)
-                            .is_some_and(|s| ferrite_data::block_props::get(s).is_air)
-                            && let Some(at) = self.index(wx, cy - i, wz)
-                        {
-                            self.blocks[at] = st_dn;
-                        } else {
-                            break;
-                        }
-                    }
-                }
+                let pos = [origin[0] + dx, origin[1], origin[2] + dz];
+                self.place_speleothem_column(
+                    cfg,
+                    random,
+                    pos,
+                    [dx, dz],
+                    wetness,
+                    f64::from(chance),
+                    height,
+                    density,
+                );
             }
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn place_speleothem_column(
+        &mut self,
+        cfg: &SpeleothemCluster,
+        random: &mut WorldgenRandom,
+        pos: [i32; 3],
+        [dx, dz]: [i32; 2],
+        chance_of_water: f32,
+        chance_of_speleothem: f64,
+        cluster_height: i32,
+        density: f32,
+    ) {
+        let b = &cfg.blocks;
+        let Some((base_floor, ceiling)) = self.speleo_scan(pos, cfg.floor_to_ceiling_search_range)
+        else {
+            return;
+        };
+        if ceiling.is_none() && base_floor.is_none() {
+            return;
+        }
+        let at = |y: i32| [pos[0], y, pos[2]];
+        let want_pool = random.next_f32() < chance_of_water;
+        let mut floor = base_floor;
+        if want_pool
+            && let Some(fy) = base_floor
+            && self.speleo_can_place_pool(at(fy), b)
+        {
+            floor = Some(fy - 1);
+            let water = ferrite_data::blocks::default_state("minecraft:water").unwrap_or(0);
+            self.set_world_block(pos[0], fy, pos[2], water);
+        }
+        let column_height = match (floor, ceiling) {
+            (Some(f), Some(c)) => Some(c - f - 1),
+            _ => None,
+        };
+        let is_lava = |w: &Self, y: i32| w.name_at(pos[0], y, pos[2]) == Some("minecraft:lava");
+        let want_stalactite = random.next_f64() < chance_of_speleothem;
+        let mut stalactite_height = 0;
+        if let Some(cy) = ceiling
+            && want_stalactite
+            && !is_lava(self, cy)
+        {
+            let thickness = cfg.layer_thickness.sample(random);
+            self.speleo_replace_with_base(at(cy), thickness, 1, b);
+            let max_for_column = match floor {
+                Some(f) => cluster_height.min(cy - f),
+                None => cluster_height,
+            };
+            stalactite_height = Self::speleo_height(cfg, random, dx, dz, density, max_for_column);
+        }
+        let want_stalagmite = random.next_f64() < chance_of_speleothem;
+        let mut stalagmite_height = 0;
+        if let Some(fy) = floor
+            && want_stalagmite
+            && !is_lava(self, fy)
+        {
+            let thickness = cfg.layer_thickness.sample(random);
+            self.speleo_replace_with_base(at(fy), thickness, -1, b);
+            stalagmite_height = if ceiling.is_some() {
+                let diff = cfg.max_stalagmite_stalactite_height_diff;
+                let jitter = random.next_i32_bound(diff * 2 + 1) - diff;
+                (stalactite_height + jitter).max(0)
+            } else {
+                Self::speleo_height(cfg, random, dx, dz, density, cluster_height)
+            };
+        }
+        let (actual_stalactite, actual_stalagmite) = match (ceiling, floor) {
+            (Some(cy), Some(fy)) if cy - stalactite_height <= fy + stalagmite_height => {
+                let lowest_bottom = (cy - stalactite_height).max(fy + 1);
+                let highest_top = (fy + stalagmite_height).min(cy - 1);
+                let bottom =
+                    random.next_i32_bound(highest_top + 1 - lowest_bottom + 1) + lowest_bottom;
+                (cy - bottom, bottom - 1 - fy)
+            }
+            _ => (stalactite_height, stalagmite_height),
+        };
+        let merge_tips = random.next_bool()
+            && actual_stalactite > 0
+            && actual_stalagmite > 0
+            && column_height == Some(actual_stalactite + actual_stalagmite);
+        if let Some(cy) = ceiling {
+            self.speleo_grow(at(cy - 1), -1, actual_stalactite, merge_tips, b);
+        }
+        if let Some(fy) = floor {
+            self.speleo_grow(at(fy + 1), 1, actual_stalagmite, merge_tips, b);
         }
     }
 
@@ -7326,6 +7771,261 @@ mod tests {
             .count();
         assert!(above > 0, "expected iceberg above sea level");
         assert!(below > 0, "expected iceberg keel below sea level");
+    }
+
+    #[test]
+    fn sulfur_pool_loads_both_sequence_steps_and_the_spike_features_parse() {
+        let data = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../vanilla/26.3/generated");
+        let root = data.join("data/minecraft");
+        let report = data.join("reports/biome_parameters/minecraft/overworld.json");
+        if !report.exists() {
+            return;
+        }
+        let lakes = Features::load(&root, &report, LAKES_STEP).expect("lakes step loads");
+        let pool = lakes
+            .entries
+            .iter()
+            .find_map(|e| match &e.kind {
+                Kind::Sequence(subs) => Some(subs),
+                _ => None,
+            })
+            .expect("sulfur_pool is a sequence");
+        assert_eq!(pool.len(), 2, "lake then the wet potent_sulfur block");
+        assert!(matches!(pool[0].kind, Kind::Lake(_)));
+        assert!(matches!(pool[1].kind, Kind::SimpleBlock(_)));
+        let underground = Features::load(&root, &report, UNDERGROUND_DECORATION_STEP)
+            .expect("underground decoration loads");
+        let speleothems = underground
+            .entries
+            .iter()
+            .filter(|e| matches!(e.kind, Kind::SpeleothemCluster(_)))
+            .count();
+        assert!(
+            speleothems >= 2,
+            "dripstone_cluster and sulfur_spike_cluster"
+        );
+        let selectors = underground
+            .entries
+            .iter()
+            .filter(|e| match &e.kind {
+                Kind::SimpleRandomSelector(list) => {
+                    list.iter().all(|s| matches!(s.kind, Kind::Speleothem(_)))
+                }
+                _ => false,
+            })
+            .count();
+        assert!(selectors >= 2, "pointed_dripstone and sulfur_spike");
+    }
+
+    struct VoidHost;
+    impl Host for VoidHost {
+        fn ocean_floor(&self, _: (i32, i32), _: i32, _: i32) -> i32 {
+            0
+        }
+        fn block(&self, _: i32, _: i32, _: i32) -> Option<u16> {
+            None
+        }
+        fn biome(&self, _: i32, _: i32, _: i32) -> String {
+            "minecraft:plains".to_owned()
+        }
+    }
+
+    /// A 16x16 chunk, `depth` tall, with a floor and a ceiling of `solid` around a cave of air.
+    fn cave_blocks(depth: i32, floor: i32, ceiling: i32, solid: u16, air: u16) -> Vec<u16> {
+        let mut blocks = vec![air; depth as usize * 256];
+        for y in 0..depth {
+            if y <= floor || y >= ceiling {
+                for cell in 0..256 {
+                    blocks[y as usize * 256 + cell] = solid;
+                }
+            }
+        }
+        blocks
+    }
+
+    fn spike_count(blocks: &[u16]) -> usize {
+        blocks
+            .iter()
+            .filter(|&&b| {
+                ferrite_data::blocks::state(b).is_some_and(|(n, _)| n == "minecraft:sulfur_spike")
+            })
+            .count()
+    }
+
+    #[test]
+    fn clamped_normal_providers_parse_and_gaussians_pair_like_marsaglia() {
+        let offset = serde_json::json!({
+            "type": "minecraft:offset",
+            "x": {"type": "minecraft:clamped_normal", "deviation": 3.0, "max_inclusive": 10,
+                  "mean": 0.0, "min_inclusive": -10},
+            "y": {"type": "minecraft:clamped_normal", "deviation": 0.6, "max_inclusive": 2,
+                  "mean": 0.0, "min_inclusive": -2}
+        });
+        let Some(Modifier::Offset([x, y, z])) = modifier(&offset) else {
+            panic!("clamped_normal offsets must parse");
+        };
+        assert_eq!(z, IntProvider::Constant(0));
+        let mut random = WorldgenRandom::new(5);
+        let mut seen_nonzero = false;
+        for _ in 0..500 {
+            let (a, b) = (x.sample(&mut random), y.sample(&mut random));
+            assert!((-10..=10).contains(&a) && (-2..=2).contains(&b));
+            seen_nonzero |= a != 0;
+        }
+        assert!(seen_nonzero);
+
+        // The second value of a polar pair is cached and draws no randomness.
+        let mut a = WorldgenRandom::new(99);
+        let mut b = WorldgenRandom::new(99);
+        let (d, e) = loop {
+            let d = 2.0 * b.next_f64() - 1.0;
+            let e = 2.0 * b.next_f64() - 1.0;
+            if (0.0..1.0).contains(&(d * d + e * e)) && d * d + e * e != 0.0 {
+                break (d, e);
+            }
+        };
+        let f = d * d + e * e;
+        let g = (-2.0 * f.ln() / f).sqrt();
+        assert_eq!(a.next_gaussian(), d * g);
+        assert_eq!(a.next_gaussian(), e * g);
+        assert_eq!(a.next_f64(), b.next_f64());
+    }
+
+    #[test]
+    fn a_full_block_such_as_potent_sulfur_survives_without_a_plant_support() {
+        let air = ferrite_data::blocks::default_state("minecraft:air").unwrap();
+        let potent = ferrite_data::blocks::state_id(
+            "minecraft:potent_sulfur",
+            &[("potent_sulfur_state", "wet")],
+        )
+        .unwrap();
+        let mut blocks = vec![air; 16 * 256];
+        let host = VoidHost;
+        let mut scratch = Scratch::default();
+        let mut world = World {
+            seed: 1,
+            chunk: (0, 0),
+            origin: (0, 0),
+            min_y: 0,
+            depth: 16,
+            blocks: &mut blocks,
+            host: &host,
+            scratch: &mut scratch,
+            climates: &HashMap::new(),
+            overlay: &mut HashMap::new(),
+        };
+        let mut random = WorldgenRandom::new(1);
+        world.place_simple_block(&StateProvider::Simple(potent), &mut random, [4, 8, 4]);
+        assert_eq!(blocks[8 * 256 + 4 * 16 + 4], potent);
+    }
+
+    #[test]
+    fn the_speleothem_feature_grows_a_spike_on_a_sulfur_floor_and_ceiling() {
+        let data = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../vanilla/26.3/generated");
+        let root = data.join("data/minecraft");
+        let Some(feature) = read_json(&root.join("worldgen/feature/sulfur_spike.json")) else {
+            return;
+        };
+        let Some(Kind::SimpleRandomSelector(list)) = parse_kind(&root, &feature) else {
+            panic!("sulfur_spike is a simple_random_selector of speleothems");
+        };
+        assert_eq!(list.len(), 2);
+        let Kind::Speleothem(cfg) = &list[0].kind else {
+            panic!("speleothem");
+        };
+        let sulfur = ferrite_data::blocks::default_state("minecraft:sulfur").unwrap();
+        let air = ferrite_data::blocks::default_state("minecraft:air").unwrap();
+        let host = VoidHost;
+        for (origin_y, direction) in [(11, "up"), (14, "down")] {
+            let mut blocks = cave_blocks(16, 10, 15, sulfur, air);
+            let mut scratch = Scratch::default();
+            let mut world = World {
+                seed: 1,
+                chunk: (0, 0),
+                origin: (0, 0),
+                min_y: 0,
+                depth: 16,
+                blocks: &mut blocks,
+                host: &host,
+                scratch: &mut scratch,
+                climates: &HashMap::new(),
+                overlay: &mut HashMap::new(),
+            };
+            // Only one neighbour is a base block, so the tip direction is fixed.
+            let mut random = WorldgenRandom::new(7);
+            world.place_speleothem(cfg, &mut random, [8, origin_y, 8]);
+            let at = origin_y as usize * 256 + 8 * 16 + 8;
+            let (name, props) = ferrite_data::blocks::state(blocks[at]).unwrap();
+            assert_eq!(name, "minecraft:sulfur_spike");
+            assert!(
+                props
+                    .iter()
+                    .any(|(k, v)| *k == "vertical_direction" && *v == direction),
+                "{props:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_sulfur_spike_cluster_is_deterministic_and_only_grows_on_sulfur() {
+        let data = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../vanilla/26.3/generated");
+        let root = data.join("data/minecraft");
+        let Some(feature) = read_json(&root.join("worldgen/feature/sulfur_spike_cluster.json"))
+        else {
+            return;
+        };
+        let Some(Kind::SpeleothemCluster(cfg)) = parse_kind(&root, &feature) else {
+            panic!("sulfur_spike_cluster is a speleothem_cluster");
+        };
+        assert_eq!(cfg.density, FloatProvider::Uniform(0.3, 0.7));
+        assert_eq!(cfg.wetness, FloatProvider::Constant(0.0));
+        let sulfur = ferrite_data::blocks::default_state("minecraft:sulfur").unwrap();
+        let air = ferrite_data::blocks::default_state("minecraft:air").unwrap();
+        let host = VoidHost;
+        let run = || {
+            let mut blocks = cave_blocks(24, 7, 20, sulfur, air);
+            let mut scratch = Scratch::default();
+            let mut overlay = HashMap::new();
+            let mut world = World {
+                seed: 1,
+                chunk: (0, 0),
+                origin: (0, 0),
+                min_y: 0,
+                depth: 24,
+                blocks: &mut blocks,
+                host: &host,
+                scratch: &mut scratch,
+                climates: &HashMap::new(),
+                overlay: &mut overlay,
+            };
+            let mut random = WorldgenRandom::new(3);
+            world.place_speleothem_cluster(&cfg, &mut random, [8, 12, 8]);
+            blocks
+        };
+        let blocks = run();
+        assert_eq!(blocks, run());
+        assert!(spike_count(&blocks) > 0, "the cluster grows spikes");
+        // Every spike sits on a sulfur block or another spike along its growth axis.
+        for y in 1..23usize {
+            for cell in 0..256usize {
+                let Some((name, props)) = ferrite_data::blocks::state(blocks[y * 256 + cell])
+                else {
+                    continue;
+                };
+                if name != "minecraft:sulfur_spike" {
+                    continue;
+                }
+                let up = props
+                    .iter()
+                    .any(|(k, v)| *k == "vertical_direction" && *v == "up");
+                let behind = blocks[(if up { y - 1 } else { y + 1 }) * 256 + cell];
+                let behind_name = ferrite_data::blocks::state(behind).unwrap().0;
+                assert!(
+                    matches!(behind_name, "minecraft:sulfur" | "minecraft:sulfur_spike"),
+                    "{behind_name} behind a spike"
+                );
+            }
+        }
     }
 
     #[test]
