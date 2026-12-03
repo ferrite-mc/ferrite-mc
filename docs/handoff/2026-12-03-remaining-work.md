@@ -200,15 +200,17 @@ Approximations still present (file, issue):
   dust, dust transition, color, spell, power, geyser, geyser base, sculk charge, shriek, item,
   vibration, trail); `MetaValue::ParticleWithOptions` carries them in entity metadata and
   `ParticleOptions::decode` reads them. Item particles with a non-empty component patch are
-  refused (needs `ferrite_item`). `/particle` still parses the name only, so a particle that
-  needs options (`dust`, `block`, ...) is sent without them. `style.rs` ~L388: inline dialog
-  definitions not modelled.
+  refused (needs `ferrite_item`). `/particle` now parses SNBT options for block-state, dust,
+  dust transition, colour, spell, power, shriek and sculk_charge particles (syntax from memory, not
+  checked against vanilla; vibration, trail, item, geyser are refused). Inline dialog definitions
+  are modelled in `ferrite-text` (`ClickEvent::ShowInlineDialog`, NBT and JSON).
 - Commands: `return run` is now vanilla's root redirect plus a result-capturing modifier
   (`NodeBuilder::captures`); `/execute run` already redirected to the root and its allow-list entry
   is only a `commands.json` artifact (it omits a root `redirect`). `if|unless slots entity` answers
   from the entity type's slot set (`entity_has_slot`); `items entity` reads only published
-  equipment, not `container.N` / `horse.N` / `villager.N` contents. `ferrite-command/src/vanilla.rs`:
-  unregistered commands answer "Command not implemented".
+  equipment, not `container.N` / `horse.N` / `villager.N` contents. The server registers all 94 vanilla roots by
+  hand and never uses `ferrite-command`'s `stub_command` ("Command not implemented"), so there is
+  no unimplemented-command gap, only the behaviour approximations listed per command.
 - `level.dat`: `game/level_dat.rs` models the 26.3 `Data` fields (`LevelName`, `LastPlayed`,
   `GameType`, `difficulty_settings`, `allowCommands`, `initialized`, `WasModded`, `spawn`,
   `ServerBrands`, `version`, `Version`, `version_history`, `DataPacks`) and every write merges, so
