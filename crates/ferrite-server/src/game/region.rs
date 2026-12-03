@@ -9872,7 +9872,12 @@ impl Region {
         let held: HashSet<ChunkPos> = self.held_chunks.keys().copied().collect();
         let spawn_env = RegionSpawnEnv {
             blocks,
-            sky_darken: sky_darken(ctx.dimension, clock_time, ctx.raining),
+            sky_darken: sky_darken(
+                ctx.dimension,
+                clock_time,
+                if ctx.raining { 1.0 } else { 0.0 },
+                if thundering { 1.0 } else { 0.0 },
+            ),
             dimension: ctx.dimension,
             thundering,
             seed,
@@ -22426,23 +22431,75 @@ fn is_air_state(state: u16) -> bool {
         && ferrite_data::block_props::get(state).is_air
 }
 
-/// Vanilla sky darkness (`Level.getSkyDarken` approximation): 0 in clear Overworld day,
-/// transitioning through dusk/dawn to 11 at night (and +2 during rain).
-fn sky_darken(dimension: super::Dimension, day_time: i64, raining: bool) -> u8 {
-    if dimension != super::Dimension::Overworld {
-        return 0;
-    }
-    let t = day_time.rem_euclid(24_000);
-    let base = if !(12_000..23_800).contains(&t) {
-        0
-    } else if t < 13_188 {
-        (((t - 12_000) * 11) / (13_188 - 12_000)) as u8
-    } else if t <= 22_812 {
-        11
-    } else {
-        (((23_800 - t) * 11) / (23_800 - 22_812)) as u8
+/// `Mth.lerp(delta, start, end)` in single precision, like the jar.
+fn lerp_f32(delta: f32, start: f32, end: f32) -> f32 {
+    start + delta * (end - start)
+}
+
+/// The `minecraft:gameplay/sky_light_level` track of `minecraft:day` (a `multiply` timeline over
+/// the 24000-tick overworld clock): `(tick, factor)` keyframes, linearly interpolated and wrapping
+/// from the last keyframe to the first of the next day.
+const SKY_LIGHT_KEYFRAMES: [(i64, f32); 4] = [
+    (133, 1.0),
+    (11_867, 1.0),
+    (13_670, 0.266_666_68),
+    (22_330, 0.266_666_68),
+];
+
+/// `EnvironmentAttributes.SKY_LIGHT_LEVEL` for a dimension, from its dimension type default
+/// (15, or the Nether's constant 4), the overworld day timeline, and the rain and thunder
+/// layers of `WeatherAttributes` (`ALPHA_BLEND` towards 4 by 0.3125 in rain, 0.52734375 in
+/// thunder, weighted by the rain level beyond the thunder level and by the thunder level).
+fn sky_light_level(
+    dimension: super::Dimension,
+    clock_time: i64,
+    rain_level: f32,
+    thunder_level: f32,
+) -> f32 {
+    let mut level = match dimension {
+        super::Dimension::Nether => 4.0_f32,
+        super::Dimension::Overworld => {
+            let period = 24_000;
+            let tick = clock_time.rem_euclid(period);
+            let first = SKY_LIGHT_KEYFRAMES[0];
+            let last = SKY_LIGHT_KEYFRAMES[SKY_LIGHT_KEYFRAMES.len() - 1];
+            // Segment `(from, to)` around `tick`, with the wrap segment shifted a day.
+            let (from, to) = if tick < first.0 {
+                ((last.0 - period, last.1), first)
+            } else if tick >= last.0 {
+                (last, (first.0 + period, first.1))
+            } else {
+                let at = SKY_LIGHT_KEYFRAMES
+                    .iter()
+                    .rposition(|(t, _)| *t <= tick)
+                    .unwrap_or(0);
+                (SKY_LIGHT_KEYFRAMES[at], SKY_LIGHT_KEYFRAMES[at + 1])
+            };
+            let alpha = (tick - from.0) as f32 / (to.0 - from.0) as f32;
+            15.0_f32 * lerp_f32(alpha, from.1, to.1)
+        }
+        _ => 15.0,
     };
-    (base + if raining { 2 } else { 0 }).min(11)
+    let rain_only = rain_level - thunder_level;
+    if dimension == super::Dimension::Overworld && rain_only > 0.0 {
+        let blended = lerp_f32(0.3125, level, 4.0);
+        level = lerp_f32(rain_only, level, blended);
+    }
+    if dimension == super::Dimension::Overworld && thunder_level > 0.0 {
+        let blended = lerp_f32(0.527_343_75, level, 4.0);
+        level = lerp_f32(thunder_level, level, blended);
+    }
+    level.clamp(0.0, 15.0)
+}
+
+/// `Level.updateSkyBrightness`: `skyDarken = (int)(15 - skyLightLevel)`.
+fn sky_darken(
+    dimension: super::Dimension,
+    clock_time: i64,
+    rain_level: f32,
+    thunder_level: f32,
+) -> u8 {
+    (15.0 - sky_light_level(dimension, clock_time, rain_level, thunder_level)) as u8
 }
 
 /// `minecraft:gameplay/surface_slime_spawn_chance` (the `moon` timeline): the moon phase's
@@ -22673,24 +22730,26 @@ mod tests {
     }
 
     #[test]
-    fn sky_darken_is_zero_during_day_and_eleven_at_midnight() {
+    fn sky_darken_follows_the_sky_light_level_attribute() {
+        use super::super::Dimension::{End, Nether, Overworld};
+        // Clear day: the timeline factor is 1 from tick 133 to 11867.
+        assert_eq!(sky_darken(Overworld, 1000, 0.0, 0.0), 0);
+        assert_eq!(sky_darken(Overworld, 6000, 0.0, 0.0), 0);
+        // Night: 15 * 0.26666668 is 4, so 11 levels darker.
+        assert_eq!(sky_darken(Overworld, 18_000, 0.0, 0.0), 11);
+        // Dusk interpolates between tick 11867 (15) and 13670 (4): halfway is 9.5 -> 5.
+        assert_eq!(sky_darken(Overworld, 12_768, 0.0, 0.0), 5);
+        // Dawn wraps from 22330 (4) to 133 of the next day (15): halfway is 9.5 -> 5.
         assert_eq!(
-            sky_darken(super::super::Dimension::Overworld, 1000, false),
-            0
+            sky_darken(Overworld, 22_330 + (24_133 - 22_330) / 2, 0.0, 0.0),
+            5
         );
-        assert_eq!(
-            sky_darken(super::super::Dimension::Overworld, 6000, false),
-            0
-        );
-        assert_eq!(
-            sky_darken(super::super::Dimension::Overworld, 18000, false),
-            11
-        );
-        assert_eq!(
-            sky_darken(super::super::Dimension::Overworld, 6000, true),
-            2
-        );
-        assert_eq!(sky_darken(super::super::Dimension::Nether, 6000, false), 0);
+        // Rain blends 31.25% towards 4 (15 -> 11.5625), thunder 52.7% (15 -> 9.199).
+        assert_eq!(sky_darken(Overworld, 6000, 1.0, 0.0), 3);
+        assert_eq!(sky_darken(Overworld, 6000, 1.0, 1.0), 5);
+        // The Nether's sky light level attribute is a constant 4; the End keeps the default 15.
+        assert_eq!(sky_darken(Nether, 6000, 0.0, 0.0), 11);
+        assert_eq!(sky_darken(End, 6000, 0.0, 0.0), 0);
     }
 
     #[test]
