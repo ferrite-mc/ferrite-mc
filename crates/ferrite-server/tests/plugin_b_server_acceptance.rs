@@ -443,6 +443,7 @@ async fn shipped_ferrite_server_runs_typical_and_nms_fixtures_end_to_end() {
          \n\
          [plugins]\n\
          enabled = true\n\
+         auto-convert-native = false\n\
          dir = {plugins}\n\
          data-dir = {data}\n\
          host-jar = {host}\n\
