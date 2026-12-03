@@ -11,7 +11,7 @@ use ferrite_entity::{EntityStore, falling};
 use ferrite_fluid::FluidWorld;
 use ferrite_math::Vec3;
 use ferrite_region::ChunkPos;
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 
 /// Vanilla `FallingBlock.getDelay`.
 pub const FALL_DELAY: u32 = 2;
@@ -116,7 +116,9 @@ pub fn is_free(state: Option<u16>) -> bool {
 #[derive(Debug, Default)]
 pub(super) struct Gravity {
     clock: u32,
-    due: Vec<([i32; 3], u32)>,
+    /// Pending checks ordered by due time (a fixed delay keeps pushes in order; `merge` re-sorts),
+    /// so a tick looks only at the front instead of scanning every entry.
+    due: VecDeque<([i32; 3], u32)>,
     pub(super) scheduled: HashSet<[i32; 3]>,
 }
 
@@ -124,7 +126,8 @@ impl Gravity {
     /// Vanilla `Level.scheduleTick(pos, block, 2)`.
     pub fn schedule(&mut self, pos: [i32; 3]) {
         if self.scheduled.insert(pos) {
-            self.due.push((pos, self.clock.wrapping_add(FALL_DELAY)));
+            self.due
+                .push_back((pos, self.clock.wrapping_add(FALL_DELAY)));
         }
     }
 
@@ -132,7 +135,7 @@ impl Gravity {
     pub fn split(&mut self, keep: impl Fn(i32, i32) -> bool) -> Self {
         let mut out = Self {
             clock: self.clock,
-            due: Vec::new(),
+            due: VecDeque::new(),
             scheduled: HashSet::new(),
         };
         let mut moved = Vec::new();
@@ -147,7 +150,7 @@ impl Gravity {
         for (pos, due) in moved {
             self.scheduled.remove(&pos);
             out.scheduled.insert(pos);
-            out.due.push((pos, due));
+            out.due.push_back((pos, due));
         }
         out
     }
@@ -159,9 +162,10 @@ impl Gravity {
         for (pos, due) in other.due {
             let remaining = due.saturating_sub(other.clock);
             if self.scheduled.insert(pos) {
-                self.due.push((pos, base.saturating_add(remaining)));
+                self.due.push_back((pos, base.saturating_add(remaining)));
             }
         }
+        self.due.make_contiguous().sort_by_key(|&(_, due)| due);
     }
 
     /// Runs the checks that are due. Returns the positions whose block turned into a falling
@@ -174,19 +178,18 @@ impl Gravity {
         entities: &mut EntityStore,
     ) -> Vec<[i32; 3]> {
         self.clock = self.clock.wrapping_add(1);
-        if self.due.is_empty() {
+        // Nothing due yet: no world view, no scan.
+        if self.due.front().is_none_or(|&(_, due)| due > self.clock) {
             return Vec::new();
         }
         let mut removed = Vec::new();
         let mut world = RegionFluidWorld::new(source, held, tracking);
         let air = ferrite_data::blocks::default_state("air").expect("vanilla air");
-        let mut index = 0;
-        while index < self.due.len() {
-            if self.due[index].1 > self.clock {
-                index += 1;
-                continue;
+        while let Some(&(pos, due)) = self.due.front() {
+            if due > self.clock {
+                break;
             }
-            let (pos, _) = self.due.swap_remove(index);
+            self.due.pop_front();
             self.scheduled.remove(&pos);
             if !world.owns(pos[0], pos[2]) {
                 continue;
@@ -327,6 +330,29 @@ mod tests {
         right.schedule([1, 70, 0]);
         left.merge(right);
         assert_eq!(left.due, vec![([1, 70, 0], 102)]);
+    }
+
+    /// Merged checks interleave by remaining delay, so the front of the queue is always the
+    /// next one due.
+    #[test]
+    fn merge_keeps_the_queue_ordered_by_due_time() {
+        let mut left = Gravity {
+            clock: 5,
+            ..Gravity::default()
+        };
+        left.schedule([1, 70, 0]);
+        left.clock = 6;
+        left.schedule([2, 70, 0]);
+        let mut right = Gravity {
+            clock: 50,
+            ..Gravity::default()
+        };
+        right.schedule([3, 70, 0]);
+        left.merge(right);
+        let times: Vec<u32> = left.due.iter().map(|&(_, due)| due).collect();
+        assert!(times.windows(2).all(|pair| pair[0] <= pair[1]), "{times:?}");
+        assert_eq!(left.due.len(), 3);
+        assert_eq!(left.scheduled.len(), 3);
     }
 
     #[tokio::test]

@@ -27,7 +27,11 @@ use ferrite_data::blocks;
 use ferrite_math::Direction;
 // [PATCH NOTE] Replaced SipHash HashMap/HashSet with FxMap/FxSet for internal `[i32; 3]`
 // redstone propagation maps (preserving `std::collections::HashMap` on public `set_chest_viewers`).
-use std::collections::VecDeque;
+use std::cmp::Reverse;
+use std::collections::{BinaryHeap, VecDeque};
+
+/// A scheduled tick as ordered by the queue: `(time, priority, insertion order, pos, kind)`.
+type QueuedTick = (u64, i8, u64, [i32; 3], Kind);
 
 /// Vanilla `Block.UPDATE_LIMIT` scale for one region tick's redstone work.
 const UPDATE_LIMIT: usize = 4096;
@@ -902,7 +906,7 @@ pub fn use_block(state: u16) -> Option<u16> {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 enum Kind {
     Diode,
     Torch,
@@ -989,6 +993,12 @@ pub struct Redstone {
     /// same time with the same priority run in the order they were scheduled.
     sequence: FxMap<([i32; 3], Kind), u64>,
     next_sequence: u64,
+    /// Min-heap over `(time, priority, order, pos)` of the ticks in `scheduled`, so a tick only
+    /// looks at what is due instead of scanning every pending tick. `scheduled` stays the source
+    /// of truth: a heap entry whose time or order no longer matches it is stale and skipped.
+    queue: BinaryHeap<Reverse<QueuedTick>>,
+    /// Reused list of the ticks due this tick.
+    due_scratch: Vec<([i32; 3], Kind)>,
     dirty: VecDeque<[i32; 3]>,
     wires: FxSet<[i32; 3]>,
     /// Computed comparator strength per position (the state only carries `powered`).
@@ -1022,7 +1032,22 @@ impl Redstone {
             if priority != NORMAL {
                 self.priorities.insert((pos, kind), priority);
             }
+            self.queue
+                .push(Reverse((due, priority, self.next_sequence - 1, pos, kind)));
         }
+    }
+
+    /// Rebuilds `queue` from `scheduled` after a split or merge changed the maps directly.
+    fn rebuild_queue(&mut self) {
+        self.queue = self
+            .scheduled
+            .iter()
+            .map(|(&(pos, kind), &time)| {
+                let priority = self.priorities.get(&(pos, kind)).copied().unwrap_or(NORMAL);
+                let order = self.sequence.get(&(pos, kind)).copied().unwrap_or(0);
+                Reverse((time, priority, order, pos, kind))
+            })
+            .collect();
     }
 
     /// `TickNextTickData`/`willTickThisTick`: a tick for this block is already due now.
@@ -1144,20 +1169,27 @@ impl Redstone {
     }
 
     fn run_scheduled(&mut self, world: &mut impl RedstoneWorld) {
-        // Vanilla runs ticks due together by (time, priority, insertion order).
-        let mut due: Vec<(u64, i8, u64, [i32; 3], Kind)> = self
-            .scheduled
-            .iter()
-            .filter(|&(_, &time)| time <= self.clock)
-            .map(|(&(pos, kind), &time)| {
-                let priority = self.priorities.get(&(pos, kind)).copied().unwrap_or(NORMAL);
-                let order = self.sequence.get(&(pos, kind)).copied().unwrap_or(0);
-                (time, priority, order, pos, kind)
-            })
-            .collect();
-        due.sort_by_key(|&(time, priority, order, pos, _)| (time, priority, order, pos));
-        due.truncate(UPDATE_LIMIT);
-        for (_, _, _, pos, kind) in due {
+        // Vanilla runs ticks due together by (time, priority, insertion order), which is the
+        // heap order. The due ticks are taken before any runs: one scheduled while this tick
+        // runs waits for the next call.
+        let mut due = std::mem::take(&mut self.due_scratch);
+        due.clear();
+        while due.len() < UPDATE_LIMIT {
+            let Some(&Reverse((time, ..))) = self.queue.peek() else {
+                break;
+            };
+            if time > self.clock {
+                break;
+            }
+            let Some(Reverse((time, _, order, pos, kind))) = self.queue.pop() else {
+                break;
+            };
+            let key = (pos, kind);
+            if self.scheduled.get(&key) == Some(&time) && self.sequence.get(&key) == Some(&order) {
+                due.push(key);
+            }
+        }
+        for &(pos, kind) in &due {
             self.scheduled.remove(&(pos, kind));
             self.priorities.remove(&(pos, kind));
             self.sequence.remove(&(pos, kind));
@@ -1171,6 +1203,8 @@ impl Redstone {
                 Kind::LampOff => self.lamp_off(world, pos),
             }
         }
+        due.clear();
+        self.due_scratch = due;
     }
 
     fn flush_dirty(&mut self, world: &mut impl RedstoneWorld) {
@@ -2023,6 +2057,8 @@ impl Redstone {
                 true
             }
         });
+        self.rebuild_queue();
+        out.rebuild_queue();
         out
     }
 
@@ -2060,6 +2096,7 @@ impl Redstone {
             }
             self.toggles.entry(pos).or_default().append(&mut toggles);
         }
+        self.rebuild_queue();
     }
 }
 
@@ -3657,6 +3694,51 @@ mod tests {
         let sequence = |pos| target.sequence[&(pos, Kind::Diode)];
         assert!(sequence([100, 64, 0]) < sequence([3, 64, 0]));
         assert!(sequence([3, 64, 0]) < sequence([1, 64, 0]));
+    }
+
+    /// The tick queue yields due ticks in the order the old full scan + sort produced, through
+    /// reschedules, a split and a merge.
+    #[test]
+    fn the_tick_queue_matches_a_full_scan_and_sort() {
+        let reference = |r: &Redstone| {
+            let mut due: Vec<QueuedTick> = r
+                .scheduled
+                .iter()
+                .map(|(&(pos, kind), &time)| {
+                    let priority = r.priorities.get(&(pos, kind)).copied().unwrap_or(NORMAL);
+                    (time, priority, r.sequence[&(pos, kind)], pos, kind)
+                })
+                .collect();
+            due.sort();
+            due
+        };
+        let drain = |mut queue: BinaryHeap<Reverse<QueuedTick>>| {
+            let mut out = Vec::new();
+            while let Some(Reverse(tick)) = queue.pop() {
+                out.push(tick);
+            }
+            out
+        };
+        let mut redstone = Redstone::default();
+        let mut seed = 0x2545_f491_u64;
+        for i in 0..400 {
+            seed = seed
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            let pos = [(seed >> 40) as i32 % 40, 64, (seed >> 20) as i32 % 40];
+            let kind = [Kind::Diode, Kind::Torch, Kind::Button][(seed >> 10) as usize % 3];
+            let priority = [EXTREMELY_HIGH, VERY_HIGH, HIGH, NORMAL][(seed >> 5) as usize % 4];
+            redstone.clock = i / 7;
+            redstone.schedule_with(pos, kind, seed % 12, priority);
+        }
+        assert_eq!(drain(redstone.queue.clone()), reference(&redstone));
+
+        let moved = redstone.split(|x, _| x < 20);
+        assert_eq!(drain(redstone.queue.clone()), reference(&redstone));
+        assert_eq!(drain(moved.queue.clone()), reference(&moved));
+        redstone.merge(moved);
+        let expected = reference(&redstone);
+        assert_eq!(drain(redstone.queue.clone()), expected);
     }
 
     /// A conductor on this side carrying strong power to a block the neighbouring region
