@@ -1053,9 +1053,9 @@ pub fn tick_with_owner_attacks_and_holders(
 pub struct MobRules {
     /// Where players look and whether they wear a carved pumpkin, for the enderman stare.
     /// Players without an entry are not looking at anything.
-    pub gazes: std::collections::HashMap<Uuid, crate::enderman::Gaze>,
+    pub gazes: std::sync::Arc<ferrite_math::fx::FxMap<Uuid, crate::enderman::Gaze>>,
     /// Main-hand and off-hand item names held by players, for `TemptGoal`.
-    pub held_items: std::collections::HashMap<Uuid, [Option<&'static str>; 2]>,
+    pub held_items: ferrite_math::fx::FxMap<Uuid, [Option<&'static str>; 2]>,
     /// Whether sunlight burns monsters here (the `monsters_burn` environment attribute).
     pub monsters_burn: bool,
     /// Optional explicit `Level.isBrightOutside()` (daytime sky-light state). When `None`, light
@@ -1066,11 +1066,11 @@ pub struct MobRules {
     /// Whether it is raining (endermen are hurt by rain under open sky).
     pub raining: bool,
     /// Creative and spectator players: seen by every goal except hostile target selection.
-    pub untargetable: std::collections::HashSet<Uuid>,
+    pub untargetable: std::sync::Arc<ferrite_math::fx::FxSet<Uuid>>,
     /// Per-player health, active witch-relevant effects, velocity, and golden armor presence.
-    pub player_info: std::collections::HashMap<Uuid, PlayerSnapshot>,
+    pub player_info: std::sync::Arc<ferrite_math::fx::FxMap<Uuid, PlayerSnapshot>>,
     /// Players asleep in a bed (`CatRelaxOnOwnerGoal`).
-    pub sleepers: std::collections::HashSet<Uuid>,
+    pub sleepers: ferrite_math::fx::FxSet<Uuid>,
     /// Hard difficulty (skeletons shoot twice as often).
     pub hard: bool,
     /// Peaceful difficulty (`difficulty == 0`): hostile monsters despawn immediately.
@@ -5566,7 +5566,7 @@ fn tempt_target(
     kind: MobKind,
     pos: Vec3,
     players: &[Target],
-    held_items: &std::collections::HashMap<Uuid, [Option<&'static str>; 2]>,
+    held_items: &ferrite_math::fx::FxMap<Uuid, [Option<&'static str>; 2]>,
 ) -> Option<Target> {
     if !kind.is_animal() || held_items.is_empty() {
         return None;
@@ -5981,7 +5981,7 @@ fn tick_witch_goal(
     target: Target,
     blocks: &impl BlockGetter,
     path_opts: &path::PathOptions,
-    player_info: &std::collections::HashMap<Uuid, PlayerSnapshot>,
+    player_info: &ferrite_math::fx::FxMap<Uuid, PlayerSnapshot>,
     rng: &mut Rng,
     events: &mut Vec<MobEvent>,
     walking: &mut Option<f32>,

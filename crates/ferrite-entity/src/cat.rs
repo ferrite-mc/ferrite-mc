@@ -163,7 +163,7 @@ pub fn tick_high(
     blocks: &impl BlockGetter,
     start: Vec3,
     owners: &[(Uuid, Vec3)],
-    sleepers: &HashSet<Uuid>,
+    sleepers: &ferrite_math::fx::FxSet<Uuid>,
     rng: &mut Rng,
 ) -> Step {
     let Some(state) = mob::state(store, key).copied() else {

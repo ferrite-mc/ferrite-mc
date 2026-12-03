@@ -1705,7 +1705,10 @@ pub struct Region {
     scratch_entity_keys: Vec<ferrite_entity::EntityKey>,
     scratch_targets: Vec<ai::Target>,
     scratch_mob_players: HashMap<Uuid, ferrite_math::Vec3>,
-    scratch_mob_held: HashMap<Uuid, [Option<&'static str>; 2]>,
+    scratch_mob_held: FxMap<Uuid, [Option<&'static str>; 2]>,
+    scratch_mob_sleepers: FxSet<Uuid>,
+    scratch_mob_positions: Vec<ferrite_math::Vec3>,
+    scratch_holder_positions: Vec<(Uuid, ferrite_math::Vec3)>,
     scratch_mob_falling: Vec<(ferrite_entity::EntityKey, f32)>,
     ai_scratch: ai::AiScratch,
 }
@@ -1865,7 +1868,10 @@ impl RegionData for Region {
             scratch_entity_keys: Vec::new(),
             scratch_targets: Vec::new(),
             scratch_mob_players: HashMap::new(),
-            scratch_mob_held: HashMap::new(),
+            scratch_mob_held: FxMap::default(),
+            scratch_mob_sleepers: FxSet::default(),
+            scratch_mob_positions: Vec::new(),
+            scratch_holder_positions: Vec::new(),
             scratch_mob_falling: Vec::new(),
             ai_scratch: ai::AiScratch::default(),
         };
@@ -8918,25 +8924,43 @@ impl Region {
                     )
                 }),
         );
+        // One pass over the region's mobs gathers everything the steps below would each scan
+        // for: which cross-region tables the AI reads, fall distances (captured before the AI
+        // resets them on landing; the turtle-egg fall-on rule needs to know the mob fell this
+        // tick), and the candidates for the snow golem / piglin / trader / leash steps.
         let mut has_enderman = false;
         let mut needs_player_info = false;
+        let mut has_trader = false;
+        let mut has_leash_candidate = false;
+        let mut falling = std::mem::take(&mut self.scratch_mob_falling);
+        falling.clear();
+        let mut conversions = std::mem::take(&mut self.scratch_entity_keys);
+        conversions.clear();
         for &key in self.entities.keys() {
-            if let Some(m) = mob::state(&self.entities, key) {
-                match m.kind {
-                    MobKind::Enderman => has_enderman = true,
-                    MobKind::Piglin | MobKind::Witch | MobKind::Fox => needs_player_info = true,
-                    _ => {}
+            let Some(m) = mob::state(&self.entities, key) else {
+                continue;
+            };
+            match m.kind {
+                MobKind::Enderman => has_enderman = true,
+                MobKind::Piglin => {
+                    needs_player_info = true;
+                    conversions.push(key);
                 }
-                if has_enderman && needs_player_info {
-                    break;
-                }
+                MobKind::Witch | MobKind::Fox => needs_player_info = true,
+                MobKind::SnowGolem => conversions.push(key),
+                MobKind::WanderingTrader | MobKind::TraderLlama => has_trader = true,
+                _ => {}
+            }
+            has_leash_candidate |= m.leash.is_some();
+            if m.fall_distance > 0.0 {
+                falling.push((key, m.fall_distance));
             }
         }
         // Only clone the global 400-player snapshot table when a mob in this region reads it.
         let player_info = if needs_player_info {
             super::targeting::snapshots()
         } else {
-            HashMap::new()
+            Default::default()
         };
         let bright_outside = is_bright_outside(ctx.dimension, day_time);
         // The AI `MobRules` binding shadows `rules` below, so the survival rules the
@@ -8948,6 +8972,14 @@ impl Region {
                 rules.get_bool("mob_griefing").unwrap_or(true),
             )
         };
+        let mut sleepers = std::mem::take(&mut self.scratch_mob_sleepers);
+        sleepers.clear();
+        sleepers.extend(
+            self.players
+                .iter()
+                .filter(|(_, p)| p.sleeping.is_some())
+                .map(|(&id, _)| id),
+        );
         let rules = ai::MobRules {
             untargetable: super::targeting::untargetable(),
             player_info,
@@ -8957,36 +8989,26 @@ impl Region {
             gazes: if has_enderman {
                 super::targeting::gazes()
             } else {
-                HashMap::new()
+                Default::default()
             },
             held_items,
             raining: ctx.raining,
             // Daylight only exists in the overworld during daytime ticks.
             monsters_burn: bright_outside,
             bright_outside: Some(bright_outside),
-            sleepers: self
-                .players
-                .iter()
-                .filter(|(_, p)| p.sleeping.is_some())
-                .map(|(&id, _)| id)
-                .collect(),
+            sleepers,
             griefing: mob_griefing,
         };
-        // Capture fall distance before AI resets it on landing; the turtle-egg fall-on rule
-        // needs to know that the mob actually fell this tick.
-        let mut falling = std::mem::take(&mut self.scratch_mob_falling);
-        falling.clear();
-        falling.extend(self.entities.keys().iter().filter_map(|&key| {
-            let state = mob::state(&self.entities, key)?;
-            (state.fall_distance > 0.0).then_some((key, state.fall_distance))
-        }));
         let mut targets = std::mem::take(&mut self.scratch_targets);
         targets.clear();
         targets.extend(players.iter().map(|(&uuid, &pos)| ai::Target { uuid, pos }));
         self.scratch_mob_players = players;
         let trading = self.trading_traders();
-        self.tick_trader_lifetimes(&trading, ctx);
-        let has_leashes = self.has_leashes();
+        if has_trader {
+            self.tick_trader_lifetimes(&trading, ctx);
+        }
+        // Nothing in between adds a lead, so a region whose mobs held none above still has none.
+        let has_leashes = has_leash_candidate && self.has_leashes();
         let holders = if has_leashes {
             // A test world's clock must not prune another test's last sighting.
             #[cfg(test)]
@@ -8998,19 +9020,13 @@ impl Region {
         if has_leashes {
             self.refresh_leash_ids(ctx, &holders);
         }
-        let holder_positions: Vec<(Uuid, ferrite_math::Vec3)> = if has_leashes {
-            holders
-                .iter()
-                .map(|(holder, (pos, _))| (*holder, *pos))
-                .collect()
-        } else {
-            Vec::new()
-        };
+        let mut holder_positions = std::mem::take(&mut self.scratch_holder_positions);
+        holder_positions.clear();
+        if has_leashes {
+            holder_positions.extend(holders.iter().map(|(holder, (pos, _))| (*holder, *pos)));
+        }
         let piglin_safe = ctx.dimension == super::Dimension::Nether;
-        let mut keys = std::mem::take(&mut self.scratch_entity_keys);
-        keys.clear();
-        keys.extend_from_slice(self.entities.keys());
-        for &key in &keys {
+        for &key in &conversions {
             if let Some(mob_state) = mob::state(&self.entities, key) {
                 if mob_state.kind == MobKind::SnowGolem
                     && !mob_state.is_dead()
@@ -9037,6 +9053,7 @@ impl Region {
                 }
             }
         }
+        self.scratch_entity_keys = conversions;
         let events = ai::tick_full_with_scratch(
             &mut self.entities,
             blocks,
@@ -9047,7 +9064,9 @@ impl Region {
             &mut self.rng,
             &mut self.ai_scratch,
         );
-        let positions: Vec<_> = targets.iter().map(|target| target.pos).collect();
+        let mut positions = std::mem::take(&mut self.scratch_mob_positions);
+        positions.clear();
+        positions.extend(targets.iter().map(|target| target.pos));
         let moon = super::variants::moon_brightness(day_time);
         self.scratch_targets = targets;
         for event in events {
@@ -10322,8 +10341,15 @@ impl Region {
         self.tick_end_fight(ctx);
         ferrite_entity::dragon::heal_from_crystals(&mut self.entities);
         self.tick_zombie_villager_curing(ctx);
-        let ai::MobRules { held_items, .. } = rules;
+        let ai::MobRules {
+            held_items,
+            sleepers,
+            ..
+        } = rules;
         self.scratch_mob_held = held_items;
+        self.scratch_mob_sleepers = sleepers;
+        self.scratch_mob_positions = positions;
+        self.scratch_holder_positions = holder_positions;
     }
     /// Starts the fight when a player is in the end, and stands the crystals on the spikes.
     fn tick_end_fight(&mut self, ctx: &TickContext) {
