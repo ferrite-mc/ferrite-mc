@@ -64,10 +64,15 @@ pub const CREEPER_POWER: f32 = 3.0;
 pub const SKELETON_RANGE: f64 = 15.0;
 /// Skeleton arrows do a base 2 damage.
 pub const SKELETON_ARROW_DAMAGE: f32 = 2.0;
-/// Ticks between skeleton shots.
+/// `RangedBowAttackGoal.attackIntervalMin` off Hard (`AbstractSkeleton.reassessWeaponGoal`); the
+/// 20-tick draw comes on top, so a shot lands every 60 ticks.
 pub const SKELETON_COOLDOWN: u16 = 40;
-/// `RangedBowAttackGoal` shoots every 20 ticks on Hard, every 40 otherwise.
+/// `RangedBowAttackGoal.attackIntervalMin` on Hard: a shot every 40 ticks including the draw.
 pub const SKELETON_COOLDOWN_HARD: u16 = 20;
+/// `RangedBowAttackGoal` draw time before the arrow leaves (`getTicksUsingItem() >= 20`).
+pub const BOW_DRAW_TICKS: i16 = 20;
+/// Bow arrow launch speed of `AbstractSkeleton.performRangedAttack`.
+pub const SKELETON_ARROW_SPEED: f64 = 1.6;
 /// Vanilla `AbstractSkeleton.performRangedAttack`: `14 - difficulty * 4` inaccuracy. Normal and
 /// easy are not distinguished here, so both use Normal's 6; Hard uses 2.
 pub const SKELETON_INACCURACY: f64 = 6.0;
@@ -672,7 +677,12 @@ pub enum MobEvent {
     /// The perched dragon breathes: an `AreaEffectCloud` forms at `pos`.
     Breath { pos: Vec3, owner: Option<Uuid> },
     /// A creeper's fuse ran out.
-    Explode { center: Vec3, power: f32 },
+    Explode {
+        center: Vec3,
+        power: f32,
+        /// The exploding mob, named in the death message of a victim.
+        by: Option<Uuid>,
+    },
     /// Two animals bred; the baby is already in the store.
     Bred(crate::breed::Bred),
     /// A zombie is chewing on the door at `at` (its lower half): `progress` is the 0..=9 crack
@@ -1286,6 +1296,8 @@ pub fn tick_full_with_scratch(
         let flags = store.flags(key).unwrap_or_default();
         let was_on_ground = flags.has(Flags::ON_GROUND);
         let mut walking = None;
+        // Body yaw when it differs from the walking direction (a strafing archer faces its target).
+        let mut body_yaw: Option<f32> = None;
         let mut look = None;
         let mut speed = 1.0;
         let mut flying_to: Option<f64> = None;
@@ -1633,6 +1645,13 @@ pub fn tick_full_with_scratch(
                         state.path_len = 0;
                         state.path_index = 0;
                         state.path_timer = 0;
+                        // The attack goals `setAggressive(true)` on start and clear it on stop;
+                        // the bow goal also resets its timers and puts the bow down.
+                        if target.is_none() && state.kind.is_bow_skeleton() {
+                            stop_bow_goal(state);
+                        } else {
+                            state.aggressive = target.is_some() && sets_aggressive(state.kind);
+                        }
                     }
                 }
                 if kind == MobKind::Witch {
@@ -1835,7 +1854,11 @@ pub fn tick_full_with_scratch(
                             }
                             if explode {
                                 let center = Vec3::new(start.x, start.y + 0.5, start.z);
-                                events.push(MobEvent::Explode { center, power });
+                                events.push(MobEvent::Explode {
+                                    center,
+                                    power,
+                                    by: store.data(key).map(|d| d.uuid),
+                                });
                                 let active_effects: Vec<_> = store
                                     .data(key)
                                     .map(|d| d.effects.iter().cloned().collect())
@@ -1876,6 +1899,9 @@ pub fn tick_full_with_scratch(
                             });
                             if !has_bow {
                                 // `AbstractSkeleton.reassessWeaponGoal`: melee fallback without a bow.
+                                if let Some(state) = mob::state_mut(store, key) {
+                                    state.bow_use_ticks = -1;
+                                }
                                 tick_melee_or_chase(
                                     store,
                                     key,
@@ -1890,66 +1916,30 @@ pub fn tick_full_with_scratch(
                                     &mut speed,
                                 );
                             } else {
-                                let eye_height = f64::from(kind.props().eye_height);
-                                let has_los =
-                                    has_line_of_sight(blocks, start, eye_height, target.pos);
-                                if horizontal <= SKELETON_RANGE && has_los {
-                                    if horizontal > 8.0 {
-                                        walking = Some(yaw);
-                                    } else if horizontal < 4.0 {
-                                        walking = Some(wrap_degrees(yaw + 180.0));
-                                    } else {
-                                        // `RangedBowAttackGoal` strafes while it shoots, flipping side
-                                        // every second and a half.
-                                        let ticks =
-                                            store.data(key).map_or(0, |data| data.tick_count);
-                                        let side = if (ticks / 30).is_multiple_of(2) {
-                                            90.0
+                                tick_bow_attack(
+                                    store,
+                                    key,
+                                    kind,
+                                    start,
+                                    target,
+                                    blocks,
+                                    &path_opts,
+                                    BowSettings {
+                                        interval: if kind == MobKind::Bogged {
+                                            // `Bogged.getHardAttackInterval` = 50, `getAttackInterval` = 70.
+                                            if *hard { 50 } else { 70 }
                                         } else {
-                                            -90.0
-                                        };
-                                        walking = Some(wrap_degrees(yaw + side));
-                                    }
-                                    let ready = mob::state(store, key)
-                                        .is_some_and(|state| state.bow_timer == 0);
-                                    if ready {
-                                        let from =
-                                            Vec3::new(start.x, start.y + eye_height, start.z);
-                                        let to = Vec3::new(
-                                            target.pos.x,
-                                            target.pos.y + PLAYER_EYE_HEIGHT,
-                                            target.pos.z,
-                                        );
-                                        let owner = store.data(key).map(|data| data.uuid);
-                                        events.push(MobEvent::Arrow {
-                                            from,
-                                            direction: arrow_direction(
-                                                from,
-                                                to,
-                                                bow_inaccuracy,
-                                                rng,
-                                            ),
-                                            damage: SKELETON_ARROW_DAMAGE,
-                                            speed: crate::arrow::SPEED,
-                                            effect: ranged_skeleton_effect(kind),
-                                            owner,
-                                        });
-                                        if let Some(state) = mob::state_mut(store, key) {
-                                            // Vanilla `Bogged.getHardAttackInterval` = 50, `getAttackInterval` = 70.
-                                            state.bow_timer = if kind == MobKind::Bogged {
-                                                if *hard { 50 } else { 70 }
-                                            } else {
-                                                bow_cooldown
-                                            };
-                                        }
-                                    }
-                                } else {
-                                    // Out of bow range or sight blocked: path toward the target.
-                                    walking = follow_path_with(
-                                        store, key, blocks, start, target.pos, &path_opts,
-                                    );
-                                    speed = chase_speed(store, key);
-                                }
+                                            bow_cooldown
+                                        },
+                                        inaccuracy: bow_inaccuracy,
+                                    },
+                                    rng,
+                                    &mut events,
+                                    &mut walking,
+                                    &mut body_yaw,
+                                    &mut speed,
+                                    &mut look,
+                                );
                             }
                         }
                         MobKind::Blaze => {
@@ -2389,6 +2379,7 @@ pub fn tick_full_with_scratch(
                                         events.push(MobEvent::Explode {
                                             center: Vec3::new(start.x, start.y + 0.5, start.z),
                                             power: explosion.power,
+                                            by: store.data(key).map(|d| d.uuid),
                                         });
                                         mob::kill(store, key);
                                         continue;
@@ -2851,6 +2842,7 @@ pub fn tick_full_with_scratch(
                                     events.push(MobEvent::Explode {
                                         center: start,
                                         power: 7.0,
+                                        by: store.data(key).map(|d| d.uuid),
                                     });
                                 }
                             } else {
@@ -3152,7 +3144,11 @@ pub fn tick_full_with_scratch(
                     }
                     if explode {
                         let center = Vec3::new(start.x, start.y + 0.5, start.z);
-                        events.push(MobEvent::Explode { center, power });
+                        events.push(MobEvent::Explode {
+                            center,
+                            power,
+                            by: store.data(key).map(|d| d.uuid),
+                        });
                         let active_effects: Vec<_> = store
                             .data(key)
                             .map(|d| d.effects.iter().cloned().collect())
@@ -4468,7 +4464,7 @@ pub fn tick_full_with_scratch(
         if !no_ai && matches!(kind, MobKind::Villager | MobKind::Piglin) {
             tick_mob_doors(store, key, kind, blocks, start, &mut events);
         }
-        turn_towards(store, key, walking, look);
+        turn_towards(store, key, body_yaw.or(walking), look);
         let mut vel = store.vel(key).unwrap_or_default();
         if kind == MobKind::Rabbit && !no_ai {
             let urgent = panic_of(store, key) > 0 || speed > 1.5;
@@ -5637,16 +5633,179 @@ fn chase_speed(store: &EntityStore, key: crate::EntityKey) -> f64 {
     chase_modifier(kind) * if baby { BABY_ZOMBIE_SPEED } else { 1.0 }
 }
 
-/// Vanilla `Projectile.shoot`: the aim direction plus a Gaussian spread of
-/// `0.0075 * inaccuracy` on each axis.
-fn arrow_direction(from: Vec3, to: Vec3, inaccuracy: f64, rng: &mut Rng) -> Vec3 {
-    let aim = (to - from).normalize();
-    let spread = 0.0075 * inaccuracy;
-    aim + Vec3::new(
-        rng.next_gaussian() * spread,
-        rng.next_gaussian() * spread,
-        rng.next_gaussian() * spread,
+/// Per-difficulty numbers of one bow attack goal.
+#[derive(Clone, Copy)]
+struct BowSettings {
+    /// `RangedBowAttackGoal.attackIntervalMin`.
+    interval: u16,
+    /// `RangedAttackMob.rangedAttackUncertainty`.
+    inaccuracy: f64,
+}
+
+/// Whether the kind's attack goal (`MeleeAttackGoal`, `RangedBowAttackGoal`,
+/// `RangedCrossbowAttackGoal`) calls `Mob.setAggressive`, which raises the arms on the client.
+fn sets_aggressive(kind: MobKind) -> bool {
+    kind.is_zombie_like()
+        || kind.is_bow_skeleton()
+        || kind.is_spider_like()
+        || matches!(
+            kind,
+            MobKind::WitherSkeleton
+                | MobKind::Vindicator
+                | MobKind::Pillager
+                | MobKind::Piglin
+                | MobKind::PiglinBrute
+        )
+}
+
+/// Resets `RangedBowAttackGoal` when it stops (no target, bow taken away): `stop()` clears the
+/// see timer and attack time, stops using the item and drops the aggressive flag.
+fn stop_bow_goal(state: &mut crate::mob::MobState) {
+    state.bow_see_time = 0;
+    state.bow_attack_time = -1;
+    state.bow_use_ticks = -1;
+    state.bow_strafe_time = -1;
+    state.aggressive = false;
+}
+
+/// Vanilla `AbstractSkeleton.performRangedAttack` launch velocity: aim at a third of the
+/// target's height, lift by a fifth of the horizontal distance, then add the
+/// `Projectile.getMovementToShoot` spread. `arrow_y` is the arrow's spawn height.
+fn skeleton_arrow_velocity(from: Vec3, target_feet: Vec3, inaccuracy: f64, rng: &mut Rng) -> Vec3 {
+    let dx = target_feet.x - from.x;
+    let dy = target_feet.y + PLAYER_HEIGHT / 3.0 - from.y;
+    let dz = target_feet.z - from.z;
+    let horizontal = (dx * dx + dz * dz).sqrt();
+    projectile_velocity(
+        Vec3::new(dx, dy + horizontal * 0.2, dz),
+        1.0,
+        inaccuracy,
+        rng,
     )
+}
+
+/// `RangedBowAttackGoal.tick` for a skeleton holding a bow: path toward the target until it is
+/// seen for 20 ticks inside 15 blocks, then stop and strafe (side flips with 30% chance every
+/// 20 ticks, retreat inside a quarter and approach beyond three quarters of the radius squared),
+/// draw the bow for 20 ticks (synched as an item in use) and loose an arrow, then wait
+/// `interval` ticks before the next draw.
+#[allow(clippy::too_many_arguments)]
+fn tick_bow_attack(
+    store: &mut EntityStore,
+    key: crate::EntityKey,
+    kind: MobKind,
+    start: Vec3,
+    target: Target,
+    blocks: &impl BlockGetter,
+    path_opts: &crate::path::PathOptions,
+    settings: BowSettings,
+    rng: &mut Rng,
+    events: &mut Vec<MobEvent>,
+    walking: &mut Option<f32>,
+    body_yaw: &mut Option<f32>,
+    speed: &mut f64,
+    look: &mut Option<(f32, f32)>,
+) {
+    let radius_sqr = SKELETON_RANGE * SKELETON_RANGE;
+    let eye_height = f64::from(kind.props().eye_height);
+    let distance_sqr = start.distance_to_sqr(target.pos);
+    let can_see = has_line_of_sight(blocks, start, eye_height, target.pos);
+    let yaw = yaw_towards(target.pos.x - start.x, target.pos.z - start.z);
+    let Some(state) = mob::state_mut(store, key) else {
+        return;
+    };
+    state.aggressive = true;
+    // `LivingEntity.updatingUsingItem` runs before the goals each tick.
+    if state.bow_use_ticks >= 0 {
+        state.bow_use_ticks = state.bow_use_ticks.saturating_add(1);
+    }
+    let was_seeing = state.bow_see_time > 0;
+    if can_see != was_seeing {
+        state.bow_see_time = 0;
+    }
+    state.bow_see_time = if can_see {
+        state.bow_see_time.saturating_add(1)
+    } else {
+        state.bow_see_time.saturating_sub(1)
+    };
+    let in_range = distance_sqr <= radius_sqr && state.bow_see_time >= 20;
+    if in_range {
+        state.bow_strafe_time = state.bow_strafe_time.saturating_add(1);
+    } else {
+        state.bow_strafe_time = -1;
+    }
+    if state.bow_strafe_time >= 20 {
+        if rng.next_f32() < 0.3 {
+            state.bow_strafe_clockwise = !state.bow_strafe_clockwise;
+        }
+        if rng.next_f32() < 0.3 {
+            state.bow_strafe_backwards = !state.bow_strafe_backwards;
+        }
+        state.bow_strafe_time = 0;
+    }
+    let strafing = state.bow_strafe_time > -1;
+    if strafing {
+        if distance_sqr > radius_sqr * 0.75 {
+            state.bow_strafe_backwards = false;
+        } else if distance_sqr < radius_sqr * 0.25 {
+            state.bow_strafe_backwards = true;
+        }
+    }
+    let (backwards, clockwise) = (state.bow_strafe_backwards, state.bow_strafe_clockwise);
+    let see_time = state.bow_see_time;
+    let mut shoot = false;
+    if state.bow_use_ticks >= 0 {
+        if !can_see && see_time < -60 {
+            state.bow_use_ticks = -1;
+        } else if can_see && state.bow_use_ticks >= BOW_DRAW_TICKS {
+            state.bow_use_ticks = -1;
+            state.bow_attack_time = settings.interval as i16;
+            shoot = true;
+        }
+    } else {
+        state.bow_attack_time = state.bow_attack_time.saturating_sub(1);
+        if state.bow_attack_time <= 0 && see_time >= -60 {
+            state.bow_use_ticks = 0;
+        }
+    }
+    if strafing {
+        // `MoveControl.strafe(+-0.5, +-0.5)` while facing the target (`Mob.lookAt(target, 30, 30)`):
+        // the input vector has length 0.707, and positive sideways input points to yaw - 90.
+        let forward: f32 = if backwards { -0.5 } else { 0.5 };
+        let sideways: f32 = if clockwise { 0.5 } else { -0.5 };
+        *walking = Some(wrap_degrees(yaw + (-sideways).atan2(forward).to_degrees()));
+        *body_yaw = Some(yaw);
+        *speed = std::f64::consts::FRAC_1_SQRT_2;
+    } else {
+        *walking = follow_path_with(store, key, blocks, start, target.pos, path_opts);
+        *speed = chase_speed(store, key);
+    }
+    *look = look_at_point(
+        start,
+        eye_height,
+        target.pos,
+        (target.pos.x - start.x).hypot(target.pos.z - start.z),
+    )
+    .or(Some((yaw, 0.0)));
+    if shoot {
+        let from = Vec3::new(start.x, start.y + eye_height - 0.1, start.z);
+        let owner = store.data(key).map(|data| data.uuid);
+        events.push(MobEvent::Arrow {
+            from,
+            direction: skeleton_arrow_velocity(from, target.pos, settings.inaccuracy, rng),
+            damage: SKELETON_ARROW_DAMAGE,
+            speed: SKELETON_ARROW_SPEED,
+            effect: ranged_skeleton_effect(kind),
+            owner,
+        });
+        // `AbstractSkeleton.performRangedAttack`: `1 / (random * 0.4 + 0.8)` pitch.
+        events.push(MobEvent::Sound {
+            at: start,
+            sound: "minecraft:entity.skeleton.shoot",
+            volume: 1.0,
+            pitch: 1.0 / (rng.next_f32() * 0.4 + 0.8),
+        });
+    }
 }
 
 /// Vanilla 26.3 `Projectile.getMovementToShoot`: normalized direction perturbed by triangular
@@ -7301,7 +7460,7 @@ mod tests {
         let mut rng = Rng::new(4);
         let player = target(0.5, 0.5);
         let mut arrows = 0;
-        for _ in 0..10 {
+        for _ in 0..25 {
             for event in tick_with(&mut store, &world, &[player], &mut rng) {
                 if let MobEvent::Arrow { damage, .. } = event {
                     assert_eq!(damage, SKELETON_ARROW_DAMAGE);
@@ -7309,7 +7468,7 @@ mod tests {
                 }
             }
         }
-        assert_eq!(arrows, 1, "one arrow every cooldown");
+        assert_eq!(arrows, 1, "one arrow per 20-tick draw and cooldown");
     }
 
     #[test]
@@ -7329,7 +7488,7 @@ mod tests {
             };
             let player = target(0.5, 0.5);
             let mut ticks = Vec::new();
-            for tick in 0..100 {
+            for tick in 0..220 {
                 let events = tick_full(&mut store, &world, &[player], &rules, &[], &[], &mut rng);
                 if events.iter().any(|e| matches!(e, MobEvent::Arrow { .. })) {
                     ticks.push(tick);
@@ -7339,8 +7498,8 @@ mod tests {
         };
         let (normal, hard) = (shots(false), shots(true));
         assert!(normal.len() >= 2 && hard.len() >= 4, "{normal:?} {hard:?}");
-        assert!(normal.windows(2).all(|w| w[1] - w[0] == 40), "{normal:?}");
-        assert!(hard.windows(2).all(|w| w[1] - w[0] == 20), "{hard:?}");
+        assert!(normal.windows(2).all(|w| w[1] - w[0] == 60), "{normal:?}");
+        assert!(hard.windows(2).all(|w| w[1] - w[0] == 40), "{hard:?}");
     }
 
     /// A flat world with one light level everywhere.
@@ -7711,27 +7870,85 @@ mod tests {
     }
 
     #[test]
-    fn a_skeleton_strafes_inside_its_firing_band_and_flips_sides() {
+    fn a_skeleton_strafes_sideways_while_facing_its_target() {
         let world = TestWorld::flat(64);
         let (mut store, skeleton) = one_mob(MobKind::Skeleton, 0.5);
-        let player = target(6.5, 0.5);
+        let player = target(10.5, 0.5);
         let mut rng = Rng::new(4);
-        let mut z_at = [0.5; 3];
-        for tick in 1..=55 {
+        for _ in 0..60 {
             tick_with(&mut store, &world, &[player], &mut rng);
-            match tick {
-                25 => z_at[1] = store.pos(skeleton).unwrap().z,
-                55 => z_at[2] = store.pos(skeleton).unwrap().z,
-                _ => {}
+        }
+        let pos = store.pos(skeleton).unwrap();
+        assert!(pos.z.abs() > 0.5, "strafed sideways: {pos:?}");
+        let state = mob::state(&store, skeleton).unwrap();
+        assert!(
+            state.bow_strafe_time > -1,
+            "in the firing band the goal strafes"
+        );
+        // Facing +X (yaw -90) at the player, not along the strafe direction.
+        let yaw = store.data(skeleton).unwrap().yaw;
+        assert!(
+            wrap_degrees(yaw + 90.0).abs() < 25.0,
+            "faces the target: {yaw}"
+        );
+    }
+
+    #[test]
+    fn a_skeleton_draws_its_bow_for_twenty_ticks_then_shoots() {
+        let world = TestWorld::flat(64);
+        let (mut store, skeleton) = one_mob(MobKind::Skeleton, 0.5);
+        let player = target(10.5, 0.5);
+        let mut rng = Rng::new(4);
+        let mut drawing = Vec::new();
+        let mut shots = Vec::new();
+        for tick in 0..130 {
+            let events = tick_with(&mut store, &world, &[player], &mut rng);
+            drawing.push(mob::state(&store, skeleton).unwrap().bow_use_ticks >= 0);
+            if events.iter().any(|e| matches!(e, MobEvent::Arrow { .. })) {
+                shots.push(tick);
+                assert!(
+                    events.iter().any(|e| matches!(e, MobEvent::Sound { sound, .. } if sound.ends_with("skeleton.shoot"))),
+                    "the shot is audible"
+                );
             }
         }
-        let (first, second) = (z_at[1] - z_at[0], z_at[2] - z_at[1]);
-        assert!(first.abs() > 0.2, "strafed sideways: {first}");
-        assert!(first * second < 0.0, "flipped sides: {first} then {second}");
-        let x = store.pos(skeleton).unwrap().x;
+        // The goal needs 20 ticks of sight before it may draw (`seeTime >= 20` gates strafing,
+        // not drawing), draws for 20 ticks, waits 40 ticks off Hard: 60-tick cadence.
+        assert!(shots.len() >= 2, "{shots:?}");
+        assert_eq!(shots[1] - shots[0], 60, "{shots:?}");
+        let first = shots[0];
         assert!(
-            (x - 0.5).abs() < 3.0,
-            "strafing does not close the distance"
+            drawing[first - 1],
+            "the bow is drawn the tick before the shot"
+        );
+        assert!(!drawing[first], "the bow is lowered on the shot");
+        assert!(drawing[first - 19], "drawn for twenty ticks");
+        assert_eq!(
+            first, 20,
+            "the first draw starts as soon as the target is seen"
+        );
+    }
+
+    #[test]
+    fn a_drawn_bow_and_aggressive_stance_reach_the_metadata() {
+        let world = TestWorld::flat(64);
+        let (mut store, skeleton) = one_mob(MobKind::Skeleton, 0.5);
+        let player = target(10.5, 0.5);
+        let mut rng = Rng::new(4);
+        for _ in 0..5 {
+            tick_with(&mut store, &world, &[player], &mut rng);
+        }
+        let data = store.data_mut(skeleton).unwrap();
+        mob::sync_state_metadata(data);
+        assert_eq!(
+            data.metadata.get(crate::metadata::living::LIVING_FLAGS),
+            Some(&ferrite_protocol::packets::play::MetaValue::Byte(1)),
+            "a drawn bow is an item in use"
+        );
+        assert_eq!(
+            data.metadata.get(crate::metadata::mob::MOB_FLAGS),
+            Some(&ferrite_protocol::packets::play::MetaValue::Byte(4)),
+            "a skeleton with a target is aggressive"
         );
     }
 
@@ -7801,15 +8018,16 @@ mod tests {
 
     #[test]
     fn skeleton_arrows_spread_less_on_hard() {
-        let from = Vec3::new(0.5, 64.0, 0.5);
-        let to = Vec3::new(20.5, 65.62, 0.5);
-        let aim = (to - from).normalize();
+        let from = Vec3::new(0.5, 65.5, 0.5);
+        let to = Vec3::new(20.5, 64.0, 0.5);
+        let aim = Vec3::new(20.0, 64.0 + PLAYER_HEIGHT / 3.0 - 65.5 + 20.0 * 0.2, 0.0).normalize();
         let mean_deviation = |inaccuracy: f64, seed: u64| {
             let mut rng = Rng::new(seed);
             let mut total = 0.0;
             let runs = 200;
             for _ in 0..runs {
-                total += (arrow_direction(from, to, inaccuracy, &mut rng) - aim).length();
+                let velocity = skeleton_arrow_velocity(from, to, inaccuracy, &mut rng);
+                total += (velocity - aim).length();
             }
             total / f64::from(runs)
         };
@@ -7820,6 +8038,11 @@ mod tests {
         assert!(
             hard < normal * 0.6,
             "hard is more accurate: normal {normal}, hard {hard}"
+        );
+        let exact = skeleton_arrow_velocity(from, to, 0.0, &mut Rng::new(1));
+        assert!(
+            (exact - aim).length() < 1e-9,
+            "no spread lands on the lifted aim point"
         );
     }
 
@@ -9597,7 +9820,10 @@ mod tests {
             pos: Vec3::new(8.5, 64.0, 0.5),
         }];
         let (mut stray_store, _) = one_mob(MobKind::Stray, 0.5);
-        let stray_events = tick_with(&mut stray_store, &world, &target, &mut Rng::new(51));
+        let mut stray_rng = Rng::new(51);
+        let stray_events: Vec<_> = (0..25)
+            .flat_map(|_| tick_with(&mut stray_store, &world, &target, &mut stray_rng))
+            .collect();
         assert!(
             stray_events.iter().any(|e| matches!(
                 e,
@@ -9608,7 +9834,10 @@ mod tests {
         );
 
         let (mut bogged_store, bogged) = one_mob(MobKind::Bogged, 0.5);
-        let bogged_events = tick_with(&mut bogged_store, &world, &target, &mut Rng::new(52));
+        let mut bogged_rng = Rng::new(52);
+        let bogged_events: Vec<_> = (0..25)
+            .flat_map(|_| tick_with(&mut bogged_store, &world, &target, &mut bogged_rng))
+            .collect();
         assert!(
             bogged_events.iter().any(|e| matches!(
                 e,
@@ -9617,7 +9846,11 @@ mod tests {
             )),
             "bogged emits Poison 100t arrow: {bogged_events:?}"
         );
-        assert_eq!(mob::state(&bogged_store, bogged).unwrap().bow_timer, 70);
+        assert_eq!(
+            mob::state(&bogged_store, bogged).unwrap().bow_attack_time,
+            70 - 4,
+            "Bogged waits 70 ticks between draws"
+        );
     }
 
     #[test]

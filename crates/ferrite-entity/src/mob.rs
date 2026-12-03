@@ -1000,6 +1000,22 @@ pub struct MobState {
     pub equipment: [u16; EQUIPMENT_SLOTS],
     /// Ticks until the skeleton's next arrow.
     pub bow_timer: u16,
+    /// `RangedBowAttackGoal.attackTime`; counts down to zero, `-1` before the first draw.
+    pub bow_attack_time: i16,
+    /// `RangedBowAttackGoal.seeTime`: positive while the target is seen, negative while not.
+    pub bow_see_time: i16,
+    /// `RangedBowAttackGoal.strafingTime`; `-1` while the mob is walking toward the target.
+    pub bow_strafe_time: i16,
+    /// `RangedBowAttackGoal.strafingClockwise`.
+    pub bow_strafe_clockwise: bool,
+    /// `RangedBowAttackGoal.strafingBackwards`.
+    pub bow_strafe_backwards: bool,
+    /// `LivingEntity.getTicksUsingItem` while a bow is drawn; `-1` when no item is in use.
+    pub bow_use_ticks: i16,
+    /// `Mob.isAggressive` (`DATA_MOB_FLAGS_ID` bit `0x04`).
+    pub aggressive: bool,
+    /// `LivingEntity.lastHurt`: the largest hit taken during the current hurt cooldown.
+    pub last_hurt: f32,
     /// Ticks until a chicken lays its next egg (`Chicken.eggTime`); zero for other kinds.
     pub egg_time: u32,
     /// Path waypoints as block positions (`PathNavigation.getPath`).
@@ -1316,6 +1332,14 @@ impl MobState {
                 [0; EQUIPMENT_SLOTS]
             },
             bow_timer: 0,
+            bow_attack_time: -1,
+            bow_see_time: 0,
+            bow_strafe_time: -1,
+            bow_strafe_clockwise: false,
+            bow_strafe_backwards: false,
+            bow_use_ticks: -1,
+            aggressive: false,
+            last_hurt: 0.0,
             egg_time: 0,
             path: [[0; 3]; crate::path::MAX_PATH],
             path_len: 0,
@@ -1790,12 +1814,26 @@ pub fn sync_state_metadata(data: &mut EntityData) {
     );
     data.metadata.set(
         crate::metadata::mob::MOB_FLAGS,
-        MetaValue::Byte(if state.no_ai {
-            crate::metadata::mob::FLAG_NO_AI as i8
-        } else {
-            0
-        }),
+        MetaValue::Byte(
+            (if state.no_ai {
+                crate::metadata::mob::FLAG_NO_AI
+            } else {
+                0
+            } | if state.aggressive {
+                crate::metadata::mob::FLAG_AGGRESSIVE
+            } else {
+                0
+            }) as i8,
+        ),
     );
+    if state.kind.is_bow_skeleton() {
+        // `LivingEntity.DATA_LIVING_ENTITY_FLAGS` bit `0x01`: a drawn bow is an item in use, which
+        // is what raises the client's bow-and-arrow arm pose.
+        data.metadata.set(
+            crate::metadata::living::LIVING_FLAGS,
+            MetaValue::Byte(i8::from(state.bow_use_ticks >= 0)),
+        );
+    }
     if state.kind.is_ageable() {
         data.metadata
             .set(crate::breed::BABY_INDEX, MetaValue::Boolean(state.age < 0));
@@ -2310,9 +2348,22 @@ pub fn hurt_with(
     if state.is_dead() {
         return None;
     }
-    if state.hurt_time > 0 || (state.kind == MobKind::Wither && state.special_timer > 0) {
+    if state.kind == MobKind::Wither && state.special_timer > 0 {
         return Some(Hurt::Immune);
     }
+    // `LivingEntity.hurtServer`: while the invulnerability window is still above half
+    // (`invulnerableTime > 10`), a hit only lands when it is stronger than the last one and
+    // then deals just the difference.
+    let in_cooldown = state.hurt_time > 0;
+    let (amount, full_hit) = if in_cooldown {
+        if amount <= state.last_hurt {
+            return Some(Hurt::Immune);
+        }
+        (amount - state.last_hurt, false)
+    } else {
+        (amount, true)
+    };
+    let raw_amount = amount + if full_hit { 0.0 } else { state.last_hurt };
     // `CombatRules.getDamageAfterAbsorb`: armour takes away up to 80% of a hit.
     let amount = if state.armor_points > 0.0 && !bypass_armor {
         let reduction = (state.armor_points / 5.0)
@@ -2326,7 +2377,10 @@ pub fn hurt_with(
     {
         let mob = state_mut(store, key)?;
         mob.health = health;
-        mob.hurt_time = HURT_COOLDOWN;
+        mob.last_hurt = raw_amount;
+        if full_hit {
+            mob.hurt_time = HURT_COOLDOWN;
+        }
         if mob.kind == MobKind::Silverfish && health > 0.0 {
             // `SilverfishWakeUpFriendsGoal.notifyHurt`.
             mob.friend_timer = crate::silverfish::WAKE_DELAY_TICKS;
@@ -2345,6 +2399,16 @@ pub fn hurt_with(
     {
         mob.panic = PANIC_TICKS;
         mob.panic_from = Some(source);
+    }
+    // `LivingEntity.hurtServer`: a lethal hit plays the death sound, any other the hurt sound.
+    if let Some(pos) = store.pos(key) {
+        let baby = state.age < 0;
+        store.push_mob_sound(crate::store::MobSound {
+            pos,
+            kind: state.kind,
+            baby,
+            death: health <= 0.0,
+        });
     }
     if health <= 0.0 {
         kill(store, key);
@@ -3027,6 +3091,52 @@ mod tests {
         );
         let (mut store, key) = spawn(MobKind::Cow);
         assert_eq!(apply_fall_damage(&mut store, key, 40.0), Some(Hurt::Died));
+    }
+
+    #[test]
+    fn a_stronger_hit_inside_the_cooldown_deals_only_the_difference() {
+        let (mut store, key) = spawn(MobKind::Cow);
+        let full = state(&store, key).unwrap().health;
+        assert!(matches!(
+            hurt(&mut store, key, 3.0, None),
+            Some(Hurt::Survived { .. })
+        ));
+        // A weaker or equal hit during the cooldown is swallowed.
+        assert_eq!(hurt(&mut store, key, 3.0, None), Some(Hurt::Immune));
+        assert_eq!(hurt(&mut store, key, 2.0, None), Some(Hurt::Immune));
+        // A stronger one lands for the difference only (`LivingEntity.hurtServer`).
+        assert!(matches!(
+            hurt(&mut store, key, 5.0, None),
+            Some(Hurt::Survived { .. })
+        ));
+        assert_eq!(state(&store, key).unwrap().health, full - 5.0);
+        // The window did not restart, so it still ends after the original cooldown.
+        for _ in 0..HURT_COOLDOWN {
+            tick_clock(&mut store, key);
+        }
+        assert!(matches!(
+            hurt(&mut store, key, 1.0, None),
+            Some(Hurt::Survived { .. })
+        ));
+        assert_eq!(state(&store, key).unwrap().health, full - 6.0);
+    }
+
+    #[test]
+    fn every_hit_queues_a_hurt_or_death_sound_for_the_region() {
+        let (mut store, key) = spawn(MobKind::Creeper);
+        hurt(&mut store, key, 1.0, None);
+        // The cooldown swallows this one without a sound.
+        hurt(&mut store, key, 1.0, None);
+        let sounds = store.take_mob_sounds();
+        assert_eq!(sounds.len(), 1, "{sounds:?}");
+        assert_eq!(sounds[0].kind, MobKind::Creeper);
+        assert!(!sounds[0].death);
+        let (mut store, key) = spawn(MobKind::Creeper);
+        assert_eq!(hurt(&mut store, key, 100.0, None), Some(Hurt::Died));
+        let sounds = store.take_mob_sounds();
+        assert_eq!(sounds.len(), 1);
+        assert!(sounds[0].death, "a lethal hit plays the death sound only");
+        assert!(store.take_mob_sounds().is_empty(), "the queue drains");
     }
 
     #[test]
