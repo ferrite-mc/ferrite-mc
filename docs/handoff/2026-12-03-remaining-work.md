@@ -345,3 +345,18 @@ Blocks / IO / network:
   cdylib that reads a handler table. (a) is simpler and keeps hot reload.
 - Re-checked and need no change: `physics.rs` second `speed_factor` call (vanilla `getBlockPosBelowThatAffectsMyMovement`
   semantics), `queued_explosions`, `moving_pistons`, datapack brewing recipes (vanilla brewing is not data-driven).
+
+## 8. Raids and flee destinations (2026-12-03 evening)
+
+- Raids read village points of interest from the loaded blocks (beds' heads, bell, workstations; the
+  `minecraft:village` tag) within 64 blocks of the player instead of counting villagers; the raid
+  centre is their average and no POI means no raid, as in `Raids.createOrExtendRaid`. The spawn ring's
+  "inside the village" test uses the POIs of the raid centre (sections within 2). Approximation left:
+  POIs come from blocks, not vanilla's persisted POI sections, so unloaded chunks hide POIs.
+- Every wave's captain wears the ominous banner (always dropped); ravagers get riders (pillager at the
+  normal difficulty's last wave, evoker then vindicators from hard's last wave). Only a patrol captain
+  (no `raid_home`) gives Bad Omen. Raiders keep `raid_home` after their raid ends, so a leftover
+  captain no longer gives Bad Omen either (vanilla would, once the raid is gone).
+- `getPosAway` flee spots roll a height of up to 7 blocks and are checked for ground, fluid and fire.
+- Still open from the AI list: creeper/skeleton "approximations" (no decompiled sources to compare),
+  the natural-spawn census (previous two ticks' snapshot, needs a cross-region barrier).
