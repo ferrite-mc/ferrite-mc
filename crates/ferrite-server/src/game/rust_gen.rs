@@ -2942,6 +2942,49 @@ fn load_biome_tags<F: Fn(&str) -> u32>(
     resolved
 }
 
+/// Replays the block ticks vanilla queues during generation for `magma_block` and `soul_sand`
+/// (`onPlace` schedules `BubbleColumnBlock.updateColumn` 20 ticks later): the source water above
+/// either block, and the contiguous water/bubble cells over it, become `bubble_column`
+/// (`drag=true` over magma, `drag=false` over soul sand). `blocks` is `(y - min_y) * 256 +
+/// z * 16 + x`.
+fn apply_bubble_columns(blocks: &mut [u16]) {
+    let state = ferrite_data::blocks::default_state;
+    let (Some(magma), Some(soul), Some(water), Some(bubble)) = (
+        state("minecraft:magma_block"),
+        state("minecraft:soul_sand"),
+        state("minecraft:water"),
+        state("minecraft:bubble_column"),
+    ) else {
+        return;
+    };
+    // `drag=false` is the second state of the block.
+    let bubble_up = bubble + 1;
+    let height = blocks.len() / 256;
+    if !blocks.contains(&magma) && !blocks.contains(&soul) {
+        return;
+    }
+    for col in 0..256 {
+        for y in 0..height.saturating_sub(1) {
+            let base = blocks[y * 256 + col];
+            let column = if base == magma {
+                bubble
+            } else if base == soul {
+                bubble_up
+            } else {
+                continue;
+            };
+            let mut at = y + 1;
+            // `canExistIn`: a source water block or a bubble column.
+            while at < height
+                && matches!(blocks[at * 256 + col], b if b == water || b == bubble || b == bubble_up)
+            {
+                blocks[at * 256 + col] = column;
+                at += 1;
+            }
+        }
+    }
+}
+
 fn initial_light_from_u16(
     dimension: Dimension,
     chunk: &Chunk,
@@ -3576,6 +3619,7 @@ impl ChunkGenerator for RustGenerator {
                 );
             }
         }
+        apply_bubble_columns(&mut raw_blocks);
         for (pos, entity) in fortress_entities {
             deco_block_entities.push((
                 pos,
@@ -4112,6 +4156,40 @@ impl ChunkGenerator for RustGenerator {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn magma_and_soul_sand_turn_water_above_into_bubble_columns() {
+        let state = |n: &str| ferrite_data::blocks::default_state(n).unwrap();
+        let (magma, soul, water, bubble, stone, air) = (
+            state("minecraft:magma_block"),
+            state("minecraft:soul_sand"),
+            state("minecraft:water"),
+            state("minecraft:bubble_column"),
+            state("minecraft:stone"),
+            state("minecraft:air"),
+        );
+        let mut blocks = vec![air; 256 * 8];
+        let at = |x: usize, y: usize, z: usize| y * 256 + z * 16 + x;
+        // Column (1,1): magma, 3 water, air.
+        blocks[at(1, 0, 1)] = magma;
+        for y in 1..4 {
+            blocks[at(1, y, 1)] = water;
+        }
+        // Column (2,2): soul sand under water.
+        blocks[at(2, 0, 2)] = soul;
+        blocks[at(2, 1, 2)] = water;
+        // Column (3,3): magma under stone stays untouched; water above the stone too.
+        blocks[at(3, 0, 3)] = magma;
+        blocks[at(3, 1, 3)] = stone;
+        blocks[at(3, 2, 3)] = water;
+        super::apply_bubble_columns(&mut blocks);
+        for y in 1..4 {
+            assert_eq!(blocks[at(1, y, 1)], bubble);
+        }
+        assert_eq!(blocks[at(1, 4, 1)], air);
+        assert_eq!(blocks[at(2, 1, 2)], bubble + 1);
+        assert_eq!(blocks[at(3, 2, 3)], water);
+    }
+
     use super::*;
 
     /// FNV-1a of the nether structure starts a real 26.3 server generated for seed 777.

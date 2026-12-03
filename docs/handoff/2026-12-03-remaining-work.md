@@ -124,6 +124,14 @@ without a trace, so an unported type (`speleothem`, `clamped_normal`) shows up a
 missing" and the old approximation keeps running. Check parse coverage before tracing a random
 stream. Decompiling the 26.3 class files with CFR (`/tmp/kw/full`, never committed) gave the exact
 sources for `Speleothem*`, `LakeFeature`, `Column`, `MultifaceGrowthFeature`, `MultifaceSpreader`.
+| `oak_log` / `oak_leaves` | 894 / 9,018 | 769 / 8,603 | 881 / 8,773 | 811 / 7,845 | fancy oak foliage disc fixed (`fancy_foliage_skips`); leaves were +17%, now -2.7%. 225 of 244 trunk bases match; the rest is tree placement/terrain |
+| `cave_air` | 8,844 | 42,495 | 9,943 | 6,630 | rest is mineshafts in sulfur caves |
+| `sulfur_spike` | 2,587 | 7,105 | 7,174 | 240 | still 2.8x; speleothem/sulfur_pool stream differs |
+| `potent_sulfur` | 32 | 0 | 0 | 0 | `sulfur_pool` second sequence entry (wet potent_sulfur on pool water) not placed |
+| `bubble_column` | 673 | 0 | 1,496 | 395 | `apply_bubble_columns` (rust_gen.rs) matches the oracle rule on every shared magma cell; the excess is `underwater_magma` placement (ours 190 magma, 61 same, oracle 238) |
+| `hay_block` | 24 | 0 | 0 | 0 | `feature_pool_element` (`pile_hay`, `BlockPileFeature`) is laid out by `rust_jigsaw_exact.rs` (`Element::Feature`) but never placed as blocks; not done |
+| `seagrass` | 45 | 182 | 182 | 31 | |
+| `glow_lichen` | 341 | 158 | 159 | 58 | |
 | `dead_bush` | 0 | 77 | gone from the top list | | was the badlands bug |
 
 `debug_block_histogram` ignores `air`; set nothing else, same command as above.
