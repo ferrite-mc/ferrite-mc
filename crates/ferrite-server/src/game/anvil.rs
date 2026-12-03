@@ -3005,9 +3005,8 @@ fn invalidate(shard: &mut CacheShard, pending: &AtomicUsize, stats: &Stats, x: i
         tracing::debug!(x, z, "chunk packet cache invalidated");
     }
 }
-/// Writes the minimal vanilla `level.dat` a new world needs to remember its spawn. Existing
-/// fields from a real vanilla `level.dat` are not modeled here; callers only use this for a
-/// freshly created Ferrite world.
+/// Writes the spawn into `level.dat` (creating it with the vanilla `Data` fields, see
+/// `level_dat`) and keeps every other field already there.
 pub fn write_spawn(world: &Path, spawn: [i32; 3]) -> anyhow::Result<()> {
     write_level(world, spawn, None, None)
 }
@@ -3048,28 +3047,25 @@ fn write_level(
     seed: Option<i64>,
     dimension: Option<Dimension>,
 ) -> anyhow::Result<()> {
-    let mut data = ferrite_nbt::Compound::new();
-    let mut pos = ferrite_nbt::Compound::new();
-    pos.insert("pos".into(), Tag::IntArray(spawn.to_vec()));
-    data.insert("spawn".into(), Tag::Compound(pos));
-    if let Some(seed) = seed {
-        let mut settings = ferrite_nbt::Compound::new();
-        settings.insert("seed".into(), Tag::Long(seed));
-        data.insert("WorldGenSettings".into(), Tag::Compound(settings));
-    }
-    if let Some(dimension) = dimension {
-        data.insert(
-            "FerriteDimension".into(),
-            Tag::String(dimension.key().to_owned()),
-        );
-    }
-    data.insert("DataVersion".into(), Tag::Int(5023));
-    let mut root = ferrite_nbt::Compound::new();
-    root.insert("Data".into(), Tag::Compound(data));
-    let bytes = binary::write_compressed("", &Tag::Compound(root), binary::Compression::Gzip)?;
-    std::fs::create_dir_all(world)?;
-    std::fs::write(world.join("level.dat"), bytes)?;
-    Ok(())
+    // A merge: the vanilla `Data` fields are modelled by `level_dat`, and a `level.dat` that
+    // already has other fields (a vanilla world's, the clock, a plugin's) keeps them.
+    super::level_dat::update(world, |info, data| {
+        info.spawn = spawn;
+        if let Some(seed) = seed {
+            let mut settings = match data.shift_remove("WorldGenSettings") {
+                Some(Tag::Compound(settings)) => settings,
+                _ => ferrite_nbt::Compound::new(),
+            };
+            settings.insert("seed".into(), Tag::Long(seed));
+            data.insert("WorldGenSettings".into(), Tag::Compound(settings));
+        }
+        if let Some(dimension) = dimension {
+            data.insert(
+                "FerriteDimension".into(),
+                Tag::String(dimension.key().to_owned()),
+            );
+        }
+    })
 }
 
 /// World time and weather as vanilla keeps them in `level.dat`'s `Data` compound.
@@ -3089,36 +3085,18 @@ pub struct WorldClock {
 /// Merges `clock` into the world's `level.dat`, keeping every other field. Creates a minimal
 /// file when there is none.
 pub fn write_clock(world: &Path, clock: &WorldClock) -> anyhow::Result<()> {
-    let path = world.join("level.dat");
-    let mut root = match std::fs::read(&path)
-        .ok()
-        .and_then(|bytes| binary::read_compressed(&bytes, binary::Compression::Gzip).ok())
-    {
-        Some((_, Tag::Compound(root))) => root,
-        _ => ferrite_nbt::Compound::new(),
-    };
-    let mut data = match root.shift_remove("Data") {
-        Some(Tag::Compound(data)) => data,
-        _ => ferrite_nbt::Compound::new(),
-    };
-    data.insert("Time".into(), Tag::Long(clock.game_time));
-    data.insert("DayTime".into(), Tag::Long(clock.day_time));
-    data.insert("raining".into(), Tag::Byte(clock.raining.into()));
-    data.insert("thundering".into(), Tag::Byte(clock.thundering.into()));
-    data.insert("rainTime".into(), Tag::Int(clock.rain_time));
-    data.insert("thunderTime".into(), Tag::Int(clock.thunder_time));
-    data.insert(
-        "clearWeatherTime".into(),
-        Tag::Int(clock.clear_weather_time),
-    );
-    data.entry("DataVersion".into()).or_insert(Tag::Int(5023));
-    root.insert("Data".into(), Tag::Compound(data));
-    let bytes = binary::write_compressed("", &Tag::Compound(root), binary::Compression::Gzip)?;
-    std::fs::create_dir_all(world)?;
-    let tmp = world.join("level.dat.tmp");
-    std::fs::write(&tmp, bytes)?;
-    std::fs::rename(&tmp, &path)?;
-    Ok(())
+    super::level_dat::update(world, |_, data| {
+        data.insert("Time".into(), Tag::Long(clock.game_time));
+        data.insert("DayTime".into(), Tag::Long(clock.day_time));
+        data.insert("raining".into(), Tag::Byte(clock.raining.into()));
+        data.insert("thundering".into(), Tag::Byte(clock.thundering.into()));
+        data.insert("rainTime".into(), Tag::Int(clock.rain_time));
+        data.insert("thunderTime".into(), Tag::Int(clock.thunder_time));
+        data.insert(
+            "clearWeatherTime".into(),
+            Tag::Int(clock.clear_weather_time),
+        );
+    })
 }
 
 /// The clock saved by [`write_clock`] (or by vanilla), or `None` when `level.dat` has no `Time`.

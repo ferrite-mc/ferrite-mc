@@ -24553,7 +24553,12 @@ mod tests {
                 .unwrap()
                 .metadata
                 .get(ferrite_entity::metadata::area_effect_cloud::PARTICLE),
-            Some(&MetaValue::Particle { id: 15, argb: None })
+            Some(&MetaValue::ParticleWithOptions(
+                ferrite_protocol::types::ParticleOptions::from_data(
+                    15,
+                    &ferrite_protocol::particle::ParticleData::Power { power: 1.0 },
+                )
+            ))
         );
 
         // 20-tick wait: ticks 1..=19 do not damage anyone.

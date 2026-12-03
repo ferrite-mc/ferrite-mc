@@ -138,6 +138,7 @@ impl<S> CommandDispatcher<S> {
             forks,
             suggester,
             store,
+            capture,
         } = builder;
         let id = if let Some(existing) = self.node(parent).child(&name) {
             if command.is_some() {
@@ -154,6 +155,7 @@ impl<S> CommandDispatcher<S> {
             node.forks = forks;
             node.suggester = suggester;
             node.store = store;
+            node.capture = capture;
             self.insert_node(parent, node)
         };
         for child in children {
@@ -638,7 +640,14 @@ impl<S: Clone> CommandDispatcher<S> {
                     charge_forks(sources.len() as u64)?;
                 }
                 for source in sources {
-                    match self.run_context(&child.copy_for(source)) {
+                    let mut outcome = self.run_context(&child.copy_for(source));
+                    if let Some(parsed) = context.nodes.last()
+                        && let Some(capture) = &self.node(parsed.node).capture
+                    {
+                        outcome = capture(context, outcome.map(|(value, _)| value))
+                            .map(|value| (value, true));
+                    }
+                    match outcome {
                         Ok((value, _)) => {
                             if let Some(halted) = HALTED.with(|slot| *slot.borrow()) {
                                 result = halted;

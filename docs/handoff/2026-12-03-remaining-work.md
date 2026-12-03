@@ -189,17 +189,36 @@ Approximations still present (file, issue):
   from view distance, no outer 2-chunk ring.
 - `explosion.rs` ~L136: ray stops at unloaded neighbour chunks. `region.rs` ~L22374: approximate
   `getSkyDarken`. `ride.rs`: fixed `FALLBACK_LIFT = 0.6` without attachment points.
-- `ferrite-loot`: `copy_components`, `set_components`, `set_name`, `enchant_randomly` and
-  `entity_properties` conditions pass through (conditions count as true).
-- `random_tick.rs` ~L1237: hanging mangrove propagules only age 0 to 4, never grow a tree.
-- `play.rs` ~L538: particle options (dust, block, item, ...) not modelled. `style.rs` ~L388: inline
-  dialog definitions not modelled.
-- `commands_tree_parity.rs` ~L40: `/execute` tree is greedy-string + re-dispatch instead of vanilla's
-  root redirect + return-capture modifier. `commands_exec_more.rs` ~L316/L391: unmodelled entity
-  slot lookups error out. `ferrite-command/src/vanilla.rs`: unregistered commands answer
-  "Command not implemented".
-- `anvil.rs` ~L2996: most of `level.dat` unmodelled. `configuration.rs` ~L53: registry entry NBT
-  decoding unsupported. Only protocol 777 is supported (no old-version translation; new feature).
+- `ferrite-loot`: checked 2026-12-03 and already implemented: `copy_components` (vanilla only uses
+  `source: block_entity`; entity sources copy nothing), `set_components`, `set_name`,
+  `enchant_randomly` and the `entity_properties` condition are evaluated; `tests/item_metadata.rs`
+  covers them. Only the crate docs were stale.
+- `random_tick.rs`: hanging mangrove propagules age 0 to 4 and never grow a tree, which is
+  vanilla's `MangrovePropaguleBlock.randomTick` (planted ones grow). Not a gap. Bone meal on a
+  propagule (`special_items.rs::apply_bone_meal` only handles `*_sapling`) is still missing.
+- Particles: `ferrite_protocol::particle::ParticleData` models every 26.3 option layout (block,
+  dust, dust transition, color, spell, power, geyser, geyser base, sculk charge, shriek, item,
+  vibration, trail); `MetaValue::ParticleWithOptions` carries them in entity metadata and
+  `ParticleOptions::decode` reads them. Item particles with a non-empty component patch are
+  refused (needs `ferrite_item`). `/particle` still parses the name only, so a particle that
+  needs options (`dust`, `block`, ...) is sent without them. `style.rs` ~L388: inline dialog
+  definitions not modelled.
+- Commands: `return run` is now vanilla's root redirect plus a result-capturing modifier
+  (`NodeBuilder::captures`); `/execute run` already redirected to the root and its allow-list entry
+  is only a `commands.json` artifact (it omits a root `redirect`). `if|unless slots entity` answers
+  from the entity type's slot set (`entity_has_slot`); `items entity` reads only published
+  equipment, not `container.N` / `horse.N` / `villager.N` contents. `ferrite-command/src/vanilla.rs`:
+  unregistered commands answer "Command not implemented".
+- `level.dat`: `game/level_dat.rs` models the 26.3 `Data` fields (`LevelName`, `LastPlayed`,
+  `GameType`, `difficulty_settings`, `allowCommands`, `initialized`, `WasModded`, `spawn`,
+  `ServerBrands`, `version`, `Version`, `version_history`, `DataPacks`) and every write merges, so
+  unknown fields survive. Weather and time still use the legacy `Data` fields (`write_clock`).
+  Not modelled: the world border (26.x keeps it in `data/minecraft/world_border.dat`), clocks,
+  game rules and world gen settings (own `data/minecraft/*.dat`), nothing reads `GameType` or
+  the difficulty back into the server yet.
+- `configuration.rs`: `RegistryData` decodes and encodes per-entry NBT (`entry_data`); the
+  server still sends every registry entry without data (known packs). Only protocol 777 is
+  supported (no old-version translation; new feature).
 - Plugin host: re-checked 2026-12-03 — the server's `WorldStateProvider` (`plugin_host/state.rs`) and
   `native.rs` implement `world.chunk_loaded`, `player.state_get`, `player.inventory_get/set_async`,
   `entity.state_get`, `plugin_message.send`, `world.block_get/set_async`; only the trait defaults in

@@ -35,6 +35,14 @@ pub type SuggestionProvider<S> =
 pub type StoreHook<S> =
     Arc<dyn Fn(&CommandContext<S>, i32) -> Result<(), CommandError> + Send + Sync>;
 
+/// Sees the outcome of each command run through a redirect (vanilla's `return run`
+/// result-capturing modifier) and decides what the redirect then yields.
+pub type CaptureHook<S> = Arc<
+    dyn Fn(&CommandContext<S>, Result<i32, CommandError>) -> Result<i32, CommandError>
+        + Send
+        + Sync,
+>;
+
 /// Wire identifiers for the `Commands` packet suggestion type.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum SuggestionKind {
@@ -106,6 +114,7 @@ pub struct Node<S> {
     pub(crate) forks: bool,
     pub(crate) suggester: Option<Suggester<S>>,
     pub(crate) store: Option<StoreHook<S>>,
+    pub(crate) capture: Option<CaptureHook<S>>,
 }
 
 impl<S> Node<S> {
@@ -124,6 +133,7 @@ impl<S> Node<S> {
             forks: false,
             suggester: None,
             store: None,
+            capture: None,
         }
     }
 
@@ -225,6 +235,7 @@ pub struct NodeBuilder<S> {
     pub(crate) forks: bool,
     pub(crate) suggester: Option<Suggester<S>>,
     pub(crate) store: Option<StoreHook<S>>,
+    pub(crate) capture: Option<CaptureHook<S>>,
 }
 
 /// Starts a literal node.
@@ -253,6 +264,7 @@ impl<S> NodeBuilder<S> {
             forks: false,
             suggester: None,
             store: None,
+            capture: None,
         }
     }
 
@@ -363,6 +375,19 @@ impl<S> NodeBuilder<S> {
         hook: impl Fn(&CommandContext<S>, i32) -> Result<(), CommandError> + Send + Sync + 'static,
     ) -> Self {
         self.store = Some(Arc::new(hook));
+        self
+    }
+
+    /// Passes the outcome of every command run through this node's redirect to `hook`
+    /// (`return run`); the hook's result replaces it.
+    pub fn captures(
+        mut self,
+        hook: impl Fn(&CommandContext<S>, Result<i32, CommandError>) -> Result<i32, CommandError>
+        + Send
+        + Sync
+        + 'static,
+    ) -> Self {
+        self.capture = Some(Arc::new(hook));
         self
     }
 

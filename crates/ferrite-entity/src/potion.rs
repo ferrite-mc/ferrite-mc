@@ -613,10 +613,13 @@ impl PotionCloud {
 
     fn particle(&self) -> ferrite_protocol::packets::play::MetaValue {
         if self.dragon_breath_particle {
-            ferrite_protocol::packets::play::MetaValue::Particle {
-                id: DRAGON_BREATH_PARTICLE,
-                argb: None,
-            }
+            // `PowerParticleOption.create(DRAGON_BREATH, 1.0F)`: the type carries a float power.
+            ferrite_protocol::packets::play::MetaValue::ParticleWithOptions(
+                ferrite_protocol::types::ParticleOptions::from_data(
+                    DRAGON_BREATH_PARTICLE,
+                    &ferrite_protocol::particle::ParticleData::Power { power: 1.0 },
+                ),
+            )
         } else {
             ferrite_protocol::packets::play::MetaValue::Particle {
                 id: ENTITY_EFFECT_PARTICLE,
@@ -1213,10 +1216,12 @@ mod tests {
         assert_eq!(get(meta::WAITING), Some(MetaValue::Boolean(true)));
         assert_eq!(
             get(meta::PARTICLE),
-            Some(MetaValue::Particle {
-                id: DRAGON_BREATH_PARTICLE,
-                argb: None,
-            })
+            Some(MetaValue::ParticleWithOptions(
+                ferrite_protocol::types::ParticleOptions::from_data(
+                    DRAGON_BREATH_PARTICLE,
+                    &ferrite_protocol::particle::ParticleData::Power { power: 1.0 },
+                )
+            ))
         );
 
         let mut store = EntityStore::default();
