@@ -2024,6 +2024,12 @@ fn set_property(state: u16, key: &str, value: &str) -> u16 {
 }
 
 /// `FluidState.isSource` of a block state: a still water block or a waterlogged block.
+/// `FancyFoliagePlacer.shouldSkipLocation`: the leaf row is a disc of the given radius measured
+/// from the cell centres (`localX`/`localZ` are absolute offsets from the trunk).
+fn fancy_foliage_skips(local_x: i32, local_z: i32, radius: i32) -> bool {
+    (local_x as f32 + 0.5).powi(2) + (local_z as f32 + 0.5).powi(2) > (radius * radius) as f32
+}
+
 fn is_water_source(state: u16) -> bool {
     let Some((name, props)) = ferrite_data::blocks::state(state) else {
         return false;
@@ -5633,10 +5639,7 @@ impl World<'_> {
                         r,
                         y,
                         att.double_trunk,
-                        |_, dx, _, dz, rad, _| {
-                            f32::from(dx as i16).powi(2) + f32::from(dz as i16).powi(2)
-                                > (rad as f32 + 0.5).powi(2)
-                        },
+                        |_, dx, _, dz, rad, _| fancy_foliage_skips(dx, dz, rad),
                     );
                 }
             }
@@ -7126,6 +7129,18 @@ fn dark_oak_skip(
 
 #[cfg(test)]
 mod tests {
+    /// Regression: the fancy oak canopy used `(r + 0.5)^2` and grew about 20% too many leaves.
+    #[test]
+    fn fancy_foliage_rows_are_discs_measured_from_cell_centres() {
+        use super::fancy_foliage_skips as skips;
+        assert!(!skips(0, 0, 2));
+        assert!(!skips(1, 0, 2));
+        assert!(skips(1, 1, 2));
+        assert!(skips(2, 0, 2));
+        assert!(!skips(2, 1, 3));
+        assert!(skips(2, 2, 3));
+    }
+
     use super::*;
 
     #[test]
