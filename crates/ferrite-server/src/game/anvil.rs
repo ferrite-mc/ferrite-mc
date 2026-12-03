@@ -1078,6 +1078,19 @@ impl AnvilChunkSource {
         })
         .flatten()
     }
+    /// Runs `f` on the block entity at a position without cloning its NBT (read lock only).
+    pub fn with_block_entity<R>(
+        &self,
+        x: i32,
+        y: i32,
+        z: i32,
+        f: impl FnOnce(Option<&ferrite_world::BlockEntity>) -> R,
+    ) -> Option<R> {
+        let local = (x.rem_euclid(16) as u8, y, z.rem_euclid(16) as u8);
+        self.with_loaded_chunk(x.div_euclid(16), z.div_euclid(16), |chunk| {
+            f(chunk.block_entities.get(&local))
+        })
+    }
     /// Every block entity in the loaded chunks, with its world position. Used by the beacon
     /// scan, which has to find block entities no player has opened.
     pub fn block_entities(&self) -> Vec<([i32; 3], ferrite_world::BlockEntity)> {
@@ -2992,9 +3005,8 @@ fn invalidate(shard: &mut CacheShard, pending: &AtomicUsize, stats: &Stats, x: i
         tracing::debug!(x, z, "chunk packet cache invalidated");
     }
 }
-/// Writes the minimal vanilla `level.dat` a new world needs to remember its spawn. Existing
-/// fields from a real vanilla `level.dat` are not modeled here; callers only use this for a
-/// freshly created Ferrite world.
+/// Writes the spawn into `level.dat` (creating it with the vanilla `Data` fields, see
+/// `level_dat`) and keeps every other field already there.
 pub fn write_spawn(world: &Path, spawn: [i32; 3]) -> anyhow::Result<()> {
     write_level(world, spawn, None, None)
 }
@@ -3035,28 +3047,88 @@ fn write_level(
     seed: Option<i64>,
     dimension: Option<Dimension>,
 ) -> anyhow::Result<()> {
-    let mut data = ferrite_nbt::Compound::new();
-    let mut pos = ferrite_nbt::Compound::new();
-    pos.insert("pos".into(), Tag::IntArray(spawn.to_vec()));
-    data.insert("spawn".into(), Tag::Compound(pos));
-    if let Some(seed) = seed {
-        let mut settings = ferrite_nbt::Compound::new();
-        settings.insert("seed".into(), Tag::Long(seed));
-        data.insert("WorldGenSettings".into(), Tag::Compound(settings));
-    }
-    if let Some(dimension) = dimension {
+    // A merge: the vanilla `Data` fields are modelled by `level_dat`, and a `level.dat` that
+    // already has other fields (a vanilla world's, the clock, a plugin's) keeps them.
+    super::level_dat::update(world, |info, data| {
+        info.spawn = spawn;
+        if let Some(seed) = seed {
+            let mut settings = match data.shift_remove("WorldGenSettings") {
+                Some(Tag::Compound(settings)) => settings,
+                _ => ferrite_nbt::Compound::new(),
+            };
+            settings.insert("seed".into(), Tag::Long(seed));
+            data.insert("WorldGenSettings".into(), Tag::Compound(settings));
+        }
+        if let Some(dimension) = dimension {
+            data.insert(
+                "FerriteDimension".into(),
+                Tag::String(dimension.key().to_owned()),
+            );
+        }
+    })
+}
+
+/// World time and weather as vanilla keeps them in `level.dat`'s `Data` compound.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct WorldClock {
+    /// `Time`: total world ticks.
+    pub game_time: i64,
+    /// `DayTime`: the overworld clock.
+    pub day_time: i64,
+    pub raining: bool,
+    pub thundering: bool,
+    pub rain_time: i32,
+    pub thunder_time: i32,
+    pub clear_weather_time: i32,
+}
+
+/// Merges `clock` into the world's `level.dat`, keeping every other field. Creates a minimal
+/// file when there is none.
+pub fn write_clock(world: &Path, clock: &WorldClock) -> anyhow::Result<()> {
+    super::level_dat::update(world, |_, data| {
+        data.insert("Time".into(), Tag::Long(clock.game_time));
+        data.insert("DayTime".into(), Tag::Long(clock.day_time));
+        data.insert("raining".into(), Tag::Byte(clock.raining.into()));
+        data.insert("thundering".into(), Tag::Byte(clock.thundering.into()));
+        data.insert("rainTime".into(), Tag::Int(clock.rain_time));
+        data.insert("thunderTime".into(), Tag::Int(clock.thunder_time));
         data.insert(
-            "FerriteDimension".into(),
-            Tag::String(dimension.key().to_owned()),
+            "clearWeatherTime".into(),
+            Tag::Int(clock.clear_weather_time),
         );
-    }
-    data.insert("DataVersion".into(), Tag::Int(5023));
-    let mut root = ferrite_nbt::Compound::new();
-    root.insert("Data".into(), Tag::Compound(data));
-    let bytes = binary::write_compressed("", &Tag::Compound(root), binary::Compression::Gzip)?;
-    std::fs::create_dir_all(world)?;
-    std::fs::write(world.join("level.dat"), bytes)?;
-    Ok(())
+    })
+}
+
+/// The clock saved by [`write_clock`] (or by vanilla), or `None` when `level.dat` has no `Time`.
+pub fn read_clock(world: &Path) -> Option<WorldClock> {
+    let bytes = std::fs::read(world.join("level.dat")).ok()?;
+    let (_, Tag::Compound(root)) =
+        binary::read_compressed(&bytes, binary::Compression::Gzip).ok()?
+    else {
+        return None;
+    };
+    let Some(Tag::Compound(data)) = root.get("Data") else {
+        return None;
+    };
+    let long = |key: &str| match data.get(key) {
+        Some(Tag::Long(v)) => Some(*v),
+        _ => None,
+    };
+    let int = |key: &str| match data.get(key) {
+        Some(Tag::Int(v)) => *v,
+        _ => 0,
+    };
+    let flag = |key: &str| matches!(data.get(key), Some(Tag::Byte(v)) if *v != 0);
+    let game_time = long("Time")?;
+    Some(WorldClock {
+        game_time,
+        day_time: long("DayTime").unwrap_or(game_time),
+        raining: flag("raining"),
+        thundering: flag("thundering"),
+        rain_time: int("rainTime"),
+        thunder_time: int("thunderTime"),
+        clear_weather_time: int("clearWeatherTime"),
+    })
 }
 
 /// The seed recorded by [`write_spawn_seed_and_dimension`], or `None` for a `level.dat` that has none

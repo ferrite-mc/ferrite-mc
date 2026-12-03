@@ -1329,6 +1329,13 @@ impl super::command_block::Runner for BlockCommands<'_> {
         if success { Ok(output) } else { Err(output) }
     }
 }
+/// The game-state and rule readings one mob pass needs, taken once per region tick.
+struct MobTickEnv {
+    clock_time: i64,
+    game_time: i64,
+    difficulty: i32,
+    griefing: bool,
+}
 /// Block access for entity physics, memoized per chunk for one tick.
 pub(super) struct TickBlocks<'a> {
     source: Option<&'a super::anvil::AnvilChunkSource>,
@@ -1357,6 +1364,26 @@ impl BlockGetter for TickBlocks<'_> {
     fn brightness(&self, x: i32, y: i32, z: i32) -> Option<u8> {
         self.source?;
         Some(SpawnEnv::light(self, x, y, z))
+    }
+
+    fn sky_light_level(&self, x: i32, y: i32, z: i32) -> Option<u8> {
+        self.source?.sky_and_block(x, y, z).map(|(sky, _)| sky)
+    }
+
+    /// `Level.isRainingAt` minus the global weather: full sky light, nothing motion-blocking at
+    /// or above `y`, and a biome whose precipitation at `y` is rain.
+    fn rain_at(&self, x: i32, y: i32, z: i32) -> Option<bool> {
+        let source = self.source?;
+        let (sky, _) = source.sky_and_block(x, y, z)?;
+        if sky < 15 {
+            return Some(false);
+        }
+        let top = source.heightmap_y(x, z, ferrite_world::HeightmapKind::MotionBlocking)? + 1;
+        if top > y {
+            return Some(false);
+        }
+        let biome = source.biome_name(x, y, z)?;
+        Some(super::random_tick::biome_rains_at(&biome, y))
     }
 
     fn block_state(&self, x: i32, y: i32, z: i32) -> Option<u16> {
@@ -1689,7 +1716,7 @@ pub struct Region {
     /// paths that do not receive [`SurvivalRules`] still honour it.
     universal_anger: bool,
     /// UUIDs this region last published into `TickContext::command_entities`.
-    published_entities: HashSet<Uuid>,
+    published_entities: super::entity_index::OwnedSet,
     /// Entity UUIDs this region last published into the command index.
     published_facts: HashSet<Uuid>,
     /// Hives destroyed by anything but a player, with the occupants taken when the block entity
@@ -1705,9 +1732,14 @@ pub struct Region {
     scratch_entity_keys: Vec<ferrite_entity::EntityKey>,
     scratch_targets: Vec<ai::Target>,
     scratch_mob_players: HashMap<Uuid, ferrite_math::Vec3>,
-    scratch_mob_held: HashMap<Uuid, [Option<&'static str>; 2]>,
+    scratch_mob_held: FxMap<Uuid, [Option<&'static str>; 2]>,
+    scratch_mob_sleepers: FxSet<Uuid>,
+    scratch_mob_positions: Vec<ferrite_math::Vec3>,
+    scratch_holder_positions: Vec<(Uuid, ferrite_math::Vec3)>,
     scratch_mob_falling: Vec<(ferrite_entity::EntityKey, f32)>,
     ai_scratch: ai::AiScratch,
+    /// The mob whose blast is being applied, named in the death message of a player it kills.
+    explosion_source: Option<Uuid>,
 }
 impl RegionData for Region {
     fn merge(&mut self, mut other: Self) {
@@ -1854,7 +1886,7 @@ impl RegionData for Region {
             gen_checked: HashSet::new(),
             profile_slot: None,
             timings: self.timings.clone(),
-            published_entities: HashSet::new(),
+            published_entities: Default::default(),
             published_facts: HashSet::new(),
             pending_hive_breaks: hive_breaks,
             scratch_ids: Vec::new(),
@@ -1865,7 +1897,11 @@ impl RegionData for Region {
             scratch_entity_keys: Vec::new(),
             scratch_targets: Vec::new(),
             scratch_mob_players: HashMap::new(),
-            scratch_mob_held: HashMap::new(),
+            scratch_mob_held: FxMap::default(),
+            scratch_mob_sleepers: FxSet::default(),
+            scratch_mob_positions: Vec::new(),
+            scratch_holder_positions: Vec::new(),
+            explosion_source: None,
             scratch_mob_falling: Vec::new(),
             ai_scratch: ai::AiScratch::default(),
         };
@@ -4326,6 +4362,24 @@ impl Player {
     /// immunity checks of `Player.isInvulnerableTo`.
     pub(crate) fn hurt(&mut self, kind: DamageKind, amount: f32) -> bool {
         self.hurt_with_exhaustion(kind, amount, 0.1)
+    }
+
+    /// [`hurt`](Self::hurt) with the death message the hit leaves when it kills: vanilla
+    /// `DamageSource.getLocalizedDeathMessage` names the attacker (`Alice was slain by Zombie`).
+    pub(crate) fn hurt_with_message(
+        &mut self,
+        kind: DamageKind,
+        amount: f32,
+        message: Option<String>,
+    ) -> bool {
+        if message.is_some() {
+            self.survival.death_message = message;
+        }
+        let hurt = self.hurt(kind, amount);
+        if !self.survival.dead {
+            self.survival.death_message = None;
+        }
+        hurt
     }
 
     pub(crate) fn hurt_with_exhaustion(
@@ -7646,6 +7700,66 @@ impl Region {
             if inside_mask.is_empty() {
                 continue;
             }
+            // Vanilla `LevelChunk.postProcessGeneration` runs the fluid tick of every generated
+            // fluid that the aquifer left next to open space. Fluid placed by worldgen never got
+            // a tick here, so a pool or waterfall beside a cave opening stayed frozen until a
+            // neighbour changed. Any liquid with a cell below or beside it that can hold the
+            // fluid is woken; a settled pool just runs one no-op tick.
+            let fluid_wakes = source.with_loaded_chunk(chunk.0, chunk.1, |loaded| {
+                let min = loaded.min_y();
+                let mut out: Vec<(i32, i32, i32)> = Vec::new();
+                for (index, section) in loaded.sections().iter().enumerate() {
+                    if !section
+                        .blocks()
+                        .palette()
+                        .iter()
+                        .any(|&state| ferrite_fluid::is_liquid_block(state))
+                    {
+                        continue;
+                    }
+                    let base = min + index as i32 * 16;
+                    for y in base..base + 16 {
+                        for z in 0..16u8 {
+                            for x in 0..16u8 {
+                                let Some(state) = loaded.block(x, y, z) else {
+                                    continue;
+                                };
+                                if !ferrite_fluid::is_liquid_block(state) {
+                                    continue;
+                                }
+                                let fluid = ferrite_fluid::fluid_state(state);
+                                // A source starts every flow; flowing cells already settled.
+                                if !fluid.source {
+                                    continue;
+                                }
+                                let kind = fluid.kind;
+                                let open = |nx: i32, ny: i32, nz: i32| {
+                                    if !(0..16).contains(&nx) || !(0..16).contains(&nz) {
+                                        return false;
+                                    }
+                                    loaded.block(nx as u8, ny, nz as u8).is_some_and(|n| {
+                                        !ferrite_fluid::is_liquid_block(n)
+                                            && ferrite_fluid::can_hold_fluid(n, kind)
+                                    })
+                                };
+                                let (ix, iz) = (i32::from(x), i32::from(z));
+                                if open(ix, y - 1, iz)
+                                    || open(ix + 1, y, iz)
+                                    || open(ix - 1, y, iz)
+                                    || open(ix, y, iz + 1)
+                                    || open(ix, y, iz - 1)
+                                {
+                                    out.push((chunk.0 * 16 + ix, y, chunk.1 * 16 + iz));
+                                }
+                            }
+                        }
+                    }
+                }
+                out
+            });
+            for pos in fluid_wakes.unwrap_or_default() {
+                self.schedule_fluid(pos);
+            }
             let (x0, z0) = (chunk.0 * 16, chunk.1 * 16);
             for (dx, dz) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
                 let outside_chunk = ChunkPos(chunk.0 + dx, chunk.1 + dz);
@@ -8825,25 +8939,53 @@ impl Region {
         self.tick_mobs_with_owner_attacks(ctx, blocks, &[]);
     }
 
+    /// Locks the game state and rules for one mob pass. `Region::tick` already holds both
+    /// readings and calls [`Region::tick_mobs_with_env`] directly.
+    #[cfg(test)]
     fn tick_mobs_with_owner_attacks(
         &mut self,
         ctx: &TickContext,
         blocks: &TickBlocks<'_>,
         owner_attacks: &[(Uuid, ferrite_entity::EntityKey)],
     ) {
+        let (clock_time, game_time, difficulty) = {
+            let state = lock_game_state(&ctx.state, ctx.profiler.as_deref());
+            (state.clock_time, state.game_time, state.difficulty)
+        };
+        let (spawn_rules, griefing) = {
+            let rules = ctx.rules.lock().unwrap_or_else(|error| error.into_inner());
+            (
+                SurvivalRules::from(&rules),
+                rules.get_bool("mob_griefing").unwrap_or(true),
+            )
+        };
+        let env = MobTickEnv {
+            clock_time,
+            game_time,
+            difficulty,
+            griefing,
+        };
+        self.tick_mobs_with_env(ctx, blocks, owner_attacks, &env, &spawn_rules);
+    }
+
+    fn tick_mobs_with_env(
+        &mut self,
+        ctx: &TickContext,
+        blocks: &TickBlocks<'_>,
+        owner_attacks: &[(Uuid, ferrite_entity::EntityKey)],
+        env: &MobTickEnv,
+        spawn_rules: &SurvivalRules,
+    ) {
         self.tick_inhabited();
         // The villager schedule runs before AI so each villager has this tick's activity and
         // destination. `/tick freeze` already guards this call at the region level.
-        let (day_time, game_time, difficulty, hard, peaceful) = {
-            let state = lock_game_state(&ctx.state, ctx.profiler.as_deref());
-            (
-                state.clock_time,
-                state.game_time,
-                state.difficulty,
-                state.difficulty == 3,
-                state.difficulty == 0,
-            )
-        };
+        let (day_time, game_time, difficulty, hard, peaceful) = (
+            env.clock_time,
+            env.game_time,
+            env.difficulty,
+            env.difficulty == 3,
+            env.difficulty == 0,
+        );
         ferrite_entity::villager::tick_all(&mut self.entities, blocks, day_time, game_time);
         // Breeding checks are cheap but pairwise, so run them on a slow cadence.
         if game_time % 20 == 0 {
@@ -8918,36 +9060,54 @@ impl Region {
                     )
                 }),
         );
+        // One pass over the region's mobs gathers everything the steps below would each scan
+        // for: which cross-region tables the AI reads, fall distances (captured before the AI
+        // resets them on landing; the turtle-egg fall-on rule needs to know the mob fell this
+        // tick), and the candidates for the snow golem / piglin / trader / leash steps.
         let mut has_enderman = false;
         let mut needs_player_info = false;
+        let mut has_trader = false;
+        let mut has_leash_candidate = false;
+        let mut falling = std::mem::take(&mut self.scratch_mob_falling);
+        falling.clear();
+        let mut conversions = std::mem::take(&mut self.scratch_entity_keys);
+        conversions.clear();
         for &key in self.entities.keys() {
-            if let Some(m) = mob::state(&self.entities, key) {
-                match m.kind {
-                    MobKind::Enderman => has_enderman = true,
-                    MobKind::Piglin | MobKind::Witch | MobKind::Fox => needs_player_info = true,
-                    _ => {}
+            let Some(m) = mob::state(&self.entities, key) else {
+                continue;
+            };
+            match m.kind {
+                MobKind::Enderman => has_enderman = true,
+                MobKind::Piglin => {
+                    needs_player_info = true;
+                    conversions.push(key);
                 }
-                if has_enderman && needs_player_info {
-                    break;
-                }
+                MobKind::Witch | MobKind::Fox => needs_player_info = true,
+                MobKind::SnowGolem => conversions.push(key),
+                MobKind::WanderingTrader | MobKind::TraderLlama => has_trader = true,
+                _ => {}
+            }
+            has_leash_candidate |= m.leash.is_some();
+            if m.fall_distance > 0.0 {
+                falling.push((key, m.fall_distance));
             }
         }
         // Only clone the global 400-player snapshot table when a mob in this region reads it.
         let player_info = if needs_player_info {
             super::targeting::snapshots()
         } else {
-            HashMap::new()
+            Default::default()
         };
         let bright_outside = is_bright_outside(ctx.dimension, day_time);
-        // The AI `MobRules` binding shadows `rules` below, so the survival rules the
-        // natural-spawn section needs are snapshotted here (live `/gamerule` values).
-        let (spawn_rules, mob_griefing) = {
-            let rules = ctx.rules.lock().unwrap_or_else(|error| error.into_inner());
-            (
-                SurvivalRules::from(&rules),
-                rules.get_bool("mob_griefing").unwrap_or(true),
-            )
-        };
+        let mob_griefing = env.griefing;
+        let mut sleepers = std::mem::take(&mut self.scratch_mob_sleepers);
+        sleepers.clear();
+        sleepers.extend(
+            self.players
+                .iter()
+                .filter(|(_, p)| p.sleeping.is_some())
+                .map(|(&id, _)| id),
+        );
         let rules = ai::MobRules {
             untargetable: super::targeting::untargetable(),
             player_info,
@@ -8957,36 +9117,26 @@ impl Region {
             gazes: if has_enderman {
                 super::targeting::gazes()
             } else {
-                HashMap::new()
+                Default::default()
             },
             held_items,
             raining: ctx.raining,
             // Daylight only exists in the overworld during daytime ticks.
             monsters_burn: bright_outside,
             bright_outside: Some(bright_outside),
-            sleepers: self
-                .players
-                .iter()
-                .filter(|(_, p)| p.sleeping.is_some())
-                .map(|(&id, _)| id)
-                .collect(),
+            sleepers,
             griefing: mob_griefing,
         };
-        // Capture fall distance before AI resets it on landing; the turtle-egg fall-on rule
-        // needs to know that the mob actually fell this tick.
-        let mut falling = std::mem::take(&mut self.scratch_mob_falling);
-        falling.clear();
-        falling.extend(self.entities.keys().iter().filter_map(|&key| {
-            let state = mob::state(&self.entities, key)?;
-            (state.fall_distance > 0.0).then_some((key, state.fall_distance))
-        }));
         let mut targets = std::mem::take(&mut self.scratch_targets);
         targets.clear();
         targets.extend(players.iter().map(|(&uuid, &pos)| ai::Target { uuid, pos }));
         self.scratch_mob_players = players;
         let trading = self.trading_traders();
-        self.tick_trader_lifetimes(&trading, ctx);
-        let has_leashes = self.has_leashes();
+        if has_trader {
+            self.tick_trader_lifetimes(&trading, ctx);
+        }
+        // Nothing in between adds a lead, so a region whose mobs held none above still has none.
+        let has_leashes = has_leash_candidate && self.has_leashes();
         let holders = if has_leashes {
             // A test world's clock must not prune another test's last sighting.
             #[cfg(test)]
@@ -8998,19 +9148,13 @@ impl Region {
         if has_leashes {
             self.refresh_leash_ids(ctx, &holders);
         }
-        let holder_positions: Vec<(Uuid, ferrite_math::Vec3)> = if has_leashes {
-            holders
-                .iter()
-                .map(|(holder, (pos, _))| (*holder, *pos))
-                .collect()
-        } else {
-            Vec::new()
-        };
+        let mut holder_positions = std::mem::take(&mut self.scratch_holder_positions);
+        holder_positions.clear();
+        if has_leashes {
+            holder_positions.extend(holders.iter().map(|(holder, (pos, _))| (*holder, *pos)));
+        }
         let piglin_safe = ctx.dimension == super::Dimension::Nether;
-        let mut keys = std::mem::take(&mut self.scratch_entity_keys);
-        keys.clear();
-        keys.extend_from_slice(self.entities.keys());
-        for &key in &keys {
+        for &key in &conversions {
             if let Some(mob_state) = mob::state(&self.entities, key) {
                 if mob_state.kind == MobKind::SnowGolem
                     && !mob_state.is_dead()
@@ -9037,6 +9181,7 @@ impl Region {
                 }
             }
         }
+        self.scratch_entity_keys = conversions;
         let events = ai::tick_full_with_scratch(
             &mut self.entities,
             blocks,
@@ -9047,7 +9192,9 @@ impl Region {
             &mut self.rng,
             &mut self.ai_scratch,
         );
-        let positions: Vec<_> = targets.iter().map(|target| target.pos).collect();
+        let mut positions = std::mem::take(&mut self.scratch_mob_positions);
+        positions.clear();
+        positions.extend(targets.iter().map(|target| target.pos));
         let moon = super::variants::moon_brightness(day_time);
         self.scratch_targets = targets;
         for event in events {
@@ -9148,7 +9295,7 @@ impl Region {
                     sound,
                     volume,
                     pitch,
-                } => self.play_sound_near(at, sound, volume, pitch),
+                } => self.play_sound_near_with_source(at, sound, volume, pitch, 5),
                 ai::MobEvent::Arrow {
                     from,
                     direction,
@@ -9545,11 +9692,12 @@ impl Region {
                 ai::MobEvent::SetDoor { at, open } => self.set_door_open(ctx, at, open),
                 ai::MobEvent::SilverfishMerge { key, at } => self.silverfish_merge(ctx, key, at),
                 ai::MobEvent::SilverfishWake { center } => self.silverfish_wake(ctx, center),
-                ai::MobEvent::Hiss { at } => self.play_sound_near(
+                ai::MobEvent::Hiss { at } => self.play_sound_near_with_source(
                     at,
                     ferrite_entity::creeper::HISS_SOUND,
                     ferrite_entity::creeper::HISS_VOLUME,
                     ferrite_entity::creeper::HISS_PITCH,
+                    5, // SoundSource.HOSTILE
                 ),
                 ai::MobEvent::Status { key, status } => self.broadcast_status(ctx, key, status),
                 ai::MobEvent::Bred(bred) => {
@@ -9566,7 +9714,7 @@ impl Region {
                             .push((player, bred.kind.name()));
                     }
                 }
-                ai::MobEvent::Explode { center, power } => {
+                ai::MobEvent::Explode { center, power, by } => {
                     // Vanilla `ExplosionInteraction.TNT`/`MOB` becomes `NONE` outside
                     // `mobGriefing`; the blast then only pushes entities.
                     let (griefing, decay) = ctx
@@ -9579,6 +9727,7 @@ impl Region {
                             )
                         })
                         .unwrap_or((true, true));
+                    self.explosion_source = by;
                     self.explode_with_decay(
                         [center.x, center.y, center.z],
                         power,
@@ -9586,6 +9735,7 @@ impl Region {
                         decay,
                         ctx,
                     );
+                    self.explosion_source = None;
                     if let Some(source) = ctx.source.as_deref() {
                         let mut broken = Vec::new();
                         self.apply_neighbor_updates(source, ctx, &mut broken);
@@ -9792,7 +9942,12 @@ impl Region {
         let held: HashSet<ChunkPos> = self.held_chunks.keys().copied().collect();
         let spawn_env = RegionSpawnEnv {
             blocks,
-            sky_darken: sky_darken(ctx.dimension, clock_time, ctx.raining),
+            sky_darken: sky_darken(
+                ctx.dimension,
+                clock_time,
+                if ctx.raining { 1.0 } else { 0.0 },
+                if thundering { 1.0 } else { 0.0 },
+            ),
             dimension: ctx.dimension,
             thundering,
             seed,
@@ -10322,9 +10477,98 @@ impl Region {
         self.tick_end_fight(ctx);
         ferrite_entity::dragon::heal_from_crystals(&mut self.entities);
         self.tick_zombie_villager_curing(ctx);
-        let ai::MobRules { held_items, .. } = rules;
+        self.play_mob_sounds();
+        let ai::MobRules {
+            held_items,
+            sleepers,
+            ..
+        } = rules;
         self.scratch_mob_held = held_items;
+        self.scratch_mob_sleepers = sleepers;
+        self.scratch_mob_positions = positions;
+        self.scratch_holder_positions = holder_positions;
     }
+    /// `DamageSource` party of the mob at `key`: its custom name, else its translated type name.
+    fn mob_party(&self, key: ferrite_entity::EntityKey) -> Option<super::damage_source::Party> {
+        let data = self.entities.data(key)?;
+        let kind = data.mob.as_ref()?.kind;
+        Some(super::damage_source::Party {
+            name: data
+                .custom_name
+                .clone()
+                .unwrap_or_else(|| entity_type_name(kind.name())),
+            living: true,
+            player: false,
+            named_weapon: None,
+        })
+    }
+
+    /// The party of whoever has `uuid`: a player of this region or a mob in its store.
+    fn party_by_uuid(&self, uuid: Uuid) -> Option<super::damage_source::Party> {
+        if let Some(p) = self.players.get(&uuid) {
+            return Some(super::damage_source::Party {
+                name: p.name.clone(),
+                living: true,
+                player: true,
+                named_weapon: None,
+            });
+        }
+        let key = self
+            .entities
+            .keys()
+            .iter()
+            .copied()
+            .find(|&key| self.entities.data(key).is_some_and(|d| d.uuid == uuid))?;
+        self.mob_party(key)
+    }
+
+    /// The death message of `victim` for a hit of damage type `type_id`, `direct` being the
+    /// entity that touched the victim (an arrow) and `causing` the one responsible (its shooter).
+    fn named_death_message(
+        victim: &str,
+        type_id: &str,
+        direct: Option<super::damage_source::Party>,
+        causing: Option<super::damage_source::Party>,
+    ) -> Option<String> {
+        let props = super::damage_source::props(type_id)?;
+        let source = super::damage_source::Source::new(type_id, direct, causing);
+        Some(super::damage_source::death_message(
+            &props, victim, &source, None,
+        ))
+    }
+
+    /// Death message of a projectile hit: `death.attack.<type>` naming the shooter.
+    fn projectile_death_message(
+        &self,
+        victim: Uuid,
+        type_id: &str,
+        projectile: &str,
+        owner: Option<Uuid>,
+    ) -> Option<String> {
+        let name = self.players.get(&victim)?.name.clone();
+        let direct = super::damage_source::Party {
+            name: entity_type_name(projectile),
+            living: false,
+            player: false,
+            named_weapon: None,
+        };
+        let causing = owner.and_then(|uuid| self.party_by_uuid(uuid));
+        Self::named_death_message(&name, type_id, Some(direct), causing)
+    }
+
+    /// Plays the hurt and death sounds `mob::hurt_with` queued this tick (`LivingEntity.hurtServer`
+    /// plays `getHurtSound` or, on a lethal hit, `getDeathSound`, with `getVoicePitch` and the
+    /// mob's own `SoundSource`).
+    fn play_mob_sounds(&mut self) {
+        for sound in self.entities.take_mob_sounds() {
+            let name = mob_voice_sound(sound.kind, sound.death);
+            let jitter = (self.rng.next_f32() - self.rng.next_f32()) * 0.2;
+            let pitch = jitter + if sound.baby { 1.5 } else { 1.0 };
+            let source = if sound.kind.is_hostile() { 5 } else { 6 };
+            self.play_sound_near_with_source(sound.pos, &name, 1.0, pitch, source);
+        }
+    }
+
     /// Starts the fight when a player is in the end, and stands the crystals on the spikes.
     fn tick_end_fight(&mut self, ctx: &TickContext) {
         let Some(source) = ctx.source.as_deref() else {
@@ -15343,13 +15587,12 @@ impl Region {
                 );
             }
             let hit_any = !hurt_keys.is_empty() || !pvp_hits.is_empty();
-            for (key, critical, swept, died, strength) in hurt_keys {
+            for (key, critical, swept, _died, strength) in hurt_keys {
                 let Some(data) = self.entities.data(key) else {
                     continue;
                 };
                 let id = VarInt(data.id);
                 let yaw = data.yaw;
-                let mob_kind = data.mob.map(|m| m.kind);
                 let mob_pos = self.entities.pos(key);
                 let players = &self.players;
                 tracker::broadcast(
@@ -15377,15 +15620,8 @@ impl Region {
                         "minecraft:entity.player.attack.weak"
                     };
                     self.play_sound_near(pos, attack_sound, 1.0, 1.0);
-                    if let Some(kind) = mob_kind {
-                        let sound = if died {
-                            mob_death_sound(kind)
-                        } else {
-                            mob_hurt_sound(kind)
-                        };
-                        let source = if kind.is_hostile() { 5 } else { 6 };
-                        self.play_sound_near_with_source(pos, sound, 1.0, 1.0, source);
-                    }
+                    // The mob's own hurt or death sound is queued by `mob::hurt_with` and played by
+                    // `play_mob_sounds`, like every other damage source.
                 }
             }
             for (victim_uuid, pvp_dmg, fire_lvl, kb_lvl) in pvp_hits {
@@ -15966,6 +16202,18 @@ impl Region {
         launch_y: f64,
         poison_ticks: i32,
     ) {
+        // `death.attack.mob`: "<victim> was slain by <attacker>".
+        let message = attacker
+            .filter(|_| kind == DamageKind::Mob)
+            .and_then(|key| {
+                let victim = self.players.get(&uuid)?.name.clone();
+                Self::named_death_message(
+                    &victim,
+                    "minecraft:mob_attack",
+                    self.mob_party(key),
+                    None,
+                )
+            });
         let Some(p) = self.players.get_mut(&uuid) else {
             return;
         };
@@ -15980,7 +16228,7 @@ impl Region {
             self.play_sound_near(shield_pos, "minecraft:item.shield.block", 1.0, 1.0);
             return;
         }
-        if p.hurt(kind, amount) {
+        if p.hurt_with_message(kind, amount, message) {
             // Vanilla `Mob.doHurtTarget` knocks the hurt player away from the attacker.
             let dx = p.pos[0] - from.x;
             let dz = p.pos[2] - from.z;
@@ -16394,6 +16642,12 @@ impl Region {
             self.universal_anger,
         );
         for hit in arrow_hits {
+            let message = self.projectile_death_message(
+                hit.uuid,
+                "minecraft:arrow",
+                "minecraft:arrow",
+                hit.owner,
+            );
             if let Some(p) = self.players.get_mut(&hit.uuid) {
                 if p.blocking && p.shield_disabled == 0 {
                     p.shield_disabled = 5;
@@ -16407,7 +16661,7 @@ impl Region {
                             ..Default::default()
                         },
                     );
-                } else if p.hurt(DamageKind::Arrow, hit.damage) {
+                } else if p.hurt_with_message(DamageKind::Arrow, hit.damage, message) {
                     if hit.flame {
                         p.survival.fire_ticks = p.survival.fire_ticks.max(100);
                     }
@@ -16569,13 +16823,19 @@ impl Region {
                 let at = landing.pos;
                 match landing.hit {
                     arrow::HitTarget::Player(target) => {
+                        let message = self.projectile_death_message(
+                            target,
+                            "minecraft:fireball",
+                            "minecraft:small_fireball",
+                            landing.owner,
+                        );
                         if let Some(p) = self.players.get_mut(&target) {
                             if p.blocks_damage_from([at.x, at.y, at.z]) {
                                 p.shield_disabled = 5;
                             } else {
                                 let prev_fire = p.survival.fire_ticks;
                                 p.survival.fire_ticks = prev_fire.max(100);
-                                if !p.hurt(DamageKind::Fireball, 5.0) {
+                                if !p.hurt_with_message(DamageKind::Fireball, 5.0, message) {
                                     p.survival.fire_ticks = prev_fire;
                                 }
                             }
@@ -18737,7 +18997,25 @@ impl Region {
                     );
                     self.entities.insert(record);
                 }
-                super::dispenser::Action::Throw { .. } | super::dispenser::Action::Drop { .. } => {
+                super::dispenser::Action::Throw {
+                    kind,
+                    pos,
+                    direction,
+                } => {
+                    let velocity = super::dispenser::shoot_velocity(
+                        direction,
+                        super::dispenser::PROJECTILE_POWER,
+                        super::dispenser::PROJECTILE_UNCERTAINTY,
+                        &mut self.rng,
+                    );
+                    self.entities.insert(arrow::new_thrown(
+                        kind,
+                        ferrite_math::Vec3::new(pos[0], pos[1], pos[2]),
+                        ferrite_math::Vec3::new(velocity[0], velocity[1], velocity[2]),
+                        None,
+                    ));
+                }
+                super::dispenser::Action::Drop { .. } => {
                     if let Some(record) = super::dispenser::item_entity(&action, &mut self.rng) {
                         self.entities.insert(record);
                     }
@@ -19359,15 +19637,24 @@ impl Region {
         self.explode_by_decay(center, power, breaks, None, decay, ctx);
     }
 
-    /// Vanilla `ServerExplosion` finalization: level event 2000 at the centre, with data 1 for a
-    /// blast of radius 2 or more (the larger particle); the client plays the explosion sound from
-    /// the same event, so every player within 64 blocks hears and sees it.
-    fn explosion_effects(&self, center: [f64; 3], power: f32) {
-        let at = ferrite_protocol::types::BlockPos::new(
-            center[0].floor() as i32,
-            center[1].floor() as i32,
-            center[2].floor() as i32,
+    /// Vanilla `ServerExplosion` finalization sends `ClientboundExplodePacket`, whose client
+    /// handler plays `entity.generic.explode` at volume 4 and pitch
+    /// `(1 + (random - random) * 0.2) * 0.7` and spawns an `explosion_emitter` (power 2 or more)
+    /// or `explosion` particle at the centre. Ferrite has no explode packet, so the same two
+    /// effects go out as a sound and a particle packet to every player within 64 blocks.
+    /// (Level event 2000, used before, is the dispenser smoke puff, not an explosion.)
+    fn explosion_effects(&mut self, center: [f64; 3], power: f32) {
+        let sound = ferrite_data::registries::id(
+            "minecraft:sound_event",
+            "minecraft:entity.generic.explode",
         );
+        let particle_name = if power >= 2.0 {
+            "minecraft:explosion_emitter"
+        } else {
+            "minecraft:explosion"
+        };
+        let particle = ferrite_data::registries::id("minecraft:particle_type", particle_name);
+        let pitch = (1.0 + (self.rng.next_f32() - self.rng.next_f32()) * 0.2) * 0.7;
         for p in self.players.values() {
             let dx = p.pos[0] - center[0];
             let dy = p.pos[1] - center[1];
@@ -19375,15 +19662,43 @@ impl Region {
             if dx * dx + dy * dy + dz * dz > 64.0 * 64.0 {
                 continue;
             }
-            send(
-                p,
-                &LevelEvent {
-                    event: 2000,
-                    location: at.pack(),
-                    data: i32::from(power >= 2.0),
-                    global: false,
-                },
-            );
+            if let Some(sound) = sound {
+                send(
+                    p,
+                    &SoundEffect {
+                        sound: super::commands_extras::sound_holder(sound),
+                        source: VarInt(2), // SoundSource.BLOCKS
+                        x: (center[0] * 8.0) as i32,
+                        y: (center[1] * 8.0) as i32,
+                        z: (center[2] * 8.0) as i32,
+                        volume: 4.0,
+                        pitch,
+                        seed: 0,
+                    },
+                );
+            }
+            if let Some(particle) = particle {
+                send(
+                    p,
+                    &ferrite_protocol::packets::play::LevelParticles {
+                        particle: ferrite_protocol::types::ParticleOptions::new(particle),
+                        long_distance: true,
+                        always_show: true,
+                        x: center[0],
+                        y: center[1],
+                        z: center[2],
+                        // Count 0 spawns one particle whose velocity is the offset times `speed`.
+                        velocity_x: 1.0,
+                        velocity_y: 0.0,
+                        velocity_z: 0.0,
+                        speed: 1.0,
+                        speed_y: 1.0,
+                        speed_z: 1.0,
+                        count: VarInt(0),
+                        randomization: VarInt(0),
+                    },
+                );
+            }
         }
     }
 
@@ -19417,6 +19732,14 @@ impl Region {
         let Some(source) = ctx.source.as_deref() else {
             return;
         };
+        if let Some(arc) = ctx.source.as_ref() {
+            super::explosion::ensure_reach_loaded(
+                arc,
+                center,
+                power,
+                std::time::Duration::from_millis(250),
+            );
+        }
         // Players are not in the entity store; vanilla pushes them like any other entity.
         let hits: Vec<(Uuid, Option<[f64; 3]>, f32)> = self
             .players
@@ -19437,9 +19760,23 @@ impl Region {
             })
             .collect();
         for (uuid, impulse, damage) in hits {
+            // `Explosion.getDefaultDamageSource`: a mob's blast is `player_explosion`
+            // ("was blown up by Creeper"), a bare blast `explosion` ("blew up").
+            let explosion_message = self.players.get(&uuid).and_then(|victim| {
+                let causing = self
+                    .explosion_source
+                    .or(killer)
+                    .and_then(|uuid| self.party_by_uuid(uuid));
+                let type_id = if causing.is_some() {
+                    "minecraft:player_explosion"
+                } else {
+                    "minecraft:explosion"
+                };
+                Self::named_death_message(&victim.name, type_id, causing.clone(), causing)
+            });
             if let Some(p) = self.players.get_mut(&uuid) {
                 if damage > 0.0 {
-                    p.hurt(DamageKind::Explosion, damage);
+                    p.hurt_with_message(DamageKind::Explosion, damage, explosion_message);
                 }
                 if let Some(impulse) = impulse {
                     send(
@@ -19511,8 +19848,8 @@ impl Region {
         for pos in chained {
             self.explode_by_decay([pos.x, pos.y + 1.0, pos.z], 6.0, true, killer, decay, ctx);
         }
-        // Vanilla `ServerExplosion` finalizes the explosion even when blocks are kept: level
-        // event 2000 makes the client show the particles and play the explosion sound.
+        // Vanilla `ServerExplosion` finalizes the explosion even when blocks are kept:
+        // the explosion sound and particle reach the clients either way.
         self.explosion_effects(center, power);
         if !breaks {
             return;
@@ -19692,16 +20029,25 @@ impl Region {
                 }
                 _ => 0,
             };
-            let record = bobber::cast(p.uuid, p.entity, eye, p.yaw, p.pitch, lure, &mut self.rng);
+            let mut record =
+                bobber::cast(p.uuid, p.entity, eye, p.yaw, p.pitch, lure, &mut self.rng);
+            if let Some(state) = record.data.bobber.as_mut() {
+                state.luck = super::drops::rod_luck_of_the_sea(&rod).max(0);
+            }
             self.entities.insert(record);
             return;
         };
         let at = self.entities.pos(key).unwrap_or(eye);
+        let hook = self.entities.data(key).and_then(|data| data.bobber);
         let Some(outcome) = bobber::reel(&mut self.entities, key, feet) else {
             return;
         };
         if let bobber::Reel::Caught { .. } = outcome {
-            for stack in super::drops::fishing_catch(&rod, &mut self.rng) {
+            // The loot luck is the hook's Luck of the Sea level plus the player's luck.
+            let luck =
+                hook.map_or(0, |state| state.luck) as f32 + p.effects.attributes().luck as f32;
+            let open_water = hook.is_none_or(|state| state.open_water);
+            for stack in super::drops::fishing_catch(&rod, open_water, luck, &mut self.rng) {
                 // `FishingHook.retrieve` -> `FISHING_ROD_HOOKED`: the `item` predicate is tried
                 // against each caught stack.
                 super::recipe_unlock::push_plain(
@@ -19804,24 +20150,33 @@ impl Region {
         }
         // Vanilla sends a vehicle's passenger list in `ServerEntity.sendPairingData`. The ride
         // table is keyed by UUID; publish the network ids on the tracker state before pairing.
-        if super::ride::is_empty() {
-            for data in self.entities.tracking_slices_mut().3 {
-                data.tracker.passengers.clear();
-            }
-        } else {
-            self.scratch_entity_ids.clear();
-            for (uuid, player) in &self.players {
-                self.scratch_entity_ids.insert(*uuid, player.entity);
-            }
-            for data in self.entities.tracking_slices_mut().3.iter() {
-                self.scratch_entity_ids.insert(data.uuid, data.id);
-            }
-            let ids = &self.scratch_entity_ids;
-            for data in self.entities.tracking_slices_mut().3 {
-                data.tracker.passengers = super::ride::passengers_of(data.uuid)
-                    .into_iter()
-                    .filter_map(|rider| ids.get(&rider).copied())
-                    .collect();
+        for data in self.entities.tracking_slices_mut().3 {
+            data.tracker.passengers.clear();
+        }
+        if !super::ride::is_empty() {
+            let table = super::ride::passenger_table();
+            if self
+                .entities
+                .tracking_slices_mut()
+                .3
+                .iter()
+                .any(|data| table.contains_key(&data.uuid))
+            {
+                self.scratch_entity_ids.clear();
+                for (uuid, player) in &self.players {
+                    self.scratch_entity_ids.insert(*uuid, player.entity);
+                }
+                for data in self.entities.tracking_slices_mut().3.iter() {
+                    self.scratch_entity_ids.insert(data.uuid, data.id);
+                }
+                let ids = &self.scratch_entity_ids;
+                for data in self.entities.tracking_slices_mut().3 {
+                    if let Some(riders) = table.get(&data.uuid) {
+                        data.tracker
+                            .passengers
+                            .extend(riders.iter().filter_map(|rider| ids.get(rider).copied()));
+                    }
+                }
             }
         }
         let mut viewers = Vec::with_capacity(self.players.len());
@@ -20063,11 +20418,12 @@ impl Region {
                 stage.replace(timings.as_ref().map(|t| t.scope($name)));
             };
         }
-        let (rules, spectator_chunks) = {
+        let (rules, spectator_chunks, mob_griefing) = {
             let guard = ctx.rules.lock().unwrap_or_else(|error| error.into_inner());
             (
                 SurvivalRules::from(&guard),
                 guard.get_bool("spectators_generate_chunks").unwrap_or(true),
+                guard.get_bool("mob_griefing").unwrap_or(true),
             )
         };
         self.universal_anger = rules.universal_anger;
@@ -20406,7 +20762,7 @@ impl Region {
             } = self;
             hoppers.tick(source, entities, rng);
         }
-        let (is_raining, entities_run, day_time, peaceful) = {
+        let (is_raining, entities_run, day_time, peaceful, game_time, difficulty) = {
             let state = lock_game_state(&ctx.state, ctx.profiler.as_deref());
             (
                 ctx.dimension == super::Dimension::Overworld
@@ -20414,7 +20770,15 @@ impl Region {
                 state.more.tick.simulating(),
                 state.clock_time,
                 state.difficulty == 0,
+                state.game_time,
+                state.difficulty,
             )
+        };
+        let mob_env = MobTickEnv {
+            clock_time: day_time,
+            game_time,
+            difficulty,
+            griefing: mob_griefing,
         };
         stage!("fire");
         // Vanilla `FireBlock.tick` runs on scheduled ticks and changes blocks through the same
@@ -20546,7 +20910,7 @@ impl Region {
                 self.land_tridents();
                 self.tick_potion_clouds();
                 self.tick_mob_effects(ctx);
-                self.tick_mobs_with_owner_attacks(ctx, &blocks, &owner_attacks);
+                self.tick_mobs_with_env(ctx, &blocks, &owner_attacks, &mob_env, &rules);
                 self.tick_allays(ctx, &blocks);
                 self.tick_mob_pickups(ctx);
             } else {
@@ -20597,6 +20961,7 @@ impl Region {
                 &blocks,
                 ctx.dimension,
                 rules.raids,
+                lock_game_state(&ctx.state, ctx.profiler.as_deref()).difficulty,
             );
             self.trial_spawners.tick(
                 &mut self.entities,
@@ -22311,23 +22676,75 @@ fn is_air_state(state: u16) -> bool {
         && ferrite_data::block_props::get(state).is_air
 }
 
-/// Vanilla sky darkness (`Level.getSkyDarken` approximation): 0 in clear Overworld day,
-/// transitioning through dusk/dawn to 11 at night (and +2 during rain).
-fn sky_darken(dimension: super::Dimension, day_time: i64, raining: bool) -> u8 {
-    if dimension != super::Dimension::Overworld {
-        return 0;
-    }
-    let t = day_time.rem_euclid(24_000);
-    let base = if !(12_000..23_800).contains(&t) {
-        0
-    } else if t < 13_188 {
-        (((t - 12_000) * 11) / (13_188 - 12_000)) as u8
-    } else if t <= 22_812 {
-        11
-    } else {
-        (((23_800 - t) * 11) / (23_800 - 22_812)) as u8
+/// `Mth.lerp(delta, start, end)` in single precision, like the jar.
+fn lerp_f32(delta: f32, start: f32, end: f32) -> f32 {
+    start + delta * (end - start)
+}
+
+/// The `minecraft:gameplay/sky_light_level` track of `minecraft:day` (a `multiply` timeline over
+/// the 24000-tick overworld clock): `(tick, factor)` keyframes, linearly interpolated and wrapping
+/// from the last keyframe to the first of the next day.
+const SKY_LIGHT_KEYFRAMES: [(i64, f32); 4] = [
+    (133, 1.0),
+    (11_867, 1.0),
+    (13_670, 0.266_666_68),
+    (22_330, 0.266_666_68),
+];
+
+/// `EnvironmentAttributes.SKY_LIGHT_LEVEL` for a dimension, from its dimension type default
+/// (15, or the Nether's constant 4), the overworld day timeline, and the rain and thunder
+/// layers of `WeatherAttributes` (`ALPHA_BLEND` towards 4 by 0.3125 in rain, 0.52734375 in
+/// thunder, weighted by the rain level beyond the thunder level and by the thunder level).
+fn sky_light_level(
+    dimension: super::Dimension,
+    clock_time: i64,
+    rain_level: f32,
+    thunder_level: f32,
+) -> f32 {
+    let mut level = match dimension {
+        super::Dimension::Nether => 4.0_f32,
+        super::Dimension::Overworld => {
+            let period = 24_000;
+            let tick = clock_time.rem_euclid(period);
+            let first = SKY_LIGHT_KEYFRAMES[0];
+            let last = SKY_LIGHT_KEYFRAMES[SKY_LIGHT_KEYFRAMES.len() - 1];
+            // Segment `(from, to)` around `tick`, with the wrap segment shifted a day.
+            let (from, to) = if tick < first.0 {
+                ((last.0 - period, last.1), first)
+            } else if tick >= last.0 {
+                (last, (first.0 + period, first.1))
+            } else {
+                let at = SKY_LIGHT_KEYFRAMES
+                    .iter()
+                    .rposition(|(t, _)| *t <= tick)
+                    .unwrap_or(0);
+                (SKY_LIGHT_KEYFRAMES[at], SKY_LIGHT_KEYFRAMES[at + 1])
+            };
+            let alpha = (tick - from.0) as f32 / (to.0 - from.0) as f32;
+            15.0_f32 * lerp_f32(alpha, from.1, to.1)
+        }
+        _ => 15.0,
     };
-    (base + if raining { 2 } else { 0 }).min(11)
+    let rain_only = rain_level - thunder_level;
+    if dimension == super::Dimension::Overworld && rain_only > 0.0 {
+        let blended = lerp_f32(0.3125, level, 4.0);
+        level = lerp_f32(rain_only, level, blended);
+    }
+    if dimension == super::Dimension::Overworld && thunder_level > 0.0 {
+        let blended = lerp_f32(0.527_343_75, level, 4.0);
+        level = lerp_f32(thunder_level, level, blended);
+    }
+    level.clamp(0.0, 15.0)
+}
+
+/// `Level.updateSkyBrightness`: `skyDarken = (int)(15 - skyLightLevel)`.
+fn sky_darken(
+    dimension: super::Dimension,
+    clock_time: i64,
+    rain_level: f32,
+    thunder_level: f32,
+) -> u8 {
+    (15.0 - sky_light_level(dimension, clock_time, rain_level, thunder_level)) as u8
 }
 
 /// `minecraft:gameplay/surface_slime_spawn_chance` (the `moon` timeline): the moon phase's
@@ -22342,6 +22759,45 @@ fn surface_slime_chance(clock_time: i64) -> f32 {
 fn is_bright_outside(dimension: super::Dimension, day_time: i64) -> bool {
     let time_of_day = day_time.rem_euclid(24_000);
     dimension == super::Dimension::Overworld && !(12_542..23_460).contains(&time_of_day)
+}
+
+/// The English display name of an entity type (`entity.minecraft.zombie` -> `Zombie`).
+fn entity_type_name(id: &str) -> String {
+    let key = format!("entity.{}", id.replace(':', "."));
+    super::commands::translate_key(&key, &[]).unwrap_or_else(|| {
+        id.trim_start_matches("minecraft:")
+            .split('_')
+            .map(|word| {
+                let mut chars = word.chars();
+                chars
+                    .next()
+                    .map(|c| c.to_uppercase().chain(chars).collect::<String>())
+                    .unwrap_or_default()
+            })
+            .collect::<Vec<_>>()
+            .join(" ")
+    })
+}
+
+/// The `getHurtSound` / `getDeathSound` of `kind`: the kind's own `entity.<name>.hurt|death`
+/// event when the registry has one, else the shared table below, else `entity.generic.*`.
+fn mob_voice_sound(kind: MobKind, death: bool) -> String {
+    let suffix = if death { "death" } else { "hurt" };
+    let short = kind.name().trim_start_matches("minecraft:");
+    let short = match short {
+        "pufferfish" => "puffer_fish",
+        other => other,
+    };
+    let own = format!("minecraft:entity.{short}.{suffix}");
+    if ferrite_data::registries::id("minecraft:sound_event", &own).is_some() {
+        return own;
+    }
+    let shared = if death {
+        mob_death_sound(kind)
+    } else {
+        mob_hurt_sound(kind)
+    };
+    shared.to_string()
 }
 
 fn mob_hurt_sound(kind: MobKind) -> &'static str {
@@ -22505,6 +22961,86 @@ mod tests {
     use super::*;
 
     #[test]
+    fn mob_kills_name_the_attacker_in_the_death_message() {
+        use super::super::damage_source::{Party, data_available};
+        if !data_available() {
+            return;
+        }
+        let party = |id: &str, living: bool| Party {
+            name: entity_type_name(id),
+            living,
+            player: false,
+            named_weapon: None,
+        };
+        assert_eq!(entity_type_name("minecraft:creeper"), "Creeper");
+        let message = |type_id: &str, direct: Option<Party>, causing: Option<Party>| {
+            Region::named_death_message("Alice", type_id, direct, causing)
+        };
+        assert_eq!(
+            message(
+                "minecraft:mob_attack",
+                Some(party("minecraft:zombie", true)),
+                None
+            )
+            .as_deref(),
+            Some("Alice was slain by Zombie")
+        );
+        assert_eq!(
+            message(
+                "minecraft:arrow",
+                Some(party("minecraft:arrow", false)),
+                Some(party("minecraft:skeleton", true))
+            )
+            .as_deref(),
+            Some("Alice was shot by Skeleton")
+        );
+        let creeper = party("minecraft:creeper", true);
+        assert_eq!(
+            message(
+                "minecraft:player_explosion",
+                Some(creeper.clone()),
+                Some(creeper)
+            )
+            .as_deref(),
+            Some("Alice was blown up by Creeper")
+        );
+        assert_eq!(
+            message(
+                "minecraft:fireball",
+                Some(party("minecraft:small_fireball", false)),
+                Some(party("minecraft:blaze", true))
+            )
+            .as_deref(),
+            Some("Alice was fireballed by Blaze")
+        );
+    }
+
+    #[test]
+    fn every_mob_has_registered_hurt_and_death_sounds() {
+        for kind in MobKind::ALL_MOBS {
+            for death in [false, true] {
+                let name = mob_voice_sound(kind, death);
+                assert!(
+                    ferrite_data::registries::id("minecraft:sound_event", &name).is_some(),
+                    "{kind:?} death={death}: {name} is not a sound event"
+                );
+            }
+        }
+        assert_eq!(
+            mob_voice_sound(MobKind::Creeper, false),
+            "minecraft:entity.creeper.hurt"
+        );
+        assert_eq!(
+            mob_voice_sound(MobKind::Creeper, true),
+            "minecraft:entity.creeper.death"
+        );
+        assert_eq!(
+            mob_voice_sound(MobKind::Stray, false),
+            "minecraft:entity.stray.hurt"
+        );
+    }
+
+    #[test]
     fn projectile_breaks_only_vanilla_may_break_blocks() {
         // Chorus flowers and decorated pots: every impact projectile.
         for kind in [
@@ -22558,24 +23094,26 @@ mod tests {
     }
 
     #[test]
-    fn sky_darken_is_zero_during_day_and_eleven_at_midnight() {
+    fn sky_darken_follows_the_sky_light_level_attribute() {
+        use super::super::Dimension::{End, Nether, Overworld};
+        // Clear day: the timeline factor is 1 from tick 133 to 11867.
+        assert_eq!(sky_darken(Overworld, 1000, 0.0, 0.0), 0);
+        assert_eq!(sky_darken(Overworld, 6000, 0.0, 0.0), 0);
+        // Night: 15 * 0.26666668 is 4, so 11 levels darker.
+        assert_eq!(sky_darken(Overworld, 18_000, 0.0, 0.0), 11);
+        // Dusk interpolates between tick 11867 (15) and 13670 (4): halfway is 9.5 -> 5.
+        assert_eq!(sky_darken(Overworld, 12_768, 0.0, 0.0), 5);
+        // Dawn wraps from 22330 (4) to 133 of the next day (15): halfway is 9.5 -> 5.
         assert_eq!(
-            sky_darken(super::super::Dimension::Overworld, 1000, false),
-            0
+            sky_darken(Overworld, 22_330 + (24_133 - 22_330) / 2, 0.0, 0.0),
+            5
         );
-        assert_eq!(
-            sky_darken(super::super::Dimension::Overworld, 6000, false),
-            0
-        );
-        assert_eq!(
-            sky_darken(super::super::Dimension::Overworld, 18000, false),
-            11
-        );
-        assert_eq!(
-            sky_darken(super::super::Dimension::Overworld, 6000, true),
-            2
-        );
-        assert_eq!(sky_darken(super::super::Dimension::Nether, 6000, false), 0);
+        // Rain blends 31.25% towards 4 (15 -> 11.5625), thunder 52.7% (15 -> 9.199).
+        assert_eq!(sky_darken(Overworld, 6000, 1.0, 0.0), 3);
+        assert_eq!(sky_darken(Overworld, 6000, 1.0, 1.0), 5);
+        // The Nether's sky light level attribute is a constant 4; the End keeps the default 15.
+        assert_eq!(sky_darken(Nether, 6000, 0.0, 0.0), 11);
+        assert_eq!(sky_darken(End, 6000, 0.0, 0.0), 0);
     }
 
     #[test]
@@ -24015,7 +24553,12 @@ mod tests {
                 .unwrap()
                 .metadata
                 .get(ferrite_entity::metadata::area_effect_cloud::PARTICLE),
-            Some(&MetaValue::Particle { id: 15, argb: None })
+            Some(&MetaValue::ParticleWithOptions(
+                ferrite_protocol::types::ParticleOptions::from_data(
+                    15,
+                    &ferrite_protocol::particle::ParticleData::Power { power: 1.0 },
+                )
+            ))
         );
 
         // 20-tick wait: ticks 1..=19 do not damage anyone.
@@ -28655,8 +29198,9 @@ mod tests {
                 ferrite_math::Vec3::new(0.5, 65.0, 0.5),
                 &mut region.rng,
             ));
-            region.tick_mobs(&ctx, &blocks);
-            for _ in 0..10 {
+            // The bow is drawn for 20 ticks before the arrow leaves, then the arrow flies.
+            for _ in 0..40 {
+                region.tick_mobs(&ctx, &blocks);
                 region.tick_arrows(&ctx);
             }
             let p = region.players.get(&victim).unwrap();
@@ -29892,6 +30436,37 @@ mod neighbor_ownership_tests {
             "the torch is not re-validated: {removed:?}"
         );
         assert_eq!(source.block(16, 64, 0), Some(id("air")));
+    }
+
+    /// Worldgen leaves water sources beside open space (cave pools, cliff edges). Vanilla's
+    /// `postProcessGeneration` ticks them once; without that they stayed frozen forever.
+    #[tokio::test]
+    async fn a_freshly_held_chunk_wakes_generated_water_that_can_flow() {
+        let source = loaded(&[(0, 0)]).await;
+        source.set_block(4, 70, 4, id("water")).unwrap();
+        source.set_block(4, 69, 4, id("air")).unwrap();
+        source.set_block(10, 70, 10, id("water")).unwrap();
+        for (x, y, z) in [
+            (10, 69, 10),
+            (11, 70, 10),
+            (9, 70, 10),
+            (10, 70, 11),
+            (10, 70, 9),
+        ] {
+            source.set_block(x, y, z, id("stone")).unwrap();
+        }
+        let mut region = Region::default();
+        region.hold_chunk(ChunkPos(0, 0));
+        let (signals, _rx) = tokio::sync::mpsc::unbounded_channel();
+        region.wake_loaded_chunks(&source, signals);
+        assert!(
+            region.fluid_ticks.contains((4, 70, 4)),
+            "water above open air was not scheduled"
+        );
+        assert!(
+            !region.fluid_ticks.contains((10, 70, 10)),
+            "enclosed water must stay asleep"
+        );
     }
 
     /// Cross region: the newly loaded chunk is the east region's, and the water that stopped at

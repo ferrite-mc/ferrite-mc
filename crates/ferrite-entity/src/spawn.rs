@@ -193,7 +193,7 @@ pub fn effective_difficulty(
     base as f32 * (0.75 + g + h)
 }
 
-pub(crate) fn is_solid(state: u16) -> bool {
+pub fn is_solid(state: u16) -> bool {
     if usize::from(state) >= ferrite_data::blocks::STATE_COUNT {
         return false;
     }

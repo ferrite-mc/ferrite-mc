@@ -92,6 +92,79 @@ pub fn wave_raiders_for_difficulty(wave: u32, difficulty: i32, is_bonus: bool) -
     raiders
 }
 
+/// `Raid.getPotentialBonusSpawns`: the extra raiders of `kind` on top of the table count.
+/// `wave` is the 1-based wave number; `difficulty` is `1 = Easy`, `2 = Normal`, `3 = Hard`.
+pub fn potential_bonus_spawns(
+    kind: MobKind,
+    rng: &mut crate::Rng,
+    wave: u32,
+    difficulty: i32,
+    is_bonus: bool,
+) -> u32 {
+    let easy = difficulty <= 1;
+    let normal = difficulty == 2;
+    let bound = match kind {
+        MobKind::Witch => {
+            if easy || wave <= 2 || wave == 4 {
+                return 0;
+            }
+            1
+        }
+        MobKind::Pillager | MobKind::Vindicator => {
+            if easy {
+                // `random.nextInt(2)` on Easy.
+                return rng.next_int(2) as u32;
+            } else if normal {
+                1
+            } else {
+                2
+            }
+        }
+        MobKind::Ravager => i32::from(!easy && is_bonus),
+        _ => 0,
+    };
+    if bound > 0 {
+        rng.next_int(bound + 1) as u32
+    } else {
+        0
+    }
+}
+
+/// One wave of a raid as `Raid.spawnGroup` builds it: the table count of every `RaiderType`
+/// (vindicator, evoker, pillager, witch, ravager - the enum order, so the first raider that can
+/// carry the banner is the wave's captain) plus the random bonus spawns.
+pub fn wave_composition(
+    wave: u32,
+    difficulty: i32,
+    is_bonus: bool,
+    rng: &mut crate::Rng,
+) -> Vec<MobKind> {
+    let base = wave_raiders_for_difficulty(wave, difficulty, is_bonus);
+    let mut raiders = Vec::with_capacity(base.len() + 4);
+    for kind in [
+        MobKind::Vindicator,
+        MobKind::Evoker,
+        MobKind::Pillager,
+        MobKind::Witch,
+        MobKind::Ravager,
+    ] {
+        let count = base.iter().filter(|k| **k == kind).count() as u32
+            + potential_bonus_spawns(kind, rng, wave + 1, difficulty, is_bonus);
+        raiders.extend(std::iter::repeat_n(kind, count as usize));
+    }
+    raiders
+}
+
+/// `Raid.findRandomSpawnPos` ring: `outer` attempts 0, 1, 2 use 2, 1, 0 times 32 blocks.
+pub fn spawn_ring_radius(outer: u32) -> f64 {
+    SPAWN_RADIUS
+        * f64::from(if outer == 0 {
+            2
+        } else {
+            2u32.saturating_sub(outer)
+        })
+}
+
 /// The raiders of one wave, in spawn order. The first raider of the first wave is the captain,
 /// whose death gives the killer Bad Omen.
 pub fn wave_raiders(wave: u32) -> Vec<MobKind> {
@@ -152,6 +225,49 @@ mod tests {
         assert_eq!(wave_raiders(0)[0], MobKind::Pillager);
         assert!(wave_raiders(2).contains(&MobKind::Witch));
         assert_eq!(RAID_DIMENSION, "overworld");
+    }
+
+    #[test]
+    fn wave_composition_adds_difficulty_bonus_in_vanilla_order() {
+        let mut rng = crate::Rng::new(3);
+        // Normal wave 1: 4 pillagers plus 0..=1 bonus pillagers and 0..=1 bonus vindicators.
+        for _ in 0..50 {
+            let wave = wave_composition(0, 2, false, &mut rng);
+            assert!(
+                wave.iter()
+                    .all(|k| matches!(k, MobKind::Pillager | MobKind::Vindicator))
+            );
+            assert!((4..=6).contains(&wave.len()), "{wave:?}");
+        }
+        // Hard wave 5 has vindicators first (captain order) and 0..=2 bonus pillagers.
+        let mut saw_bonus = false;
+        for _ in 0..100 {
+            let wave = wave_composition(4, 3, false, &mut rng);
+            assert_eq!(wave[0], MobKind::Vindicator);
+            let pillagers = wave.iter().filter(|k| **k == MobKind::Pillager).count();
+            assert!((4..=6).contains(&pillagers));
+            let witches = wave.iter().filter(|k| **k == MobKind::Witch).count();
+            // Table count 0 on wave 5, plus the 0..=1 witch bonus.
+            assert!(witches <= 1);
+            saw_bonus |= pillagers > 4;
+        }
+        assert!(saw_bonus);
+        // Witches never get bonuses on Easy, waves 1-2 or wave 4; ravagers only on a bonus wave.
+        assert_eq!(
+            potential_bonus_spawns(MobKind::Witch, &mut rng, 4, 3, false),
+            0
+        );
+        assert_eq!(
+            potential_bonus_spawns(MobKind::Ravager, &mut rng, 7, 3, false),
+            0
+        );
+        assert_eq!(
+            potential_bonus_spawns(MobKind::Ravager, &mut rng, 8, 1, true),
+            0
+        );
+        assert_eq!(spawn_ring_radius(0), 64.0);
+        assert_eq!(spawn_ring_radius(1), 32.0);
+        assert_eq!(spawn_ring_radius(2), 0.0);
     }
 
     #[test]

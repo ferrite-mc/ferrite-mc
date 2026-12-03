@@ -22,7 +22,7 @@ use crate::id::EntityKey;
 use crate::index::{Cell, SectionIndex};
 use crate::item::ItemState;
 use crate::metadata::Metadata;
-use crate::mob::MobState;
+use crate::mob::{MobKind, MobState};
 use crate::tracker::TrackerState;
 use crate::villager::VillagerState;
 use ferrite_math::{AABB, Vec3};
@@ -276,7 +276,21 @@ pub struct EntityStore {
     data: Vec<EntityData>,
     by_id: HashMap<i32, EntityKey>,
     index: SectionIndex,
+    /// Hurt and death sounds queued by `mob::hurt_with` for the owning region to play.
+    mob_sounds: Vec<MobSound>,
 }
+
+/// A queued `LivingEntity` hurt or death sound (`getHurtSound` / `getDeathSound`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct MobSound {
+    pub pos: Vec3,
+    pub kind: MobKind,
+    pub baby: bool,
+    pub death: bool,
+}
+
+/// Cap on queued sounds so an unattended store cannot grow without bound.
+const MOB_SOUND_CAP: usize = 512;
 
 impl Default for EntityStore {
     fn default() -> Self {
@@ -299,7 +313,20 @@ impl EntityStore {
             data: Vec::new(),
             by_id: HashMap::new(),
             index: SectionIndex::default(),
+            mob_sounds: Vec::new(),
         }
+    }
+
+    /// Queues a hurt or death sound; dropped when the queue is full.
+    pub fn push_mob_sound(&mut self, sound: MobSound) {
+        if self.mob_sounds.len() < MOB_SOUND_CAP {
+            self.mob_sounds.push(sound);
+        }
+    }
+
+    /// Takes every queued hurt and death sound.
+    pub fn take_mob_sounds(&mut self) -> Vec<MobSound> {
+        std::mem::take(&mut self.mob_sounds)
     }
 
     pub fn len(&self) -> usize {
@@ -416,6 +443,11 @@ impl EntityStore {
         &self.flags
     }
 
+    /// The data column in dense order, parallel to [`EntityStore::keys`].
+    pub fn data_slice(&self) -> &[EntityData] {
+        &self.data
+    }
+
     /// Dense slices needed by the entity tracker, allowing parallel disjoint iteration.
     pub fn tracking_slices_mut(&mut self) -> (&[Vec3], &[Vec3], &mut [Flags], &mut [EntityData]) {
         (&self.pos, &self.vel, &mut self.flags, &mut self.data)
@@ -449,6 +481,17 @@ impl EntityStore {
         self.dense(key).map(|i| &mut self.data[i])
     }
 
+    /// [`EntityStore::set_vel`] for a dense index the caller already resolved with
+    /// [`EntityStore::dense`].
+    pub fn set_vel_at(&mut self, dense: usize, vel: Vec3) {
+        self.vel[dense] = vel;
+    }
+
+    /// Overwrites the flags column at a dense index resolved with [`EntityStore::dense`].
+    pub fn set_flags_at(&mut self, dense: usize, flags: Flags) {
+        self.flags[dense] = flags;
+    }
+
     pub fn set_vel(&mut self, key: EntityKey, vel: Vec3) {
         if let Some(i) = self.dense(key) {
             self.vel[i] = vel;
@@ -458,6 +501,11 @@ impl EntityStore {
     /// Moves an entity, keeping its box and section listing in step.
     pub fn set_pos(&mut self, key: EntityKey, pos: Vec3) {
         let Some(i) = self.dense(key) else { return };
+        self.set_pos_at(key, i, pos);
+    }
+
+    /// [`EntityStore::set_pos`] for a dense index the caller already resolved.
+    pub fn set_pos_at(&mut self, key: EntityKey, i: usize, pos: Vec3) {
         self.pos[i] = pos;
         self.bbox[i] = self.data[i].bounding_box(pos);
         let cell = Cell::containing(pos);

@@ -147,8 +147,8 @@ impl Decode for LpVec3 {
 
 /// A particle and its option data (`ParticleTypes.STREAM_CODEC`: the registry id, then whatever
 /// that particle type's codec writes - a colour, a block state, an item...). The server builds
-/// `data` itself, so encoding is the id followed by the bytes; decoding only understands the
-/// option-less particles, because the layout of the rest depends on the registry.
+/// `data` itself, so encoding is the id followed by the bytes. Decoding reads the option layout
+/// the 26.3 registry gives that id ([`crate::particle::ParticleData`]) and keeps its bytes.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct ParticleOptions {
     pub id: i32,
@@ -164,6 +164,20 @@ impl ParticleOptions {
     pub fn with_data(id: i32, data: Vec<u8>) -> Self {
         Self { id, data }
     }
+    /// A particle with typed option data. Panics if `data` is not the shape `id` carries.
+    pub fn from_data(id: i32, data: &crate::particle::ParticleData) -> Self {
+        assert!(
+            data.fits(id),
+            "{data:?} is not the option data of particle {id}"
+        );
+        let mut bytes = Vec::new();
+        data.encode(&mut bytes);
+        Self { id, data: bytes }
+    }
+    /// The option data, read back from the bytes.
+    pub fn typed(&self) -> Result<crate::particle::ParticleData, DecodeError> {
+        crate::particle::ParticleData::decode_for(self.id, &mut self.data.as_slice())
+    }
 }
 impl Encode for ParticleOptions {
     fn encode(&self, out: &mut Vec<u8>) {
@@ -173,7 +187,9 @@ impl Encode for ParticleOptions {
 }
 impl Decode for ParticleOptions {
     fn decode(buf: &mut &[u8]) -> Result<Self, DecodeError> {
-        Ok(Self::new(crate::codec::VarInt::decode(buf)?.0))
+        let id = crate::codec::VarInt::decode(buf)?.0;
+        let (_, raw) = crate::particle::ParticleData::decode_raw(id, buf)?;
+        Ok(Self::with_data(id, raw.to_vec()))
     }
 }
 

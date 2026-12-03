@@ -509,25 +509,31 @@ pub fn mooshroom_shearing_drops(
     shearing_table_drops(table, "minecraft:mooshroom", &[], rng)
 }
 
-/// Rolls the fishing table (`gameplay/fishing`) for a rod; the rod's Luck of the Sea level is
-/// the context's luck (vanilla `FishingHook.retrieve`: `luck + player luck attribute`, the
-/// attribute is not modelled here). Empty when the loot data is missing.
+/// Rolls the fishing table (`gameplay/fishing`) for a rod. The context's luck is the hook's
+/// Luck of the Sea level plus the player's luck attribute (`FishingHook.retrieve`), and the hook
+/// is the `this` entity, so the treasure branch's `fishing_hook.in_open_water` predicate is
+/// really evaluated. Empty when the loot data is missing.
 pub fn fishing_catch(
     rod: &ferrite_item::ItemStack,
+    open_water: bool,
+    luck: f32,
     rng: &mut ferrite_entity::Rng,
 ) -> Vec<ItemStack> {
     let Some(table) = tables().and_then(|tables| tables.get("minecraft:gameplay/fishing")) else {
         return Vec::new();
     };
-    let luck = match rod.effective_component(ferrite_item::component_ids::ENCHANTMENTS) {
-        Some(ferrite_item::Component::Enchantments(enchantments)) => {
-            enchantments.level("minecraft:luck_of_the_sea").unwrap_or(0) as f32
-        }
-        _ => 0.0,
+    let mut hook = ferrite_loot::EntityFacts {
+        entity_type: "minecraft:fishing_bobber".to_owned(),
+        ..Default::default()
     };
+    hook.properties.insert(
+        "type_specific/fishing_hook/in_open_water".to_owned(),
+        open_water.to_string(),
+    );
     let context = LootContext {
         tool: rod.name().map(str::to_owned),
         luck,
+        this_entity: Some(hook),
         host: Some(default_host()),
         ..LootContext::default()
     };
@@ -539,6 +545,16 @@ pub fn fishing_catch(
             (count > 0).then_some(ItemStack { count, item_id })
         })
         .collect()
+}
+
+/// The Luck of the Sea level of a fishing rod (`fishing_luck_bonus`).
+pub fn rod_luck_of_the_sea(rod: &ferrite_item::ItemStack) -> i32 {
+    match rod.effective_component(ferrite_item::component_ids::ENCHANTMENTS) {
+        Some(ferrite_item::Component::Enchantments(enchantments)) => {
+            enchantments.level("minecraft:luck_of_the_sea").unwrap_or(0)
+        }
+        _ => 0,
+    }
 }
 
 /// Rolls the piglin bartering loot table (`minecraft:gameplay/piglin_bartering`) and preserves
@@ -712,12 +728,20 @@ mod tests {
         let count = |rod: &ferrite_item::ItemStack| {
             let mut rng = ferrite_entity::Rng::new(77);
             (0..3000)
-                .flat_map(|_| fishing_catch(rod, &mut rng))
+                .flat_map(|_| fishing_catch(rod, true, rod_luck_of_the_sea(rod) as f32, &mut rng))
                 .filter(|stack| treasure.contains(&stack.item_id))
                 .count()
         };
         let (base, with_luck) = (count(&plain), count(&lucky));
         assert!(with_luck > base, "treasure {base} -> {with_luck}");
+        assert_eq!(rod_luck_of_the_sea(&lucky), 3);
+        // Outside open water the treasure branch's `in_open_water` predicate fails.
+        let mut rng = ferrite_entity::Rng::new(77);
+        let closed = (0..3000)
+            .flat_map(|_| fishing_catch(&lucky, false, 3.0, &mut rng))
+            .filter(|stack| treasure.contains(&stack.item_id))
+            .count();
+        assert_eq!(closed, 0, "no treasure outside open water");
     }
 
     /// Every shipped table rolls under the server host, and the components its functions attach
@@ -792,7 +816,7 @@ mod tests {
         let rod = ferrite_item::ItemStack::from_name("minecraft:fishing_rod").unwrap();
         let mut rng = ferrite_entity::Rng::new(3);
         for _ in 0..20 {
-            let catch = fishing_catch(&rod, &mut rng);
+            let catch = fishing_catch(&rod, true, 0.0, &mut rng);
             assert!(!catch.is_empty(), "every roll catches something");
             assert!(catch.iter().all(|stack| stack.count > 0));
         }

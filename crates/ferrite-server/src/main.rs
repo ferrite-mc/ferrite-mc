@@ -455,7 +455,7 @@ action = "kick"
 [plugins]
 enabled = false
 dynamic-plugins = true
-auto-convert-native = false
+auto-convert-native = true
 dir = "plugins"
 data-dir = "plugins"
 heap-mb = 512
@@ -938,6 +938,7 @@ async fn run_server(
         online_mode: config.online_mode,
         view_distance,
     };
+    let mut interpreted_plugins = Vec::new();
     if config.plugins.auto_convert_native
         && let Ok(entries) = std::fs::read_dir(&config.plugins.dir)
     {
@@ -958,11 +959,23 @@ async fn run_server(
                         );
                     }
                     Ok(ferrite_plugin_convert::AutoBuildOutcome::FallbackToJvm(reason)) => {
-                        tracing::info!(
-                            jar = %path.display(),
-                            reason = %reason,
-                            "plugin routed to embedded JVM host"
-                        );
+                        // An eligible jar whose library could not be compiled (no `rustc`)
+                        // still runs: its handlers are interpreted in-process.
+                        match ferrite_plugin_convert::analyze_jar_for_auto_convert(&path) {
+                            Ok(plan) if plan.auto_convertible => {
+                                tracing::info!(
+                                    jar = %path.display(),
+                                    reason = %reason,
+                                    "native build unavailable; interpreting the converted plugin in-process"
+                                );
+                                interpreted_plugins.push(plugin_host::interpreted_from_plan(&plan));
+                            }
+                            _ => tracing::info!(
+                                jar = %path.display(),
+                                reason = %reason,
+                                "plugin routed to embedded JVM host"
+                            ),
+                        }
                     }
                     Err(error) => {
                         tracing::warn!(jar = %path.display(), %error, "auto-convert scan failed");
@@ -972,16 +985,28 @@ async fn run_server(
         }
     }
     let mut running_host = plugin_host::RunningHost::start(&config.plugins, host_server);
-    let dynamic_hooks: Option<Arc<plugin_host::DynamicPluginHooks>> =
-        if config.plugins.dynamic_plugins || config.plugins.enabled {
-            Some(plugin_host::DynamicPluginHooks::for_dir(
-                &config.plugins.dir.join("native"),
-            ))
-        } else {
-            plugin_host::DynamicPluginHooks::load_dir_if_nonempty(
-                &config.plugins.dir.join("native"),
-            )
-        };
+    let dynamic_hooks: Option<Arc<plugin_host::DynamicPluginHooks>> = if config
+        .plugins
+        .dynamic_plugins
+        || config.plugins.enabled
+        || !interpreted_plugins.is_empty()
+    {
+        Some(plugin_host::DynamicPluginHooks::for_dir(
+            &config.plugins.dir.join("native"),
+        ))
+    } else {
+        plugin_host::DynamicPluginHooks::load_dir_if_nonempty(&config.plugins.dir.join("native"))
+    };
+    if let Some(dynamic) = &dynamic_hooks {
+        for plugin in &interpreted_plugins {
+            match dynamic.register_interpreted(plugin) {
+                Ok(()) => tracing::info!(plugin = %plugin.name, "interpreted plugin loaded"),
+                Err(error) => {
+                    tracing::warn!(plugin = %plugin.name, %error, "interpreted plugin not loaded");
+                }
+            }
+        }
+    }
     let jvm_hooks = running_host.hooks();
     let mut hook_layers: Vec<Arc<dyn game::plugin_types::ServerHooks>> = Vec::new();
     if let Some(dynamic) = &dynamic_hooks {
@@ -1205,6 +1230,7 @@ async fn run_server(
         moved_too_quickly_multiplier,
         moved_wrongly_threshold,
         spawn_protection,
+        simulation_distance,
     ) = match ferrite_config::FerriteConfig::load(&startup_dirs.config) {
         Ok(config) => {
             let unsupported = &config.paper_global().unsupported_settings;
@@ -1218,6 +1244,7 @@ async fn run_server(
                 config.spigot().settings.moved_too_quickly_multiplier,
                 config.spigot().settings.moved_wrongly_threshold,
                 config.server_properties().spawn_protection,
+                config.server_properties().simulation_distance,
             )
         }
         Err(error) => {
@@ -1228,6 +1255,7 @@ async fn run_server(
                 game::movement::DEFAULT_MULTIPLIER,
                 game::movement::DEFAULT_MOVED_WRONGLY_THRESHOLD,
                 16,
+                10,
             )
         }
     };
@@ -1272,6 +1300,7 @@ async fn run_server(
             GameMode::Creative => 1,
         },
         max_players: i32::try_from(config.max_players).unwrap_or(i32::MAX),
+        simulation_distance: simulation_distance.clamp(2, 32),
         ops,
         plugins: plugin_hooks.clone(),
         plugin_event_errors: game::PluginEventPolicy::Allow,

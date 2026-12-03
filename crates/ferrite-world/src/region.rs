@@ -391,14 +391,20 @@ fn decompress(kind: u8, bytes: &[u8]) -> Result<Vec<u8>, RegionError> {
     if kind == 4 {
         return lz4_read(bytes);
     }
-    let r: Box<dyn Read + '_> = match kind {
-        1 => Box::new(flate2::read::GzDecoder::new(bytes)),
-        2 => Box::new(flate2::read::ZlibDecoder::new(bytes)),
-        3 => Box::new(bytes),
-        n => return Err(RegionError::Compression(n)),
-    };
     let mut out = Vec::new();
-    r.take((LIMIT + 1) as u64).read_to_end(&mut out)?;
+    match kind {
+        1 => {
+            flate2::read::GzDecoder::new(bytes)
+                .take((LIMIT + 1) as u64)
+                .read_to_end(&mut out)?;
+        }
+        // Chunks are mostly zlib: reuse one inflate state per thread.
+        2 => {
+            out = ferrite_nbt::binary::zlib_decompress(bytes, LIMIT, bytes.len().saturating_mul(4))?
+        }
+        3 => out.extend_from_slice(&bytes[..bytes.len().min(LIMIT + 1)]),
+        n => return Err(RegionError::Compression(n)),
+    }
     if out.len() > LIMIT {
         return Err(RegionError::Invalid("decompressed size limit"));
     }
@@ -413,11 +419,7 @@ fn compress(kind: RegionCompression, bytes: &[u8]) -> Result<Vec<u8>, RegionErro
             w.write_all(bytes)?;
             Ok(w.finish()?)
         }
-        RegionCompression::Zlib => {
-            let mut w = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::default());
-            w.write_all(bytes)?;
-            Ok(w.finish()?)
-        }
+        RegionCompression::Zlib => Ok(ferrite_nbt::binary::zlib_compress(bytes)?),
     }
 }
 fn lz4_write(bytes: &[u8]) -> Vec<u8> {
@@ -430,18 +432,31 @@ fn lz4_write(bytes: &[u8]) -> Vec<u8> {
         .saturating_add(21);
     let mut out = Vec::with_capacity(capacity);
     for block in bytes.chunks(65536) {
-        let compressed = lz4_flex::block::compress(block);
-        let (method, data) = if compressed.len() < block.len() {
-            (0x20, compressed.as_slice())
+        // Header first (patched below), then compress straight into the output.
+        let header = out.len();
+        out.extend_from_slice(&[0; 21]);
+        let body = out.len();
+        out.resize(
+            body + lz4_flex::block::get_maximum_output_size(block.len()),
+            0,
+        );
+        let written = lz4_flex::block::compress_into(block, &mut out[body..])
+            .expect("the output buffer holds the worst case");
+        let method = if written < block.len() {
+            out.truncate(body + written);
+            0x20
         } else {
-            (0x10, block)
+            out.truncate(body);
+            out.extend_from_slice(block);
+            0x10
         };
-        out.extend_from_slice(b"LZ4Block");
-        out.push(method | 6);
-        out.extend_from_slice(&(data.len() as u32).to_le_bytes());
-        out.extend_from_slice(&(block.len() as u32).to_le_bytes());
-        out.extend_from_slice(&xxhash_rust::xxh32::xxh32(block, 0x9747b28c).to_le_bytes());
-        out.extend_from_slice(data);
+        let data_len = out.len() - body;
+        out[header..header + 8].copy_from_slice(b"LZ4Block");
+        out[header + 8] = method | 6;
+        out[header + 9..header + 13].copy_from_slice(&(data_len as u32).to_le_bytes());
+        out[header + 13..header + 17].copy_from_slice(&(block.len() as u32).to_le_bytes());
+        out[header + 17..header + 21]
+            .copy_from_slice(&xxhash_rust::xxh32::xxh32(block, 0x9747b28c).to_le_bytes());
     }
     out.extend_from_slice(b"LZ4Block");
     out.push(0x16);
@@ -468,17 +483,24 @@ fn lz4_read(mut bytes: &[u8]) -> Result<Vec<u8>, RegionError> {
         {
             return Err(RegionError::Invalid("invalid LZ4 size"));
         }
-        out.reserve(original);
-        let block = match token & 0xf0 {
-            0x10 if compressed == original => bytes[..compressed].to_vec(),
-            0x20 => lz4_flex::block::decompress(&bytes[..compressed], original)
-                .map_err(|_| RegionError::Invalid("invalid LZ4 block"))?,
+        // Decode straight into the output instead of through a per-block Vec.
+        let start = out.len();
+        match token & 0xf0 {
+            0x10 if compressed == original => out.extend_from_slice(&bytes[..compressed]),
+            0x20 => {
+                out.resize(start + original, 0);
+                let written =
+                    lz4_flex::block::decompress_into(&bytes[..compressed], &mut out[start..])
+                        .map_err(|_| RegionError::Invalid("invalid LZ4 block"))?;
+                if written != original {
+                    return Err(RegionError::Invalid("invalid LZ4 checksum"));
+                }
+            }
             _ => return Err(RegionError::Invalid("invalid LZ4 method")),
-        };
-        if block.len() != original || xxhash_rust::xxh32::xxh32(&block, 0x9747b28c) != hash {
+        }
+        if xxhash_rust::xxh32::xxh32(&out[start..], 0x9747b28c) != hash {
             return Err(RegionError::Invalid("invalid LZ4 checksum"));
         }
-        out.extend(block);
         bytes = &bytes[compressed..];
     }
     Ok(out)

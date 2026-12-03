@@ -76,11 +76,12 @@ fn uuid_from_words(words: &[i32]) -> Option<Uuid> {
 pub enum Action {
     /// A dispenser arrow, with its spawn position and velocity.
     Arrow { pos: [f64; 3], velocity: [f64; 3] },
-    /// An egg or snowball, approximated by a thrown item entity.
+    /// An egg or snowball (`ProjectileDispenseBehavior`): the dedicated projectile leaves the
+    /// dispenser; `direction` is the facing step that [`shoot_velocity`] turns into a velocity.
     Throw {
+        kind: ferrite_entity::arrow::Kind,
         pos: [f64; 3],
-        velocity: [f64; 3],
-        stack: ItemStack,
+        direction: [f64; 3],
     },
     /// A splash or lingering potion to burst at the facing block.
     Splash { pos: [f64; 3], stack: ItemStack },
@@ -238,6 +239,43 @@ fn center([x, y, z]: [i32; 3], offset: [i32; 3]) -> [f64; 3] {
     ]
 }
 
+/// `ProjectileItem.DispenseConfig.DEFAULT` position: the block centre moved 0.7 along the facing
+/// and 0.1 up (`DispenserBlock.getDispensePosition(source, 0.7, (0, 0.1, 0))`).
+fn projectile_position([x, y, z]: [i32; 3], offset: [i32; 3]) -> [f64; 3] {
+    [
+        f64::from(x) + 0.5 + f64::from(offset[0]) * 0.7,
+        f64::from(y) + 0.5 + f64::from(offset[1]) * 0.7 + 0.1,
+        f64::from(z) + 0.5 + f64::from(offset[2]) * 0.7,
+    ]
+}
+
+/// `ProjectileItem.DispenseConfig.DEFAULT` power.
+pub const PROJECTILE_POWER: f64 = 1.1;
+/// `ProjectileItem.DispenseConfig.DEFAULT` uncertainty.
+pub const PROJECTILE_UNCERTAINTY: f64 = 6.0;
+
+/// `Projectile.getMovementToShoot`: the normalized direction plus a triangular deviation of
+/// `0.0172275 * uncertainty` on every axis, scaled by `power`.
+pub fn shoot_velocity(
+    direction: [f64; 3],
+    power: f64,
+    uncertainty: f64,
+    rng: &mut Rng,
+) -> [f64; 3] {
+    let length = direction.iter().map(|c| c * c).sum::<f64>().sqrt();
+    let spread = 0.017_227_5 * uncertainty;
+    let mut out = [0.0; 3];
+    for (axis, value) in out.iter_mut().enumerate() {
+        let unit = if length < 1.0e-5 {
+            0.0
+        } else {
+            direction[axis] / length
+        };
+        *value = (unit + rng.triangle(0.0, spread)) * power;
+    }
+    out
+}
+
 /// Vanilla `DispenserBlock.dispenseFrom`: consumes one item and reports what the region must
 /// spawn or apply. `dropper` containers receive the item through [`hopper`](super::hopper)'s
 /// insertion rules.
@@ -371,13 +409,17 @@ pub fn dispense(source: &AnvilChunkSource, pos: [i32; 3], kind: Kind) -> Action 
             ],
         },
         "egg" | "snowball" => Action::Throw {
-            pos: center(pos, offset),
-            velocity: [
-                f64::from(offset[0]) * 0.6,
-                f64::from(offset[1]) * 0.6 + 0.1,
-                f64::from(offset[2]) * 0.6,
+            kind: if name == "egg" {
+                ferrite_entity::arrow::Kind::Egg
+            } else {
+                ferrite_entity::arrow::Kind::Snowball
+            },
+            pos: projectile_position(pos, offset),
+            direction: [
+                f64::from(offset[0]),
+                f64::from(offset[1]),
+                f64::from(offset[2]),
             ],
-            stack: one(data.items[slot].clone()),
         },
         "splash_potion" | "lingering_potion" => Action::Splash {
             pos: center(pos, offset),
@@ -468,11 +510,6 @@ fn eject(
 pub fn item_entity(action: &Action, rng: &mut Rng) -> Option<ferrite_entity::EntityRecord> {
     let (pos, velocity, stack) = match action {
         Action::Drop {
-            pos,
-            velocity,
-            stack,
-        }
-        | Action::Throw {
             pos,
             velocity,
             stack,
@@ -626,6 +663,53 @@ mod tests {
         assert_eq!(
             dispense(&source, [4, 66, 4], Kind::Dropper),
             Action::Nothing
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn dispenser_throws_dedicated_eggs_and_snowballs() {
+        use ferrite_entity::arrow::Kind as Thrown;
+        let source = loaded().await;
+        source
+            .set_block(7, 72, 7, state("dispenser", "east"))
+            .unwrap();
+        for (item, expect) in [("egg", Thrown::Egg), ("snowball", Thrown::Snowball)] {
+            put(&source, [7, 72, 7], Kind::Dispenser, item);
+            let action = dispense(&source, [7, 72, 7], Kind::Dispenser);
+            let Action::Throw {
+                kind,
+                pos,
+                direction,
+            } = action
+            else {
+                panic!("{item} must be a Throw, got {action:?}");
+            };
+            assert_eq!(kind, expect);
+            // Block centre + 0.7 along the facing + 0.1 up.
+            assert_eq!(pos, [7.0 + 0.5 + 0.7, 72.0 + 0.5 + 0.1, 7.0 + 0.5]);
+            assert_eq!(direction, [1.0, 0.0, 0.0]);
+        }
+    }
+
+    #[test]
+    fn shoot_velocity_is_unit_direction_plus_bounded_noise_scaled_by_power() {
+        let mut rng = Rng::default();
+        let bound = 0.017_227_5 * PROJECTILE_UNCERTAINTY;
+        for _ in 0..200 {
+            let v = shoot_velocity(
+                [1.0, 0.0, 0.0],
+                PROJECTILE_POWER,
+                PROJECTILE_UNCERTAINTY,
+                &mut rng,
+            );
+            assert!((v[0] / PROJECTILE_POWER - 1.0).abs() <= bound);
+            assert!((v[1] / PROJECTILE_POWER).abs() <= bound);
+            assert!((v[2] / PROJECTILE_POWER).abs() <= bound);
+        }
+        // No uncertainty: exactly direction * power.
+        assert_eq!(
+            shoot_velocity([0.0, -1.0, 0.0], 1.1, 0.0, &mut rng),
+            [0.0, -1.1, 0.0]
         );
     }
 

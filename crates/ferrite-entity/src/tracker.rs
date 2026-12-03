@@ -408,6 +408,15 @@ pub fn track_arc_batched<S: std::hash::BuildHasher + Sync>(
     }
 }
 
+/// A stack of one `minecraft:saddle`, resolved once; `ItemStack::from_name` is a registry lookup.
+pub fn saddle_stack() -> Option<ferrite_item::ItemStack> {
+    static SADDLE: std::sync::OnceLock<Option<ferrite_item::ItemStack>> =
+        std::sync::OnceLock::new();
+    SADDLE
+        .get_or_init(|| ferrite_item::ItemStack::from_name("minecraft:saddle"))
+        .clone()
+}
+
 fn build_pairing_packets(
     data: &mut crate::store::EntityData,
     pos: Vec3,
@@ -496,7 +505,7 @@ fn build_pairing_packets(
             } else if slot == crate::EquipmentSlot::Saddle
                 && crate::mob::can_use_equipment_slot(state.kind, slot)
                 && state.saddled
-                && let Some(saddle) = ferrite_item::ItemStack::from_name("minecraft:saddle")
+                && let Some(saddle) = saddle_stack()
             {
                 paired_equipment.push((slot.as_wire_slot(), saddle));
             }
@@ -506,7 +515,8 @@ fn build_pairing_packets(
         packets.push(encode_arc(
             &SetEquipment {
                 entity_id: VarInt(data.id),
-                slots: std::mem::take(paired_equipment),
+                // Copy rather than take: the scratch keeps its capacity for the next pairing.
+                slots: paired_equipment.clone(),
             },
             pkt_buf,
         ));

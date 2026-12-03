@@ -1833,11 +1833,7 @@ impl NoiseChunkGenerator {
                             if blocks[index] == pal.grass_block || blocks[index] == pal.mycelium {
                                 has_grass = true;
                             }
-                            let carved_air = if pal.cave_air != 0 {
-                                pal.cave_air
-                            } else {
-                                pal.air
-                            };
+                            let carved_air = pal.air;
                             let state = match aquifer.as_mut() {
                                 Some(aq) => {
                                     let substance = if wy > aquifer_skip_y {

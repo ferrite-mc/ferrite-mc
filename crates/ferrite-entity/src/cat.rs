@@ -7,7 +7,6 @@ use crate::physics::BlockGetter;
 use crate::rng::Rng;
 use crate::{EntityKey, EntityStore};
 use ferrite_math::Vec3;
-use std::collections::HashSet;
 use uuid::Uuid;
 
 /// Vanilla `Cat$CatRelaxOnOwnerGoal`/`CatLieOnBlockGoal` move speed (`1.1`).
@@ -163,7 +162,7 @@ pub fn tick_high(
     blocks: &impl BlockGetter,
     start: Vec3,
     owners: &[(Uuid, Vec3)],
-    sleepers: &HashSet<Uuid>,
+    sleepers: &ferrite_math::fx::FxSet<Uuid>,
     rng: &mut Rng,
 ) -> Step {
     let Some(state) = mob::state(store, key).copied() else {

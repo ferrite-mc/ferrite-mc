@@ -23,18 +23,31 @@ packet!(ClientboundCustomPayload, 1, Clientbound, {channel: String, data: RestBy
 packet!(ServerboundCustomPayload, 2, Serverbound, {channel: String, data: RestBytes});
 packet!(ClientboundKeepAlive, 4, Clientbound, {id: i64});
 packet!(ServerboundKeepAlive, 4, Serverbound, {id: i64});
-#[derive(Debug, Clone, PartialEq)]
+/// `RegistryData`: a registry's entry ids, each optionally with its data as a nameless network
+/// NBT tag (no data means the client uses the entry from a known pack).
+#[derive(Debug, Clone, PartialEq, Default)]
 pub struct RegistryData {
     pub registry: String,
     pub entries: Vec<String>,
+    /// Data of `entries[i]` when `Some`; entries past the end of this list have none.
+    pub entry_data: Vec<Option<ferrite_nbt::Tag>>,
 }
 impl Encode for RegistryData {
     fn encode(&self, out: &mut Vec<u8>) {
         self.registry.encode(out);
         VarInt(self.entries.len() as i32).encode(out);
-        for e in &self.entries {
+        for (index, e) in self.entries.iter().enumerate() {
             e.encode(out);
-            false.encode(out);
+            match self.entry_data.get(index).and_then(Option::as_ref) {
+                Some(tag) => {
+                    true.encode(out);
+                    out.extend(
+                        ferrite_nbt::binary::write_network(tag)
+                            .expect("registry entry NBT is encodable"),
+                    );
+                }
+                None => false.encode(out),
+            }
         }
     }
 }
@@ -47,13 +60,26 @@ impl Decode for RegistryData {
             return Err(DecodeError::Invalid("registry length"));
         }
         let mut entries = Vec::with_capacity(n);
+        let mut entry_data = Vec::with_capacity(n);
         for _ in 0..n {
             entries.push(String::decode(buf)?);
             if bool::decode(buf)? {
-                return Err(DecodeError::Invalid("registry NBT unsupported"));
+                let (tag, used) = ferrite_nbt::binary::read_network_prefix(buf)
+                    .map_err(|_| DecodeError::Invalid("invalid registry entry NBT"))?;
+                *buf = &buf[used..];
+                entry_data.push(Some(tag));
+            } else {
+                entry_data.push(None);
             }
         }
-        Ok(Self { registry, entries })
+        if entry_data.iter().all(Option::is_none) {
+            entry_data.clear();
+        }
+        Ok(Self {
+            registry,
+            entries,
+            entry_data,
+        })
     }
 }
 impl Packet for RegistryData {

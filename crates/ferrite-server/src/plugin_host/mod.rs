@@ -3,12 +3,14 @@
 mod composite;
 mod dynamic;
 mod hooks;
+mod interpreted;
 mod profiler;
 mod state;
 
 pub use composite::CompositeHooks;
 pub use dynamic::DynamicPluginHooks;
 pub use hooks::HostHooks;
+pub use interpreted::interpreted_from_plan;
 pub use profiler::{PluginProfiler, ProfiledHooks};
 pub use state::WorldStateProvider;
 
@@ -61,7 +63,7 @@ impl Default for PluginsSettings {
         Self {
             enabled: false,
             dynamic_plugins: true,
-            auto_convert_native: false,
+            auto_convert_native: true,
             dir: PathBuf::from("plugins"),
             data_dir: PathBuf::from("plugins"),
             java_home: None,

@@ -6,9 +6,12 @@
 //! teleport) is scheduled on the chunk that owns the entity. The region store stays the only
 //! authority and the region hand-off still moves an entity between regions by value.
 
-use super::fx::FxMap;
+use super::fx::{FxMap, FxSet};
+
+/// The UUIDs one region has published into the index.
+pub type OwnedSet = FxSet<Uuid>;
 use ferrite_entity::{EntityStore, Flags};
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet};
 use uuid::Uuid;
 
 /// One entity as entity selectors see it. `tags` are the entity's `/tag` names.
@@ -98,7 +101,7 @@ pub struct PreparedEntityEntry {
 }
 
 pub struct PreparedRegionSync {
-    present: HashSet<Uuid>,
+    present: OwnedSet,
     items: Vec<PreparedEntityEntry>,
 }
 
@@ -253,21 +256,21 @@ impl EntityIndex {
     /// Builds a region's entity snapshot outside the global `EntityIndex` mutex so multiple
     /// regions can clone their entity records concurrently without lock contention.
     pub fn prepare_sync(store: &EntityStore, dimension: super::Dimension) -> PreparedRegionSync {
-        let mut present = HashSet::with_capacity(store.len());
+        let mut present = OwnedSet::with_capacity_and_hasher(store.len(), Default::default());
         let mut items = Vec::with_capacity(store.len());
-        for key in store.keys() {
-            let Some(data) = store.data(*key) else {
-                continue;
-            };
-            if store
-                .flags(*key)
-                .is_some_and(|flags| flags.has(Flags::REMOVED))
-            {
+        // The columns are parallel in dense order, so walk them together instead of resolving
+        // each key through the slot table five times.
+        for (((data, flags), pos), vel) in store
+            .data_slice()
+            .iter()
+            .zip(store.all_flags())
+            .zip(store.positions())
+            .zip(store.velocities())
+        {
+            let (flags, pos, vel) = (*flags, *pos, *vel);
+            if flags.has(Flags::REMOVED) {
                 continue;
             }
-            let Some(pos) = store.pos(*key) else {
-                continue;
-            };
             let uuid = data.uuid;
             present.insert(uuid);
             let entity = CommandEntity {
@@ -322,8 +325,7 @@ impl EntityIndex {
                         } else if slot == ferrite_entity::EquipmentSlot::Saddle
                             && ferrite_entity::mob::can_use_equipment_slot(mob.kind, slot)
                             && mob.saddled
-                            && let Some(saddle) =
-                                ferrite_item::ItemStack::from_name("minecraft:saddle")
+                            && let Some(saddle) = ferrite_entity::tracker::saddle_stack()
                         {
                             eq.set(slot, Some(saddle));
                         }
@@ -337,8 +339,8 @@ impl EntityIndex {
             };
             let record = ferrite_entity::EntityRecord {
                 pos,
-                vel: store.vel(*key).unwrap_or(ferrite_math::Vec3::ZERO),
-                flags: store.flags(*key).unwrap_or_default(),
+                vel,
+                flags,
                 data: data.clone_for_snapshot(),
             };
             items.push(PreparedEntityEntry {
@@ -354,7 +356,7 @@ impl EntityIndex {
     }
 
     /// Publishes a pre-built [`PreparedRegionSync`] under the `EntityIndex` lock.
-    pub fn apply_prepared(&mut self, owned: &mut HashSet<Uuid>, prepared: PreparedRegionSync) {
+    pub fn apply_prepared(&mut self, owned: &mut OwnedSet, prepared: PreparedRegionSync) {
         let PreparedRegionSync { present, items } = prepared;
         for item in items {
             let uuid = item.uuid;
@@ -420,7 +422,7 @@ impl EntityIndex {
     #[cfg(test)]
     pub fn sync(
         &mut self,
-        owned: &mut HashSet<Uuid>,
+        owned: &mut std::collections::HashSet<Uuid>,
         store: &EntityStore,
         dimension: super::Dimension,
     ) {
@@ -428,7 +430,9 @@ impl EntityIndex {
             return;
         }
         let prepared = Self::prepare_sync(store, dimension);
-        self.apply_prepared(owned, prepared);
+        let mut fast: OwnedSet = owned.iter().copied().collect();
+        self.apply_prepared(&mut fast, prepared);
+        *owned = fast.into_iter().collect();
     }
 }
 
@@ -530,9 +534,9 @@ mod tests {
         store.data_mut(key).unwrap().tags.insert("boss".into());
 
         let mut index = EntityIndex::default();
-        let mut owned = HashSet::new();
+        let mut owned = std::collections::HashSet::new();
         index.sync(&mut owned, &store, crate::game::Dimension::Overworld);
-        assert_eq!(owned, HashSet::from([uuid]));
+        assert_eq!(owned, std::collections::HashSet::from([uuid]));
         let entry = index.get(uuid).expect("published entity");
         assert_eq!(entry.pos, [1.5, 64.0, 2.5]);
         assert_eq!(entry.dimension, crate::game::Dimension::Overworld);
@@ -572,7 +576,7 @@ mod tests {
         }
         let mut index = EntityIndex::default();
         index.sync(
-            &mut HashSet::new(),
+            &mut std::collections::HashSet::new(),
             &store,
             crate::game::Dimension::Overworld,
         );
@@ -598,7 +602,7 @@ mod tests {
             .health = 4.0;
         let mut index = EntityIndex::default();
         index.sync(
-            &mut HashSet::new(),
+            &mut std::collections::HashSet::new(),
             &store,
             crate::game::Dimension::Overworld,
         );
@@ -632,7 +636,7 @@ mod tests {
         let cloud = store.insert(cloud_record);
         let plain = store.insert(record(5.5, 64.0, 5.5));
         let mut index = EntityIndex::default();
-        let mut owned = HashSet::new();
+        let mut owned = std::collections::HashSet::new();
         index.sync(&mut owned, &store, crate::game::Dimension::Overworld);
         let arrow_uuid = store.data(arrow).unwrap().uuid;
         let tnt_uuid = store.data(tnt).unwrap().uuid;
@@ -673,7 +677,7 @@ mod tests {
             store.data(bare).unwrap().uuid,
         );
         let mut index = EntityIndex::default();
-        let mut owned = HashSet::new();
+        let mut owned = std::collections::HashSet::new();
         index.sync(&mut owned, &store, crate::game::Dimension::Overworld);
         assert_eq!(
             index.slots_of(horse_id),

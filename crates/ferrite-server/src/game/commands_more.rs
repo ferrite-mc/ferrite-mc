@@ -2243,8 +2243,19 @@ fn no_tests(_: &CommandContext<Source>) -> Result<i32, CommandError> {
 fn test_tree() -> NodeBuilder<Source> {
     let int = |name: &'static str| (name, ArgumentType::integer());
     let flag = |name: &'static str| (name, ArgumentType::Bool);
-    let selector =
-        || argument::<Source>("tests", ArgumentType::opaque("minecraft:resource_selector"));
+    // `resource_selector` sends its registry as the parser property; without it the client
+    // reads the next node's bytes as the identifier and drops the connection.
+    let selector = || {
+        let mut properties = Vec::new();
+        ferrite_protocol::Encode::encode(&"minecraft:test_instance", &mut properties);
+        argument::<Source>(
+            "tests",
+            ArgumentType::Opaque {
+                parser: "minecraft:resource_selector".to_owned(),
+                properties,
+            },
+        )
+    };
     let mut root = literal::<Source>("test")
         .requires(gamemasters())
         .restricted(true);

@@ -306,14 +306,62 @@ fn slot_name_covers(requested: &str, slot: &str) -> bool {
     requested == slot || (requested == "armor.*" && slot.starts_with("armor."))
 }
 
+/// Whether the entity type has the slot `requested` names (`Entity.getSlot` is non-null in
+/// vanilla), whatever it holds. `*` ranges (`armor.*`, `weapon.*`) are present when any slot of
+/// the range is. Living entities have the six standard equipment slots, `armor.body` and
+/// `saddle` only on the types that can use them, villagers `villager.0` to `villager.7`, item
+/// entities, item frames and item displays the single `contents` slot; every other entity has
+/// no slots.
+fn entity_has_slot(kind: u16, requested: &str) -> bool {
+    use ferrite_entity::{EquipmentSlot, mob::can_use_equipment_slot};
+    let props = ferrite_data::entity_props::get(kind);
+    let mob = ferrite_entity::mob::MobKind::from_entity_type(kind);
+    let living = mob.is_some() || !props.attributes.is_empty();
+    let equipment = |slot: EquipmentSlot| match mob {
+        Some(mob) => can_use_equipment_slot(mob, slot),
+        None => living && !matches!(slot, EquipmentSlot::Body | EquipmentSlot::Saddle),
+    };
+    let single = |name: &str| match name {
+        "weapon.mainhand" => equipment(EquipmentSlot::MainHand),
+        "weapon.offhand" => equipment(EquipmentSlot::OffHand),
+        "armor.feet" => equipment(EquipmentSlot::Feet),
+        "armor.legs" => equipment(EquipmentSlot::Legs),
+        "armor.chest" => equipment(EquipmentSlot::Chest),
+        "armor.head" => equipment(EquipmentSlot::Head),
+        "armor.body" => equipment(EquipmentSlot::Body),
+        "saddle" => equipment(EquipmentSlot::Saddle),
+        "contents" => matches!(
+            props.key,
+            "minecraft:item"
+                | "minecraft:item_frame"
+                | "minecraft:glow_item_frame"
+                | "minecraft:item_display"
+        ),
+        other => {
+            props.key == "minecraft:villager"
+                && other
+                    .strip_prefix("villager.")
+                    .and_then(|n| n.parse::<u8>().ok())
+                    .is_some_and(|n| n < 8)
+        }
+    };
+    match requested {
+        "weapon.*" => single("weapon.mainhand") || single("weapon.offhand"),
+        "armor.*" => ["feet", "legs", "chest", "head", "body"]
+            .iter()
+            .any(|part| single(&format!("armor.{part}"))),
+        "villager.*" => single("villager.0"),
+        other => single(other),
+    }
+}
+
 /// `if items|slots entity <targets> <slots> [<item_predicate>]` for entities that are not
 /// players. The owning regions publish the item slots they model into the entity snapshot
 /// (`EntityIndex::slots_of`: horse armour in `armor.body`); the test reads only that.
 ///
 /// * `items` passes when a selected entity holds a matching stack in a requested slot; a slot
 ///   the snapshot does not list is empty, which is what the server holds for it.
-/// * `slots` passes when a requested slot is published for a selected entity. An entity whose
-///   slot set is not modelled cannot be answered, so that case is an error, not a quiet `false`.
+/// * `slots` passes when the entity type has a requested slot (`entity_has_slot`), empty or not.
 /// * A player's inventory is owned by the player's region. The command thread reads it through
 ///   the player's mailbox before running a command that can ask (`publish_player_slots`) and
 ///   clears it afterwards. A player without that reading (a command block, a function started by
@@ -334,7 +382,6 @@ fn condition_entity_inventory(
     let predicate = ctx.string("item_predicate").unwrap_or("*");
     let mut matched = false;
     let mut players = false;
-    let mut unmodelled = None;
     {
         let source = ctx.source();
         let state = source.state.lock().unwrap();
@@ -365,32 +412,28 @@ fn condition_entity_inventory(
                 continue;
             }
             let published = index.slots_of(entity.uuid);
-            let mut any = false;
             for (slot, stack) in published {
                 if !requested.iter().any(|name| slot_name_covers(name, slot)) {
                     continue;
                 }
-                any = true;
                 if !with_items || item_matches(predicate, stack)? {
                     matched = true;
                 }
             }
-            if !any && !with_items {
-                unmodelled = Some(entity.name.clone());
+            // `slots` asks only whether the slot exists, empty or not.
+            if !with_items
+                && !matched
+                && let Some(kind) = index.get(entity.uuid).map(|found| found.kind)
+                && requested.iter().any(|name| entity_has_slot(kind, name))
+            {
+                matched = true;
             }
         }
     }
-    if !matched {
-        if players {
-            return Err(CommandError::failed(
-                "execute if items|slots entity can read a player's inventory only for a command typed by a player or the console: it is owned by the player's region and was not read for this execution",
-            ));
-        }
-        if let Some(name) = unmodelled {
-            return Err(CommandError::failed(format!(
-                "execute if slots entity: the slots of {name} are not modelled by this server"
-            )));
-        }
+    if !matched && players {
+        return Err(CommandError::failed(
+            "execute if items|slots entity can read a player's inventory only for a command typed by a player or the console: it is owned by the player's region and was not read for this execution",
+        ));
     }
     passed(ctx, unless, matched)
 }
@@ -821,10 +864,13 @@ mod tests {
             let state = source.state.lock().unwrap();
             let mut index = state.entities.lock().unwrap();
             for (uuid, tag) in [(horse, "horse"), (pig, "pig")] {
+                let kind = ferrite_data::entity_props::by_name(&format!("minecraft:{tag}"))
+                    .unwrap()
+                    .id;
                 index.insert(CommandEntity {
                     uuid,
                     network_id: 1,
-                    kind: 0,
+                    kind,
                     pos: [1.0, 64.0, 1.0],
                     yaw: 0.0,
                     pitch: 0.0,
@@ -869,9 +915,24 @@ mod tests {
         {
             assert_eq!(run(failing.1, 10 + failing.0).unwrap(), 0, "{}", failing.1);
         }
-        // An entity whose slot set is not modelled is an error for `slots`, not a quiet false.
-        let error = run("execute if slots entity @e[tag=pig] armor.body", 20).unwrap_err();
-        assert!(error.to_string().contains("not modelled"), "{error}");
+        // `slots` asks whether the type has the slot: a pig cannot wear body armour but has a
+        // saddle and the six standard slots; a horse has all of them.
+        for (command, expected) in [
+            ("execute if slots entity @e[tag=pig] armor.body", 0),
+            ("execute if slots entity @e[tag=pig] armor.head", 1),
+            ("execute if slots entity @e[tag=pig] weapon.*", 1),
+            ("execute if slots entity @e[tag=pig] saddle", 1),
+            ("execute if slots entity @e[tag=pig] contents", 0),
+            ("execute if slots entity @e[tag=horse] armor.body", 1),
+            ("execute if slots entity @e[tag=pig] villager.0", 0),
+        ] {
+            let key = 30 + expected as usize + command.len();
+            assert_eq!(
+                run(&format!("{command} run data merge storage t {{a:1}}"), key).unwrap(),
+                expected,
+                "{command}"
+            );
+        }
         // A player's inventory is not published.
         let error = run("execute if items entity @s weapon.mainhand *", 21).unwrap_err();
         assert!(error.to_string().contains("player's inventory"), "{error}");

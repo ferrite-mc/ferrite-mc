@@ -422,11 +422,28 @@ impl PotionCloud {
     pub const CHECK_INTERVAL: u32 = 5;
     /// Height of the cloud's own box (its dimensions are `radius * 2` by `0.5`).
     pub const BOX_HEIGHT: f64 = 0.5;
-    /// Vanilla water colour, used when the bottle has no `custom_color`. Colours averaged from
-    /// the effects are not modelled (no local effect colour table), so those clouds look blue.
+    /// Vanilla water colour, used when the bottle has no visible effect and no `custom_color`.
     pub const DEFAULT_COLOR: i32 = 0x0038_5DC6;
 
-    /// A cloud for the effects of a lingering potion bottle.
+    /// `PotionContents.getColorOptional`: the average colour of the visible effects, each weighted
+    /// by `amplifier + 1`, with integer division per channel. `None` when nothing is visible.
+    pub fn blended_color(effects: &[MobEffectInstance]) -> Option<i32> {
+        let (mut r, mut g, mut b, mut total) = (0_i32, 0_i32, 0_i32, 0_i32);
+        for effect in effects.iter().filter(|e| e.visible) {
+            let Some(color) = Effect::from_id(effect.effect).color() else {
+                continue;
+            };
+            let weight = effect.amplifier + 1;
+            r += weight * ((color >> 16) & 0xFF);
+            g += weight * ((color >> 8) & 0xFF);
+            b += weight * (color & 0xFF);
+            total += weight;
+        }
+        (total != 0).then(|| ((r / total) << 16) | ((g / total) << 8) | (b / total))
+    }
+
+    /// A cloud for the effects of a lingering potion bottle. The particle colour is the
+    /// weighted average of the effect colours (`AreaEffectCloud.getColor`).
     pub fn lingering(center: ferrite_math::Vec3, potion_effects: &[MobEffectInstance]) -> Self {
         let effects = Self::scaled_effects(potion_effects, Self::POTION_DURATION_SCALE);
         Self {
@@ -434,7 +451,7 @@ impl PotionCloud {
             effects,
             uuid: crate::random_uuid(),
             owner: None,
-            color: Self::DEFAULT_COLOR,
+            color: Self::blended_color(potion_effects).unwrap_or(Self::DEFAULT_COLOR),
             dragon_breath_particle: false,
             age: 0,
             wait: Self::WAIT,
@@ -596,10 +613,13 @@ impl PotionCloud {
 
     fn particle(&self) -> ferrite_protocol::packets::play::MetaValue {
         if self.dragon_breath_particle {
-            ferrite_protocol::packets::play::MetaValue::Particle {
-                id: DRAGON_BREATH_PARTICLE,
-                argb: None,
-            }
+            // `PowerParticleOption.create(DRAGON_BREATH, 1.0F)`: the type carries a float power.
+            ferrite_protocol::packets::play::MetaValue::ParticleWithOptions(
+                ferrite_protocol::types::ParticleOptions::from_data(
+                    DRAGON_BREATH_PARTICLE,
+                    &ferrite_protocol::particle::ParticleData::Power { power: 1.0 },
+                ),
+            )
         } else {
             ferrite_protocol::packets::play::MetaValue::Particle {
                 id: ENTITY_EFFECT_PARTICLE,
@@ -1079,6 +1099,32 @@ mod tests {
     }
 
     #[test]
+    fn lingering_cloud_colour_is_the_amplifier_weighted_effect_average() {
+        // Speed 0x33EBFF at weight 1, poison 0x87A363 at weight 2 (amplifier 1).
+        let effects = [
+            MobEffectInstance::new(Effect::Speed.id(), 100, 0),
+            MobEffectInstance::new(Effect::Poison.id(), 100, 1),
+        ];
+        let expect = (((0x33 + 2 * 0x87) / 3) << 16)
+            | (((0xEB + 2 * 0xA3) / 3) << 8)
+            | ((0xFF + 2 * 0x63) / 3);
+        assert_eq!(cloud_at_origin(&effects).color(), expect);
+        // A hidden effect does not count; with nothing visible the water colour remains.
+        let mut hidden = MobEffectInstance::new(Effect::Speed.id(), 100, 0);
+        hidden.visible = false;
+        assert_eq!(
+            cloud_at_origin(&[hidden]).color(),
+            PotionCloud::DEFAULT_COLOR
+        );
+        assert_eq!(
+            cloud_at_origin(&[speed(3600)]).color(),
+            Effect::Speed.color().unwrap()
+        );
+        // Every registered effect has a colour.
+        assert!(Effect::ALL.iter().all(|e| e.color().is_some()));
+    }
+
+    #[test]
     fn the_cloud_entity_is_an_area_effect_cloud_with_radius_waiting_and_a_tinted_particle() {
         use crate::metadata::area_effect_cloud as meta;
         use ferrite_protocol::packets::play::MetaValue;
@@ -1170,10 +1216,12 @@ mod tests {
         assert_eq!(get(meta::WAITING), Some(MetaValue::Boolean(true)));
         assert_eq!(
             get(meta::PARTICLE),
-            Some(MetaValue::Particle {
-                id: DRAGON_BREATH_PARTICLE,
-                argb: None,
-            })
+            Some(MetaValue::ParticleWithOptions(
+                ferrite_protocol::types::ParticleOptions::from_data(
+                    DRAGON_BREATH_PARTICLE,
+                    &ferrite_protocol::particle::ParticleData::Power { power: 1.0 },
+                )
+            ))
         );
 
         let mut store = EntityStore::default();

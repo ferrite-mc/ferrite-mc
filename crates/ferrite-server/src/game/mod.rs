@@ -12,6 +12,7 @@ mod enchant_table;
 pub(crate) mod fx;
 #[allow(dead_code)] // opt-in bridge: its GPU density is not vanilla-exact, so terrain never uses it
 pub mod gpu_worldgen;
+pub mod level_dat;
 mod offload;
 pub mod plugin_types;
 mod recipe_packets;
@@ -1682,6 +1683,8 @@ pub struct WorldSettings {
     /// Whether it is currently raining, for fire and cauldron rules.
     pub raining: bool,
     pub max_players: i32,
+    /// `simulation-distance`: the radius (in chunks) clients are told entities and blocks tick in.
+    pub simulation_distance: i32,
     pub ops: Vec<Operator>,
     /// Plugin event and command hooks; `None` when the server runs without plugins.
     pub plugins: Option<Arc<dyn crate::game::plugin_types::ServerHooks>>,
@@ -1737,6 +1740,7 @@ impl Default for WorldSettings {
             dimension: Dimension::Overworld,
             raining: false,
             max_players: 20,
+            simulation_distance: 10,
             ops: Vec::new(),
             plugins: None,
             plugin_event_errors: PluginEventPolicy::Allow,
@@ -2494,6 +2498,9 @@ async fn run(
     let disabled_packs = world_path.map(functions::read_disabled).unwrap_or_default();
     let mut initial_state = commands::GameState::new(settings.gamemode, 0, settings.max_players);
     initial_state.entities = command_entities.clone();
+    if let Some(clock) = world_path.and_then(anvil::read_clock) {
+        initial_state.restore_world_clock(&clock);
+    }
     initial_state.functions = Arc::new(functions::FunctionStore::load_with_disabled(
         world_path,
         &disabled_packs,
@@ -3267,7 +3274,7 @@ async fn run(
                            entity,
                        );
                    }
-                   emit(&outbound,&PlayLogin{entity_id:entity,hardcore:false,dimensions:Dimension::ALL.iter().map(|d| d.key().to_owned()).collect(),max_players:VarInt(max_players as i32),view_distance:VarInt(view_distance as i32),simulation_distance:VarInt(view_distance as i32),reduced_debug,respawn_screen:true,limited_crafting,dimension_type:VarInt(start_dimension.dimension_type_id()),dimension:start_dimension.key().into(),seed,game_mode:VarInt(start_mode),previous_game_mode:VarInt(0),debug:false,flat,death_location:None,portal_cooldown:VarInt(0),sea_level:VarInt(start_dimension.sea_level()),online_mode,secure_chat});
+                   emit(&outbound,&PlayLogin{entity_id:entity,hardcore:false,dimensions:Dimension::ALL.iter().map(|d| d.key().to_owned()).collect(),max_players:VarInt(max_players as i32),view_distance:VarInt(view_distance as i32),simulation_distance:VarInt(settings.simulation_distance),reduced_debug,respawn_screen:true,limited_crafting,dimension_type:VarInt(start_dimension.dimension_type_id()),dimension:start_dimension.key().into(),seed,game_mode:VarInt(start_mode),previous_game_mode:VarInt(0),debug:false,flat,death_location:None,portal_cooldown:VarInt(0),sea_level:VarInt(start_dimension.sea_level()),online_mode,secure_chat});
                    emit(&outbound, &ChangeDifficulty { difficulty: VarInt(difficulty), locked: false });
                    emit(&outbound, &region::abilities_for_mode(start_mode));
                    if let Some(cmd_packet) = cached_commands.get(&permission) {
@@ -3825,7 +3832,7 @@ async fn run(
                       }}
                       let _ = complete.send(result.map(|_| stop));
                   },
-                  GameMessage::Shutdown{complete}=>{let _=stop_tx.send(true);let (ack_tx,ack_rx)=oneshot::channel();worlds.schedule_global(move |g|{g.shutdown();let _=ack_tx.send(());});let _=ack_rx.await;let mut stopped = worlds.shutdown(); for shutdown in stopped.values_mut() { for region in &mut shutdown.regions { for player in region.players.values_mut() { player.save_on_exit(); } } } while let Ok(signal) = signals.try_recv() { if let Signal::Transfer { mut player, .. } | Signal::ChangeDimension { mut player, .. } = signal { player.save_on_exit(); } }let mut result = runtime_persist::persist_shutdown(stopped, entity_world.as_deref(), &dimensions, &runtime_world_catalog).await; if let Some(source) = &source && !Arc::ptr_eq(source, dimensions.source(Dimension::Overworld)) && let Err(error) = source.flush_all().await { let error = format!("failed to save world chunks during shutdown: {error:#}"); result = Err(match result { Err(previous) => format!("{previous}; {error}"), Ok(()) => error }); }
+                  GameMessage::Shutdown{complete}=>{let _=stop_tx.send(true);if let Some(world) = &entity_world { let clock = command_state.lock().unwrap().world_clock(); if let Err(error) = anvil::write_clock(world, &clock) { tracing::error!(%error, "could not save world time and weather"); } }let (ack_tx,ack_rx)=oneshot::channel();worlds.schedule_global(move |g|{g.shutdown();let _=ack_tx.send(());});let _=ack_rx.await;let mut stopped = worlds.shutdown(); for shutdown in stopped.values_mut() { for region in &mut shutdown.regions { for player in region.players.values_mut() { player.save_on_exit(); } } } while let Ok(signal) = signals.try_recv() { if let Signal::Transfer { mut player, .. } | Signal::ChangeDimension { mut player, .. } = signal { player.save_on_exit(); } }let mut result = runtime_persist::persist_shutdown(stopped, entity_world.as_deref(), &dimensions, &runtime_world_catalog).await; if let Some(source) = &source && !Arc::ptr_eq(source, dimensions.source(Dimension::Overworld)) && let Err(error) = source.flush_all().await { let error = format!("failed to save world chunks during shutdown: {error:#}"); result = Err(match result { Err(previous) => format!("{previous}; {error}"), Ok(()) => error }); }
                     if let Some(lists) = &admin { flush_admin(lists); }
                     let _=complete.send(result);break;}
                  }},
@@ -4284,6 +4291,12 @@ async fn run(
                     }
                  }
                  _=autosave.tick(), if saving_enabled => {
+                     if let Some(world) = &entity_world {
+                         let clock = command_state.lock().unwrap().world_clock();
+                         if let Err(error) = anvil::write_clock(world, &clock) {
+                             tracing::error!(%error, "could not save world time and weather");
+                         }
+                     }
                      let mut flushed = std::collections::BTreeSet::new();
                      for dim in Dimension::ALL {
                          let dim_source = dimensions.source(dim);

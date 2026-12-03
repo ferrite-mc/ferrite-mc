@@ -35,9 +35,9 @@ pub(super) const ALLOWED: &[(&str, &str, char, &str)] = &[
     ),
     (
         "return",
-        "return run command: only in ferrite",
+        "return run: redirect vanilla=false ferrite=true",
         'a',
-        "Ferrite parses `command` as `brigadier:string` (greedy) and re-dispatches through the root; vanilla carries an omitted root redirect with a custom return-capture modifier",
+        "vanilla's `commands.json` omits `redirect` when the target is the root; Ferrite's live `run` node carries the root redirect and a result-capturing modifier as in Brigadier",
     ),
     // Non-vanilla roots.
     (
@@ -281,4 +281,111 @@ fn live_tree_serializes_with_no_unknown_parsers() {
         "unknown parsers in live tree: {:?}",
         serialized.unknown_parsers
     );
+}
+
+/// Decodes the serialized tree the way the vanilla client does (fixed-width `int`/`long`
+/// bounds, parser-specific properties) and requires every byte to be consumed. A client
+/// that disagrees closes the connection with "Failed to decode packet commands".
+#[test]
+fn op_tree_decodes_like_the_vanilla_client() {
+    use ferrite_protocol::{Decode, VarInt};
+    let reports =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../vanilla/26.3/generated/reports");
+    let Ok(registry) = ferrite_command::ParserRegistry::load(&reports) else {
+        return;
+    };
+    for permission in [0u8, 2, 4] {
+        let source = Source {
+            permission,
+            origin: [0.0; 3],
+            yaw: 0.0,
+            pitch: 0.0,
+            uuid: None,
+            name: None,
+            anchor: ferrite_command::EntityAnchor::Feet,
+            dimension: super::Dimension::Overworld,
+            world: None,
+            admin: None,
+            tree: None,
+            function_depth: 0,
+            state: Default::default(),
+            actions: tokio::sync::mpsc::unbounded_channel().0,
+        };
+        let body = dispatcher()
+            .serialize_commands(&source, &registry)
+            .unwrap()
+            .body;
+        let ids = registry.identifiers();
+        let mut input = body.as_slice();
+        let count = VarInt::decode(&mut input).unwrap().0 as usize;
+        for index in 0..count {
+            let flags = u8::decode(&mut input).unwrap();
+            assert_eq!(flags & 0xC0, 0, "perm {permission} node {index} flags");
+            let children = Vec::<VarInt>::decode(&mut input).unwrap();
+            for c in &children {
+                assert!((c.0 as usize) < count, "perm {permission} child {}", c.0);
+            }
+            if flags & 8 != 0 {
+                let r = VarInt::decode(&mut input).unwrap().0 as usize;
+                assert!(r < count, "perm {permission} redirect {r}");
+            }
+            let kind = flags & 3;
+            let name = if kind != 0 {
+                String::decode(&mut input).unwrap()
+            } else {
+                String::new()
+            };
+            if kind == 2 {
+                let id = VarInt::decode(&mut input).unwrap().0 as usize;
+                let parser = *ids
+                    .get(id)
+                    .unwrap_or_else(|| panic!("perm {permission} `{name}`: parser id {id}"));
+                let bounds = |input: &mut &[u8], wide: bool, float: bool| {
+                    let bits = u8::decode(input).unwrap();
+                    assert!(bits & !3 == 0, "`{name}` {parser}: bound flags {bits:#x}");
+                    for bit in [1, 2] {
+                        if bits & bit != 0 {
+                            match (wide, float) {
+                                (false, false) => drop(i32::decode(input).unwrap()),
+                                (true, false) => drop(i64::decode(input).unwrap()),
+                                (false, true) => drop(f32::decode(input).unwrap()),
+                                (true, true) => drop(f64::decode(input).unwrap()),
+                            }
+                        }
+                    }
+                };
+                match parser {
+                    "brigadier:integer" => bounds(&mut input, false, false),
+                    "brigadier:long" => bounds(&mut input, true, false),
+                    "brigadier:float" => bounds(&mut input, false, true),
+                    "brigadier:double" => bounds(&mut input, true, true),
+                    "brigadier:string" => {
+                        let kind = VarInt::decode(&mut input).unwrap().0;
+                        assert!((0..=2).contains(&kind), "`{name}` string kind {kind}");
+                    }
+                    "minecraft:entity" | "minecraft:score_holder" => {
+                        let bits = u8::decode(&mut input).unwrap();
+                        assert!(bits <= 3, "`{name}` {parser}: flags {bits:#x}");
+                    }
+                    "minecraft:time" => drop(i32::decode(&mut input).unwrap()),
+                    "minecraft:resource_or_tag"
+                    | "minecraft:resource_or_tag_key"
+                    | "minecraft:resource"
+                    | "minecraft:resource_key"
+                    | "minecraft:resource_selector" => drop(String::decode(&mut input).unwrap()),
+                    _ => {}
+                }
+                if flags & 0x10 != 0 {
+                    drop(String::decode(&mut input).unwrap());
+                }
+            }
+        }
+        let root = VarInt::decode(&mut input).unwrap().0 as usize;
+        assert!(root < count);
+        assert!(
+            input.is_empty(),
+            "perm {permission}: {} trailing bytes",
+            input.len()
+        );
+    }
 }

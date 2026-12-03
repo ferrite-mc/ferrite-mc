@@ -88,13 +88,18 @@ pub fn load_slots(source: &AnvilChunkSource, [x, y, z]: [i32; 3], size: usize) -
 }
 
 /// Items to write back: a slot a viewer left as it was shown keeps the stored stack, with the
-/// components that were hidden from the viewer because they have no network form.
-fn keep_hidden_components(stored: &[ItemStack], shown: &[ItemStack]) -> Vec<ItemStack> {
+/// components that were hidden from the viewer because they have no network form. `safe` is
+/// `stored` as a viewer is sent it (`network_safe` of each slot, computed once by the caller).
+fn keep_hidden_components(
+    stored: &[ItemStack],
+    safe: &[ItemStack],
+    shown: &[ItemStack],
+) -> Vec<ItemStack> {
     shown
         .iter()
         .enumerate()
-        .map(|(slot, stack)| match stored.get(slot) {
-            Some(original) if network_safe(original.clone()) == *stack => original.clone(),
+        .map(|(slot, stack)| match (stored.get(slot), safe.get(slot)) {
+            (Some(original), Some(safe)) if safe == stack => original.clone(),
             _ => stack.clone(),
         })
         .collect()
@@ -123,12 +128,20 @@ pub fn store_slots(
             data.insert("z".into(), Tag::Int(z));
             BlockEntity { type_id, data }
         });
+        // One decode of `Items` serves both the unchanged check and the hidden-component merge.
+        let raw = load_items_raw(Some(entity));
+        let safe: Vec<ItemStack> = raw
+            .iter()
+            .take(items.len())
+            .cloned()
+            .map(network_safe)
+            .collect();
         let unchanged =
-            entity.data.get("Items").is_some() && load_items(Some(entity))[..items.len()] == *items;
+            entity.data.get("Items").is_some() && safe.len() == items.len() && safe == *items;
         if unchanged {
             return (false, ());
         }
-        let items = keep_hidden_components(&load_items_raw(Some(entity)), items);
+        let items = keep_hidden_components(&raw, &safe, items);
         // Vanilla saves an empty `Items` list too, so an emptied container keeps its
         // block entity shape across a reload.
         entity.data.insert("Items".into(), save_items(&items));
@@ -136,6 +149,102 @@ pub fn store_slots(
     });
     if let Err(error) = result {
         tracing::warn!(x, y, z, %error, "could not store container items");
+    }
+}
+
+/// The first slot of `order` (restricted to `0..size`) that holds a stack, with that stack as a
+/// viewer is sent it. Only the matching slot is decoded; the block entity is not cloned.
+///
+/// Equivalent to `load_slots(..)` followed by a scan, including its quirks: when a slot is
+/// listed twice the last entry wins and an entry that fails to decode counts as empty.
+pub fn first_filled_slot(
+    source: &AnvilChunkSource,
+    [x, y, z]: [i32; 3],
+    size: usize,
+    order: impl Iterator<Item = usize>,
+) -> Option<(usize, ItemStack)> {
+    source
+        .with_block_entity(x, y, z, |entity| {
+            let Some(Tag::List(List::Compound(list))) = entity.and_then(|e| e.data.get("Items"))
+            else {
+                return None;
+            };
+            let limit = size.min(SIZE);
+            // The last entry per slot, as `load_items_raw` lets later entries overwrite.
+            let mut entries: [Option<&Compound>; SIZE] = [None; SIZE];
+            for entry in list {
+                let Some(Tag::Byte(slot)) = entry.get("Slot") else {
+                    continue;
+                };
+                if let Some(target) = usize::try_from(*slot)
+                    .ok()
+                    .and_then(|slot| entries.get_mut(slot))
+                {
+                    *target = Some(entry);
+                }
+            }
+            for index in order {
+                if index >= limit {
+                    continue;
+                }
+                let Some(entry) = entries[index] else {
+                    continue;
+                };
+                match ItemStack::from_nbt(entry) {
+                    Ok(stack) => {
+                        let stack = network_safe(stack);
+                        if !stack.is_empty() {
+                            return Some((index, stack));
+                        }
+                    }
+                    Err(error) => tracing::warn!(%error, "ignoring an unreadable container item"),
+                }
+            }
+            None
+        })
+        .flatten()
+}
+
+/// Replaces one slot of an existing `Items` list (an empty stack removes it), leaving the other
+/// entries untouched. Unlike [`store_slots`] this neither decodes nor re-encodes the other slots.
+/// `true` when the block entity was updated.
+pub fn set_slot(
+    source: &AnvilChunkSource,
+    [x, y, z]: [i32; 3],
+    index: usize,
+    stack: &ItemStack,
+) -> bool {
+    let Ok(slot) = i8::try_from(index) else {
+        return false;
+    };
+    let entry = super::item_keep::to_nbt_keeping_item(stack).map(|mut entry| {
+        entry.insert("Slot".into(), Tag::Byte(slot));
+        entry
+    });
+    let result = source.update_block_entity(x, y, z, |entity| {
+        let Some(Tag::List(List::Compound(list))) =
+            entity.as_mut().and_then(|e| e.data.get_mut("Items"))
+        else {
+            return (false, false);
+        };
+        let slot_of = |entry: &Compound| match entry.get("Slot") {
+            Some(Tag::Byte(slot)) => Some(*slot),
+            _ => None,
+        };
+        list.retain(|existing| slot_of(existing) != Some(slot));
+        if let Some(entry) = entry {
+            // Keep the list ordered by slot like `save_items` writes it.
+            let at = list.partition_point(|existing| slot_of(existing).is_some_and(|s| s < slot));
+            list.insert(at, entry);
+        }
+        (true, true)
+    });
+    match result {
+        Ok(updated) => updated,
+        Err(error) => {
+            tracing::warn!(x, y, z, %error, "could not store container items");
+            false
+        }
     }
 }
 
@@ -427,7 +536,8 @@ pub fn store(source: &AnvilChunkSource, opened: &Opened, items: &[ItemStack]) {
     for (part, chunk) in opened.parts.iter().zip(items.chunks(SIZE)) {
         let [x, y, z] = *part;
         let result = source.update_block_entity(x, y, z, |entity| {
-            if load_items(entity.as_ref()) == chunk {
+            let safe = load_items(entity.as_ref());
+            if safe == chunk {
                 return (false, ());
             }
             let entity = entity.get_or_insert_with(|| {
@@ -438,7 +548,7 @@ pub fn store(source: &AnvilChunkSource, opened: &Opened, items: &[ItemStack]) {
                 data.insert("z".into(), Tag::Int(z));
                 BlockEntity { type_id, data }
             });
-            let chunk = keep_hidden_components(&load_items_raw(Some(entity)), chunk);
+            let chunk = keep_hidden_components(&load_items_raw(Some(entity)), &safe, chunk);
             entity.data.insert("Items".into(), save_items(&chunk));
             (true, ())
         });
@@ -518,6 +628,41 @@ mod tests {
             tokio::time::sleep(std::time::Duration::from_millis(5)).await;
         }
         source
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn single_slot_pull_matches_the_full_decode() {
+        let source = loaded().await;
+        source
+            .set_block(5, 70, 5, state("chest", &[("facing", "north")]))
+            .unwrap();
+        let mut items = vec![ItemStack::empty(); SIZE];
+        items[3] = ItemStack::from_name("stone").unwrap().copy_with_count(5);
+        items[9] = ItemStack::from_name("dirt").unwrap().copy_with_count(2);
+        store_slots(&source, [5, 70, 5], "minecraft:chest", &items);
+        let (index, stack) = first_filled_slot(&source, [5, 70, 5], SIZE, 0..SIZE).unwrap();
+        assert_eq!((index, &stack), (3, &items[3]));
+        let (index, _) =
+            first_filled_slot(&source, [5, 70, 5], SIZE, [9usize, 3].into_iter()).unwrap();
+        assert_eq!(index, 9);
+        assert!(first_filled_slot(&source, [5, 70, 5], SIZE, 4..9).is_none());
+        // Taking from a slot rewrites only that entry.
+        assert!(set_slot(
+            &source,
+            [5, 70, 5],
+            3,
+            &items[3].copy_with_count(4)
+        ));
+        let mut expected = items.clone();
+        expected[3].count = 4;
+        assert_eq!(load_slots(&source, [5, 70, 5], SIZE), expected);
+        assert!(set_slot(&source, [5, 70, 5], 3, &ItemStack::empty()));
+        expected[3] = ItemStack::empty();
+        assert_eq!(load_slots(&source, [5, 70, 5], SIZE), expected);
+        // Writing the same items again is still a no-op for `store_slots`.
+        let epoch = source.mutation_epoch(0, 0);
+        store_slots(&source, [5, 70, 5], "minecraft:chest", &expected);
+        assert_eq!(source.mutation_epoch(0, 0), epoch);
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

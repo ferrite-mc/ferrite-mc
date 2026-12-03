@@ -814,6 +814,7 @@ fn config_registry_wire(encoder: &FrameEncoder, vanilla: &registry::VanillaData)
         let frame = RawPacket::of(&ferrite_protocol::packets::configuration::RegistryData {
             registry: name.clone(),
             entries: entries.clone(),
+            entry_data: Vec::new(),
         })
         .to_frame();
         encoder.encode(&frame, &mut wire);

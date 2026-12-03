@@ -617,7 +617,7 @@ mod tests {
         let feet = Vec3::new(0.5, 64.0, 0.5);
         let candidate = looking_at(feet, eye_of(&store, key));
         let rules = MobRules {
-            gazes: HashMap::from([(PLAYER, candidate.gaze)]),
+            gazes: std::sync::Arc::new(HashMap::from_iter([(PLAYER, candidate.gaze)])),
             ..Default::default()
         };
         let players = [Target {
