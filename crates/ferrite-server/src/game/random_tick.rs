@@ -329,6 +329,15 @@ fn biome_snows_at(name: &str, y: i32) -> bool {
         )
 }
 
+/// Vanilla `Biome#getPrecipitationAt` is rain: the biome has precipitation and the
+/// height-adjusted temperature at `y` is not below 0.15.
+pub(super) fn biome_rains_at(name: &str, y: i32) -> bool {
+    let name = name.strip_prefix("minecraft:").unwrap_or(name);
+    biome_climates()
+        .get(name)
+        .is_some_and(|climate| climate.has_precipitation && climate.temperature_at(y) >= 0.15)
+}
+
 #[cfg(test)]
 fn biome_snows(name: &str) -> bool {
     biome_snows_at(name, 64)

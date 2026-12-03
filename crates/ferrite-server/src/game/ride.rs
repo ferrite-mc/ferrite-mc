@@ -36,15 +36,85 @@ fn attachment(kind: &str, name: &str) -> Option<[f64; 3]> {
         .map(|(_, p)| [f64::from(p[0]), f64::from(p[1]), f64::from(p[2])])
 }
 
+/// Height of the entity type's box, from the generated data.
+fn box_height(kind: &str) -> Option<f64> {
+    ferrite_data::entity_props::by_name(kind).map(|props| f64::from(props.height))
+}
+
+/// Whether a type is a vanilla `Animal` (breedable creature), which a boat or camel seats a bit
+/// further forward. The spawn category stands in for the class.
+fn is_animal(kind: &str) -> bool {
+    ferrite_data::entity_props::by_name(kind).is_some_and(|props| props.category == "creature")
+}
+
+/// The seat of the `index`-th of `count` passengers in the vehicle's own frame, before the
+/// vehicle's yaw turns it: `Entity.getPassengerAttachmentPoint` and the overrides of boats,
+/// rafts, camels and minecarts.
+fn passenger_point(vehicle: &str, rider: &str, index: usize, count: usize) -> Option<[f64; 3]> {
+    let name = vehicle.strip_prefix("minecraft:").unwrap_or(vehicle);
+    if name.ends_with("_boat") || name.ends_with("_raft") {
+        // `AbstractBoat.getPassengerAttachmentPoint`: `(0, rideHeight, z)` with `rideHeight` a
+        // third of the box (boat) or 8/9 of it (raft), and two riders split front and back.
+        let height = box_height(vehicle)?;
+        let ride_height = if name.ends_with("_raft") {
+            height * f64::from(0.888_888_9_f32)
+        } else {
+            height / 3.0
+        };
+        let mut z = 0.0_f32;
+        if count > 1 {
+            z = if index == 0 { 0.2 } else { -0.6 };
+            if is_animal(rider) {
+                z += 0.2;
+            }
+        }
+        return Some([0.0, ride_height, f64::from(z)]);
+    }
+    if name == "camel" || name == "camel_husk" {
+        // `Camel.getPassengerAttachmentPoint` for a standing adult: the body anchor sits 0.375
+        // under the top of the box; with two riders the second one sits behind.
+        let height = box_height(vehicle)?;
+        let mut z = 0.5_f32;
+        if count > 1 {
+            if index != 0 {
+                z = -0.7;
+            }
+            if is_animal(rider) {
+                z += 0.2;
+            }
+        }
+        return Some([0.0, height - 0.375, f64::from(z)]);
+    }
+    if name.ends_with("minecart")
+        && matches!(rider, "minecraft:villager" | "minecraft:wandering_trader")
+    {
+        // `AbstractMinecart.LOWERED_PASSENGER_ATTACHMENT`.
+        return Some([0.0, 0.0, 0.0]);
+    }
+    attachment(vehicle, "passenger")
+}
+
 /// Where a rider of type `rider` sits relative to the origin of a `vehicle` facing `yaw`.
 ///
 /// Vanilla `Entity.positionRider`: the vehicle's `PASSENGER` attachment point, turned by the
 /// vehicle's yaw (`EntityAttachments.transformPoint`: `yRot(-yaw * pi/180)`), minus the rider's own
 /// `VEHICLE` attachment point. Scale (babies) and the horse rearing offset
 /// (`AbstractHorse.getPassengerAttachmentPoint` with `standAnim` 0) are not applied.
+#[cfg(test)]
 pub fn seat_offset(vehicle: &str, yaw: f32, rider: &str) -> [f64; 3] {
+    seat_offset_at(vehicle, yaw, rider, 0, 1)
+}
+
+/// [`seat_offset`] for the `index`-th of `count` passengers.
+pub fn seat_offset_at(
+    vehicle: &str,
+    yaw: f32,
+    rider: &str,
+    index: usize,
+    count: usize,
+) -> [f64; 3] {
     let (Some(seat), Some(hold)) = (
-        attachment(vehicle, "passenger"),
+        passenger_point(vehicle, rider, index, count),
         attachment(rider, "vehicle"),
     ) else {
         return [0.0, FALLBACK_LIFT, 0.0];
@@ -516,10 +586,13 @@ pub fn plan(state: &GameState) -> Vec<Step> {
             continue;
         }
         let vehicle_pos = placed.get(&vehicle).copied().unwrap_or(live_vehicle_pos);
-        let seat = seat_offset(
+        let riders = passengers_of(vehicle);
+        let seat = seat_offset_at(
             kind_key(state, vehicle).unwrap_or(""),
             vehicle_rot.0,
             kind_key(state, rider).unwrap_or(""),
+            riders.iter().position(|r| *r == rider).unwrap_or(0),
+            riders.len().max(1),
         );
         let to = [
             vehicle_pos[0] + seat[0],
@@ -814,6 +887,58 @@ mod tests {
         assert!(near(
             at("minecraft:trader_llama", 180.0, "minecraft:player"),
             [0.0, 1.37 - 0.6, 0.3]
+        ));
+    }
+
+    #[test]
+    fn boats_rafts_camels_and_minecarts_seat_riders_like_their_overrides() {
+        let near = |a: [f64; 3], b: [f64; 3]| (0..3).all(|i| (a[i] - b[i]).abs() < 1e-5);
+        let player_hold = 0.6;
+        // One player in a boat: `(0, height / 3, 0)`, not the generic passenger point.
+        assert!(near(
+            seat_offset("minecraft:oak_boat", 0.0, "minecraft:player"),
+            [0.0, 0.5625 / 3.0 - player_hold, 0.0]
+        ));
+        // Two riders: the first sits 0.2 forward, the second 0.6 behind; an animal 0.2 further.
+        assert!(near(
+            seat_offset_at("minecraft:oak_boat", 0.0, "minecraft:player", 0, 2),
+            [0.0, 0.5625 / 3.0 - player_hold, 0.2]
+        ));
+        let animal_hold = attachment("minecraft:pig", "vehicle").unwrap()[1];
+        assert!(near(
+            seat_offset_at("minecraft:oak_boat", 0.0, "minecraft:pig", 1, 2),
+            [0.0, 0.5625 / 3.0 - animal_hold, -0.4]
+        ));
+        // The boat's yaw turns the seat (yaw 90 faces -x, so "forward" is -x).
+        assert!(near(
+            seat_offset_at("minecraft:oak_boat", 90.0, "minecraft:player", 0, 2),
+            [-0.2, 0.5625 / 3.0 - player_hold, 0.0]
+        ));
+        // A raft rides higher: 8/9 of its box.
+        let raft = box_height("minecraft:bamboo_raft").unwrap();
+        assert!(near(
+            seat_offset("minecraft:bamboo_raft", 0.0, "minecraft:player"),
+            [0.0, raft * f64::from(0.888_888_9_f32) - player_hold, 0.0]
+        ));
+        // A standing camel: 0.5 forward alone; with two riders the second sits 0.7 behind.
+        let camel = 2.375 - 0.375;
+        assert!(near(
+            seat_offset("minecraft:camel", 0.0, "minecraft:player"),
+            [0.0, camel - player_hold, 0.5]
+        ));
+        assert!(near(
+            seat_offset_at("minecraft:camel", 0.0, "minecraft:player", 1, 2),
+            [0.0, camel - player_hold, -0.7]
+        ));
+        // A villager in a minecart sits at the lowered point (the cart's origin).
+        let villager_hold = attachment("minecraft:villager", "vehicle").unwrap()[1];
+        assert!(near(
+            seat_offset("minecraft:minecart", 0.0, "minecraft:villager"),
+            [0.0, -villager_hold, 0.0]
+        ));
+        assert!(near(
+            seat_offset("minecraft:minecart", 0.0, "minecraft:player"),
+            [0.0, 0.1875 - player_hold, 0.0]
         ));
     }
 

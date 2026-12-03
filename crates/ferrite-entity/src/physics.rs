@@ -15,6 +15,18 @@ pub trait BlockGetter {
     fn brightness(&self, _x: i32, _y: i32, _z: i32) -> Option<u8> {
         None
     }
+
+    /// The sky light at a block (`LightLayer.SKY`, 0..=15), when the world has light data.
+    fn sky_light_level(&self, _x: i32, _y: i32, _z: i32) -> Option<u8> {
+        None
+    }
+
+    /// `Level.isRainingAt` without the global weather: the sky is open (full sky light), no
+    /// motion-blocking block is at or above `y`, and the biome's precipitation there is rain.
+    /// `None` when the world cannot tell.
+    fn rain_at(&self, _x: i32, _y: i32, _z: i32) -> Option<bool> {
+        None
+    }
 }
 
 fn state_props(state: Option<u16>) -> Option<&'static block_props::BlockProps> {

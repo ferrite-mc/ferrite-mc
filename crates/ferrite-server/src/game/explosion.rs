@@ -91,6 +91,32 @@ struct ExplosionCacheSlot {
     explodable: bool,
 }
 
+/// The farthest a block ray travels: a ray starts with at most `1.3 * power` and loses at least
+/// 0.225 per 0.3-block step.
+fn ray_reach(power: f32) -> f64 {
+    f64::from(power) * 1.3 / 0.225 * RAY_STEP + RAY_STEP
+}
+
+/// Vanilla reads blocks through `Level.getBlockState`, which loads the chunk it asks for, so a
+/// blast beside the edge of the loaded area still sees the neighbour chunks. The region's world
+/// only answers for chunks already resident, so make every chunk the rays and the exposure
+/// samples can reach resident first (waiting at most `timeout` per missing chunk).
+pub fn ensure_reach_loaded(
+    world: &std::sync::Arc<super::anvil::AnvilChunkSource>,
+    center: [f64; 3],
+    power: f32,
+    timeout: std::time::Duration,
+) {
+    let reach = ray_reach(power).max(f64::from(power) * 2.0 + 1.0);
+    let chunk = |value: f64| (value.floor() as i32).div_euclid(16);
+    for cx in chunk(center[0] - reach)..=chunk(center[0] + reach) {
+        for cz in chunk(center[2] - reach)..=chunk(center[2] + reach) {
+            // A chunk already resident answers at once; only a missing one waits.
+            world.ensure_chunk_loaded(cx, cz, timeout);
+        }
+    }
+}
+
 /// Vanilla `Explosion.explode` block selection: one ray for each cell of the 16x16x16 cube's
 /// surface, stepping 0.3 blocks and decaying by `(resistance + 0.3) * 0.3` plus the loop's
 /// 0.225 per step. Returns the block positions in sorted order.
@@ -486,6 +512,34 @@ pub(super) mod tests {
             )
             .is_none()
         );
+    }
+
+    /// A blast on a chunk border reads the neighbour chunks like `Level.getBlockState` does:
+    /// they are made resident instead of being treated as unloaded.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_blast_at_the_edge_of_the_loaded_area_loads_its_neighbour_chunks() {
+        let world = AnvilChunkSource::new_memory();
+        while world.get(0, 0, 0).is_none() {
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+        let ensure = world.clone();
+        tokio::task::spawn_blocking(move || {
+            ensure_reach_loaded(
+                &ensure,
+                [0.5, 70.0, 0.5],
+                TNT_POWER,
+                std::time::Duration::from_secs(20),
+            );
+        })
+        .await
+        .unwrap();
+        for (x, z) in [(-1, 0), (0, -1), (-1, -1)] {
+            assert!(
+                world.block(x, 70, z).is_some(),
+                "chunk of ({x}, {z}) is resident after the blast reach load"
+            );
+        }
+        assert!(ray_reach(TNT_POWER) > 6.9 && ray_reach(TNT_POWER) < 7.4);
     }
 
     /// The fixture world gives a real chunk to explode in: dirt drops through ferrite-loot and
