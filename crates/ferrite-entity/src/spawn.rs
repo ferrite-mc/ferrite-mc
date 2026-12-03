@@ -434,9 +434,12 @@ fn spawn_patrol_group(
             state.raid_captain = leads;
             state.patrol_leader = captain;
         }
-        if leads && let Some(banner) = ferrite_item::ItemStack::from_name("minecraft:white_banner")
-        {
+        if leads && let Some(banner) = crate::raid::ominous_banner() {
             record.data.equipment.set(EquipmentSlot::Head, Some(banner));
+            record.data.equipment.set_drop_chance(
+                EquipmentSlot::Head,
+                crate::equipment::GUARANTEED_DROP_CHANCE,
+            );
         }
         if leads {
             captain = Some(record.data.uuid);

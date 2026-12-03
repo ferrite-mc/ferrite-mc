@@ -298,14 +298,9 @@ impl RaidManager {
                 .effects
                 .get(omen)
                 .map_or(0, |instance| instance.amplifier);
-            let Some(village) = nearest_village(store, player.pos) else {
+            let Some(center) = village_center(blocks, player.pos) else {
                 continue;
             };
-            let center = [
-                village.x.floor() as i32,
-                village.y.floor() as i32,
-                village.z.floor() as i32,
-            ];
             if self.near(center, dimension) {
                 continue;
             }
@@ -404,30 +399,104 @@ fn horizontal_distance(a: [i32; 3], b: [i32; 3]) -> f64 {
     dx.hypot(dz)
 }
 
-fn nearest_village(store: &EntityStore, at: [f64; 3]) -> Option<Vec3> {
-    let mut best: Option<(f64, Vec3)> = None;
-    for &key in store.keys() {
-        let Some(state) = mob::state(store, key) else {
-            continue;
-        };
-        if state.kind != MobKind::Villager || state.is_dead() {
-            continue;
-        }
-        let Some(pos) = store.pos(key) else {
-            continue;
-        };
-        if (pos.y - at[1]).abs() > 48.0 {
-            continue;
-        }
-        let distance = (pos.x - at[0]).hypot(pos.z - at[2]);
-        if distance > VILLAGE_RANGE {
-            continue;
-        }
-        if best.is_none_or(|(closest, _)| distance < closest) {
-            best = Some((distance, pos));
+/// Whether a block state is a `minecraft:village` point of interest: a bed's head (home), a
+/// bell (meeting) or a profession's workstation.
+fn is_village_poi(name: &str, props: &[(&str, &str)]) -> bool {
+    if name.ends_with("_bed") {
+        return props.contains(&("part", "head"));
+    }
+    matches!(
+        name,
+        "minecraft:bell"
+            | "minecraft:blast_furnace"
+            | "minecraft:smoker"
+            | "minecraft:cartography_table"
+            | "minecraft:brewing_stand"
+            | "minecraft:composter"
+            | "minecraft:barrel"
+            | "minecraft:fletching_table"
+            | "minecraft:cauldron"
+            | "minecraft:water_cauldron"
+            | "minecraft:lava_cauldron"
+            | "minecraft:powder_snow_cauldron"
+            | "minecraft:lectern"
+            | "minecraft:stonecutter"
+            | "minecraft:loom"
+            | "minecraft:smithing_table"
+            | "minecraft:grindstone"
+    )
+}
+
+/// Which block state ids are village points of interest.
+fn village_poi_states() -> &'static [bool] {
+    static TABLE: std::sync::OnceLock<Vec<bool>> = std::sync::OnceLock::new();
+    TABLE.get_or_init(|| {
+        (0..=u16::MAX)
+            .map_while(ferrite_data::blocks::state)
+            .map(|(name, props)| is_village_poi(name, props))
+            .collect()
+    })
+}
+
+/// `PoiManager.getInRange`: every village point of interest within `radius` blocks (a sphere) of
+/// `at`, found by reading the loaded blocks.
+fn village_pois(blocks: &impl BlockGetter, at: [i32; 3], radius: i32) -> Vec<[i32; 3]> {
+    let table = village_poi_states();
+    let limit = i64::from(radius) * i64::from(radius);
+    let mut found = Vec::new();
+    for x in at[0] - radius..=at[0] + radius {
+        for z in at[2] - radius..=at[2] + radius {
+            let flat = i64::from(x - at[0]).pow(2) + i64::from(z - at[2]).pow(2);
+            if flat > limit {
+                continue;
+            }
+            for y in (at[1] - radius).max(-64)..=(at[1] + radius).min(320) {
+                if flat + i64::from(y - at[1]).pow(2) > limit {
+                    continue;
+                }
+                if let Some(id) = blocks.block_state(x, y, z)
+                    && table.get(usize::from(id)).copied().unwrap_or(false)
+                {
+                    found.push([x, y, z]);
+                }
+            }
         }
     }
-    best.map(|(_, pos)| pos)
+    found
+}
+
+/// `Raids.createOrExtendRaid`'s centre: the average position of the village points of interest
+/// within 64 blocks of the player; `None` when there is no village, where vanilla stops the raid.
+fn village_center(blocks: &impl BlockGetter, at: [f64; 3]) -> Option<[i32; 3]> {
+    let here = [
+        at[0].floor() as i32,
+        at[1].floor() as i32,
+        at[2].floor() as i32,
+    ];
+    let pois = village_pois(blocks, here, 64);
+    if pois.is_empty() {
+        return None;
+    }
+    let n = pois.len() as f64;
+    let sum = pois.iter().fold([0.0f64; 3], |acc, p| {
+        [
+            acc[0] + f64::from(p[0]),
+            acc[1] + f64::from(p[1]),
+            acc[2] + f64::from(p[2]),
+        ]
+    });
+    Some([
+        (sum[0] / n).floor() as i32,
+        (sum[1] / n).floor() as i32,
+        (sum[2] / n).floor() as i32,
+    ])
+}
+
+/// `ServerLevel.isVillage`: a village point of interest in a section within two sections of
+/// `pos`'s.
+fn is_village(pois: &[[i32; 3]], pos: [i32; 3]) -> bool {
+    pois.iter()
+        .any(|p| (0..3).all(|axis| ((p[axis] >> 4) - (pos[axis] >> 4)).abs() <= 2))
 }
 
 /// `Raid.findRandomSpawnPos`: up to 20 random points on a ring of 64, 32, then 0 blocks around
@@ -435,7 +504,7 @@ fn nearest_village(store: &EntityStore, at: [f64; 3]) -> Option<Vec3> {
 /// inside the village (a villager within five sections) until the last, centre-most attempt.
 fn find_spawn_pos(
     raid: &Raid,
-    store: &EntityStore,
+    pois: &[[i32; 3]],
     rng: &mut Rng,
     blocks: &impl BlockGetter,
 ) -> Option<[i32; 3]> {
@@ -448,8 +517,7 @@ fn find_spawn_pos(
             let Some(y) = top_block_y(blocks, x, z, raid.center[1]) else {
                 continue;
             };
-            let in_village = nearest_village(store, [f64::from(x), f64::from(y), f64::from(z)])
-                .is_some_and(|pos| (pos.x - f64::from(x)).hypot(pos.z - f64::from(z)) <= 80.0);
+            let in_village = is_village(pois, [x, y, z]);
             if in_village && outer < 2 {
                 continue;
             }
@@ -501,21 +569,36 @@ fn spawn_wave(
     let raiders = rules::wave_composition(raid.wave, difficulty, is_bonus, rng);
     // Vanilla spawns the whole group at one position; a centre fallback keeps the wave alive when
     // no standable point exists.
-    let [px, py, pz] = find_spawn_pos(raid, store, rng, blocks).unwrap_or_else(|| {
+    let pois = village_pois(blocks, raid.center, 64);
+    let [px, py, pz] = find_spawn_pos(raid, &pois, rng, blocks).unwrap_or_else(|| {
         let [x, y, z] = raid.center;
         [x, surface_y(blocks, x, z, y) as i32, z]
     });
     let (x, y, z) = (f64::from(px) + 0.5, f64::from(py), f64::from(pz) + 0.5);
+    let wave_number = raid.wave + 1;
     let mut leader_set = false;
+    let mut ravagers = 0u32;
     for kind in raiders {
         let mut record = mob::new_mob(kind, Vec3::new(x, y, z), rng);
         if let Some(state) = record.data.mob.as_mut() {
-            // The first raider able to carry the banner leads the wave; only the first wave's
-            // captain carries the raid's Bad Omen here.
+            // `Raid.spawnGroup`: the first raider able to lead becomes the wave's captain, wears
+            // the ominous banner and drops it for certain (`Raid.setLeader`).
             let leads = !leader_set && kind != MobKind::Ravager && kind != MobKind::Witch;
             leader_set |= leads;
-            state.raid_captain = raid.wave == 0 && leads;
+            state.raid_captain = leads;
             state.raid_home = Some(raid.center);
+        }
+        if record.data.mob.as_ref().is_some_and(|s| s.raid_captain)
+            && let Some(banner) = ferrite_entity::raid::ominous_banner()
+        {
+            record
+                .data
+                .equipment
+                .set(ferrite_entity::EquipmentSlot::Head, Some(banner));
+            record.data.equipment.set_drop_chance(
+                ferrite_entity::EquipmentSlot::Head,
+                ferrite_entity::equipment::GUARANTEED_DROP_CHANCE,
+            );
         }
         let weapon = match kind {
             MobKind::Pillager => Some("minecraft:crossbow"),
@@ -532,7 +615,53 @@ fn spawn_wave(
         }
         mob::sync_state_metadata(&mut record.data);
         raid.spawned.push(record.data.uuid);
+        let vehicle = record.data.uuid;
         store.insert(record);
+        if kind == MobKind::Ravager {
+            if let Some(rider_kind) = ferrite_entity::raid::ravager_rider(wave_number, ravagers) {
+                spawn_rider(raid, store, rng, rider_kind, vehicle, Vec3::new(x, y, z));
+            }
+            ravagers += 1;
+        }
+    }
+}
+
+/// A raider that rides a ravager (`Raid.spawnGroup`): it joins the raid like the rest of the wave
+/// and shares the ravager's position.
+fn spawn_rider(
+    raid: &mut Raid,
+    store: &mut EntityStore,
+    rng: &mut Rng,
+    kind: MobKind,
+    vehicle: Uuid,
+    at: Vec3,
+) {
+    let mut record = mob::new_mob(kind, at, rng);
+    if let Some(state) = record.data.mob.as_mut() {
+        state.raid_home = Some(raid.center);
+    }
+    let weapon = match kind {
+        MobKind::Pillager => Some("minecraft:crossbow"),
+        MobKind::Vindicator => Some("minecraft:iron_axe"),
+        _ => None,
+    };
+    if let Some(weapon) = weapon
+        && let Some(stack) = ferrite_item::ItemStack::from_name(weapon)
+    {
+        record
+            .data
+            .equipment
+            .set(ferrite_entity::EquipmentSlot::MainHand, Some(stack));
+    }
+    mob::sync_state_metadata(&mut record.data);
+    let rider = record.data.uuid;
+    raid.spawned.push(rider);
+    store.insert(record);
+    if super::ride::mount_in(rider, vehicle, false, Some(MobKind::Ravager.name())).is_ok()
+        && let Some(key) = entity_key(store, vehicle)
+        && let Some(state) = mob::state_mut(store, key)
+    {
+        state.has_rider = true;
     }
 }
 
@@ -680,6 +809,92 @@ mod tests {
         let distance = positions[0].x.hypot(positions[0].z);
         assert!((59.0..=70.0).contains(&distance), "{distance}");
         assert_eq!(positions[0].y, 64.0);
+    }
+
+    /// Flat ground with a few chosen blocks placed on it.
+    struct Village(Vec<([i32; 3], u16)>);
+
+    impl BlockGetter for Village {
+        fn block_state(&self, x: i32, y: i32, z: i32) -> Option<u16> {
+            self.0
+                .iter()
+                .find(|(pos, _)| *pos == [x, y, z])
+                .map(|(_, id)| *id)
+                .or_else(|| Ground.block_state(x, y, z))
+        }
+    }
+
+    #[test]
+    fn the_village_centre_is_the_average_of_the_points_of_interest() {
+        let bell = ferrite_data::blocks::default_state("minecraft:bell").unwrap();
+        let loom = ferrite_data::blocks::default_state("minecraft:loom").unwrap();
+        let head = ferrite_data::blocks::state_id(
+            "minecraft:red_bed",
+            &[("part", "head"), ("facing", "north")],
+        )
+        .unwrap();
+        let foot = ferrite_data::blocks::state_id(
+            "minecraft:red_bed",
+            &[("part", "foot"), ("facing", "north")],
+        )
+        .unwrap();
+        // Only the bed's head counts, so the foot must not move the centre.
+        let world = Village(vec![
+            ([10, 64, 10], bell),
+            ([30, 64, 10], loom),
+            ([20, 64, 30], head),
+            ([20, 64, 31], foot),
+        ]);
+        let centre = village_center(&world, [20.0, 64.0, 20.0]).unwrap();
+        assert_eq!(centre, [20, 64, 16]);
+        // Nothing within 64 blocks: no village, so no raid.
+        assert_eq!(village_center(&world, [500.0, 64.0, 500.0]), None);
+        assert_eq!(village_center(&Ground, [0.0, 64.0, 0.0]), None);
+        // A point two sections from a bed is inside the village, three is not.
+        let pois = village_pois(&world, [20, 64, 20], 64);
+        assert!(is_village(&pois, [20 + 32, 64, 30]));
+        assert!(!is_village(&pois, [20 + 64, 64, 30]));
+    }
+
+    #[test]
+    fn a_hard_final_wave_sends_riders_on_its_ravagers_and_every_captain_wears_the_banner() {
+        let mut raid = Raid::new([0, 64, 0], Dimension::Overworld, 0, 3);
+        let mut store = EntityStore::default();
+        let mut rng = Rng::new(3);
+        raid.wave = 6; // the seventh and last hard wave
+        spawn_wave(&mut raid, &mut store, &mut rng, &Ground, 3);
+        let kinds: Vec<MobKind> = store
+            .keys()
+            .iter()
+            .filter_map(|&key| mob::state(&store, key).map(|s| s.kind))
+            .collect();
+        let ravagers = kinds.iter().filter(|k| **k == MobKind::Ravager).count();
+        assert!(ravagers >= 2, "{kinds:?}");
+        // The first ravager's rider is an evoker, the others' vindicators.
+        let evokers_from_waves = ferrite_entity::raid::wave_raiders_for_difficulty(6, 3, false)
+            .iter()
+            .filter(|k| **k == MobKind::Evoker)
+            .count();
+        let evokers = kinds.iter().filter(|k| **k == MobKind::Evoker).count();
+        assert!(evokers > evokers_from_waves, "{kinds:?}");
+        // Exactly one captain, wearing the ominous banner that always drops.
+        let captains: Vec<_> = store
+            .keys()
+            .iter()
+            .filter(|&&key| mob::state(&store, key).is_some_and(|s| s.raid_captain))
+            .collect();
+        assert_eq!(captains.len(), 1);
+        let data = store.data(*captains[0]).unwrap();
+        assert!(
+            data.equipment
+                .get(ferrite_entity::EquipmentSlot::Head)
+                .is_some_and(|banner| banner.name() == Some("minecraft:white_banner"))
+        );
+        assert_eq!(
+            data.equipment
+                .drop_chance(ferrite_entity::EquipmentSlot::Head),
+            ferrite_entity::equipment::GUARANTEED_DROP_CHANCE
+        );
     }
 
     #[test]

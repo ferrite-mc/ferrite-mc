@@ -10382,7 +10382,9 @@ impl Region {
                     mob.last_killer,
                     mob.fire > 0,
                     mob.carried,
-                    mob.raid_captain,
+                    // `Raider.die`: only a patrol captain (not one leading a live raid) gives
+                    // Bad Omen.
+                    mob.raid_captain && mob.raid_home.is_none(),
                 ))
             })
             .collect();

@@ -59,6 +59,68 @@ pub fn wave_count_for_difficulty(difficulty: i32, bad_omen_amplifier: i32) -> u3
     }
 }
 
+/// `Raid.spawnGroup`'s rider for the `index`-th ravager of a wave (`wave_number` is one-based): a
+/// pillager on the normal difficulty's last wave, and from the hard difficulty's last wave on an
+/// evoker for the first ravager and vindicators for the rest.
+pub fn ravager_rider(wave_number: u32, index: u32) -> Option<MobKind> {
+    if wave_number == wave_count_for_difficulty(2, 0) {
+        Some(MobKind::Pillager)
+    } else if wave_number >= wave_count_for_difficulty(3, 0) {
+        Some(if index == 0 {
+            MobKind::Evoker
+        } else {
+            MobKind::Vindicator
+        })
+    } else {
+        None
+    }
+}
+
+/// `Raid.getOminousBannerInstance`: a white banner with the raid pattern, named
+/// `block.minecraft.ominous_banner`. A wave's captain wears it on their head.
+pub fn ominous_banner() -> Option<ferrite_item::ItemStack> {
+    use ferrite_nbt::{Compound, List, Tag};
+    // (colour, pattern), bottom layer first, as vanilla builds the instance.
+    const LAYERS: [(&str, &str); 8] = [
+        ("cyan", "minecraft:rhombus"),
+        ("light_gray", "minecraft:stripe_bottom"),
+        ("gray", "minecraft:stripe_center"),
+        ("light_gray", "minecraft:border"),
+        ("black", "minecraft:stripe_middle"),
+        ("light_gray", "minecraft:half_horizontal"),
+        ("light_gray", "minecraft:circle"),
+        ("black", "minecraft:border"),
+    ];
+    let patterns: Vec<Compound> = LAYERS
+        .iter()
+        .map(|(color, pattern)| {
+            let mut layer = Compound::new();
+            layer.insert("color".to_owned(), Tag::String((*color).to_owned()));
+            layer.insert("pattern".to_owned(), Tag::String((*pattern).to_owned()));
+            layer
+        })
+        .collect();
+    let mut name = Compound::new();
+    name.insert(
+        "translate".to_owned(),
+        Tag::String("block.minecraft.ominous_banner".to_owned()),
+    );
+    let mut components = Compound::new();
+    components.insert(
+        "minecraft:banner_patterns".to_owned(),
+        Tag::List(List::Compound(patterns)),
+    );
+    components.insert("minecraft:item_name".to_owned(), Tag::Compound(name));
+    let mut root = Compound::new();
+    root.insert(
+        "id".to_owned(),
+        Tag::String("minecraft:white_banner".to_owned()),
+    );
+    root.insert("count".to_owned(), Tag::Int(1));
+    root.insert("components".to_owned(), Tag::Compound(components));
+    ferrite_item::ItemStack::from_nbt(&root).ok()
+}
+
 /// Vanilla 26.3 `Raid.getDefaultNumSpawns` for zero-based `wave` (`0..=6`) and `is_bonus`.
 ///
 /// Matches `Raid$RaiderType.spawnsPerWaveBeforeBonus` with Pillager placed first so the wave-0
@@ -189,6 +251,29 @@ pub fn wave_raiders(wave: u32) -> Vec<MobKind> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn ravager_riders_follow_the_wave_number() {
+        // Normal's last wave (5): a pillager rides every ravager.
+        assert_eq!(ravager_rider(5, 0), Some(MobKind::Pillager));
+        assert_eq!(ravager_rider(5, 1), Some(MobKind::Pillager));
+        // Hard's last wave (7) and the bonus wave: the first gets an evoker, the rest vindicators.
+        assert_eq!(ravager_rider(7, 0), Some(MobKind::Evoker));
+        assert_eq!(ravager_rider(7, 1), Some(MobKind::Vindicator));
+        assert_eq!(ravager_rider(8, 0), Some(MobKind::Evoker));
+        assert_eq!(ravager_rider(4, 0), None);
+        assert_eq!(ravager_rider(6, 0), None);
+    }
+
+    #[test]
+    fn the_ominous_banner_carries_the_raid_pattern_and_name() {
+        let banner = ominous_banner().expect("banner builds");
+        assert_eq!(banner.name(), Some("minecraft:white_banner"));
+        let nbt = banner.to_nbt().unwrap();
+        let text = format!("{nbt:?}");
+        assert!(text.contains("minecraft:rhombus"), "{text}");
+        assert!(text.contains("block.minecraft.ominous_banner"), "{text}");
+    }
+
     use super::*;
 
     #[test]
