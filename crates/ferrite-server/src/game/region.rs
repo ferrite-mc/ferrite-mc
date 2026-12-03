@@ -1708,6 +1708,8 @@ pub struct Region {
     scratch_mob_held: HashMap<Uuid, [Option<&'static str>; 2]>,
     scratch_mob_falling: Vec<(ferrite_entity::EntityKey, f32)>,
     ai_scratch: ai::AiScratch,
+    /// The mob whose blast is being applied, named in the death message of a player it kills.
+    explosion_source: Option<Uuid>,
 }
 impl RegionData for Region {
     fn merge(&mut self, mut other: Self) {
@@ -1866,6 +1868,7 @@ impl RegionData for Region {
             scratch_targets: Vec::new(),
             scratch_mob_players: HashMap::new(),
             scratch_mob_held: HashMap::new(),
+            explosion_source: None,
             scratch_mob_falling: Vec::new(),
             ai_scratch: ai::AiScratch::default(),
         };
@@ -4326,6 +4329,24 @@ impl Player {
     /// immunity checks of `Player.isInvulnerableTo`.
     pub(crate) fn hurt(&mut self, kind: DamageKind, amount: f32) -> bool {
         self.hurt_with_exhaustion(kind, amount, 0.1)
+    }
+
+    /// [`hurt`](Self::hurt) with the death message the hit leaves when it kills: vanilla
+    /// `DamageSource.getLocalizedDeathMessage` names the attacker (`Alice was slain by Zombie`).
+    pub(crate) fn hurt_with_message(
+        &mut self,
+        kind: DamageKind,
+        amount: f32,
+        message: Option<String>,
+    ) -> bool {
+        if message.is_some() {
+            self.survival.death_message = message;
+        }
+        let hurt = self.hurt(kind, amount);
+        if !self.survival.dead {
+            self.survival.death_message = None;
+        }
+        hurt
     }
 
     pub(crate) fn hurt_with_exhaustion(
@@ -9208,7 +9229,7 @@ impl Region {
                     sound,
                     volume,
                     pitch,
-                } => self.play_sound_near(at, sound, volume, pitch),
+                } => self.play_sound_near_with_source(at, sound, volume, pitch, 5),
                 ai::MobEvent::Arrow {
                     from,
                     direction,
@@ -9605,11 +9626,12 @@ impl Region {
                 ai::MobEvent::SetDoor { at, open } => self.set_door_open(ctx, at, open),
                 ai::MobEvent::SilverfishMerge { key, at } => self.silverfish_merge(ctx, key, at),
                 ai::MobEvent::SilverfishWake { center } => self.silverfish_wake(ctx, center),
-                ai::MobEvent::Hiss { at } => self.play_sound_near(
+                ai::MobEvent::Hiss { at } => self.play_sound_near_with_source(
                     at,
                     ferrite_entity::creeper::HISS_SOUND,
                     ferrite_entity::creeper::HISS_VOLUME,
                     ferrite_entity::creeper::HISS_PITCH,
+                    5, // SoundSource.HOSTILE
                 ),
                 ai::MobEvent::Status { key, status } => self.broadcast_status(ctx, key, status),
                 ai::MobEvent::Bred(bred) => {
@@ -9626,7 +9648,7 @@ impl Region {
                             .push((player, bred.kind.name()));
                     }
                 }
-                ai::MobEvent::Explode { center, power } => {
+                ai::MobEvent::Explode { center, power, by } => {
                     // Vanilla `ExplosionInteraction.TNT`/`MOB` becomes `NONE` outside
                     // `mobGriefing`; the blast then only pushes entities.
                     let (griefing, decay) = ctx
@@ -9639,6 +9661,7 @@ impl Region {
                             )
                         })
                         .unwrap_or((true, true));
+                    self.explosion_source = by;
                     self.explode_with_decay(
                         [center.x, center.y, center.z],
                         power,
@@ -9646,6 +9669,7 @@ impl Region {
                         decay,
                         ctx,
                     );
+                    self.explosion_source = None;
                     if let Some(source) = ctx.source.as_deref() {
                         let mut broken = Vec::new();
                         self.apply_neighbor_updates(source, ctx, &mut broken);
@@ -10382,9 +10406,91 @@ impl Region {
         self.tick_end_fight(ctx);
         ferrite_entity::dragon::heal_from_crystals(&mut self.entities);
         self.tick_zombie_villager_curing(ctx);
+        self.play_mob_sounds();
         let ai::MobRules { held_items, .. } = rules;
         self.scratch_mob_held = held_items;
     }
+    /// `DamageSource` party of the mob at `key`: its custom name, else its translated type name.
+    fn mob_party(&self, key: ferrite_entity::EntityKey) -> Option<super::damage_source::Party> {
+        let data = self.entities.data(key)?;
+        let kind = data.mob.as_ref()?.kind;
+        Some(super::damage_source::Party {
+            name: data
+                .custom_name
+                .clone()
+                .unwrap_or_else(|| entity_type_name(kind.name())),
+            living: true,
+            player: false,
+            named_weapon: None,
+        })
+    }
+
+    /// The party of whoever has `uuid`: a player of this region or a mob in its store.
+    fn party_by_uuid(&self, uuid: Uuid) -> Option<super::damage_source::Party> {
+        if let Some(p) = self.players.get(&uuid) {
+            return Some(super::damage_source::Party {
+                name: p.name.clone(),
+                living: true,
+                player: true,
+                named_weapon: None,
+            });
+        }
+        let key = self
+            .entities
+            .keys()
+            .iter()
+            .copied()
+            .find(|&key| self.entities.data(key).is_some_and(|d| d.uuid == uuid))?;
+        self.mob_party(key)
+    }
+
+    /// The death message of `victim` for a hit of damage type `type_id`, `direct` being the
+    /// entity that touched the victim (an arrow) and `causing` the one responsible (its shooter).
+    fn named_death_message(
+        victim: &str,
+        type_id: &str,
+        direct: Option<super::damage_source::Party>,
+        causing: Option<super::damage_source::Party>,
+    ) -> Option<String> {
+        let props = super::damage_source::props(type_id)?;
+        let source = super::damage_source::Source::new(type_id, direct, causing);
+        Some(super::damage_source::death_message(
+            &props, victim, &source, None,
+        ))
+    }
+
+    /// Death message of a projectile hit: `death.attack.<type>` naming the shooter.
+    fn projectile_death_message(
+        &self,
+        victim: Uuid,
+        type_id: &str,
+        projectile: &str,
+        owner: Option<Uuid>,
+    ) -> Option<String> {
+        let name = self.players.get(&victim)?.name.clone();
+        let direct = super::damage_source::Party {
+            name: entity_type_name(projectile),
+            living: false,
+            player: false,
+            named_weapon: None,
+        };
+        let causing = owner.and_then(|uuid| self.party_by_uuid(uuid));
+        Self::named_death_message(&name, type_id, Some(direct), causing)
+    }
+
+    /// Plays the hurt and death sounds `mob::hurt_with` queued this tick (`LivingEntity.hurtServer`
+    /// plays `getHurtSound` or, on a lethal hit, `getDeathSound`, with `getVoicePitch` and the
+    /// mob's own `SoundSource`).
+    fn play_mob_sounds(&mut self) {
+        for sound in self.entities.take_mob_sounds() {
+            let name = mob_voice_sound(sound.kind, sound.death);
+            let jitter = (self.rng.next_f32() - self.rng.next_f32()) * 0.2;
+            let pitch = jitter + if sound.baby { 1.5 } else { 1.0 };
+            let source = if sound.kind.is_hostile() { 5 } else { 6 };
+            self.play_sound_near_with_source(sound.pos, &name, 1.0, pitch, source);
+        }
+    }
+
     /// Starts the fight when a player is in the end, and stands the crystals on the spikes.
     fn tick_end_fight(&mut self, ctx: &TickContext) {
         let Some(source) = ctx.source.as_deref() else {
@@ -15403,13 +15509,12 @@ impl Region {
                 );
             }
             let hit_any = !hurt_keys.is_empty() || !pvp_hits.is_empty();
-            for (key, critical, swept, died, strength) in hurt_keys {
+            for (key, critical, swept, _died, strength) in hurt_keys {
                 let Some(data) = self.entities.data(key) else {
                     continue;
                 };
                 let id = VarInt(data.id);
                 let yaw = data.yaw;
-                let mob_kind = data.mob.map(|m| m.kind);
                 let mob_pos = self.entities.pos(key);
                 let players = &self.players;
                 tracker::broadcast(
@@ -15437,15 +15542,8 @@ impl Region {
                         "minecraft:entity.player.attack.weak"
                     };
                     self.play_sound_near(pos, attack_sound, 1.0, 1.0);
-                    if let Some(kind) = mob_kind {
-                        let sound = if died {
-                            mob_death_sound(kind)
-                        } else {
-                            mob_hurt_sound(kind)
-                        };
-                        let source = if kind.is_hostile() { 5 } else { 6 };
-                        self.play_sound_near_with_source(pos, sound, 1.0, 1.0, source);
-                    }
+                    // The mob's own hurt or death sound is queued by `mob::hurt_with` and played by
+                    // `play_mob_sounds`, like every other damage source.
                 }
             }
             for (victim_uuid, pvp_dmg, fire_lvl, kb_lvl) in pvp_hits {
@@ -16026,6 +16124,18 @@ impl Region {
         launch_y: f64,
         poison_ticks: i32,
     ) {
+        // `death.attack.mob`: "<victim> was slain by <attacker>".
+        let message = attacker
+            .filter(|_| kind == DamageKind::Mob)
+            .and_then(|key| {
+                let victim = self.players.get(&uuid)?.name.clone();
+                Self::named_death_message(
+                    &victim,
+                    "minecraft:mob_attack",
+                    self.mob_party(key),
+                    None,
+                )
+            });
         let Some(p) = self.players.get_mut(&uuid) else {
             return;
         };
@@ -16040,7 +16150,7 @@ impl Region {
             self.play_sound_near(shield_pos, "minecraft:item.shield.block", 1.0, 1.0);
             return;
         }
-        if p.hurt(kind, amount) {
+        if p.hurt_with_message(kind, amount, message) {
             // Vanilla `Mob.doHurtTarget` knocks the hurt player away from the attacker.
             let dx = p.pos[0] - from.x;
             let dz = p.pos[2] - from.z;
@@ -16454,6 +16564,12 @@ impl Region {
             self.universal_anger,
         );
         for hit in arrow_hits {
+            let message = self.projectile_death_message(
+                hit.uuid,
+                "minecraft:arrow",
+                "minecraft:arrow",
+                hit.owner,
+            );
             if let Some(p) = self.players.get_mut(&hit.uuid) {
                 if p.blocking && p.shield_disabled == 0 {
                     p.shield_disabled = 5;
@@ -16467,7 +16583,7 @@ impl Region {
                             ..Default::default()
                         },
                     );
-                } else if p.hurt(DamageKind::Arrow, hit.damage) {
+                } else if p.hurt_with_message(DamageKind::Arrow, hit.damage, message) {
                     if hit.flame {
                         p.survival.fire_ticks = p.survival.fire_ticks.max(100);
                     }
@@ -16629,13 +16745,19 @@ impl Region {
                 let at = landing.pos;
                 match landing.hit {
                     arrow::HitTarget::Player(target) => {
+                        let message = self.projectile_death_message(
+                            target,
+                            "minecraft:fireball",
+                            "minecraft:small_fireball",
+                            landing.owner,
+                        );
                         if let Some(p) = self.players.get_mut(&target) {
                             if p.blocks_damage_from([at.x, at.y, at.z]) {
                                 p.shield_disabled = 5;
                             } else {
                                 let prev_fire = p.survival.fire_ticks;
                                 p.survival.fire_ticks = prev_fire.max(100);
-                                if !p.hurt(DamageKind::Fireball, 5.0) {
+                                if !p.hurt_with_message(DamageKind::Fireball, 5.0, message) {
                                     p.survival.fire_ticks = prev_fire;
                                 }
                             }
@@ -19419,15 +19541,24 @@ impl Region {
         self.explode_by_decay(center, power, breaks, None, decay, ctx);
     }
 
-    /// Vanilla `ServerExplosion` finalization: level event 2000 at the centre, with data 1 for a
-    /// blast of radius 2 or more (the larger particle); the client plays the explosion sound from
-    /// the same event, so every player within 64 blocks hears and sees it.
-    fn explosion_effects(&self, center: [f64; 3], power: f32) {
-        let at = ferrite_protocol::types::BlockPos::new(
-            center[0].floor() as i32,
-            center[1].floor() as i32,
-            center[2].floor() as i32,
+    /// Vanilla `ServerExplosion` finalization sends `ClientboundExplodePacket`, whose client
+    /// handler plays `entity.generic.explode` at volume 4 and pitch
+    /// `(1 + (random - random) * 0.2) * 0.7` and spawns an `explosion_emitter` (power 2 or more)
+    /// or `explosion` particle at the centre. Ferrite has no explode packet, so the same two
+    /// effects go out as a sound and a particle packet to every player within 64 blocks.
+    /// (Level event 2000, used before, is the dispenser smoke puff, not an explosion.)
+    fn explosion_effects(&mut self, center: [f64; 3], power: f32) {
+        let sound = ferrite_data::registries::id(
+            "minecraft:sound_event",
+            "minecraft:entity.generic.explode",
         );
+        let particle_name = if power >= 2.0 {
+            "minecraft:explosion_emitter"
+        } else {
+            "minecraft:explosion"
+        };
+        let particle = ferrite_data::registries::id("minecraft:particle_type", particle_name);
+        let pitch = (1.0 + (self.rng.next_f32() - self.rng.next_f32()) * 0.2) * 0.7;
         for p in self.players.values() {
             let dx = p.pos[0] - center[0];
             let dy = p.pos[1] - center[1];
@@ -19435,15 +19566,43 @@ impl Region {
             if dx * dx + dy * dy + dz * dz > 64.0 * 64.0 {
                 continue;
             }
-            send(
-                p,
-                &LevelEvent {
-                    event: 2000,
-                    location: at.pack(),
-                    data: i32::from(power >= 2.0),
-                    global: false,
-                },
-            );
+            if let Some(sound) = sound {
+                send(
+                    p,
+                    &SoundEffect {
+                        sound: super::commands_extras::sound_holder(sound),
+                        source: VarInt(2), // SoundSource.BLOCKS
+                        x: (center[0] * 8.0) as i32,
+                        y: (center[1] * 8.0) as i32,
+                        z: (center[2] * 8.0) as i32,
+                        volume: 4.0,
+                        pitch,
+                        seed: 0,
+                    },
+                );
+            }
+            if let Some(particle) = particle {
+                send(
+                    p,
+                    &ferrite_protocol::packets::play::LevelParticles {
+                        particle: ferrite_protocol::types::ParticleOptions::new(particle),
+                        long_distance: true,
+                        always_show: true,
+                        x: center[0],
+                        y: center[1],
+                        z: center[2],
+                        // Count 0 spawns one particle whose velocity is the offset times `speed`.
+                        velocity_x: 1.0,
+                        velocity_y: 0.0,
+                        velocity_z: 0.0,
+                        speed: 1.0,
+                        speed_y: 1.0,
+                        speed_z: 1.0,
+                        count: VarInt(0),
+                        randomization: VarInt(0),
+                    },
+                );
+            }
         }
     }
 
@@ -19497,9 +19656,23 @@ impl Region {
             })
             .collect();
         for (uuid, impulse, damage) in hits {
+            // `Explosion.getDefaultDamageSource`: a mob's blast is `player_explosion`
+            // ("was blown up by Creeper"), a bare blast `explosion` ("blew up").
+            let explosion_message = self.players.get(&uuid).and_then(|victim| {
+                let causing = self
+                    .explosion_source
+                    .or(killer)
+                    .and_then(|uuid| self.party_by_uuid(uuid));
+                let type_id = if causing.is_some() {
+                    "minecraft:player_explosion"
+                } else {
+                    "minecraft:explosion"
+                };
+                Self::named_death_message(&victim.name, type_id, causing.clone(), causing)
+            });
             if let Some(p) = self.players.get_mut(&uuid) {
                 if damage > 0.0 {
-                    p.hurt(DamageKind::Explosion, damage);
+                    p.hurt_with_message(DamageKind::Explosion, damage, explosion_message);
                 }
                 if let Some(impulse) = impulse {
                     send(
@@ -19571,8 +19744,8 @@ impl Region {
         for pos in chained {
             self.explode_by_decay([pos.x, pos.y + 1.0, pos.z], 6.0, true, killer, decay, ctx);
         }
-        // Vanilla `ServerExplosion` finalizes the explosion even when blocks are kept: level
-        // event 2000 makes the client show the particles and play the explosion sound.
+        // Vanilla `ServerExplosion` finalizes the explosion even when blocks are kept:
+        // the explosion sound and particle reach the clients either way.
         self.explosion_effects(center, power);
         if !breaks {
             return;
@@ -22404,6 +22577,45 @@ fn is_bright_outside(dimension: super::Dimension, day_time: i64) -> bool {
     dimension == super::Dimension::Overworld && !(12_542..23_460).contains(&time_of_day)
 }
 
+/// The English display name of an entity type (`entity.minecraft.zombie` -> `Zombie`).
+fn entity_type_name(id: &str) -> String {
+    let key = format!("entity.{}", id.replace(':', "."));
+    super::commands::translate_key(&key, &[]).unwrap_or_else(|| {
+        id.trim_start_matches("minecraft:")
+            .split('_')
+            .map(|word| {
+                let mut chars = word.chars();
+                chars
+                    .next()
+                    .map(|c| c.to_uppercase().chain(chars).collect::<String>())
+                    .unwrap_or_default()
+            })
+            .collect::<Vec<_>>()
+            .join(" ")
+    })
+}
+
+/// The `getHurtSound` / `getDeathSound` of `kind`: the kind's own `entity.<name>.hurt|death`
+/// event when the registry has one, else the shared table below, else `entity.generic.*`.
+fn mob_voice_sound(kind: MobKind, death: bool) -> String {
+    let suffix = if death { "death" } else { "hurt" };
+    let short = kind.name().trim_start_matches("minecraft:");
+    let short = match short {
+        "pufferfish" => "puffer_fish",
+        other => other,
+    };
+    let own = format!("minecraft:entity.{short}.{suffix}");
+    if ferrite_data::registries::id("minecraft:sound_event", &own).is_some() {
+        return own;
+    }
+    let shared = if death {
+        mob_death_sound(kind)
+    } else {
+        mob_hurt_sound(kind)
+    };
+    shared.to_string()
+}
+
 fn mob_hurt_sound(kind: MobKind) -> &'static str {
     match kind {
         MobKind::Creeper => "minecraft:entity.creeper.hurt",
@@ -22563,6 +22775,86 @@ fn mob_death_sound(kind: MobKind) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mob_kills_name_the_attacker_in_the_death_message() {
+        use super::super::damage_source::{Party, data_available};
+        if !data_available() {
+            return;
+        }
+        let party = |id: &str, living: bool| Party {
+            name: entity_type_name(id),
+            living,
+            player: false,
+            named_weapon: None,
+        };
+        assert_eq!(entity_type_name("minecraft:creeper"), "Creeper");
+        let message = |type_id: &str, direct: Option<Party>, causing: Option<Party>| {
+            Region::named_death_message("Alice", type_id, direct, causing)
+        };
+        assert_eq!(
+            message(
+                "minecraft:mob_attack",
+                Some(party("minecraft:zombie", true)),
+                None
+            )
+            .as_deref(),
+            Some("Alice was slain by Zombie")
+        );
+        assert_eq!(
+            message(
+                "minecraft:arrow",
+                Some(party("minecraft:arrow", false)),
+                Some(party("minecraft:skeleton", true))
+            )
+            .as_deref(),
+            Some("Alice was shot by Skeleton")
+        );
+        let creeper = party("minecraft:creeper", true);
+        assert_eq!(
+            message(
+                "minecraft:player_explosion",
+                Some(creeper.clone()),
+                Some(creeper)
+            )
+            .as_deref(),
+            Some("Alice was blown up by Creeper")
+        );
+        assert_eq!(
+            message(
+                "minecraft:fireball",
+                Some(party("minecraft:small_fireball", false)),
+                Some(party("minecraft:blaze", true))
+            )
+            .as_deref(),
+            Some("Alice was fireballed by Blaze")
+        );
+    }
+
+    #[test]
+    fn every_mob_has_registered_hurt_and_death_sounds() {
+        for kind in MobKind::ALL_MOBS {
+            for death in [false, true] {
+                let name = mob_voice_sound(kind, death);
+                assert!(
+                    ferrite_data::registries::id("minecraft:sound_event", &name).is_some(),
+                    "{kind:?} death={death}: {name} is not a sound event"
+                );
+            }
+        }
+        assert_eq!(
+            mob_voice_sound(MobKind::Creeper, false),
+            "minecraft:entity.creeper.hurt"
+        );
+        assert_eq!(
+            mob_voice_sound(MobKind::Creeper, true),
+            "minecraft:entity.creeper.death"
+        );
+        assert_eq!(
+            mob_voice_sound(MobKind::Stray, false),
+            "minecraft:entity.stray.hurt"
+        );
+    }
 
     #[test]
     fn projectile_breaks_only_vanilla_may_break_blocks() {
@@ -28715,8 +29007,9 @@ mod tests {
                 ferrite_math::Vec3::new(0.5, 65.0, 0.5),
                 &mut region.rng,
             ));
-            region.tick_mobs(&ctx, &blocks);
-            for _ in 0..10 {
+            // The bow is drawn for 20 ticks before the arrow leaves, then the arrow flies.
+            for _ in 0..40 {
+                region.tick_mobs(&ctx, &blocks);
                 region.tick_arrows(&ctx);
             }
             let p = region.players.get(&victim).unwrap();

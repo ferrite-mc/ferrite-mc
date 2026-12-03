@@ -620,6 +620,8 @@ pub struct PlayerHit {
     pub effect: Option<crate::effect::MobEffectInstance>,
     pub flame: bool,
     pub punch: i32,
+    /// The shooter (`AbstractArrow.getOwner`), named in the victim's death message.
+    pub owner: Option<Uuid>,
 }
 
 /// A block an arrow, trident or llama spit collided with. The region decides whether the
@@ -847,6 +849,7 @@ pub fn tick_arrows_with_parts_blocks_and_anger(
                 effect: arrow.effect,
                 flame: arrow.flame,
                 punch: arrow.punch,
+                owner: arrow.owner,
             });
             remove(store, key);
             continue;
@@ -1789,6 +1792,7 @@ mod tests {
                 effect: None,
                 flame: false,
                 punch: 0,
+                owner: Some(shooter),
             }]
         );
         assert!(store.flags(key).unwrap().has(Flags::REMOVED));
@@ -1819,6 +1823,7 @@ mod tests {
                 effect: None,
                 flame: false,
                 punch: 0,
+                owner: Some(shooter),
             }]
         );
     }
@@ -1878,6 +1883,7 @@ mod tests {
                 effect: Some(poison),
                 flame: false,
                 punch: 0,
+                owner: None,
             }]
         );
     }

@@ -165,6 +165,23 @@ pub fn fluid_height(blocks: &impl BlockGetter, area: AABB, lava: bool) -> f64 {
     height
 }
 
+/// How much of its fall speed an entity keeps when it lands at `pos`
+/// (`Block.updateEntityMovementAfterFallOn` of the block 0.2 below the feet): a slime block
+/// rebounds it (`SlimeBlock.bounceUp`, 1.0 for a living entity and 0.8 otherwise), a bed at
+/// 0.66 of that (`BedBlock.bounceUp`), anything else absorbs it.
+pub fn landing_restitution(blocks: &impl BlockGetter, pos: Vec3, living: bool) -> f64 {
+    let (x, y, z) = on_pos(pos, 0.2);
+    let Some(state) = blocks.block_state(x, y, z) else {
+        return 0.0;
+    };
+    let scale = if living { 1.0 } else { 0.8 };
+    match ferrite_data::blocks::state(state) {
+        Some(("minecraft:slime_block", _)) => scale,
+        Some((name, _)) if name.ends_with("_bed") => 0.66 * scale,
+        _ => 0.0,
+    }
+}
+
 /// Moves an entity by `delta` with optional vertical `step_height` (e.g. `0.6` for living mobs,
 /// `0.0` for projectiles/items), updating position, collision and on-ground flags, zeroing velocity
 /// on blocked axes and applying the block speed factor.
@@ -229,7 +246,6 @@ pub fn move_entity_with_step(
     }
     let mut vel = store.vel(key).unwrap_or_default();
     if moved_vertically && vertical || horizontal {
-        // Restitution 0: blocked axes stop. (Bouncy blocks are not modelled yet.)
         if x_collision {
             vel.x = 0.0;
         }
@@ -237,7 +253,18 @@ pub fn move_entity_with_step(
             vel.z = 0.0;
         }
         if vertical {
-            vel.y = 0.0;
+            // `Block.updateEntityMovementAfterFallOn`: stop, except on a bouncy block.
+            let living = store.data(key).is_some_and(|data| data.mob.is_some());
+            let restitution = if delta.y < 0.0 {
+                landing_restitution(blocks, pos, living)
+            } else {
+                0.0
+            };
+            vel.y = if restitution > 0.0 {
+                -delta.y * restitution
+            } else {
+                0.0
+            };
         }
     }
     let here = speed_factor(blocks, block_pos(pos));
@@ -351,5 +378,40 @@ pub(crate) mod tests {
         assert!(depth > 0.1, "{depth}");
         assert_eq!(fluid_height(&wet, above, true), 0.0);
         assert!((friction(&world, (0, 63, 0)) - 0.6).abs() < 1e-6);
+    }
+
+    #[test]
+    fn landing_on_a_slime_block_or_bed_rebounds_the_fall_speed() {
+        let mut world = TestWorld::flat(64);
+        world.blocks.insert(
+            (0, 63, 0),
+            ferrite_data::blocks::default_state("slime_block").unwrap(),
+        );
+        world.blocks.insert(
+            (5, 63, 0),
+            ferrite_data::blocks::default_state("red_bed").unwrap(),
+        );
+        let at = |x: f64| Vec3::new(x, 64.0, 0.5);
+        assert_eq!(landing_restitution(&world, at(0.5), true), 1.0);
+        assert_eq!(landing_restitution(&world, at(0.5), false), 0.8);
+        assert!((landing_restitution(&world, at(5.5), true) - 0.66).abs() < 1e-9);
+        assert_eq!(landing_restitution(&world, at(9.5), true), 0.0);
+
+        // A zombie falling at 0.9 b/t onto slime leaves with +0.9, onto stone with 0.
+        let drop = |x: f64| {
+            let mut store = EntityStore::default();
+            let key = store.insert(crate::mob::new_mob(
+                crate::mob::MobKind::Zombie,
+                Vec3::new(x, 64.3, 0.5),
+                &mut crate::Rng::new(1),
+            ));
+            let fall = Vec3::new(0.0, -0.9, 0.0);
+            store.set_vel(key, fall);
+            move_entity_with_step(&mut store, key, fall, &world, 0.6);
+            store.vel(key).unwrap().y
+        };
+        assert!((drop(0.5) - 0.9).abs() < 1e-9);
+        assert!((drop(5.5) - 0.594).abs() < 1e-9);
+        assert_eq!(drop(9.5), 0.0);
     }
 }

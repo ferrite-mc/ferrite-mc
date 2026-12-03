@@ -22,7 +22,7 @@ use crate::id::EntityKey;
 use crate::index::{Cell, SectionIndex};
 use crate::item::ItemState;
 use crate::metadata::Metadata;
-use crate::mob::MobState;
+use crate::mob::{MobKind, MobState};
 use crate::tracker::TrackerState;
 use crate::villager::VillagerState;
 use ferrite_math::{AABB, Vec3};
@@ -276,7 +276,21 @@ pub struct EntityStore {
     data: Vec<EntityData>,
     by_id: HashMap<i32, EntityKey>,
     index: SectionIndex,
+    /// Hurt and death sounds queued by `mob::hurt_with` for the owning region to play.
+    mob_sounds: Vec<MobSound>,
 }
+
+/// A queued `LivingEntity` hurt or death sound (`getHurtSound` / `getDeathSound`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct MobSound {
+    pub pos: Vec3,
+    pub kind: MobKind,
+    pub baby: bool,
+    pub death: bool,
+}
+
+/// Cap on queued sounds so an unattended store cannot grow without bound.
+const MOB_SOUND_CAP: usize = 512;
 
 impl Default for EntityStore {
     fn default() -> Self {
@@ -299,7 +313,20 @@ impl EntityStore {
             data: Vec::new(),
             by_id: HashMap::new(),
             index: SectionIndex::default(),
+            mob_sounds: Vec::new(),
         }
+    }
+
+    /// Queues a hurt or death sound; dropped when the queue is full.
+    pub fn push_mob_sound(&mut self, sound: MobSound) {
+        if self.mob_sounds.len() < MOB_SOUND_CAP {
+            self.mob_sounds.push(sound);
+        }
+    }
+
+    /// Takes every queued hurt and death sound.
+    pub fn take_mob_sounds(&mut self) -> Vec<MobSound> {
+        std::mem::take(&mut self.mob_sounds)
     }
 
     pub fn len(&self) -> usize {
