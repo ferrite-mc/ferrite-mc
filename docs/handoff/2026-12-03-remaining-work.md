@@ -30,9 +30,65 @@ references used so far lived in `/tmp/xoro` and the session scratchpad and are n
   fields; `HEAD~1` did not compile without this.
 - Ignored harness `debug_block_histogram` in `rust_gen.rs` (see Worldgen).
 
-Work done by the five background agents lives on their own worktree branches
-(`.claude/worktrees/agent-*`); check `git branch -a` and merge what they finished. Their final
-reports, if they arrived, supersede the lists below for their areas.
+## Also merged into `main` from the five background agents
+
+All five worktree branches (`worktree-agent-*`) are merged; workspace `cargo test`, `clippy -D
+warnings` and `fmt --check` pass on the result. Their leftovers are folded into sections 1-5.
+
+- **Mob AI**: every mob hit now queues its own hurt/death sound; explosion sound and particle (it was
+  level event 2000, the dispenser puff); creeper hiss source; skeleton/stray/bogged `RangedBowAttackGoal`
+  (20-tick draw with use-item flag, 40/20-tick interval, strafing, arrow speed 1.6, vanilla aim);
+  aggressive flag for zombies/skeletons/spiders/vindicators/pillagers/piglins; hurt cooldown "stronger
+  hit lands for the difference"; death messages name the attacker; slime/bed bounce in
+  `physics::landing_restitution`; walker air acceleration 0.02. Open: no `ClientboundExplode` packet in
+  `ferrite-protocol` (so no knockback/block particles field); Easy-difficulty arrow inaccuracy uses
+  Normal's 6; raids still use fixed groups although exact tables exist unused
+  (`wave_raiders_for_difficulty`; needs `spawn_group`, difficulty argument, bonus wave, ravager riders);
+  `populateDefaultEquipmentEnchantments` armor/weapon enchants (no enchantment data in
+  `ferrite-entity`; hook into the server's enchanting code); `/attribute` overrides and spawn-time
+  follow-range/zombie reinforcement not applied; villager items in section 2 untouched; not looked at:
+  `sun.rs`, spider, enderman LOS, dragon, end_fight, turtle/panda/fox/piglin, shoulder parrot.
+  `ferrite-entity` has one flaky test (`tracker::tests::equipment_change_broadcasts_set_equipment_and_late_viewers_receive_current_slots`).
+- **World tick**: lingering-cloud colours (40 effects), real dispenser egg/snowball projectiles,
+  fishing bobber physics/bite timeline/open water/skylight/Luck, explosions load their reach first,
+  exact `getSkyDarken` (Nether constant 11), ride seats per passenger index, `chunk_level.rs` 33/32/31
+  level functions (tested, **not wired**: `simulation-distance` never reaches the game and `PlayLogin`
+  still sends view distance as simulation distance; needs `main.rs` + `ferrite-net`). Open: bobber
+  biome junk (`ServerLootHost::biome_at` returns `None`), first-cast path uses Lure 0/luck 0,
+  `checkCollision` entity hooking, gradual rain level; baby/rearing ride offsets and multi-seat
+  vehicles other than boat/camel; dispenser arrows still use the old 0.6 offset/no spread; unloaded
+  chunk in `sees()` counts as full block. Not started: `ferrite-loot` copy/set components, `set_name`,
+  `enchant_randomly` (make `Condition::Opaque` fail closed), mangrove propagule growth, particle
+  options, inline dialogs, `/execute` redirect tree, entity slot lookups, full `level.dat`.
+- **Worldgen**: carvers write `air` instead of `cave_air` (`chunk_gen.rs` `carved_air`): `cave_air`
+  total 42,495 to 9,833 vs oracle 8,844, same-cell 6,896 to 6,569, so vanilla still writes
+  `cave_air` in some carved cells (rule not found; `NoiseBasedChunkGenerator` source was not
+  available). No regression test for it. Unchecked suspects: `gold_ore` (stone variant over-placed,
+  `deepslate_gold_ore` is near exact), unported feature types silently dropped by `parse_kind` /
+  `load_biomes` in `rust_ore_features.rs` (infested blobs, emerald, snow, bubble columns, potent
+  sulfur). The synthetic fallbacks in `rust_decorate.rs` still exist behind the `exact_*` flags.
+- **Perf A** (400 bots, loaded host, indicative): avg MSPT 6.64 to 5.68 (-14.5%), p99 31.4 to 27.3.
+  Done: slot-indexed poses, `Arc` targeting tables and reused scratch, single mob pre-pass, one
+  `ride::passenger_table`, `prepare_sync` over dense columns with cached saddle id, physics/AI dense
+  lookups. Open: incremental/lazy `EntityIndex` sync (almost every entity is dirty each tick via
+  `data_mut`; make the command layer request a snapshot through the mailbox, a deliberate semantic
+  change), pairing-packet cache (needs a revision counter on `EntityData`), `track_entities` scratch
+  (`Viewer` borrows `self.players`; `Outbound::Batch` is in `ferrite-net`), keeping `ChunkReadCache`
+  across the second `TickBlocks` (stale after gravity/redstone), global `samples` mutex (per-thread
+  buffers merged on read), `refresh_attributes` revision caching (needs a global revision counter on
+  inventory replacement). `fluid_height` per mob and the two `speed_factor` reads cannot be removed.
+- **Perf B**: hopper in-memory cooldown and single-slot pull, single-pass `store_slots`, cached
+  default components, redstone tick heap, ordered gravity queue, fluid wheel scratch (one test shows
+  828 us to 38.6 us per tick), anti-xray opacity bitset and LUTs, Anvil thread-local zlib and LZ4 into
+  the output. The agent hit the usage limit before reporting the rest; unfinished or unverified from
+  section 5: `random_tick` section mask, `chunk_gen` scratch, `from_states_u16`, `section_intern`
+  eviction, lighting/`ChunkTable` hashing, `biome_name`, protocol NBT/text clones, `writev`,
+  `write_raw_batch`. Check `git log` for what actually landed before redoing any of them.
+
+Side effects to know about: the plugin acceptance test now sets `auto-convert-native = false` (it
+checks the JVM host; with conversion on the startup compile exceeds its wait). One perf agent ran a
+broad `pkill -f "cargo build --release"` early on, which may have killed another agent's build.
+Branches and worktrees (`git branch --list 'worktree-agent-*'`, `.claude/worktrees/`) can be removed.
 
 ## 1. Worldgen vs the oracle (seed 777)
 
