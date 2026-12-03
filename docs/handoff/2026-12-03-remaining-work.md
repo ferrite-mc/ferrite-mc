@@ -1,0 +1,220 @@
+# Remaining work after the 2026-12-03 session
+
+Everything below is **not done**. The "Done" section lists what landed so nobody redoes it.
+Every item should get a regression test and keep `cargo fmt` / `cargo clippy --workspace
+--all-targets -- -D warnings` clean (see `AGENTS.md`). Never commit Mojang code; decompiled
+references used so far lived in `/tmp/xoro` and the session scratchpad and are not in the repo.
+
+## Done (commit `e49fc46e` on `main`)
+
+- **op disconnect**: `/test`'s `tests` argument (`minecraft:resource_selector`) was sent without
+  its registry property, so the client read the next node as the identifier and dropped with
+  `Failed to decode packet clientbound/minecraft:commands`. Fixed in `commands_more.rs`; the test
+  `op_tree_decodes_like_the_vanilla_client` (`commands_tree_parity.rs`) decodes the permission
+  0/2/4 trees the way the client does and requires every byte consumed. Respawn re-sends the same
+  packet, so the "timed out on respawn" report is probably the same bug (not verified with a real
+  client).
+- **Worldgen water did not flow**: nothing woke generated fluid. `Region::wake_loaded_chunks`
+  (`region.rs`) now schedules a fluid tick for every water/lava *source* that has a cell below or
+  beside it that can hold the fluid, like vanilla's `postProcessGeneration`. Test:
+  `a_freshly_held_chunk_wakes_generated_water_that_can_flow`. Added `FluidTicks::contains`.
+  Flowing (non-source) cells are deliberately skipped: a test plants a bare `flowing_water` cell and
+  expects it to stay.
+- **Ruined portal spread** (`rust_pieces.rs::spread_ruined_portal`): cells outside the chunk read
+  the neighbour's blocks (`terrain_of`), and `cave_air`/`void_air` are replaceable like vanilla
+  (`Blocks.AIR` only is excluded). The portal box match did not move (1,034 / 1,134 cells, 91.2%).
+- **Plugin auto-convert** is on by default (`auto-convert-native = true`), skips the compiler when
+  the library is newer than the jar (`native_is_fresh`), and says what to install when `rustc` is
+  missing.
+- `TemplatePiece` initialisers in `rust_endcity.rs` / `rust_mansion.rs` were missing the new
+  fields; `HEAD~1` did not compile without this.
+- Ignored harness `debug_block_histogram` in `rust_gen.rs` (see Worldgen).
+
+Work done by the five background agents lives on their own worktree branches
+(`.claude/worktrees/agent-*`); check `git branch -a` and merge what they finished. Their final
+reports, if they arrived, supersede the lists below for their areas.
+
+## 1. Worldgen vs the oracle (seed 777)
+
+Run: `FERRITE_OVERWORLD_REGIONS=<comma list of vanilla/26.3/oracle-world-full/world/dimensions/minecraft/overworld/region/*.mca> HIST_CHUNK=40,19 HIST_RADIUS=4 cargo test --release -p ferrite-server --lib debug_block_histogram -- --ignored --nocapture`
+
+Measured over 81 full chunks (oracle / ours / same cell):
+
+| Block | Oracle | Ours | Same | Note |
+|---|---|---|---|---|
+| `air` | 41,571 | 7,627 | 0 | we write `cave_air` where vanilla keeps `air` |
+| `cave_air` | 1,948 | 35,599 | 0 | find which carver/aquifer path vanilla really uses `cave_air` for |
+| `gold_ore` | 89 | 1,420 | 80 | about 16x too many: wrong count/height/biome filter |
+| `sulfur_spike` | 2,587 | 7,105 | 239 | |
+| `infested_stone` / `infested_deepslate` | 166 / 163 | 0 | 0 | missing infested blobs |
+| `emerald_ore` | 25 | 0 | 0 | missing |
+| `snow` | 108 | 0 | 0 | missing |
+| `bubble_column` | 673 | 0 | 0 | magma bubble columns not produced outside the portal path |
+| `hay_block` | 24 | 0 | 0 | village content |
+| `potent_sulfur` | 32 | 0 | 0 | |
+| `dead_bush` | 0 | 77 | 0 | wrong biome rule |
+| `seagrass` | 45 | 182 | 31 | |
+| `glow_lichen` | 341 | 158 | 58 | |
+| `oak_leaves` / `oak_log` | 9,018 / 894 | 8,603 / 769 | 6,347 / 668 | trees are slightly *fewer* here; measure a forest area separately for the "too many trees" report |
+| `coal_ore` | 11,387 | 11,204 | 9,729 | cave differences near villages shift the vein stream |
+| `bedrock` | 61,945 | 61,861 | 58,098 | |
+
+Still approximate or open (from `docs/worldgen-parity-2026-11-29.md` and the audit):
+
+- Every feature step except `underground_ores`/disks/geodes is the approximate
+  `rust_decorate.rs`; the exact engine in `rust_ore_features.rs` already has tree trunk/foliage
+  placers, `FeatureSorter` and placement modifiers, so port the remaining steps onto it.
+- `chunk_gen.rs` ~L1652-1680: when `material_rule` is `None` a biome-based approximate surface runs.
+- `rust_gen.rs` ~L2610-2631: biome load failure falls back to `plains`.
+- `rust_jigsaw_exact.rs` ~L463: `STRUCTURE_AND_AIR` is used where vanilla uses `STRUCTURE_BLOCK` for
+  some pools; `rust_structure_blocks.rs`: `capped` processor not oracle-checked, template entities,
+  non-waterlogged water handling.
+- Nether fortress: piece/box tree matches (453 boxes, 147 chunks) but only the blaze-spawner balcony
+  template is placed as blocks (191/195 oracle blocks in the checked area); trial chambers are
+  placed per whole bounds by their own assembler.
+- Stronghold brick variants (83%): `generateBox(skipAir)` draws a random number only for non-air
+  blocks, so the sequence needs vanilla's exact caves near the start piece. Terrain must match first.
+- Ruined portal spread (91.2%): first desync is the probability draw of column x=15, z=20 of the
+  `seed -540760265` fixture (`debug_ruined_portal_box`). Every earlier column's placement and
+  magma/netherrack choice matches, so a draw that leaves no visible block differs earlier. Centre
+  (23/25, 20) shifts were tried (+/-1, +/-2): all worse. Not yet tried: placements later overwritten
+  by vanilla features, `cold`, whether vanilla's heightmap includes the template blocks.
+- Nether biome ties (23): vanilla's thread-local RTree `lastResult`, not deterministic. Cannot match.
+- Buried treasure / shipwreck / ocean ruin / swamp hut `y`: vanilla corrects it from the chunk being
+  written, so it depends on generation order. No fixed oracle.
+- GPU worldgen bridge (`gpu_worldgen.rs`) is `dead_code`: its density is not vanilla-exact.
+- Worlds without a worldgen host keep saplings at stage 1.
+
+## 2. Entity / mob / villager
+
+Player-visible bugs reported, not fixed: creepers make no sound; skeletons shoot badly with no
+draw/aim animation; death messages and general mob AI feel wrong.
+
+Approximations still present (file, issue):
+
+- `physics.rs`: restitution fixed at 0 (slime blocks). `ai.rs` ~L5512: linear air acceleration.
+- `attributes.rs`: no per-mob base attributes. `mob.rs` ~L1437: default equipment enchants and drop
+  chances; ~L2283: `hurt` simplified to the 0.5 s cooldown rule.
+- `villager.rs`: POI claims are region-local (two regions can claim one bed/workstation);
+  16-waypoint paths with straight-line fallback; no sleeping pose, job goals (fishing, bookshelf),
+  gossip share/decay; breeding checks a free bed within 5 blocks instead of walking to the partner;
+  trade results skip item modifiers; villager type fixed to `plains`. `region.rs` ~L17185:
+  `HarvestFarmland` takes one mature crop within 6 blocks.
+- `sun.rs`: zombie door search looks 1-2 blocks ahead (0.8, 1.6) instead of the path; door-break
+  chance fixed 1/10; skeleton sun avoidance scans the column instead of the heightmap and ignores
+  `getWalkTargetValue`.
+- Spider: no ceiling walking; straight-line climb when A* fails. Enderman: line of sight is a 0.25
+  block AABB march (passes through unloaded chunks), not `ClipContext`.
+- `dragon.rs` ~L733: dive/fireball cycle is a constant-based simplification. `end_fight.rs` ~L380:
+  unloaded columns assume surface `y = 63`.
+- `raid.rs`: fixed groups instead of per-difficulty spawn counts; village distance approximated.
+- Turtle (34-chunk area approximated by the target chunk; water search is 24 random probes, not POI),
+  panda (scared/eating, some genes/goals), fox (thunder, village check), piglin (some pickups,
+  hunt celebration), shoulder parrot metadata (`region.rs` ~L13940).
+- Pathfinding: `UNPASSABLE_RAIL` and `BIG_MOBS_CLOSE_TO_DANGER` use a box one column wider on +x/+z;
+  A* budget 4096 nodes returns an empty path instead of the best partial path.
+- Not modelled: cat goals, parrot shoulder landing, shulker peek/defence, evoker `wololo`,
+  `getPosAway` dispersal, raid POI list. Natural-spawn census reads the previous two ticks'
+  snapshot instead of lockstep across regions.
+- Non-`MobKind` entities lack metadata/behaviour coverage.
+
+## 3. World tick, projectiles, loot, protocol, commands, saves
+
+- `dispenser.rs` ~L79: eggs/snowballs are thrown item entities, not dedicated projectiles.
+- `potion.rs` ~L426: lingering clouds of unmodelled effects are blue (no colour table).
+- `bobber.rs`: rain, sky light, open-water and Luck not modelled.
+- `chunk_level.rs`: no vanilla ticket level graph (33/32/31), simulation distance is not separate
+  from view distance, no outer 2-chunk ring.
+- `explosion.rs` ~L136: ray stops at unloaded neighbour chunks. `region.rs` ~L22374: approximate
+  `getSkyDarken`. `ride.rs`: fixed `FALLBACK_LIFT = 0.6` without attachment points.
+- `ferrite-loot`: `copy_components`, `set_components`, `set_name`, `enchant_randomly` and
+  `entity_properties` conditions pass through (conditions count as true).
+- `random_tick.rs` ~L1237: hanging mangrove propagules only age 0 to 4, never grow a tree.
+- `play.rs` ~L538: particle options (dust, block, item, ...) not modelled. `style.rs` ~L388: inline
+  dialog definitions not modelled.
+- `commands_tree_parity.rs` ~L40: `/execute` tree is greedy-string + re-dispatch instead of vanilla's
+  root redirect + return-capture modifier. `commands_exec_more.rs` ~L316/L391: unmodelled entity
+  slot lookups error out. `ferrite-command/src/vanilla.rs`: unregistered commands answer
+  "Command not implemented".
+- `anvil.rs` ~L2996: most of `level.dat` unmodelled. `configuration.rs` ~L53: registry entry NBT
+  decoding unsupported. Only protocol 777 is supported (no old-version translation; new feature).
+- Plugin host: `HostStateProvider` defaults return `StateError::unsupported` for
+  `world.chunk_loaded`, `player.state_get`, `player.inventory_get`, `player.inventory_set_async`,
+  `entity.state_get`, `plugin_message.send`; `native.rs` ~L1782: `world.block_get`,
+  `world.block_set_async`. `JvmThreadMode::RegionAware` is a placeholder (all callbacks run on one
+  host thread). Dead code: `game::anvil_io` (not wired into persistence), the climbable death-cause
+  helper in `damage_source.rs` ~L140, a startup-weather field in `region.rs` ~L1088.
+- Brewing recipes are hard-coded (`ferrite-recipe/src/brewing.rs`), so datapack brewing recipes
+  cannot extend them.
+- Keep-alive always sends `id: 1` and is re-encoded per connection (`ferrite-net/src/lib.rs` ~L1204).
+  Chat and command rate limits use two buckets; vanilla shares one spam counter
+  (`rate_limit.rs`).
+- Release profile uses `panic = "abort"`, so `LightPool` panic recovery only works in tests.
+- Needs a real 26.3 client (cannot be done headless): dimension travel, end boss bar/dragon/gateways,
+  piston animation, animal interaction, vault/trade UI, mob animations and sounds.
+
+## 4. Plugin auto-convert
+
+- Conversion still needs `rustc` on the server machine (`auto_build_native_plugin` shells out). A
+  release zip user without a toolchain falls back to the JVM host, which is off by default, so the
+  plugin does nothing. Planned fix: an in-process interpreter for `ExtractedHandler`s (the same
+  `HandlerAction`s the generator emits, over the existing host callback table) so no compile step is
+  needed.
+- Eligibility rules (`analyze_jar_for_auto_convert`): `ReadyForJvmHost` verdict, at most 64 class
+  files, at least one extracted handler. Handler coverage is the `HandlerAction` / `NativeEventKind`
+  set in `ferrite-plugin-convert/src/bytecode.rs`; extending it widens what converts.
+- Still to gather: the actual list of user plugins that fail to convert, and why.
+
+## 5. Performance candidates (none verified on a profile unless noted)
+
+Region tick / sync (`region.rs`, `entity_index.rs`, `store.rs`, `global.rs`, `targeting.rs`,
+`tracker.rs`, `physics.rs`, `ai.rs`):
+
+- `EntityIndex::prepare_sync` deep-clones every entity each tick (tags, name, equipment,
+  `clone_for_snapshot`): use dirty/revision sync or snapshot on command query; FxMap; cache the saddle
+  `ItemStack::from_name` (`entity_index.rs` ~L326, `tracker.rs` ~L499).
+- `global.rs` `remember_poses`: clear + reinsert each tick and two UUID lookups per player: use a
+  dense slot-indexed `Vec<TrackedPose>`.
+- `tick_mobs_with_owner_attacks` / `targeting.rs`: global lock plus HashSet/HashMap clones every
+  tick; per-tick `sleepers`/`positions` allocations; extra pass for SnowGolem/Piglin.
+- `Region::tick`: `ctx.rules.lock()` x3 and `ctx.state.lock()` x3; global `samples` mutex in
+  `mod.rs` ~L2194; second `TickBlocks` discards the `ChunkReadCache`; `ride::passengers_of` takes a
+  global lock and allocates per entity (add `has_passengers`); per-tick `Vec`s in `tick_bobbers`,
+  `button_changed`, `vault_changed`, `fire_changed`, `tick_block_updates`, `pick_up_items`,
+  `chunks_tick`, `refresh_attributes`; `queued_explosions` collect when empty; `moving_pistons`
+  `to_vec()` each tick.
+- `tracker.rs`: no per-entity pairing-packet cache; `mem::take(paired_equipment)` throws the scratch
+  buffer away; `track_entities` scratch Vecs and `pkts.to_vec()`.
+- `physics.rs` `move_entity_with_step`: two `block_state` calls per tick when `here == 1.0`;
+  `ai.rs`: separate full passes for cats/wolves/llamas/villager threats and `fluid_height` for every
+  mob every tick.
+
+Blocks / IO / network:
+
+- `hopper.rs` clones the whole block-entity compound and takes the shard write lock every tick during
+  cooldown; `pull` decodes 27-54 slots for one; `block_container.rs::store_slots` decodes, rescans
+  and re-encodes.
+- `ItemStack::effective_component` re-decodes default components per call.
+- `redstone.rs::run_scheduled` scans and sorts the whole map each tick; `gravity.rs` linear `due`
+  scan and per-tick allocations; `FluidTicks::run_until` reallocates the slot Vec;
+  `random_tick.rs` rescans all sections each tick.
+- Worldgen: `ferrite-worldgen/src/chunk_gen.rs` per-chunk `vec!` scratch and SipHash maps;
+  `chunk_biomes` unpacks 64 entries one by one.
+- `anti_xray.rs`: copies 196 KB per chunk and linear-searches `hidden_ores`.
+- Anvil IO: new flate2 coder per chunk, `lz4` temporary Vecs, `read_compressed` without TLS decoder,
+  `PalettedContainer::from_states_u16` double Vec, `section_intern` clears the whole pool at 8,192.
+- Lighting `SnapshotBlockView` and `ChunkTable` use SipHash; `biome_name` allocates a `String`.
+- Protocol: `BlockEntityData` / `ShowDialogInline` clone the compound before encoding; text types
+  clone `String`s; `writev` slices Vec; `write_raw_batch` copies with `to_vec()`.
+- Memory / contention: `AnvilChunkSource::gen_spawned` only grows (never pruned on unload);
+  `equine_chest` global map without cleanup on unload/despawn; `RustGenerator` `floors` (1,024) and
+  `prebuilt` (512) caches are cleared whole at their limit; `pending_entities` single mutex;
+  jigsaw/structure/tag caches take one global mutex and allocate `String` keys per lookup;
+  `ensure_chunk_loaded` polls with a 2 ms sleep although `pending_done` already notifies;
+  shard-cache eviction allocates a `Vec` under the write lock.
+
+## 6. Open bug reports needing a repro
+
+- "Water does not flow": worldgen cause fixed (section Done). If it still happens, note the exact
+  action (bucket place, block break, generated pool) and coordinates.
+- "Trees look wrong / too many": measure a forest region against the oracle before changing code.
