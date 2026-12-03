@@ -41,6 +41,11 @@ pub trait NeighborWorld: BlockWorld {
     fn set_block(&mut self, x: i32, y: i32, z: i32, state: u16);
     /// Whether this region owns the chunk containing `(x, z)`.
     fn owns(&self, x: i32, z: i32) -> bool;
+    /// Whether the chunk containing `(x, z)` is block ticking. Scheduled block ticks (buttons,
+    /// fire) in a frozen chunk stay queued until it is.
+    fn ticking(&self, _x: i32, _z: i32) -> bool {
+        true
+    }
     /// A block at `origin` changed and `target`, one of its neighbours, belongs to another
     /// region. The implementation hands the update to the owner; the default drops it.
     fn notify_foreign(&mut self, _origin: [i32; 3], _target: [i32; 3]) {}
@@ -533,6 +538,10 @@ impl NeighborWorld for super::fluid::RegionFluidWorld<'_> {
 
     fn owns(&self, x: i32, z: i32) -> bool {
         super::fluid::RegionFluidWorld::owns(self, x, z)
+    }
+
+    fn ticking(&self, x: i32, z: i32) -> bool {
+        super::fluid::RegionFluidWorld::ticking(self, x, z)
     }
 
     fn notify_foreign(&mut self, origin: [i32; 3], target: [i32; 3]) {

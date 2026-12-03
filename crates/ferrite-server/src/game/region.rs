@@ -8499,6 +8499,12 @@ impl Region {
         water_conversion: bool,
         lava_conversion: bool,
     ) {
+        // Ticks parked in a chunk that was frozen run again once a player is close enough.
+        {
+            let ticking = &self.ticking;
+            self.fluid_ticks
+                .unpark(|cx, cz| ticking.block_ticking(ChunkPos(cx, cz)));
+        }
         let mut world = super::fluid::RegionFluidWorld::with_source_rules(
             source,
             &self.held_chunks,
@@ -8507,7 +8513,8 @@ impl Region {
             lava_conversion,
         )
         .with_signals(signals.clone())
-        .with_batched_updates();
+        .with_batched_updates()
+        .with_ticking(&self.ticking);
         let timings = self.timings.clone();
         {
             let _advance = timings.as_ref().map(|t| t.scope("advance"));
@@ -17358,9 +17365,13 @@ impl Region {
         let Some(source) = ctx.source.as_deref() else {
             return;
         };
-        let removed =
-            self.gravity
-                .tick(source, &self.held_chunks, &ctx.tracking, &mut self.entities);
+        let removed = self.gravity.tick(
+            source,
+            &self.held_chunks,
+            &ctx.tracking,
+            &mut self.entities,
+            &self.ticking,
+        );
         if removed.is_empty() {
             return;
         }
@@ -18582,6 +18593,7 @@ impl Region {
             redstone,
             held_chunks,
             tick_clock,
+            ticking,
             ..
         } = self;
         command_blocks.blocks_changed(source, changed);
@@ -18594,7 +18606,9 @@ impl Region {
             dimension: ctx.dimension,
             tree,
         };
-        let updated = command_blocks.tick(source, &power, &mut runner, *tick_clock);
+        let updated = command_blocks.tick_in(source, &power, &mut runner, *tick_clock, &|x, z| {
+            ticking.block_ticking(ChunkPos(x.div_euclid(16), z.div_euclid(16)))
+        });
         if command_block_output {
             for (pos, success, text) in command_blocks.take_outputs() {
                 let text = if success {
@@ -18789,7 +18803,8 @@ impl Region {
         let now = self.tick_clock;
         let mut world =
             super::fluid::RegionFluidWorld::new(source, &self.held_chunks, &ctx.tracking)
-                .with_signals(ctx.signals.clone());
+                .with_signals(ctx.signals.clone())
+                .with_ticking(&self.ticking);
         let mut settled_pumpkins = Vec::new();
         if !self.delayed_updates.is_empty() {
             let (due, waiting): (Vec<_>, Vec<_>) = std::mem::take(&mut self.delayed_updates)
@@ -19103,10 +19118,11 @@ impl Region {
                 held_chunks,
                 dispensers,
                 redstone,
+                ticking,
                 ..
             } = self;
             let world = super::fluid::RegionFluidWorld::new(source, held_chunks, &ctx.tracking);
-            dispensers.tick(source, redstone, &world)
+            dispensers.tick_in(source, redstone, &world, ticking)
         };
         for (_, action) in actions {
             match action {
@@ -20765,7 +20781,8 @@ impl Region {
         let mut button_changed = Vec::new();
         if let Some(source) = ctx.source.as_deref() {
             let mut world =
-                super::fluid::RegionFluidWorld::new(source, &self.held_chunks, &ctx.tracking);
+                super::fluid::RegionFluidWorld::new(source, &self.held_chunks, &ctx.tracking)
+                    .with_ticking(&self.ticking);
             self.buttons.tick(&mut world, &mut button_changed);
         }
         for pos in &button_changed {
@@ -20796,15 +20813,19 @@ impl Region {
                 pos: p.pos,
                 spectator: p.gamemode == 3,
             }));
-            let vault_updates =
-                self.vaults
-                    .tick_with_delivered(source, &players, &self.held_chunks, |token| {
-                        self.entities.keys().iter().any(|&key| {
-                            self.entities
-                                .data(key)
-                                .is_some_and(|data| data.uuid == token)
-                        })
-                    });
+            let vault_updates = self.vaults.tick_with_delivered(
+                source,
+                &players,
+                &self.held_chunks,
+                &self.ticking,
+                |token| {
+                    self.entities.keys().iter().any(|&key| {
+                        self.entities
+                            .data(key)
+                            .is_some_and(|data| data.uuid == token)
+                    })
+                },
+            );
             self.scratch_vault_players = players;
             for update in vault_updates {
                 let super::vault::VaultUpdate {
@@ -20884,9 +20905,10 @@ impl Region {
                 hoppers,
                 entities,
                 rng,
+                ticking,
                 ..
             } = self;
-            hoppers.tick(source, entities, rng);
+            hoppers.tick_in(source, entities, rng, ticking);
         }
         let (is_raining, entities_run, day_time, peaceful, game_time, difficulty) = {
             let state = lock_game_state(&ctx.state, ctx.profiler.as_deref());
@@ -20913,7 +20935,8 @@ impl Region {
         if let Some(source) = ctx.source.as_deref() {
             let mut world =
                 super::fluid::RegionFluidWorld::new(source, &self.held_chunks, &ctx.tracking)
-                    .with_signals(ctx.signals.clone());
+                    .with_signals(ctx.signals.clone())
+                    .with_ticking(&self.ticking);
             self.fire.tick(
                 &mut world,
                 ctx.dimension,
@@ -21179,6 +21202,23 @@ impl Region {
         self.update_wither_bar();
     }
 
+    /// Positions of the block entities in held chunks that satisfy `predicate`, limited to the
+    /// block-ticking chunks: vanilla ticks block entities at block-ticking level, so one outside
+    /// the simulation distance does nothing until a player comes close.
+    fn ticking_block_entities(
+        &self,
+        source: &super::anvil::AnvilChunkSource,
+        predicate: impl FnMut([i32; 3], &ferrite_world::BlockEntity) -> bool,
+    ) -> Vec<[i32; 3]> {
+        let mut positions = source.block_entity_positions_in_held(&self.held_chunks, predicate);
+        if let Some(set) = self.ticking.block_set() {
+            positions.retain(|pos| {
+                set.contains(&ChunkPos(pos[0].div_euclid(16), pos[2].div_euclid(16)))
+            });
+        }
+        positions
+    }
+
     /// Vanilla `CampfireBlockEntity`: every loaded campfire cooks its food for one tick (lit)
     /// or cools it down (unlit). A finished item is dropped at the block like vanilla's
     /// `Containers.dropItemStack`, not left in the slot.
@@ -21186,8 +21226,7 @@ impl Region {
         let Some(source) = ctx.source.as_deref() else {
             return;
         };
-        let held = &self.held_chunks;
-        let campfires = source.block_entity_positions_in_held(held, |_pos, entity| {
+        let campfires = self.ticking_block_entities(source, |_pos, entity| {
             matches!(
                 entity.data.get("id"),
                 Some(ferrite_nbt::Tag::String(id)) if id == "minecraft:campfire"
@@ -21299,8 +21338,7 @@ impl Region {
         }
 
         // Only hives in chunks this region holds are read or written.
-        let held = &self.held_chunks;
-        let hives = source.block_entity_positions_in_held(held, |_pos, entity| {
+        let hives = self.ticking_block_entities(source, |_pos, entity| {
             matches!(
                 entity.data.get("id"),
                 Some(ferrite_nbt::Tag::String(id)) if id == super::beehive::BLOCK_ENTITY
@@ -21784,8 +21822,7 @@ impl Region {
         else {
             return;
         };
-        let held = &self.held_chunks;
-        let beacons = source.block_entity_positions_in_held(held, |_pos, entity| {
+        let beacons = self.ticking_block_entities(source, |_pos, entity| {
             matches!(
                 entity.data.get("id"),
                 Some(ferrite_nbt::Tag::String(id)) if id == "minecraft:beacon"
@@ -21856,7 +21893,7 @@ impl Region {
             .state
             .lock()
             .is_ok_and(|s| s.weather != super::commands::Weather::Clear);
-        let conduits = source.block_entity_positions_in_held(&self.held_chunks, |_pos, entity| {
+        let conduits = self.ticking_block_entities(source, |_pos, entity| {
             matches!(
                 entity.data.get("id"),
                 Some(ferrite_nbt::Tag::String(id)) if id == super::conduit::BLOCK
@@ -22018,13 +22055,12 @@ impl Region {
                 .map(|s| s.clock_time.rem_euclid(24_000))
                 .unwrap_or(0);
             let is_night = (13_000..23_000).contains(&day_time);
-            let hearts =
-                source.block_entity_positions_in_held(&self.held_chunks, |_pos, entity| {
-                    matches!(
-                        entity.data.get("id"),
-                        Some(ferrite_nbt::Tag::String(id)) if id == "minecraft:creaking_heart"
-                    )
-                });
+            let hearts = self.ticking_block_entities(source, |_pos, entity| {
+                matches!(
+                    entity.data.get("id"),
+                    Some(ferrite_nbt::Tag::String(id)) if id == "minecraft:creaking_heart"
+                )
+            });
             for pos in hearts {
                 let Some(cur_state) = source
                     .block(pos[0], pos[1], pos[2])
@@ -22096,16 +22132,15 @@ impl Region {
         if moving_players.is_empty() {
             return;
         }
-        let sculk_blocks =
-            source.block_entity_positions_in_held(&self.held_chunks, |_pos, entity| {
-                matches!(
-                    entity.data.get("id"),
-                    Some(ferrite_nbt::Tag::String(id))
-                        if id == super::sculk::SHRIEKER
-                            || id == super::sculk::SENSOR
-                            || id == super::sculk::CALIBRATED_SENSOR
-                )
-            });
+        let sculk_blocks = self.ticking_block_entities(source, |_pos, entity| {
+            matches!(
+                entity.data.get("id"),
+                Some(ferrite_nbt::Tag::String(id))
+                    if id == super::sculk::SHRIEKER
+                        || id == super::sculk::SENSOR
+                        || id == super::sculk::CALIBRATED_SENSOR
+            )
+        });
         for pos in sculk_blocks {
             let Some(cur_state) = source
                 .block(pos[0], pos[1], pos[2])
@@ -30524,6 +30559,124 @@ mod neighbor_ownership_tests {
             hooks: None,
         };
         (ctx, receiver)
+    }
+
+    /// Region with one held chunk where every chunk is frozen (a player far away) or ticking.
+    fn set_ticking(region: &mut Region, player_chunk: (i32, i32)) {
+        let held = region.held_chunks.clone();
+        region.ticking.update(2, 1, &held, &[player_chunk], &[]);
+    }
+
+    /// Fluids only flow in block-ticking chunks: water beyond the simulation distance keeps its
+    /// scheduled tick and flows once a player comes close.
+    #[tokio::test]
+    async fn fluids_beyond_the_simulation_distance_wait_for_a_player() {
+        let source = loaded(&[(0, 0)]).await;
+        let (water, stone, air) = (id("water"), id("stone"), id("air"));
+        for x in 4..=12 {
+            for z in 4..=12 {
+                source.set_block(x, 64, z, stone).unwrap();
+                source.set_block(x, 65, z, air).unwrap();
+            }
+        }
+        source.set_block(8, 65, 8, water).unwrap();
+        let tracking = Arc::new(Mutex::new(HashMap::new()));
+        let (signals, _rx) = tokio::sync::mpsc::unbounded_channel();
+        let mut region = Region::default();
+        region.hold_chunk(ChunkPos(0, 0));
+        region.schedule_fluid((8, 65, 8));
+        set_ticking(&mut region, (40, 40));
+        for _ in 0..30 {
+            region.tick_fluids(&source, &tracking, signals.clone(), true, false);
+        }
+        assert_eq!(
+            ferrite_fluid::fluid_state(source.block(9, 65, 8).unwrap()).kind,
+            ferrite_fluid::FluidKind::Empty,
+            "frozen water does not spread"
+        );
+        set_ticking(&mut region, (0, 0));
+        for _ in 0..30 {
+            region.tick_fluids(&source, &tracking, signals.clone(), true, false);
+        }
+        assert_eq!(
+            ferrite_fluid::fluid_state(source.block(9, 65, 8).unwrap()).kind,
+            ferrite_fluid::FluidKind::Water,
+            "it resumes when a player approaches"
+        );
+    }
+
+    /// Block entity tickers (here a lit campfire) skip chunks outside the simulation distance.
+    #[tokio::test]
+    async fn a_campfire_beyond_the_simulation_distance_stops_cooking() {
+        let source = loaded(&[(0, 0)]).await;
+        let lit = ferrite_data::blocks::state_id(
+            "campfire",
+            &[
+                ("facing", "north"),
+                ("lit", "true"),
+                ("signal_fire", "false"),
+                ("waterlogged", "false"),
+            ],
+        )
+        .map(u32::from)
+        .unwrap();
+        source.set_block(7, 64, 7, lit).unwrap();
+        super::super::campfire::ensure(&source, [7, 64, 7]);
+        let cod = ferrite_item::ItemStack::from_name("minecraft:cod").unwrap();
+        assert!(super::super::campfire::place_food(
+            &source,
+            [7, 64, 7],
+            &cod,
+            600
+        ));
+        let (ctx, _rx) = gravity_context(&source);
+        let mut region = Region::default();
+        region.hold_chunk(ChunkPos(0, 0));
+        set_ticking(&mut region, (40, 40));
+        for _ in 0..10 {
+            region.tick_campfires(&ctx);
+        }
+        assert_eq!(
+            super::super::campfire::load(&source, [7, 64, 7]).cooking_times[0],
+            0,
+            "frozen campfire does not cook"
+        );
+        set_ticking(&mut region, (0, 0));
+        for _ in 0..10 {
+            region.tick_campfires(&ctx);
+        }
+        assert_eq!(
+            super::super::campfire::load(&source, [7, 64, 7]).cooking_times[0],
+            10
+        );
+    }
+
+    /// The whole tick: with a simulation distance set and nobody near, sand does not fall; a
+    /// `/forceload`ed chunk ticks and the sand falls.
+    #[tokio::test]
+    async fn gravity_follows_the_simulation_distance_in_the_region_tick() {
+        let source = loaded(&[(0, 0)]).await;
+        source.set_block(8, 70, 8, id("sand")).unwrap();
+        source.set_block(8, 69, 8, id("air")).unwrap();
+        let (ctx, _rx) = gravity_context(&source);
+        ctx.state.lock().unwrap().more.simulation_distance = 2;
+        let mut region = Region::default();
+        region.hold_chunk(ChunkPos(0, 0));
+        region.schedule_gravity(&source, &[[8, 69, 8]]);
+        for _ in 0..10 {
+            region.tick(&ctx);
+        }
+        assert_eq!(source.block(8, 70, 8), Some(id("sand")), "frozen");
+        ctx.state
+            .lock()
+            .unwrap()
+            .more
+            .forced
+            .insert((ctx.dimension.key().to_owned(), 0, 0));
+        for _ in 0..4 {
+            region.tick(&ctx);
+        }
+        assert_ne!(source.block(8, 70, 8), Some(id("sand")), "it resumed");
     }
 
     /// The join-time footprint of the wake pass on the real fixture world: every chunk of a

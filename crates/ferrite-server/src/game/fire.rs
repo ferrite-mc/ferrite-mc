@@ -44,9 +44,17 @@ pub trait FireWorld {
     fn set_block(&mut self, x: i32, y: i32, z: i32, state: u16);
     /// Whether this region owns the chunk containing `(x, z)`.
     fn owns(&self, x: i32, z: i32) -> bool;
+    /// Whether the chunk containing `(x, z)` is block ticking; a fire tick due in a frozen chunk
+    /// stays queued until it is.
+    fn ticking(&self, _x: i32, _z: i32) -> bool {
+        true
+    }
 }
 
 impl FireWorld for RegionFluidWorld<'_> {
+    fn ticking(&self, x: i32, z: i32) -> bool {
+        RegionFluidWorld::ticking(self, x, z)
+    }
     fn block(&self, x: i32, y: i32, z: i32) -> Option<u16> {
         if !self.owns(x, z) {
             return None;
@@ -402,6 +410,11 @@ impl FireTicks {
                 index += 1;
                 continue;
             }
+            // Vanilla only runs scheduled ticks in block-ticking chunks; the tick stays due.
+            if !world.ticking(self.due[index].0[0], self.due[index].0[2]) {
+                index += 1;
+                continue;
+            }
             let (pos, _) = self.due.swap_remove(index);
             self.scheduled.remove(&pos);
             if !world.owns(pos[0], pos[2]) {
@@ -474,12 +487,14 @@ mod tests {
 
     struct Grid {
         blocks: HashMap<[i32; 3], u16>,
+        frozen: bool,
     }
 
     impl Grid {
         fn new() -> Self {
             Self {
                 blocks: HashMap::new(),
+                frozen: false,
             }
         }
         fn set(&mut self, pos: [i32; 3], state: u16) {
@@ -500,6 +515,9 @@ mod tests {
         fn owns(&self, _: i32, _: i32) -> bool {
             true
         }
+        fn ticking(&self, _: i32, _: i32) -> bool {
+            !self.frozen
+        }
     }
 
     fn state(name: &str) -> u16 {
@@ -516,6 +534,41 @@ mod tests {
         assert_eq!(flammable(state("hay_block")), Some((60, 20)));
         assert_eq!(flammable(state("stone")), None);
         assert_eq!(flammable(state("water")), None);
+    }
+
+    /// A scheduled fire tick in a chunk outside the simulation distance stays queued untouched
+    /// and runs once the chunk ticks again.
+    #[test]
+    fn a_fire_tick_in_a_frozen_chunk_waits_and_resumes() {
+        let mut grid = Grid::new();
+        grid.set([0, 63, 0], state("stone"));
+        grid.set([0, 64, 0], state("fire"));
+        let mut fire = FireTicks::default();
+        fire.schedule([0, 64, 0], 1);
+        let queued = fire.due.clone();
+        let mut rng = Rng::new(5);
+        let mut changed = Vec::new();
+        grid.frozen = true;
+        for _ in 0..40 {
+            fire.tick(
+                &mut grid,
+                Dimension::Overworld,
+                false,
+                &mut rng,
+                &mut changed,
+            );
+        }
+        assert_eq!(fire.due, queued, "the due tick is kept, not run or dropped");
+        assert_eq!(grid.get([0, 64, 0]), state("fire"), "nothing aged");
+        grid.frozen = false;
+        fire.tick(
+            &mut grid,
+            Dimension::Overworld,
+            false,
+            &mut rng,
+            &mut changed,
+        );
+        assert_ne!(fire.due, queued, "the tick ran once a player came close");
     }
 
     #[test]

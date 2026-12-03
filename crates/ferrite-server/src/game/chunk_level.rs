@@ -28,7 +28,8 @@
 //! chunks a region holds: entities, mob AI and natural spawning run on entity-ticking chunks
 //! (`<= simulation distance` from a player), random ticks and scheduled block ticks on
 //! block-ticking chunks (one further); everything else stays loaded and visible but frozen.
-//! Fluid, fire, redstone and gravity schedulers still run on every held chunk.
+//! Fluid, fire, redstone, gravity and block-entity tickers (hoppers, dispensers, vaults, campfires, ...)
+//! run on block-ticking chunks only; their due ticks wait for a player instead of being dropped.
 
 // The level helpers document the vanilla model and are exercised by the tests; not all of them
 // are on the live path.
@@ -230,6 +231,20 @@ impl TickingChunks {
     /// The block-ticking set, or `None` when every held chunk ticks.
     pub fn block_set(&self) -> Option<&HashSet<ChunkPos>> {
         (!self.all_block).then_some(&self.block)
+    }
+}
+
+#[cfg(test)]
+impl TickingChunks {
+    /// A set for tests: simulation distance 2 with one player in each chunk of `players`, so
+    /// every held chunk further than 3 chunks (the block-ticking ring) from them is frozen.
+    pub fn around(held: &HashMap<ChunkPos, usize>, players: &[(i32, i32)]) -> Self {
+        let mut centers = players.to_vec();
+        centers.sort_unstable();
+        centers.dedup();
+        let mut ticking = Self::default();
+        ticking.update(2, 1, held, &centers, &[]);
+        ticking
     }
 }
 

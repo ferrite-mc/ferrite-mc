@@ -446,6 +446,7 @@ impl CommandBlocks {
 
     /// Runs one region tick's command blocks. `power` is the redstone input at a block and
     /// `game_time` the world tick, which `LastExecution` is compared against.
+    #[cfg(test)]
     pub fn tick(
         &mut self,
         source: &AnvilChunkSource,
@@ -453,12 +454,28 @@ impl CommandBlocks {
         runner: &mut dyn Runner,
         game_time: i64,
     ) -> Vec<([i32; 3], BlockEntity)> {
+        self.tick_in(source, power, runner, game_time, &|_, _| true)
+    }
+
+    /// [`Self::tick`] for the command blocks whose column satisfies `ticking` (block-ticking
+    /// chunks). A frozen block keeps its latch and runs once the chunk ticks again.
+    pub fn tick_in(
+        &mut self,
+        source: &AnvilChunkSource,
+        power: &dyn Fn([i32; 3]) -> u8,
+        runner: &mut dyn Runner,
+        game_time: i64,
+        ticking: &dyn Fn(i32, i32) -> bool,
+    ) -> Vec<([i32; 3], BlockEntity)> {
         let mut updated = Vec::new();
         self.outputs.clear();
         let mut positions: Vec<[i32; 3]> = self.tracked.iter().copied().collect();
         positions.sort_unstable();
         self.pending.clear();
         for pos in positions {
+            if !ticking(pos[0], pos[2]) {
+                continue;
+            }
             let Some((block, props)) = block_at(source, pos) else {
                 self.tracked.remove(&pos);
                 continue;
@@ -822,6 +839,32 @@ mod tests {
             Some(Tag::String("ran 'say hi'".into())),
             "TrackOutput defaults to on"
         );
+    }
+
+    /// A repeating command block outside the simulation distance does not run, and runs again
+    /// once the chunk ticks.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_command_block_outside_the_simulation_distance_does_not_run() {
+        let source = source().await;
+        let pos = [2, 70, 0];
+        place(&source, pos, BLOCKS[2], "south");
+        write(&source, pos, BLOCKS[2], |state| {
+            state.command = "say tick".into();
+            state.auto = true;
+            state.update_last_execution = false;
+        });
+        let mut blocks = CommandBlocks::default();
+        blocks.track(pos);
+        let power = HashMap::new();
+        let mut runner = Recorder::default();
+        for tick in 1..=5 {
+            blocks.tick_in(&source, &power_grid(&power), &mut runner, tick, &|_, _| {
+                false
+            });
+        }
+        assert!(runner.runs.is_empty(), "frozen");
+        blocks.tick_in(&source, &power_grid(&power), &mut runner, 6, &|_, _| true);
+        assert_eq!(runner.runs.len(), 1, "it resumes");
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

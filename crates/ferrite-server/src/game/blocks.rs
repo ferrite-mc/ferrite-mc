@@ -1296,6 +1296,11 @@ impl ButtonTicks {
                 index += 1;
                 continue;
             }
+            // A release due in a chunk outside the simulation distance waits for a player.
+            if !world.ticking(self.due[index].0[0], self.due[index].0[2]) {
+                index += 1;
+                continue;
+            }
             let (pos, _) = self.due.swap_remove(index);
             self.scheduled.remove(&pos);
             if !world.owns(pos[0], pos[2]) {
@@ -1332,6 +1337,54 @@ pub fn sign_messages(entity: &ferrite_world::BlockEntity, front: bool) -> Option
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    struct ButtonWorld {
+        cells: std::collections::HashMap<[i32; 3], u16>,
+        frozen: bool,
+    }
+    impl super::super::neighbors::BlockWorld for ButtonWorld {
+        fn block(&self, x: i32, y: i32, z: i32) -> Option<u16> {
+            self.cells.get(&[x, y, z]).copied()
+        }
+    }
+    impl super::super::neighbors::NeighborWorld for ButtonWorld {
+        fn set_block(&mut self, x: i32, y: i32, z: i32, state: u16) {
+            self.cells.insert([x, y, z], state);
+        }
+        fn owns(&self, _: i32, _: i32) -> bool {
+            true
+        }
+        fn ticking(&self, _: i32, _: i32) -> bool {
+            !self.frozen
+        }
+    }
+
+    /// A pressed button outside the simulation distance stays pressed, then releases once a
+    /// player comes close, instead of losing its scheduled release.
+    #[test]
+    fn a_button_release_in_a_frozen_chunk_waits_for_a_player() {
+        let pressed = blocks::state_id(
+            "stone_button",
+            &[("face", "wall"), ("facing", "north"), ("powered", "true")],
+        )
+        .unwrap();
+        let mut world = ButtonWorld {
+            cells: std::collections::HashMap::from([([0, 64, 0], pressed)]),
+            frozen: true,
+        };
+        let mut buttons = ButtonTicks::default();
+        buttons.schedule([0, 64, 0], 3);
+        let mut changed = Vec::new();
+        for _ in 0..30 {
+            buttons.tick(&mut world, &mut changed);
+        }
+        assert_eq!(world.cells[&[0, 64, 0]], pressed);
+        assert!(changed.is_empty());
+        world.frozen = false;
+        buttons.tick(&mut world, &mut changed);
+        assert_eq!(changed, vec![[0, 64, 0]]);
+        assert_eq!(property(world.cells[&[0, 64, 0]], "powered"), Some("false"));
+    }
 
     #[test]
     fn bed_halves_are_found_from_either_part_and_any_facing() {

@@ -103,6 +103,9 @@ pub(super) struct RegionFluidWorld<'a> {
     /// Single-entry cache for [`Self::owns`] so consecutive lookups in the same chunk skip
     /// `HashMap` SipHash probing.
     last_owned: Cell<(i32, i32, bool)>,
+    /// The block-ticking chunks when some held chunk is frozen (outside the simulation
+    /// distance); `None` means every held chunk ticks.
+    block_ticking: Option<&'a std::collections::HashSet<ChunkPos>>,
 }
 impl<'a> RegionFluidWorld<'a> {
     pub fn new(
@@ -135,7 +138,19 @@ impl<'a> RegionFluidWorld<'a> {
             dirty_chunks: FxSet::default(),
             write_gen: 0,
             last_owned: Cell::new((i32::MIN, i32::MIN, false)),
+            block_ticking: None,
         }
+    }
+    /// Restricts schedulers that ask [`Self::ticking`] to the block-ticking chunks.
+    pub fn with_ticking(mut self, ticking: &'a super::chunk_level::TickingChunks) -> Self {
+        self.block_ticking = ticking.block_set();
+        self
+    }
+    /// Whether the column at `(x, z)` is block ticking (inside the simulation distance + 1).
+    #[inline]
+    pub(super) fn ticking(&self, x: i32, z: i32) -> bool {
+        self.block_ticking
+            .is_none_or(|set| set.contains(&ChunkPos(x.div_euclid(16), z.div_euclid(16))))
     }
     #[inline]
     pub(super) fn write_gen(&self) -> u32 {
@@ -309,6 +324,9 @@ impl FluidWorld for RegionFluidWorld<'_> {
     }
     fn owns(&self, x: i32, z: i32) -> bool {
         RegionFluidWorld::owns(self, x, z)
+    }
+    fn ticking(&self, x: i32, z: i32) -> bool {
+        RegionFluidWorld::ticking(self, x, z)
     }
 }
 

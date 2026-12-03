@@ -16,6 +16,7 @@ use uuid::Uuid;
 use super::anvil::AnvilChunkSource;
 use super::block_container;
 use super::redstone::{Redstone, RedstoneWorld};
+use ferrite_region::ChunkPos;
 
 /// Slots of one dropper or dispenser.
 pub const SIZE: usize = 9;
@@ -556,12 +557,13 @@ impl Dispensers {
         }
     }
 
-    /// Fires every dropper or dispenser whose redstone input rose this tick.
-    pub fn tick(
+    /// Fires every dropper or dispenser in a block-ticking chunk whose redstone input rose.
+    pub fn tick_in(
         &mut self,
         source: &AnvilChunkSource,
         redstone: &Redstone,
         world: &impl RedstoneWorld,
+        ticking: &super::chunk_level::TickingChunks,
     ) -> Vec<([i32; 3], Action)> {
         if self.powered.is_empty() {
             return Vec::new();
@@ -570,6 +572,11 @@ impl Dispensers {
         positions.sort_unstable();
         let mut actions = Vec::new();
         for pos in positions {
+            // The dispense tick waits in a chunk outside the simulation distance; a rising edge
+            // seen while frozen fires once the chunk ticks again.
+            if !ticking.block_ticking(ChunkPos(pos[0].div_euclid(16), pos[2].div_euclid(16))) {
+                continue;
+            }
             let Some(kind) = name_at(source, pos).and_then(kind) else {
                 self.powered.remove(&pos);
                 continue;
@@ -664,6 +671,50 @@ mod tests {
             dispense(&source, [4, 66, 4], Kind::Dropper),
             Action::Nothing
         );
+    }
+
+    /// A dropper outside the simulation distance ignores its rising redstone edge; the pulse
+    /// still fires it once a player comes close.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_dropper_outside_the_simulation_distance_waits_for_a_player() {
+        let source = loaded().await;
+        source
+            .set_block(4, 66, 4, state("dropper", "down"))
+            .unwrap();
+        source
+            .set_block(
+                4,
+                65,
+                4,
+                u32::from(blocks::state_id("chest", &[("facing", "north")]).unwrap()),
+            )
+            .unwrap();
+        put(&source, [4, 66, 4], Kind::Dropper, "stone");
+        let mut dispensers = Dispensers::default();
+        dispensers.blocks_changed(&source, &[[4, 66, 4]]);
+        // Power arrives while nobody is near.
+        source
+            .set_block(
+                5,
+                66,
+                4,
+                u32::from(blocks::default_state("redstone_block").unwrap()),
+            )
+            .unwrap();
+        let redstone = Redstone::default();
+        let held = HashMap::from([(ferrite_region::ChunkPos(0, 0), 1)]);
+        let tracking = Default::default();
+        let world = super::super::fluid::RegionFluidWorld::new(&source, &held, &tracking);
+        let far = super::super::chunk_level::TickingChunks::around(&held, &[(40, 40)]);
+        for _ in 0..10 {
+            dispensers.tick_in(&source, &redstone, &world, &far);
+        }
+        let chest = block_container::load_slots(&source, [4, 65, 4], 27);
+        assert!(chest[0].is_empty(), "a frozen dropper does not fire");
+        let near = super::super::chunk_level::TickingChunks::around(&held, &[(0, 0)]);
+        dispensers.tick_in(&source, &redstone, &world, &near);
+        let chest = block_container::load_slots(&source, [4, 65, 4], 27);
+        assert_eq!(chest[0].name(), Some("minecraft:stone"));
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

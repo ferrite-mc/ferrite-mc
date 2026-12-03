@@ -672,7 +672,13 @@ impl Vaults {
         players: &[VaultPlayer],
         held: &HashMap<ChunkPos, usize>,
     ) -> Vec<VaultUpdate> {
-        self.tick_with_delivered(source, players, held, |_| false)
+        self.tick_with_delivered(
+            source,
+            players,
+            held,
+            &super::chunk_level::TickingChunks::default(),
+            |_| false,
+        )
     }
 
     /// Ticks every known vault in a chunk this region holds. Vaults whose block is gone are
@@ -683,13 +689,17 @@ impl Vaults {
         source: &AnvilChunkSource,
         players: &[VaultPlayer],
         held: &HashMap<ChunkPos, usize>,
+        ticking: &super::chunk_level::TickingChunks,
         delivered: impl Fn(Uuid) -> bool,
     ) -> Vec<VaultUpdate> {
         let mut out = Vec::new();
         let positions: Vec<_> = self.known.iter().copied().collect();
         for pos in positions {
             let [x, y, z] = pos;
-            if !held.contains_key(&ChunkPos(x.div_euclid(16), z.div_euclid(16))) {
+            let chunk = ChunkPos(x.div_euclid(16), z.div_euclid(16));
+            // A block entity ticks at block-ticking level; a vault outside the simulation
+            // distance keeps its timers and ledger until a player comes close.
+            if !held.contains_key(&chunk) || !ticking.block_ticking(chunk) {
                 continue;
             }
             let Some(block) = source.block(x, y, z) else {
@@ -1155,6 +1165,26 @@ mod tests {
         let elsewhere = HashMap::from([(ChunkPos(9, 9), 1)]);
         let updates = vaults.tick(&source, &[near()], &elsewhere);
         assert!(updates.is_empty());
+    }
+
+    /// A vault outside the simulation distance does not wake up for a player, and wakes up once
+    /// the chunk ticks again.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_vault_outside_the_simulation_distance_does_not_tick() {
+        let source = loaded().await;
+        let pos = [4, 64, 4];
+        put_vault(&source, pos, "inactive", false);
+        let held = HashMap::from([(ChunkPos(0, 0), 1)]);
+        let mut vaults = Vaults::default();
+        vaults.discover(&source, &held);
+        let far = crate::game::chunk_level::TickingChunks::around(&held, &[(40, 40)]);
+        for _ in 0..5 {
+            let updates = vaults.tick_with_delivered(&source, &[near()], &held, &far, |_| false);
+            assert!(updates.is_empty(), "a frozen vault stays asleep");
+        }
+        let close = crate::game::chunk_level::TickingChunks::around(&held, &[(0, 0)]);
+        let updates = vaults.tick_with_delivered(&source, &[near()], &held, &close, |_| false);
+        assert_eq!(updates.len(), 1, "it activates once the chunk ticks");
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -1740,9 +1770,13 @@ mod tests {
         let mut resumed = Vec::new();
         let mut events = 0;
         for _ in 0..EJECTING_DELAY_TICKS {
-            let updates = vaults.tick_with_delivered(&source, &[near()], &held, |token| {
-                loaded.iter().any(|record| record.data.uuid == token)
-            });
+            let updates = vaults.tick_with_delivered(
+                &source,
+                &[near()],
+                &held,
+                &crate::game::chunk_level::TickingChunks::default(),
+                |token| loaded.iter().any(|record| record.data.uuid == token),
+            );
             for update in updates {
                 assert!(
                     update

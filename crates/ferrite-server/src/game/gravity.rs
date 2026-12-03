@@ -176,6 +176,7 @@ impl Gravity {
         held: &HashMap<ChunkPos, usize>,
         tracking: &Tracking,
         entities: &mut EntityStore,
+        ticking: &super::chunk_level::TickingChunks,
     ) -> Vec<[i32; 3]> {
         self.clock = self.clock.wrapping_add(1);
         // Nothing due yet: no world view, no scan.
@@ -185,11 +186,18 @@ impl Gravity {
         let mut removed = Vec::new();
         let mut world = RegionFluidWorld::new(source, held, tracking);
         let air = ferrite_data::blocks::default_state("air").expect("vanilla air");
+        // Checks due in a chunk outside the simulation distance stay queued, in order, until a
+        // player comes close.
+        let mut frozen = Vec::new();
         while let Some(&(pos, due)) = self.due.front() {
             if due > self.clock {
                 break;
             }
             self.due.pop_front();
+            if !ticking.block_ticking(ChunkPos(pos[0].div_euclid(16), pos[2].div_euclid(16))) {
+                frozen.push((pos, due));
+                continue;
+            }
             self.scheduled.remove(&pos);
             if !world.owns(pos[0], pos[2]) {
                 continue;
@@ -221,6 +229,9 @@ impl Gravity {
             ));
             removed.push(pos);
         }
+        for entry in frozen.into_iter().rev() {
+            self.due.push_front(entry);
+        }
         removed
     }
 }
@@ -233,6 +244,38 @@ mod tests {
 
     fn state(name: &str) -> u16 {
         ferrite_data::blocks::default_state(name).unwrap()
+    }
+
+    /// A gravity check due in a chunk outside the simulation distance stays queued (and the
+    /// block stays put) until a player comes close.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_gravity_check_outside_the_simulation_distance_waits() {
+        let source = AnvilChunkSource::new_memory();
+        while source.get(0, 0, 0).is_none() {
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+        let air = state("air");
+        let sand = u32::from(state("sand"));
+        source.set_block(0, 70, 0, sand).unwrap();
+        source.set_block(0, 69, 0, u32::from(air)).unwrap();
+        let mut gravity = Gravity::default();
+        gravity.schedule([0, 70, 0]);
+        let held = HashMap::from([(ChunkPos(0, 0), 1)]);
+        let tracking = std::sync::Arc::new(std::sync::Mutex::new(HashMap::new()));
+        let mut entities = EntityStore::default();
+        let far = crate::game::chunk_level::TickingChunks::around(&held, &[(40, 40)]);
+        for _ in 0..10 {
+            assert!(
+                gravity
+                    .tick(&source, &held, &tracking, &mut entities, &far)
+                    .is_empty()
+            );
+        }
+        assert_eq!(source.block(0, 70, 0), Some(sand), "the sand did not fall");
+        assert_eq!(entities.len(), 0);
+        let near = crate::game::chunk_level::TickingChunks::around(&held, &[(0, 0)]);
+        let removed = gravity.tick(&source, &held, &tracking, &mut entities, &near);
+        assert_eq!(removed, vec![[0, 70, 0]], "it falls once a player is close");
     }
 
     #[test]
@@ -376,10 +419,22 @@ mod tests {
         let mut entities = EntityStore::default();
         assert!(
             gravity
-                .tick(&source, &held, &tracking, &mut entities)
+                .tick(
+                    &source,
+                    &held,
+                    &tracking,
+                    &mut entities,
+                    &crate::game::chunk_level::TickingChunks::default(),
+                )
                 .is_empty()
         );
-        let removed = gravity.tick(&source, &held, &tracking, &mut entities);
+        let removed = gravity.tick(
+            &source,
+            &held,
+            &tracking,
+            &mut entities,
+            &crate::game::chunk_level::TickingChunks::default(),
+        );
         assert_eq!(removed, vec![[0, 70, 0]]);
         assert_eq!(source.block(0, 70, 0), Some(air));
         assert_eq!(entities.len(), 1);

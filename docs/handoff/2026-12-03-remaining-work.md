@@ -320,11 +320,23 @@ Blocks / IO / network:
   `TickingChunks` to `chunk_level::ticking(loading_levels, simulation_levels)`. Clients get
   `SetSimulationDistance` (id 113) when `state.more.simulation_distance` differs from what the player was last
   told (`Player.simulation_sent`); nothing changes the value at runtime yet, so only a future reload/command hits it.
-  Still open: fluid ticks, fire, redstone, gravity, hoppers, dispensers, vaults, beacons/campfires and
-  `tick_mobs` side systems (raids, spawners, villager schedule on parked-in-range edge cases) still run on every
-  held chunk; they need per-chunk filters in `ferrite-fluid`/their own modules. Entities parked mid-tick are
-  invisible to queries of ticking mobs (targeting/breeding across the border). Chunk loading/unloading is still
-  the view square (no level-33 ring).
+  Block-entity and scheduled-tick systems are now filtered too (block-ticking level, `<= simulation + 1`; a
+  tick due in a frozen chunk is kept, not dropped, and runs when a player comes close): fluids
+  (`FluidWorld::ticking`; `FluidTicks` parks the due tick per chunk and `FluidTicks::unpark` releases it,
+  one check per parked chunk), fire and button releases (stay due, `FireWorld`/`NeighborWorld::ticking`),
+  scheduled redstone ticks, pressure plates and daylight detectors (`RedstoneWorld::ticking`; power
+  propagation itself is instant and still runs), gravity checks (`Gravity::tick` takes `&TickingChunks`),
+  hoppers, dispensers/droppers, command blocks, vaults, campfires, beacons, conduits, beehives, sculk
+  sensors/shriekers and creaking hearts (`Region::ticking_block_entities`). Falling blocks, items, TNT and
+  mobs are entities, so the entity split already freezes them. `RegionFluidWorld::with_ticking` carries the
+  block set (`TickingChunks::block_set`), so the per-tick cost is one `HashSet` lookup per due item and none
+  when every held chunk ticks. Tests: one per system (`*_outside_the_simulation_distance_*`, `*_frozen_*`),
+  plus a region-tick test (`gravity_follows_the_simulation_distance_in_the_region_tick`).
+  Still open: command-block chains that reach a frozen chain block drop that link instead of waiting;
+  piston move animations are client-only and always advance; mob spawners, trial spawners and raids only
+  look near players so they need no filter; `tick_mobs` side systems (villager schedule on parked-in-range
+  edge cases) are unchanged. Entities parked mid-tick are invisible to queries of ticking mobs
+  (targeting/breeding across the border). Chunk loading/unloading is still the view square (no level-33 ring).
 - **World time/weather** persist in `level.dat` (`15a69e9e`); runtime worlds (`write_level`) do not yet.
 - **Plugin auto-convert without `rustc`**: `ferrite-dynamic-plugins` loads C-ABI vtables whose function
   pointers carry no user-data pointer, so an in-process interpreter cannot reuse that path one instance

@@ -76,9 +76,20 @@ pub trait RedstoneWorld {
     fn container_signal(&self, _pos: [i32; 3]) -> Option<u8> {
         None
     }
+
+    /// Whether the chunk of `pos` is block ticking. Scheduled redstone ticks, pressure plates
+    /// and daylight detectors in a frozen chunk wait for a player; instant power propagation
+    /// is not a tick and still runs.
+    fn ticking(&self, _pos: [i32; 3]) -> bool {
+        true
+    }
 }
 
 impl RedstoneWorld for RegionFluidWorld<'_> {
+    fn ticking(&self, pos: [i32; 3]) -> bool {
+        RegionFluidWorld::ticking(self, pos[0], pos[2])
+    }
+
     fn block(&self, pos: [i32; 3]) -> Option<u16> {
         if !self.owns(pos[0], pos[2]) {
             return None;
@@ -1174,6 +1185,9 @@ impl Redstone {
         // runs waits for the next call.
         let mut due = std::mem::take(&mut self.due_scratch);
         due.clear();
+        // Ticks due in a chunk outside the simulation distance go back on the queue untouched
+        // (same time, priority and order) and run once a player is close enough.
+        let mut frozen = Vec::new();
         while due.len() < UPDATE_LIMIT {
             let Some(&Reverse((time, ..))) = self.queue.peek() else {
                 break;
@@ -1181,14 +1195,20 @@ impl Redstone {
             if time > self.clock {
                 break;
             }
-            let Some(Reverse((time, _, order, pos, kind))) = self.queue.pop() else {
+            let Some(entry) = self.queue.pop() else {
                 break;
             };
+            let Reverse((time, _, order, pos, kind)) = entry;
             let key = (pos, kind);
             if self.scheduled.get(&key) == Some(&time) && self.sequence.get(&key) == Some(&order) {
-                due.push(key);
+                if world.ticking(pos) {
+                    due.push(key);
+                } else {
+                    frozen.push(entry);
+                }
             }
         }
+        self.queue.extend(frozen);
         for &(pos, kind) in &due {
             self.scheduled.remove(&(pos, kind));
             self.priorities.remove(&(pos, kind));
@@ -1750,6 +1770,9 @@ impl Redstone {
     fn tick_daylights(&mut self, world: &mut impl RedstoneWorld) {
         let detectors: Vec<_> = self.daylights.iter().copied().collect();
         for pos in detectors {
+            if !world.ticking(pos) {
+                continue;
+            }
             self.update_daylight(world, pos);
         }
     }
@@ -1765,6 +1788,9 @@ impl Redstone {
             .collect();
         let plates: Vec<_> = self.plates.iter().copied().collect();
         for pos in plates {
+            if !world.ticking(pos) {
+                continue;
+            }
             let Some(state) = world.block(pos) else {
                 continue;
             };
@@ -2256,6 +2282,7 @@ mod tests {
     struct Grid {
         blocks: HashMap<[i32; 3], u16>,
         brightness: u8,
+        frozen: bool,
     }
 
     impl Grid {
@@ -2263,6 +2290,7 @@ mod tests {
             Self {
                 blocks: HashMap::new(),
                 brightness: 15,
+                frozen: false,
             }
         }
 
@@ -2286,6 +2314,10 @@ mod tests {
 
         fn brightness(&self, _pos: [i32; 3]) -> u8 {
             self.brightness
+        }
+
+        fn ticking(&self, _pos: [i32; 3]) -> bool {
+            !self.frozen
         }
     }
 
@@ -2479,6 +2511,34 @@ mod tests {
         tick(&mut redstone, &mut grid, 3);
         assert!(!property_bool(grid.state([2, 64, 0]), "lit"));
         tick(&mut redstone, &mut grid, 1);
+        assert!(property_bool(grid.state([2, 64, 0]), "lit"));
+    }
+
+    /// Scheduled redstone ticks in a chunk outside the simulation distance wait for a player; the
+    /// repeater finishes its delay as soon as the chunk ticks again.
+    #[test]
+    fn a_repeater_in_a_frozen_chunk_waits_for_a_player() {
+        let mut grid = Grid::new();
+        let source = lever();
+        grid.add([0, 64, 0], source);
+        grid.add(
+            [1, 64, 0],
+            make(
+                "repeater",
+                &[("facing", "west"), ("delay", "2"), ("powered", "false")],
+            ),
+        );
+        grid.add([2, 64, 0], lamp());
+        let mut redstone = Redstone::default();
+        grid.frozen = true;
+        grid.add([0, 64, 0], use_block(source).unwrap());
+        redstone.blocks_changed(&mut grid, &[[0, 64, 0]]);
+        tick(&mut redstone, &mut grid, 40);
+        assert!(!property_bool(grid.state([1, 64, 0]), "powered"));
+        assert!(!property_bool(grid.state([2, 64, 0]), "lit"));
+        grid.frozen = false;
+        tick(&mut redstone, &mut grid, 1);
+        assert!(property_bool(grid.state([1, 64, 0]), "powered"));
         assert!(property_bool(grid.state([2, 64, 0]), "lit"));
     }
 

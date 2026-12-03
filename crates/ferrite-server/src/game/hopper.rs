@@ -19,6 +19,7 @@ use ferrite_world::BlockEntity;
 
 use super::anvil::AnvilChunkSource;
 use super::block_container;
+use ferrite_region::ChunkPos;
 
 /// Slots of one hopper.
 pub const SIZE: usize = 5;
@@ -551,7 +552,24 @@ impl Hoppers {
     }
 
     /// Ticks every known hopper once (vanilla `HopperBlockEntity.pushItems`).
+    #[cfg(test)]
     pub fn tick(&mut self, source: &AnvilChunkSource, entities: &mut EntityStore, rng: &mut Rng) {
+        self.tick_in(
+            source,
+            entities,
+            rng,
+            &super::chunk_level::TickingChunks::default(),
+        );
+    }
+
+    /// [`Self::tick`] for the hoppers in block-ticking chunks only.
+    pub fn tick_in(
+        &mut self,
+        source: &AnvilChunkSource,
+        entities: &mut EntityStore,
+        rng: &mut Rng,
+        ticking: &super::chunk_level::TickingChunks,
+    ) {
         if self.known.is_empty() {
             return;
         }
@@ -563,6 +581,11 @@ impl Hoppers {
         }
         let positions = std::mem::take(&mut self.sorted_positions);
         for &pos in &positions {
+            // A block entity ticks at block-ticking level: a hopper outside the simulation
+            // distance keeps its cooldown and contents until a player comes close.
+            if !ticking.block_ticking(ChunkPos(pos[0].div_euclid(16), pos[2].div_euclid(16))) {
+                continue;
+            }
             if name_at(source, pos) != Some("minecraft:hopper") {
                 self.known.remove(&pos);
                 self.idle.remove(&pos);
@@ -807,6 +830,45 @@ mod tests {
         assert_eq!(
             block_container::load_slots(&source, [8, 63, 8], 27)[0].count,
             2
+        );
+    }
+
+    /// A hopper is a block entity: outside the simulation distance it moves nothing and keeps
+    /// its state, and it starts moving again when a player comes close.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_hopper_outside_the_simulation_distance_waits_for_a_player() {
+        let source = loaded().await;
+        chest(&source, [6, 66, 6]);
+        source
+            .set_block(6, 65, 6, hopper_state("down", "true"))
+            .unwrap();
+        chest(&source, [6, 64, 6]);
+        fill_chest(
+            &source,
+            [6, 66, 6],
+            ItemStack::from_name("stone").unwrap().copy_with_count(8),
+        );
+        let mut hoppers = Hoppers::default();
+        hoppers.blocks_changed(&source, &[[6, 65, 6]]);
+        let mut entities = EntityStore::default();
+        let mut rng = Rng::default();
+        let held = std::collections::HashMap::from([(ferrite_region::ChunkPos(0, 0), 1)]);
+        let far = crate::game::chunk_level::TickingChunks::around(&held, &[(40, 40)]);
+        for _ in 0..20 {
+            hoppers.tick_in(&source, &mut entities, &mut rng, &far);
+        }
+        assert_eq!(
+            block_container::load_slots(&source, [6, 64, 6], 27)[0].count,
+            0,
+            "a frozen hopper moves nothing"
+        );
+        let near = crate::game::chunk_level::TickingChunks::around(&held, &[(0, 0)]);
+        for _ in 0..20 {
+            hoppers.tick_in(&source, &mut entities, &mut rng, &near);
+        }
+        assert!(
+            block_container::load_slots(&source, [6, 64, 6], 27)[0].count > 0,
+            "it resumes once a player is close"
         );
     }
 
