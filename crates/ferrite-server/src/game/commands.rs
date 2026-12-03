@@ -4919,6 +4919,18 @@ mod world_clock_tests {
     }
 
     #[test]
+    fn difficulty_survives_a_level_dat_round_trip() {
+        let dir = tempfile::tempdir().unwrap();
+        for level in 0..=3 {
+            super::super::anvil::write_difficulty(dir.path(), level).unwrap();
+            assert_eq!(
+                super::super::anvil::read_difficulty(dir.path()),
+                Some(level)
+            );
+        }
+    }
+
+    #[test]
     fn clear_weather_keeps_its_countdown_and_a_new_world_has_no_clock() {
         let dir = tempfile::tempdir().unwrap();
         assert!(super::super::anvil::read_clock(dir.path()).is_none());

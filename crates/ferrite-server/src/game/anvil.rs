@@ -3099,6 +3099,34 @@ pub fn write_clock(world: &Path, clock: &WorldClock) -> anyhow::Result<()> {
     })
 }
 
+/// The vanilla name of a numeric difficulty (0 peaceful .. 3 hard).
+fn difficulty_name(level: i32) -> &'static str {
+    match level {
+        0 => "peaceful",
+        1 => "easy",
+        3 => "hard",
+        _ => "normal",
+    }
+}
+
+/// Saves the difficulty into `level.dat`'s `difficulty_settings`, keeping every other field.
+pub fn write_difficulty(world: &Path, level: i32) -> anyhow::Result<()> {
+    super::level_dat::update(world, |info, _| {
+        info.difficulty = difficulty_name(level).to_owned();
+    })
+}
+
+/// The difficulty `level.dat` records (0..=3), or `None` when the world has no `level.dat`.
+pub fn read_difficulty(world: &Path) -> Option<i32> {
+    let info = super::level_dat::read_info(world)?;
+    Some(match info.difficulty.as_str() {
+        "peaceful" => 0,
+        "easy" => 1,
+        "hard" => 3,
+        _ => 2,
+    })
+}
+
 /// The clock saved by [`write_clock`] (or by vanilla), or `None` when `level.dat` has no `Time`.
 pub fn read_clock(world: &Path) -> Option<WorldClock> {
     let bytes = std::fs::read(world.join("level.dat")).ok()?;

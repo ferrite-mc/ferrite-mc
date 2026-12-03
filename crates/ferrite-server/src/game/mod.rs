@@ -2501,6 +2501,9 @@ async fn run(
     if let Some(clock) = world_path.and_then(anvil::read_clock) {
         initial_state.restore_world_clock(&clock);
     }
+    if let Some(level) = world_path.and_then(anvil::read_difficulty) {
+        initial_state.difficulty = level;
+    }
     initial_state.functions = Arc::new(functions::FunctionStore::load_with_disabled(
         world_path,
         &disabled_packs,
@@ -3834,7 +3837,7 @@ async fn run(
                       }}
                       let _ = complete.send(result.map(|_| stop));
                   },
-                  GameMessage::Shutdown{complete}=>{let _=stop_tx.send(true);if let Some(world) = &entity_world { let clock = command_state.lock().unwrap().world_clock(); if let Err(error) = anvil::write_clock(world, &clock) { tracing::error!(%error, "could not save world time and weather"); } }let (ack_tx,ack_rx)=oneshot::channel();worlds.schedule_global(move |g|{g.shutdown();let _=ack_tx.send(());});let _=ack_rx.await;let mut stopped = worlds.shutdown(); for shutdown in stopped.values_mut() { for region in &mut shutdown.regions { for player in region.players.values_mut() { player.save_on_exit(); } } } while let Ok(signal) = signals.try_recv() { if let Signal::Transfer { mut player, .. } | Signal::ChangeDimension { mut player, .. } = signal { player.save_on_exit(); } }let mut result = runtime_persist::persist_shutdown(stopped, entity_world.as_deref(), &dimensions, &runtime_world_catalog).await; if let Some(source) = &source && !Arc::ptr_eq(source, dimensions.source(Dimension::Overworld)) && let Err(error) = source.flush_all().await { let error = format!("failed to save world chunks during shutdown: {error:#}"); result = Err(match result { Err(previous) => format!("{previous}; {error}"), Ok(()) => error }); }
+                  GameMessage::Shutdown{complete}=>{let _=stop_tx.send(true);if let Some(world) = &entity_world { let clock = command_state.lock().unwrap().world_clock(); if let Err(error) = anvil::write_clock(world, &clock) { tracing::error!(%error, "could not save world time and weather"); } let level = command_state.lock().unwrap().difficulty; if let Err(error) = anvil::write_difficulty(world, level) { tracing::error!(%error, "could not save difficulty"); } }let (ack_tx,ack_rx)=oneshot::channel();worlds.schedule_global(move |g|{g.shutdown();let _=ack_tx.send(());});let _=ack_rx.await;let mut stopped = worlds.shutdown(); for shutdown in stopped.values_mut() { for region in &mut shutdown.regions { for player in region.players.values_mut() { player.save_on_exit(); } } } while let Ok(signal) = signals.try_recv() { if let Signal::Transfer { mut player, .. } | Signal::ChangeDimension { mut player, .. } = signal { player.save_on_exit(); } }let mut result = runtime_persist::persist_shutdown(stopped, entity_world.as_deref(), &dimensions, &runtime_world_catalog).await; if let Some(source) = &source && !Arc::ptr_eq(source, dimensions.source(Dimension::Overworld)) && let Err(error) = source.flush_all().await { let error = format!("failed to save world chunks during shutdown: {error:#}"); result = Err(match result { Err(previous) => format!("{previous}; {error}"), Ok(()) => error }); }
                     if let Some(lists) = &admin { flush_admin(lists); }
                     let _=complete.send(result);break;}
                  }},
@@ -4297,6 +4300,10 @@ async fn run(
                          let clock = command_state.lock().unwrap().world_clock();
                          if let Err(error) = anvil::write_clock(world, &clock) {
                              tracing::error!(%error, "could not save world time and weather");
+                         }
+                         let level = command_state.lock().unwrap().difficulty;
+                         if let Err(error) = anvil::write_difficulty(world, level) {
+                             tracing::error!(%error, "could not save difficulty");
                          }
                      }
                      let mut flushed = std::collections::BTreeSet::new();
