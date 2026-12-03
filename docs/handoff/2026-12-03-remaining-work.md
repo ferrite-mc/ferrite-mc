@@ -303,10 +303,26 @@ Blocks / IO / network:
 
 ## 7. Findings from the 2026-12-03 afternoon pass
 
-- **simulation-distance**: now read from `server.properties`, stored in `WorldSettings.simulation_distance`
-  and sent in the login packet (`7fbe7ee4`). Still open: ticking entities/blocks only within that radius
-  of a player (needs the `chunk_level.rs` level graph wired into region holding, `region.rs`), and a
-  `SetSimulationDistance` packet when it changes at runtime.
+- **simulation-distance** (done): `server.properties` -> `WorldSettings.simulation_distance` -> login packet
+  (`7fbe7ee4`), and now live in ticking. `GameState.more.simulation_distance` (clamped 2..=32 by the game loop;
+  `0` = unlimited, which is what unit-test states hold) feeds `Region::refresh_ticking`, run once per region
+  tick. It builds `chunk_level::TickingChunks` from the chunk of every player of the world (including players
+  another region owns, via `ctx.positions`; spectators only when `spectators_generate_chunks`) and the
+  `/forceload`ed chunks of the dimension (`state.more.forced`: level 31 on the chunk, 32 on the ring). Sets are
+  rebuilt only when a player changes chunk, a hold changes (`held_epoch`), or the distance/forced set changes.
+  Entity ticking (`<= simulation`): entities are split into `Region::parked` before the hoppers stage and merged
+  back before containers/tracking (so frozen mobs stay visible; keys of parked entities change, nothing keys on
+  them across ticks); natural spawning only uses entity-ticking chunks. Block ticking (`<= simulation + 1`):
+  random ticks (`RandomTicks::tick` takes the set) and scheduled `BlockTicks` (a due tick in a frozen chunk is
+  re-queued). Held-but-out-of-range chunks (plugin/viewer holds) therefore stay loaded and frozen. A test pins
+  `TickingChunks` to `chunk_level::ticking(loading_levels, simulation_levels)`. Clients get
+  `SetSimulationDistance` (id 113) when `state.more.simulation_distance` differs from what the player was last
+  told (`Player.simulation_sent`); nothing changes the value at runtime yet, so only a future reload/command hits it.
+  Still open: fluid ticks, fire, redstone, gravity, hoppers, dispensers, vaults, beacons/campfires and
+  `tick_mobs` side systems (raids, spawners, villager schedule on parked-in-range edge cases) still run on every
+  held chunk; they need per-chunk filters in `ferrite-fluid`/their own modules. Entities parked mid-tick are
+  invisible to queries of ticking mobs (targeting/breeding across the border). Chunk loading/unloading is still
+  the view square (no level-33 ring).
 - **World time/weather** persist in `level.dat` (`15a69e9e`); runtime worlds (`write_level`) do not yet.
 - **Plugin auto-convert without `rustc`**: `ferrite-dynamic-plugins` loads C-ABI vtables whose function
   pointers carry no user-data pointer, so an in-process interpreter cannot reuse that path one instance

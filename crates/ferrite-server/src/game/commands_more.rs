@@ -46,6 +46,9 @@ pub struct MoreState {
     pub tick: std::sync::Arc<TickControl>,
     /// `/forceload`: (dimension key, chunk x, chunk z) of every force-loaded chunk.
     pub forced: std::collections::BTreeSet<(String, i32, i32)>,
+    /// `simulation-distance`, set by the game loop from the world settings. At or below
+    /// [`super::chunk_level::UNLIMITED`] (the default) every held chunk ticks.
+    pub simulation_distance: i32,
     /// `/debug` and `/perf` runs in progress: wall clock and game time at the start.
     pub profiling: BTreeMap<&'static str, (std::time::Instant, i64)>,
     /// `/attribute`: (entity, attribute path) -> base override and modifiers.
