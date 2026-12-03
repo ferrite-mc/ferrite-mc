@@ -50,6 +50,8 @@ pub const PLAYER_EYE_HEIGHT: f64 = 1.62;
 /// Airborne/water acceleration scale (`LivingEntity.getFlyingSpeed` is `0.02` in air and
 /// `0.02..0.06` in water; using `0.21` gave 15+ blocks/s terminal speed while jumping/swimming).
 const WALK_ACCELERATION: f64 = 0.10;
+/// `LivingEntity.getFlyingSpeed()`: the horizontal push of a walker that is off the ground.
+const AIRBORNE_ACCELERATION: f64 = 0.02;
 /// Vanilla `LivingEntity` step-up height (slabs, stairs, paths, snow layers).
 const MOB_STEP_HEIGHT: f64 = 0.6;
 /// Vanilla creeper trigger radius (`Creeper` starts swelling within 3 blocks).
@@ -4515,6 +4517,9 @@ pub fn tick_full_with_scratch(
                 kind.movement_speed() * speed,
                 was_on_ground && !in_water && !kind.is_aquatic(),
                 ground_friction_at(blocks, start),
+                // Swimmers and flyers have their own move controls, modelled by the old
+                // linear push; walkers that are airborne or swimming get the flying speed.
+                kind.is_aquatic() || flying_to.is_some() || is_flyer(kind),
             );
             let (sin, cos) = f64::from(yaw).to_radians().sin_cos();
             vel.x -= sin * acceleration;
@@ -4618,8 +4623,8 @@ pub fn tick_full_with_scratch(
                 vel.y *= drag;
             }
         }
-        // `SlimeBlock.updateEntityMovementAfterFallOn` / `SlimeBlock.fallOn`: landing on a slime
-        // block rebounds vertical velocity and suppresses fall damage.
+        // `SlimeBlock.fallOn` suppresses fall damage; the rebound itself is
+        // `physics::landing_restitution` inside the move.
         let end = store.pos(key).unwrap_or_default();
         let on_slime_block = on_ground
             && ferrite_data::blocks::default_state("minecraft:slime_block").is_some_and(|slime| {
@@ -4629,9 +4634,7 @@ pub fn tick_full_with_scratch(
                     end.z.floor() as i32,
                 ) == Some(slime)
             });
-        if on_slime_block && !in_water && fall_speed < -0.1 {
-            vel.y = (-fall_speed).min(1.0);
-        } else if on_ground
+        if on_ground
             && !in_water
             && fall_speed < -0.1
             && let Some(absorbed) = &sulfur
@@ -5505,14 +5508,37 @@ fn ground_friction_at(blocks: &impl BlockGetter, pos: Vec3) -> f64 {
 /// Horizontal acceleration of a walking mob. `MoveControl` sets `speed = attribute * modifier`
 /// and `Mob.setSpeed` feeds the same value in as the forward input, so on the ground
 /// `moveRelative` adds `speed * speed * 0.216 / friction^3` (friction is the block's, 0.6 on
-/// most floors, which makes the last factor 1). Off the ground the old linear approximation is
-/// kept (`speed` here is already `attribute * modifier`).
-fn walk_acceleration(speed: f64, on_ground: bool, block_friction: f64) -> f64 {
+/// most floors, which makes the last factor 1). A walker off the ground (airborne or swimming)
+/// accelerates by `LivingEntity.getFlyingSpeed()` = 0.02 times the forward input, that is
+/// `speed * 0.02`. Swimmers and flyers (`legacy`) keep the old linear push, because their
+/// own travel code is not modelled.
+fn walk_acceleration(speed: f64, on_ground: bool, block_friction: f64, legacy: bool) -> f64 {
     if on_ground {
         speed * speed * 0.216 / block_friction.powi(3)
-    } else {
+    } else if legacy {
         speed * WALK_ACCELERATION
+    } else {
+        speed * AIRBORNE_ACCELERATION
     }
+}
+
+/// Mobs whose `travel` is a flying one (`FlyingMoveControl`, hover, fireballs).
+fn is_flyer(kind: MobKind) -> bool {
+    matches!(
+        kind,
+        MobKind::Bee
+            | MobKind::Parrot
+            | MobKind::Bat
+            | MobKind::Ghast
+            | MobKind::HappyGhast
+            | MobKind::Blaze
+            | MobKind::Vex
+            | MobKind::Phantom
+            | MobKind::Allay
+            | MobKind::EnderDragon
+            | MobKind::Wither
+            | MobKind::Breeze
+    )
 }
 
 /// `MoveControl` body turn limit per tick (`rotlerp(yRot, target, 90)`).
@@ -8687,14 +8713,17 @@ mod tests {
     #[test]
     fn walking_acceleration_is_quadratic_in_speed_and_follows_block_friction() {
         // A zombie at modifier 1 on an ordinary floor: 0.23 * 0.23.
-        let normal = walk_acceleration(0.23, true, 0.6);
+        let normal = walk_acceleration(0.23, true, 0.6, false);
         assert!((normal - 0.0529).abs() < 1e-9, "{normal}");
         // Doubling the modifier quadruples the push.
-        assert!((walk_acceleration(0.46, true, 0.6) / normal - 4.0).abs() < 1e-9);
+        assert!((walk_acceleration(0.46, true, 0.6, false) / normal - 4.0).abs() < 1e-9);
         // Ice (0.98) pushes far less than stone (0.6).
-        assert!(walk_acceleration(0.23, true, 0.98) < normal / 3.0);
+        assert!(walk_acceleration(0.23, true, 0.98, false) < normal / 3.0);
         // Slime (0.8) sits in between.
-        assert!(walk_acceleration(0.23, true, 0.8) < normal);
+        assert!(walk_acceleration(0.23, true, 0.8, false) < normal);
+        // Off the ground a walker only gets the 0.02 flying speed times its forward input.
+        assert!((walk_acceleration(0.23, false, 0.6, false) - 0.0046).abs() < 1e-9);
+        assert!((walk_acceleration(0.23, false, 0.6, true) - 0.023).abs() < 1e-9);
         assert_eq!(chase_modifier(MobKind::Zombie), 1.0);
         assert_eq!(chase_modifier(MobKind::Bee), 1.4);
     }
@@ -10467,6 +10496,11 @@ mod tests {
 
         let rules = MobRules::default();
         store.data_mut(follower).unwrap().yaw = 0.0;
+        // A freshly placed mob is airborne; stand it on the floor so the ground push applies.
+        store
+            .flags_mut(follower)
+            .unwrap()
+            .set(Flags::ON_GROUND, true);
         tick_full(&mut store, &world, &[], &rules, &[], &[], &mut rng);
         let vel = store.vel(follower).unwrap();
         assert!(
