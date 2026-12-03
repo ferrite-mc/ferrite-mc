@@ -195,6 +195,11 @@ pub struct NoiseGeneratorSettings {
 /// The 2D climate channels of a quart column and its best `depth == 0` biome with distance.
 type QuartColumn = ([f32; 6], Option<(u32, i64)>);
 
+/// Global bits of the biome palette of generated chunks. 26.3 has 67 biomes, so ids reach 66 and
+/// need 7 bits (the runtime registry's `biome_bits`); with 6 bits every id >= 64 was refused by
+/// `set_biomes_u32` and silently left at biome 0 (`badlands`).
+const GENERATED_BIOME_BITS: u8 = 7;
+
 /// The world access of the surface build: biomes from the climate sampler and the preliminary
 /// surface level of the chunk.
 struct GenSurfaceEnv<'a> {
@@ -880,7 +885,7 @@ impl NoiseChunkGenerator {
             self.settings.palette.air as u32,
             0,
             16,
-            6,
+            GENERATED_BIOME_BITS,
         )
         .expect("valid chunk dimensions");
         self.finish_chunk_surface_and_biomes(
@@ -1975,6 +1980,27 @@ mod tests {
             end_stone: 10,
             ..TerrainPalette::default()
         }
+    }
+
+    #[test]
+    fn biome_ids_above_63_survive_in_generated_chunks() {
+        // Regression: the chunk was built with 6 biome bits, so ids >= 64 failed to store and
+        // every cell fell back to biome 0.
+        let biomes = MultiNoiseBiomeSource::new(vec![(
+            ParameterPoint {
+                temperature: Parameter::span(-1.0, 1.0),
+                humidity: Parameter::span(-1.0, 1.0),
+                continentalness: Parameter::span(-1.0, 1.0),
+                erosion: Parameter::span(-1.0, 1.0),
+                depth: Parameter::span(-1.0, 1.0),
+                weirdness: Parameter::span(-1.0, 1.0),
+                offset: 0.0,
+            },
+            66,
+        )]);
+        let generator = NoiseChunkGenerator::overworld(12345, test_palette(), biomes);
+        let chunk = generator.generate_chunk(0, 0, &TestBlockInfo);
+        assert_eq!(chunk.sections()[9].biomes().get(10), Some(66));
     }
 
     #[test]
