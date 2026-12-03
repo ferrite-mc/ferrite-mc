@@ -18797,7 +18797,25 @@ impl Region {
                     );
                     self.entities.insert(record);
                 }
-                super::dispenser::Action::Throw { .. } | super::dispenser::Action::Drop { .. } => {
+                super::dispenser::Action::Throw {
+                    kind,
+                    pos,
+                    direction,
+                } => {
+                    let velocity = super::dispenser::shoot_velocity(
+                        direction,
+                        super::dispenser::PROJECTILE_POWER,
+                        super::dispenser::PROJECTILE_UNCERTAINTY,
+                        &mut self.rng,
+                    );
+                    self.entities.insert(arrow::new_thrown(
+                        kind,
+                        ferrite_math::Vec3::new(pos[0], pos[1], pos[2]),
+                        ferrite_math::Vec3::new(velocity[0], velocity[1], velocity[2]),
+                        None,
+                    ));
+                }
+                super::dispenser::Action::Drop { .. } => {
                     if let Some(record) = super::dispenser::item_entity(&action, &mut self.rng) {
                         self.entities.insert(record);
                     }
