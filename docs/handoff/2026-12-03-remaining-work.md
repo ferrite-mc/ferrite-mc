@@ -96,24 +96,31 @@ Run: `FERRITE_OVERWORLD_REGIONS=<comma list of vanilla/26.3/oracle-world-full/wo
 
 Measured over 81 full chunks (oracle / ours / same cell):
 
-| Block | Oracle | Ours | Same | Note |
-|---|---|---|---|---|
-| `air` | 41,571 | 7,627 | 0 | we write `cave_air` where vanilla keeps `air` |
-| `cave_air` | 1,948 | 35,599 | 0 | find which carver/aquifer path vanilla really uses `cave_air` for |
-| `gold_ore` | 89 | 1,420 | 80 | about 16x too many: wrong count/height/biome filter |
-| `sulfur_spike` | 2,587 | 7,105 | 239 | |
-| `infested_stone` / `infested_deepslate` | 166 / 163 | 0 | 0 | missing infested blobs |
-| `emerald_ore` | 25 | 0 | 0 | missing |
-| `snow` | 108 | 0 | 0 | missing |
-| `bubble_column` | 673 | 0 | 0 | magma bubble columns not produced outside the portal path |
-| `hay_block` | 24 | 0 | 0 | village content |
-| `potent_sulfur` | 32 | 0 | 0 | |
-| `dead_bush` | 0 | 77 | 0 | wrong biome rule |
-| `seagrass` | 45 | 182 | 31 | |
-| `glow_lichen` | 341 | 158 | 58 | |
-| `oak_leaves` / `oak_log` | 9,018 / 894 | 8,603 / 769 | 6,347 / 668 | trees are slightly *fewer* here; measure a forest area separately for the "too many trees" report |
-| `coal_ore` | 11,387 | 11,204 | 9,729 | cave differences near villages shift the vein stream |
-| `bedrock` | 61,945 | 61,861 | 58,098 | |
+**Root cause found (7f736d46):** generated chunks used 6 biome palette bits, so
+`set_biomes_u32` refused every biome id >= 64 (26.3 has 67) and the cells stayed at id 0
+(`badlands`). Feature biome filters then ran against the wrong biome. Fixed with
+`GENERATED_BIOME_BITS = 7` in `chunk_gen.rs`. The `cave_air` carver rule was already
+`pal.air` on main (`cave_air` only comes from mineshafts and similar structures).
+
+Same 81 chunks after the fix (oracle / ours / same):
+
+| Block | Oracle | Before | After | Same (after) | Note |
+|---|---|---|---|---|---|
+| `gold_ore` | 89 | 1,420 | 84 | 80 | fixed |
+| `infested_stone` / `infested_deepslate` | 166 / 163 | 0 / 0 | 169 / 164 | 166 / 163 | fixed |
+| `emerald_ore` | 25 | 0 | 25 | 25 | exact |
+| `snow` | 108 | 0 | 111 | 106 | fixed |
+| `oak_log` / `oak_leaves` | 894 / 9,018 | 769 / 8,603 | 881 / 10,517 | 785 / 7,661 | leaves now +17%, still open |
+| `cave_air` | 8,844 | 42,495 | 9,943 | 6,630 | rest is mineshafts in sulfur caves |
+| `sulfur_spike` | 2,587 | 7,105 | 7,174 | 240 | still 2.8x; speleothem/sulfur_pool stream differs |
+| `potent_sulfur` | 32 | 0 | 0 | 0 | `sulfur_pool` second sequence entry (wet potent_sulfur on pool water) not placed |
+| `bubble_column` | 673 | 0 | 0 | 0 | needs magma scheduled tick / `BubbleColumnBlock.updateColumn` in worldgen |
+| `hay_block` | 24 | 0 | 0 | 0 | village content |
+| `seagrass` | 45 | 182 | 182 | 31 | |
+| `glow_lichen` | 341 | 158 | 159 | 58 | |
+| `dead_bush` | 0 | 77 | gone from the top list | | was the badlands bug |
+
+`debug_block_histogram` ignores `air`; set nothing else, same command as above.
 
 Still approximate or open (from `docs/worldgen-parity-2026-11-29.md` and the audit):
 
