@@ -255,6 +255,53 @@ impl Effect {
         )
     }
 
+    /// `MobEffect.getColor`: the effect's particle/bottle colour (`MobEffects` registrations).
+    pub fn color(self) -> Option<i32> {
+        match self {
+            Self::Speed => Some(0x33EBFF),
+            Self::Slowness => Some(0x8BAFE0),
+            Self::Haste => Some(0xD9C043),
+            Self::MiningFatigue => Some(0x4A4217),
+            Self::Strength => Some(0xFFC700),
+            Self::InstantHealth => Some(0xF82423),
+            Self::InstantDamage => Some(0xA9656A),
+            Self::JumpBoost => Some(0xFDFF84),
+            Self::Nausea => Some(0x551D4A),
+            Self::Regeneration => Some(0xCD5CAB),
+            Self::Resistance => Some(0x9146F0),
+            Self::FireResistance => Some(0xFF9900),
+            Self::WaterBreathing => Some(0x98DAC0),
+            Self::Invisibility => Some(0xF6F6F6),
+            Self::Blindness => Some(0x1F1F23),
+            Self::NightVision => Some(0xC2FF66),
+            Self::Hunger => Some(0x587653),
+            Self::Weakness => Some(0x484D48),
+            Self::Poison => Some(0x87A363),
+            Self::Wither => Some(0x736156),
+            Self::HealthBoost => Some(0xF87D23),
+            Self::Absorption => Some(0x2552A5),
+            Self::Saturation => Some(0xF82423),
+            Self::Glowing => Some(0x94A061),
+            Self::Levitation => Some(0xCEFFFF),
+            Self::Luck => Some(0x59C106),
+            Self::Unluck => Some(0xC0A44D),
+            Self::SlowFalling => Some(0xF3CFB9),
+            Self::ConduitPower => Some(0x1DC2D1),
+            Self::DolphinsGrace => Some(0x88A3BE),
+            Self::BadOmen => Some(0x0B6138),
+            Self::HeroOfTheVillage => Some(0x44FF44),
+            Self::Darkness => Some(0x292721),
+            Self::TrialOmen => Some(0x16A6A6),
+            Self::RaidOmen => Some(0xDE4058),
+            Self::WindCharged => Some(0xBDC9FF),
+            Self::Weaving => Some(0x78695A),
+            Self::Oozing => Some(0x99FFA3),
+            Self::Infested => Some(0x8C9B8C),
+            Self::BreathOfTheNautilus => Some(0x00FFEE),
+            Self::Unknown(_) => None,
+        }
+    }
+
     /// `MobEffect.isInstantenous`.
     pub fn is_instant(self) -> bool {
         matches!(self, Self::InstantHealth | Self::InstantDamage)
