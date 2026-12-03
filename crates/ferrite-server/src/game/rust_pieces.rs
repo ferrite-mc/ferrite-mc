@@ -868,7 +868,7 @@ pub(super) fn apply_rules(state: u16, ocean_floor: bool, x: i32, y: i32, z: i32)
 /// chunk being generated still consume their draws so the stream stays aligned, but are not
 /// written; vanilla only places the piece in the chunk that contains its bounding-box center.
 #[allow(clippy::too_many_arguments)]
-pub(super) fn spread_ruined_portal<F>(
+pub(super) fn spread_ruined_portal<F, G>(
     piece: &TemplatePiece,
     blocks: &mut [u16],
     floors: &[i32; 256],
@@ -880,8 +880,10 @@ pub(super) fn spread_ruined_portal<F>(
     cx: i32,
     cz: i32,
     base_surface: F,
+    neighbour_block: G,
 ) where
     F: Fn(i32, i32) -> i32,
+    G: Fn(i32, i32, i32) -> Option<u16>,
 {
     use super::ore_features::decoration_random;
 
@@ -927,8 +929,6 @@ pub(super) fn spread_ruined_portal<F>(
         !matches!(
             name,
             "air"
-                | "cave_air"
-                | "void_air"
                 | "obsidian"
                 | "lava"
                 | "bedrock"
@@ -940,12 +940,15 @@ pub(super) fn spread_ruined_portal<F>(
                 | "vault"
         )
     };
-    // Outside the chunk the surface is solid seabed; the state is not read but the draw is.
+    // Outside the chunk vanilla's `WorldGenRegion` reads the neighbour's blocks; the state is
+    // never written here (that chunk places its own cells) but the draw depends on it.
     let replaceable = |blocks: &[u16], x: i32, y: i32, z: i32| -> bool {
         if index_of(x, y, z).is_some() {
             can_replace(get(blocks, x, y, z))
+        } else if y >= min_y && y < min_y + height_blocks as i32 {
+            neighbour_block(x, y, z).is_none_or(can_replace)
         } else {
-            y >= min_y && y < min_y + height_blocks as i32
+            false
         }
     };
     let place = |blocks: &mut [u16],

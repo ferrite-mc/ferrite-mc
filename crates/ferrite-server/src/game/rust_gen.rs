@@ -1983,6 +1983,13 @@ impl RustGenerator {
                                 x,
                                 z,
                                 base_surface,
+                                |wx, wy, wz| {
+                                    let terrain =
+                                        self.terrain_of(wx.div_euclid(16), wz.div_euclid(16));
+                                    let layer = usize::try_from(wy - terrain.min_y).ok()?;
+                                    let col = ((wz & 15) * 16 + (wx & 15)) as usize;
+                                    terrain.blocks.get(layer * 256 + col).copied()
+                                },
                             );
                         }
                     }
@@ -5134,6 +5141,90 @@ mod tests {
 
     /// Compares the ore-class blocks (ores, granite, diorite, andesite, tuff, gravel, dirt) of
     /// the full chunks around `ORE_CHUNK=cx,cz` (radius `ORE_RADIUS`, default 6) with an oracle
+    /// Per block name: how many the oracle has, how many we have and how many sit on the same
+    /// cell, over a square of fully generated oracle chunks. The names with the largest gap are
+    /// the features that are still approximate. `HIST_CHUNK=x,z HIST_RADIUS=n`.
+    #[test]
+    #[ignore = "needs an oracle world"]
+    fn debug_block_histogram() {
+        let files = std::env::var("FERRITE_OVERWORLD_REGIONS").unwrap();
+        let at = std::env::var("HIST_CHUNK").unwrap();
+        let radius: i32 = std::env::var("HIST_RADIUS")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(3);
+        let (sx, sz): (i32, i32) = {
+            let mut it = at.split(',').map(|v| v.parse().unwrap());
+            (it.next().unwrap(), it.next().unwrap())
+        };
+        let base = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../vanilla/26.3/generated");
+        let registry = Arc::new(RuntimeRegistry::load(&base).unwrap());
+        let g = RustGenerator::with_vanilla_data(777, Arc::clone(&registry), &base);
+        let mut regions = HashMap::new();
+        for file in files.split(',') {
+            let name = Path::new(file)
+                .file_name()
+                .unwrap()
+                .to_string_lossy()
+                .into_owned();
+            let parts: Vec<&str> = name.trim_end_matches(".mca").split('.').collect();
+            let (rx, rz): (i32, i32) = (parts[1].parse().unwrap(), parts[2].parse().unwrap());
+            regions.insert(
+                (rx, rz),
+                ferrite_world::RegionFile::open(Path::new(file), rx, rz).unwrap(),
+            );
+        }
+        // name -> (oracle, ours, same cell)
+        let mut table: HashMap<String, (usize, usize, usize)> = HashMap::new();
+        let mut chunks = 0usize;
+        for cz in sz - radius..=sz + radius {
+            for cx in sx - radius..=sx + radius {
+                let Some(region) = regions.get(&(cx.div_euclid(32), cz.div_euclid(32))) else {
+                    continue;
+                };
+                let Ok(Some(bytes)) = region.read_chunk(cx, cz) else {
+                    continue;
+                };
+                let (_, tag) = ferrite_nbt::binary::read_named(&bytes).unwrap();
+                if !matches!(&tag, Tag::Compound(c)
+                    if matches!(c.get("Status"), Some(Tag::String(s)) if s.ends_with("full")))
+                {
+                    continue;
+                }
+                chunks += 1;
+                let van = ferrite_world::chunk_from_nbt(&tag, -64, 384, registry.as_ref()).unwrap();
+                let ours = g.generate(Dimension::Overworld, cx, cz).unwrap().chunk;
+                for z in 0..16u8 {
+                    for x in 0..16u8 {
+                        for y in -64..320 {
+                            let (a, b) = (van.block(x, y, z), ours.block(x, y, z));
+                            let name = |s: Option<u32>| {
+                                s.and_then(|s| ferrite_data::blocks::state(s as u16))
+                                    .map_or("?", |(n, _)| n.trim_start_matches("minecraft:"))
+                                    .to_owned()
+                            };
+                            let (na, nb) = (name(a), name(b));
+                            if matches!(na.as_str(), "air" | "cave_air") && na == nb {
+                                continue;
+                            }
+                            table.entry(na.clone()).or_default().0 += 1;
+                            table.entry(nb.clone()).or_default().1 += 1;
+                            if na == nb {
+                                table.entry(na).or_default().2 += 1;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        let mut rows: Vec<_> = table.into_iter().collect();
+        rows.sort_by_key(|(_, (a, b, _))| std::cmp::Reverse(a.abs_diff(*b)));
+        eprintln!("HIST chunks {chunks}");
+        for (name, (a, b, same)) in rows.iter().take(40) {
+            eprintln!("HIST {name:<28} oracle {a:>8} ours {b:>8} same {same:>8}");
+        }
+    }
+
     /// world. Regions in `FERRITE_OVERWORLD_REGIONS`.
     #[test]
     #[ignore = "needs an oracle world"]

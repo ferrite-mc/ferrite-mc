@@ -1987,6 +1987,11 @@ pub fn auto_build_native_plugin(
         std::process::id()
     ));
     let out_lib = out_native_dir.join(format!("lib{slug}.{}", native_lib_extension()));
+    // A library newer than its jar is already the conversion of this jar: skip the compiler,
+    // which otherwise runs on every server start.
+    if native_is_fresh(jar_path, &out_lib) {
+        return Ok(AutoBuildOutcome::Built(out_lib));
+    }
     let source = generate_standalone_cdylib_rs(&plan);
     std::fs::write(&rs_path, source)?;
 
@@ -2004,9 +2009,16 @@ pub fn auto_build_native_plugin(
             String::from_utf8_lossy(&output.stderr)
         ))),
         Err(err) => Ok(AutoBuildOutcome::FallbackToJvm(format!(
-            "rustc unavailable: {err}"
+            "rustc unavailable ({err}); install the Rust toolchain (rustup) so convertible \
+             plugins can be compiled, or enable the embedded JVM host"
         ))),
     }
+}
+
+/// Whether `lib` exists and was written after `jar` was last modified.
+fn native_is_fresh(jar: &Path, lib: &Path) -> bool {
+    let modified = |p: &Path| std::fs::metadata(p).and_then(|m| m.modified()).ok();
+    matches!((modified(jar), modified(lib)), (Some(j), Some(l)) if l >= j)
 }
 
 /// Summary row for one `.jar` processed by [`scan_and_convert_dir`].
@@ -2071,4 +2083,35 @@ pub fn scan_and_convert_dir(
         });
     }
     Ok(results)
+}
+
+#[cfg(test)]
+mod freshness_tests {
+    use super::native_is_fresh;
+    use std::time::{Duration, SystemTime};
+
+    #[test]
+    fn a_library_older_than_its_jar_is_rebuilt() {
+        let dir = std::env::temp_dir().join(format!("ferrite-fresh-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (jar, lib) = (dir.join("a.jar"), dir.join("liba.so"));
+        std::fs::write(&jar, b"j").unwrap();
+        assert!(!native_is_fresh(&jar, &lib), "missing library is not fresh");
+        std::fs::write(&lib, b"l").unwrap();
+        let now = SystemTime::now();
+        let set = |p: &std::path::Path, t: SystemTime| {
+            std::fs::File::options()
+                .write(true)
+                .open(p)
+                .unwrap()
+                .set_modified(t)
+                .unwrap();
+        };
+        set(&jar, now);
+        set(&lib, now - Duration::from_secs(60));
+        assert!(!native_is_fresh(&jar, &lib));
+        set(&lib, now + Duration::from_secs(60));
+        assert!(native_is_fresh(&jar, &lib));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

@@ -109,6 +109,10 @@ impl FluidTicks {
         (z ^ (z >> 31)) % 4
     }
 
+    /// Whether a tick is already queued for `pos`.
+    pub fn contains(&self, pos: Position) -> bool {
+        self.pending.contains_key(&pos)
+    }
     pub fn schedule(&mut self, pos: Position, delay: u64) {
         let due = self.now.saturating_add(delay);
         if self.pending.contains_key(&pos) {

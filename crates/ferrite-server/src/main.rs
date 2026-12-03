@@ -455,7 +455,7 @@ action = "kick"
 [plugins]
 enabled = false
 dynamic-plugins = true
-auto-convert-native = false
+auto-convert-native = true
 dir = "plugins"
 data-dir = "plugins"
 heap-mb = 512
