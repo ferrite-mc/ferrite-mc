@@ -7652,6 +7652,66 @@ impl Region {
             if inside_mask.is_empty() {
                 continue;
             }
+            // Vanilla `LevelChunk.postProcessGeneration` runs the fluid tick of every generated
+            // fluid that the aquifer left next to open space. Fluid placed by worldgen never got
+            // a tick here, so a pool or waterfall beside a cave opening stayed frozen until a
+            // neighbour changed. Any liquid with a cell below or beside it that can hold the
+            // fluid is woken; a settled pool just runs one no-op tick.
+            let fluid_wakes = source.with_loaded_chunk(chunk.0, chunk.1, |loaded| {
+                let min = loaded.min_y();
+                let mut out: Vec<(i32, i32, i32)> = Vec::new();
+                for (index, section) in loaded.sections().iter().enumerate() {
+                    if !section
+                        .blocks()
+                        .palette()
+                        .iter()
+                        .any(|&state| ferrite_fluid::is_liquid_block(state))
+                    {
+                        continue;
+                    }
+                    let base = min + index as i32 * 16;
+                    for y in base..base + 16 {
+                        for z in 0..16u8 {
+                            for x in 0..16u8 {
+                                let Some(state) = loaded.block(x, y, z) else {
+                                    continue;
+                                };
+                                if !ferrite_fluid::is_liquid_block(state) {
+                                    continue;
+                                }
+                                let fluid = ferrite_fluid::fluid_state(state);
+                                // A source starts every flow; flowing cells already settled.
+                                if !fluid.source {
+                                    continue;
+                                }
+                                let kind = fluid.kind;
+                                let open = |nx: i32, ny: i32, nz: i32| {
+                                    if !(0..16).contains(&nx) || !(0..16).contains(&nz) {
+                                        return false;
+                                    }
+                                    loaded.block(nx as u8, ny, nz as u8).is_some_and(|n| {
+                                        !ferrite_fluid::is_liquid_block(n)
+                                            && ferrite_fluid::can_hold_fluid(n, kind)
+                                    })
+                                };
+                                let (ix, iz) = (i32::from(x), i32::from(z));
+                                if open(ix, y - 1, iz)
+                                    || open(ix + 1, y, iz)
+                                    || open(ix - 1, y, iz)
+                                    || open(ix, y, iz + 1)
+                                    || open(ix, y, iz - 1)
+                                {
+                                    out.push((chunk.0 * 16 + ix, y, chunk.1 * 16 + iz));
+                                }
+                            }
+                        }
+                    }
+                }
+                out
+            });
+            for pos in fluid_wakes.unwrap_or_default() {
+                self.schedule_fluid(pos);
+            }
             let (x0, z0) = (chunk.0 * 16, chunk.1 * 16);
             for (dx, dz) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
                 let outside_chunk = ChunkPos(chunk.0 + dx, chunk.1 + dz);
@@ -29918,6 +29978,37 @@ mod neighbor_ownership_tests {
             "the torch is not re-validated: {removed:?}"
         );
         assert_eq!(source.block(16, 64, 0), Some(id("air")));
+    }
+
+    /// Worldgen leaves water sources beside open space (cave pools, cliff edges). Vanilla's
+    /// `postProcessGeneration` ticks them once; without that they stayed frozen forever.
+    #[tokio::test]
+    async fn a_freshly_held_chunk_wakes_generated_water_that_can_flow() {
+        let source = loaded(&[(0, 0)]).await;
+        source.set_block(4, 70, 4, id("water")).unwrap();
+        source.set_block(4, 69, 4, id("air")).unwrap();
+        source.set_block(10, 70, 10, id("water")).unwrap();
+        for (x, y, z) in [
+            (10, 69, 10),
+            (11, 70, 10),
+            (9, 70, 10),
+            (10, 70, 11),
+            (10, 70, 9),
+        ] {
+            source.set_block(x, y, z, id("stone")).unwrap();
+        }
+        let mut region = Region::default();
+        region.hold_chunk(ChunkPos(0, 0));
+        let (signals, _rx) = tokio::sync::mpsc::unbounded_channel();
+        region.wake_loaded_chunks(&source, signals);
+        assert!(
+            region.fluid_ticks.contains((4, 70, 4)),
+            "water above open air was not scheduled"
+        );
+        assert!(
+            !region.fluid_ticks.contains((10, 70, 10)),
+            "enclosed water must stay asleep"
+        );
     }
 
     /// Cross region: the newly loaded chunk is the east region's, and the water that stopped at
