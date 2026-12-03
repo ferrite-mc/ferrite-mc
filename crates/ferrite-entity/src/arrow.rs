@@ -1792,7 +1792,7 @@ mod tests {
                 effect: None,
                 flame: false,
                 punch: 0,
-                owner: None,
+                owner: Some(shooter),
             }]
         );
         assert!(store.flags(key).unwrap().has(Flags::REMOVED));
