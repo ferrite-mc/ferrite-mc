@@ -88,6 +88,9 @@ pub struct FluidTicks {
     scratch: Vec<(u64, u64, Position)>,
     /// State of the generator behind `LavaFluid.getSpreadDelay`'s one-in-four roll.
     rolls: u64,
+    /// Due ticks held back because their chunk was not block ticking, by chunk. Each entry
+    /// keeps its `pending` slot (so it is not scheduled twice) but sits in no wheel or queue.
+    parked: HashMap<(i32, i32), Vec<Position>, BuildHasherDefault<FluidFxHasher>>,
 }
 impl Default for FluidTicks {
     fn default() -> Self {
@@ -100,6 +103,7 @@ impl Default for FluidTicks {
             pending: FastPosMap::default(),
             scratch: Vec::new(),
             rolls: 0,
+            parked: HashMap::default(),
         }
     }
 }
@@ -143,9 +147,41 @@ impl FluidTicks {
             .map(|(&pos, &(due, seq))| (due, seq, pos))
             .collect();
         entries.sort_unstable();
+        if !self.parked.is_empty() {
+            for chunk in self.parked.values_mut() {
+                chunk.retain(|&pos| !select(pos));
+            }
+            self.parked.retain(|_, chunk| !chunk.is_empty());
+        }
         for (due, _, pos) in entries {
             self.pending.remove(&pos);
             destination.schedule(pos, due.saturating_sub(self.now));
+        }
+    }
+    /// Number of ticks parked because their chunk was not block ticking.
+    pub fn parked_len(&self) -> usize {
+        self.parked.values().map(Vec::len).sum()
+    }
+    /// Re-queues the parked ticks of every chunk for which `ticking` now holds. Cost is one
+    /// call per parked chunk, not per tick.
+    pub fn unpark(&mut self, ticking: impl Fn(i32, i32) -> bool) {
+        if self.parked.is_empty() {
+            return;
+        }
+        let ready: Vec<(i32, i32)> = self
+            .parked
+            .keys()
+            .copied()
+            .filter(|&(cx, cz)| ticking(cx, cz))
+            .collect();
+        for chunk in ready {
+            let mut positions = self.parked.remove(&chunk).unwrap_or_default();
+            positions.sort_unstable();
+            for pos in positions {
+                if self.pending.remove(&pos).is_some() {
+                    self.schedule(pos, 1);
+                }
+            }
         }
     }
     /// Advance this region's clock by one game tick.
@@ -289,6 +325,17 @@ impl FluidTicks {
         // Entries transferred by a region split are selected by section; an entry left behind
         // for a chunk this region no longer owns must not simulate it.
         if !world.owns(pos.0, pos.2) {
+            return;
+        }
+        // Vanilla only ticks fluids in block-ticking chunks: the tick waits for a player.
+        if !world.ticking(pos.0, pos.2) {
+            let seq = self.seq;
+            self.seq += 1;
+            self.pending.insert(pos, (self.now, seq));
+            self.parked
+                .entry((pos.0.div_euclid(16), pos.2.div_euclid(16)))
+                .or_default()
+                .push(pos);
             return;
         }
         let state = block(world, pos);

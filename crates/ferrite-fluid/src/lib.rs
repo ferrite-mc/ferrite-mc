@@ -33,6 +33,13 @@ pub trait FluidWorld {
     fn owns(&self, _x: i32, _z: i32) -> bool {
         true
     }
+
+    /// Whether the column at `(x, z)` is block ticking. A tick due in a column that is not
+    /// (a chunk outside the simulation distance) is parked by [`FluidTicks`] instead of running,
+    /// and resumes through [`FluidTicks::unpark`] once the column ticks again.
+    fn ticking(&self, _x: i32, _z: i32) -> bool {
+        true
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
