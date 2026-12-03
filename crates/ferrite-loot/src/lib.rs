@@ -20,11 +20,11 @@
 //! lock when it drops. Other sources (`this`, `attacker`, ...) name entities this crate has no
 //! model of, so they copy nothing.
 //!
-//! Functions that only touch other item metadata (`set_components`, `set_name`,
-//! `enchant_randomly`, ...) are kept opaque and pass an item through unchanged. Conditions
-//! this crate cannot evaluate (such as `entity_properties`) are likewise kept opaque and
-//! treated as satisfied, so a table still drops its unconditioned items under a partial
-//! context.
+//! `set_components`, `set_name` and `enchant_randomly` are evaluated like the other functions
+//! (the last needs a [`LootHost`] for the enchantment registry). `entity_properties` is checked
+//! against [`LootContext::this_entity`] and [`LootContext::damage_source`]; with neither set it
+//! counts as satisfied, so a table still drops its unconditioned items under a partial
+//! context. Only functions and conditions the crate does not know stay opaque.
 //!
 //! Item ids returned by [`LootTable::roll`] are in their namespaced form
 //! (`minecraft:cobblestone`). Ids supplied by callers, such as
