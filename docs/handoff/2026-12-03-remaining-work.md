@@ -194,17 +194,17 @@ Approximations still present (file, issue):
   "Command not implemented".
 - `anvil.rs` ~L2996: most of `level.dat` unmodelled. `configuration.rs` ~L53: registry entry NBT
   decoding unsupported. Only protocol 777 is supported (no old-version translation; new feature).
-- Plugin host: `HostStateProvider` defaults return `StateError::unsupported` for
-  `world.chunk_loaded`, `player.state_get`, `player.inventory_get`, `player.inventory_set_async`,
-  `entity.state_get`, `plugin_message.send`; `native.rs` ~L1782: `world.block_get`,
-  `world.block_set_async`. `JvmThreadMode::RegionAware` is a placeholder (all callbacks run on one
+- Plugin host: re-checked 2026-12-03 — the server's `WorldStateProvider` (`plugin_host/state.rs`) and
+  `native.rs` implement `world.chunk_loaded`, `player.state_get`, `player.inventory_get/set_async`,
+  `entity.state_get`, `plugin_message.send`, `world.block_get/set_async`; only the trait defaults in
+  `ferrite-plugin-host` still answer `unsupported` for third-party providers. `JvmThreadMode::RegionAware` is a placeholder (all callbacks run on one
   host thread). Dead code: `game::anvil_io` (not wired into persistence), the climbable death-cause
   helper in `damage_source.rs` ~L140, a startup-weather field in `region.rs` ~L1088.
 - Brewing recipes are hard-coded (`ferrite-recipe/src/brewing.rs`), so datapack brewing recipes
   cannot extend them.
 - Keep-alive always sends `id: 1` and is re-encoded per connection (`ferrite-net/src/lib.rs` ~L1204).
-  Chat and command rate limits use two buckets; vanilla shares one spam counter
-  (`rate_limit.rs`).
+  Chat and command rate limits use two buckets by design (covered by
+  `chat_and_command_buckets_are_independent`); vanilla shares one spam counter. Changing it needs a config decision.
 - Release profile uses `panic = "abort"`, so `LightPool` panic recovery only works in tests.
 - Needs a real 26.3 client (cannot be done headless): dimension travel, end boss bar/dragon/gateways,
   piston animation, animal interaction, vault/trade UI, mob animations and sounds.
