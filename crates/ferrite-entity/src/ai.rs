@@ -4953,6 +4953,10 @@ fn mob_path_options(
         avoid_sun: state.kind.is_bow_skeleton() && bright_now && state.equipment[5] == 0,
         tall: state.kind.props().height > 2.0,
         big: state.kind.props().width >= 1.0,
+        box_cells: [
+            (state.kind.props().width + 1.0).floor().clamp(2.0, 255.0) as u8,
+            (state.kind.props().height + 1.0).floor().clamp(2.0, 255.0) as u8,
+        ],
         on_rail: false,
     }
 }
@@ -5448,12 +5452,32 @@ fn flee_entity_direction(pos: Vec3, threats: &[Vec3], radius: f64) -> Option<Vec
     (away.length_sqr() > 1e-6).then(|| away.normalize())
 }
 
-/// `flee_entity_direction` turned by the mob's scattered path angle. Vanilla `AvoidEntityGoal`
-/// asks `DefaultRandomPos.getPosAway(mob, 16, 7, threat)` for a path once, which lands within
-/// 90 degrees of the straight line away; the mob keeps that path until it ends, so the angle is
-/// rolled when a flee starts and re-rolled every [`FLEE_REPATH`] ticks, and cleared once the
-/// threat is out of range.
-const FLEE_REPATH: u16 = 40;
+/// Horizontal range of `AvoidEntityGoal`'s `DefaultRandomPos.getPosAway(mob, 16, 7, threat)`.
+const FLEE_RANGE: f64 = 16.0;
+
+/// `RandomPos.generateRandomDirectionWithinRadians`: the offset of one `getPosAway` attempt, a
+/// point `sqrt(nextDouble) * sqrt(2) * range` away along the line from the threat turned by up to
+/// `max_angle` either way. `None` when the offset leaves the `range` square (vanilla retries).
+fn pos_away_offset(
+    from: Vec3,
+    threat: Vec3,
+    range: f64,
+    max_angle: f64,
+    rng: &mut Rng,
+) -> Option<(f64, f64)> {
+    let angle = (from.z - threat.z).atan2(from.x - threat.x) - std::f64::consts::FRAC_PI_2
+        + (2.0 * f64::from(rng.next_f32()) - 1.0) * max_angle;
+    let distance = rng.next_f64().sqrt() * std::f64::consts::SQRT_2 * range;
+    let (dx, dz) = (-distance * angle.sin(), distance * angle.cos());
+    (dx.abs() <= range && dz.abs() <= range).then_some((dx, dz))
+}
+
+/// `AvoidEntityGoal` flee destination. Vanilla asks `getPosAway(mob, 16, 7, threat)` once for a
+/// path and follows it to its end, so the destination (within 90 degrees of straight away, up to
+/// ~22 blocks out) is rolled when a flee starts, kept until the mob arrives, the threat is out of
+/// range, or [`FLEE_REPATH`] ticks pass, and rejected when it is closer to the threat than the
+/// mob is. Returns the horizontal direction towards that destination.
+const FLEE_REPATH: u16 = 100;
 
 fn flee_scattered(
     store: &mut EntityStore,
@@ -5467,22 +5491,47 @@ fn flee_scattered(
         if let Some(state) = mob::state_mut(store, key) {
             state.flee_ticks = 0;
             state.flee_jitter = 0.0;
+            state.flee_target = None;
         }
         return None;
     };
     let state = mob::state_mut(store, key)?;
-    if state.flee_ticks == 0 || state.flee_ticks >= FLEE_REPATH {
-        let half_pi = std::f32::consts::FRAC_PI_2;
-        state.flee_jitter = (2.0 * rng.next_f32() - 1.0) * half_pi;
+    let arrived = state.flee_target.is_none_or(|t| {
+        let (dx, dz) = (t.x - pos.x, t.z - pos.z);
+        dx * dx + dz * dz < 1.0
+    });
+    if state.flee_ticks == 0 || state.flee_ticks >= FLEE_REPATH || arrived {
         state.flee_ticks = 0;
+        let threat = threats
+            .iter()
+            .copied()
+            .min_by(|a, b| {
+                let d = |t: &Vec3| (pos.x - t.x).powi(2) + (pos.z - t.z).powi(2);
+                d(a).total_cmp(&d(b))
+            })
+            .unwrap_or(pos);
+        let half_pi = std::f64::consts::FRAC_PI_2;
+        let offset = (0..10).find_map(|_| pos_away_offset(pos, threat, FLEE_RANGE, half_pi, rng));
+        let target = offset.map(|(dx, dz)| Vec3::new(pos.x + dx, pos.y, pos.z + dz));
+        // `AvoidEntityGoal`: a destination nearer the threat than the mob is no escape.
+        let valid = target.filter(|t| {
+            (t.x - threat.x).powi(2) + (t.z - threat.z).powi(2)
+                >= (pos.x - threat.x).powi(2) + (pos.z - threat.z).powi(2)
+        });
+        let Some(target) = valid else {
+            state.flee_target = None;
+            return None;
+        };
+        state.flee_target = Some(target);
+        state.flee_jitter = (away.x * (target.z - pos.z) - away.z * (target.x - pos.x))
+            .atan2(away.x * (target.x - pos.x) + away.z * (target.z - pos.z))
+            as f32;
     }
     state.flee_ticks += 1;
-    let (sin, cos) = f64::from(state.flee_jitter).sin_cos();
-    Some(Vec3::new(
-        away.x * cos - away.z * sin,
-        0.0,
-        away.x * sin + away.z * cos,
-    ))
+    let target = state.flee_target?;
+    let (dx, dz) = (target.x - pos.x, target.z - pos.z);
+    let len = dx.hypot(dz);
+    (len > 1e-6).then(|| Vec3::new(dx / len, 0.0, dz / len))
 }
 
 /// Speed modifier of a kind's melee attack goal (`MeleeAttackGoal(this, modifier, ...)`).
@@ -6263,7 +6312,7 @@ fn follow_path_with(
             target.y.floor() as i32,
             target.z.floor() as i32,
         ];
-        let found = path::find_path_with(
+        let found = path::find_path_best_effort(
             blocks,
             [
                 start.x.floor() as i32,
@@ -11242,6 +11291,35 @@ mod tests {
             .is_none()
         );
         assert_eq!(mob::state(&store, key).unwrap().flee_ticks, 0);
+    }
+
+    #[test]
+    fn flee_destination_is_a_get_pos_away_point_not_nearer_the_threat() {
+        let origin = Vec3::new(0.5, 64.0, 0.5);
+        let threat = Vec3::new(-2.0, 64.0, 0.5);
+        let mut rng = Rng::new(11);
+        let mut far = 0;
+        for _ in 0..200 {
+            let mut store = EntityStore::default();
+            let key = store.insert(new_mob(MobKind::Villager, origin, &mut rng));
+            let Some(dir) = flee_scattered(&mut store, key, origin, &[threat], 8.0, &mut rng)
+            else {
+                continue;
+            };
+            let target = mob::state(&store, key).unwrap().flee_target.unwrap();
+            let (dx, dz) = (target.x - origin.x, target.z - origin.z);
+            assert!(dx.abs() <= FLEE_RANGE && dz.abs() <= FLEE_RANGE);
+            assert!(
+                (target.x - threat.x).hypot(target.z - threat.z) >= 2.5 - 1e-9,
+                "never nearer the threat"
+            );
+            assert!((dir.x * dx + dir.z * dz - dx.hypot(dz)).abs() < 1e-6);
+            if dx.hypot(dz) > 12.0 {
+                far += 1;
+            }
+        }
+        // sqrt(nextDouble) * sqrt(2) * 16 puts most destinations well beyond 12 blocks.
+        assert!(far > 20, "{far}");
     }
 
     #[test]
