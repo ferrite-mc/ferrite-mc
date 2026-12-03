@@ -111,13 +111,19 @@ Same 81 chunks after the fix (oracle / ours / same):
 | `emerald_ore` | 25 | 0 | 25 | 25 | exact |
 | `snow` | 108 | 0 | 111 | 106 | fixed |
 | `oak_log` / `oak_leaves` | 894 / 9,018 | 769 / 8,603 | 881 / 10,517 | 785 / 7,661 | leaves now +17%, still open |
-| `cave_air` | 8,844 | 42,495 | 9,943 | 6,630 | rest is mineshafts in sulfur caves |
-| `sulfur_spike` | 2,587 | 7,105 | 7,174 | 240 | still 2.8x; speleothem/sulfur_pool stream differs |
-| `potent_sulfur` | 32 | 0 | 0 | 0 | `sulfur_pool` second sequence entry (wet potent_sulfur on pool water) not placed |
+| `cave_air` | 8,844 | 42,495 | 10,477 | 7,090 | rest is mineshafts in sulfur caves and carver terrain differences |
+| `sulfur_spike` | 2,587 | 7,105 | 2,646 | 1,688 | fixed: the `speleothem` feature type and `clamped_normal` offsets were unparsed (feature silently dropped) and the cluster was approximate; `SpeleothemFeature`/`SpeleothemClusterFeature` ported draw for draw. Rest is terrain |
+| `potent_sulfur` | 32 | 0 | 37 | 14 | fixed: `can_survive` rejected full blocks without a plant support. Lakes match; remaining diffs are pool origins shifted 1 y where carved terrain differs |
 | `bubble_column` | 673 | 0 | 0 | 0 | needs magma scheduled tick / `BubbleColumnBlock.updateColumn` in worldgen |
 | `hay_block` | 24 | 0 | 0 | 0 | village content |
-| `seagrass` | 45 | 182 | 182 | 31 | |
-| `glow_lichen` | 341 | 158 | 159 | 58 | |
+| `seagrass` | 45 | 182 | 45 | 45 | exact: the synthetic underwater bed in `rust_decorate.rs` ran even with exact vegetation, now skipped (clay 51/51, gravel 33,137 vs 33,142) |
+| `glow_lichen` | 341 | 158 | 347 | 327 | fixed: `MultifaceGrowthFeature` + default `MultifaceSpreader` ported; `sculk_vein` keeps the old approximation (own spreader config) |
+
+Lesson: `Features::load_biomes` drops any placed feature whose config or modifiers fail to parse
+without a trace, so an unported type (`speleothem`, `clamped_normal`) shows up as "feature
+missing" and the old approximation keeps running. Check parse coverage before tracing a random
+stream. Decompiling the 26.3 class files with CFR (`/tmp/kw/full`, never committed) gave the exact
+sources for `Speleothem*`, `LakeFeature`, `Column`, `MultifaceGrowthFeature`, `MultifaceSpreader`.
 | `dead_bush` | 0 | 77 | gone from the top list | | was the badlands bug |
 
 `debug_block_histogram` ignores `air`; set nothing else, same command as above.

@@ -1334,8 +1334,9 @@ fn place_overworld_vegetation(
         }
     }
 
-    // Underwater river/lakebed gravel/clay disks and seagrass.
-    if pal.water != 0 {
+    // Underwater river/lakebed gravel/clay disks and seagrass. The exact `disk_*` and
+    // `seagrass_*` features replace this approximation.
+    if pal.water != 0 && !exact_vegetation {
         for lz in 1..15u8 {
             for lx in 1..15u8 {
                 let top_y = surface_ys[(lz as usize) * 16 + (lx as usize)];
@@ -2271,6 +2272,52 @@ mod tests {
             std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../vanilla/26.3/generated");
         let reg = RuntimeRegistry::load(root).expect("load vanilla 26.3 registry");
         DecorationPalette::from_registry(&reg)
+    }
+
+    #[test]
+    fn the_underwater_bed_approximation_is_skipped_when_vegetation_is_exact() {
+        let pal = test_palette();
+        let min_y = -64;
+        let build = || {
+            let mut blocks = vec![pal.air as u16; 384 * 256];
+            for y in 0..=45usize {
+                for cell in 0..256 {
+                    blocks[(y + 64) * 256 + cell] = pal.stone as u16;
+                }
+            }
+            for y in 46..=70usize {
+                for cell in 0..256 {
+                    blocks[(y + 64) * 256 + cell] = pal.water as u16;
+                }
+            }
+            blocks
+        };
+        let run = |exact_vegetation: bool| {
+            let mut blocks = build();
+            let mut rng = 12345u64;
+            let mut max_written_y = min_y;
+            place_overworld_vegetation(
+                &mut rng,
+                &mut blocks,
+                min_y,
+                &mut max_written_y,
+                &[70; 256],
+                "minecraft:river",
+                &pal,
+                exact_vegetation,
+                true,
+            );
+            blocks
+                .iter()
+                .filter(|&&b| {
+                    [pal.seagrass, pal.gravel, pal.clay]
+                        .iter()
+                        .any(|&p| p != 0 && u32::from(b) == p)
+                })
+                .count()
+        };
+        assert!(run(false) > 0, "the approximation still places a bed");
+        assert_eq!(run(true), 0, "exact vegetation owns the underwater bed");
     }
 
     #[test]
