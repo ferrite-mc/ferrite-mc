@@ -237,8 +237,8 @@ Region tick / sync (`region.rs`, `entity_index.rs`, `store.rs`, `global.rs`, `ta
   `mod.rs` ~L2194; second `TickBlocks` discards the `ChunkReadCache`; `ride::passengers_of` takes a
   global lock and allocates per entity (add `has_passengers`); per-tick `Vec`s in `tick_bobbers`,
   `button_changed`, `vault_changed`, `fire_changed`, `tick_block_updates`, `pick_up_items`,
-  `chunks_tick`, `refresh_attributes`; `queued_explosions` collect when empty; `moving_pistons`
-  `to_vec()` each tick.
+  `chunks_tick`, `refresh_attributes`; (`queued_explosions` and `moving_pistons` were re-checked: the
+  empty case allocates nothing and the piston snapshot is only copied while an animation is live, so no change needed.)
 - `tracker.rs`: no per-entity pairing-packet cache; `mem::take(paired_equipment)` throws the scratch
   buffer away; `track_entities` scratch Vecs and `pkts.to_vec()`.
 - `physics.rs` `move_entity_with_step`: two `block_state` calls per tick when `here == 1.0`;
