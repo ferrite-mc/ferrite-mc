@@ -176,7 +176,7 @@ pub fn landing_restitution(blocks: &impl BlockGetter, pos: Vec3, living: bool) -
     };
     let scale = if living { 1.0 } else { 0.8 };
     match ferrite_data::blocks::state(state) {
-        Some((name, _)) if name == "minecraft:slime_block" => scale,
+        Some(("minecraft:slime_block", _)) => scale,
         Some((name, _)) if name.ends_with("_bed") => 0.66 * scale,
         _ => 0.0,
     }
