@@ -280,3 +280,19 @@ Blocks / IO / network:
 - "Water does not flow": worldgen cause fixed (section Done). If it still happens, note the exact
   action (bucket place, block break, generated pool) and coordinates.
 - "Trees look wrong / too many": measure a forest region against the oracle before changing code.
+
+
+## 7. Findings from the 2026-12-03 afternoon pass
+
+- **simulation-distance**: now read from `server.properties`, stored in `WorldSettings.simulation_distance`
+  and sent in the login packet (`7fbe7ee4`). Still open: ticking entities/blocks only within that radius
+  of a player (needs the `chunk_level.rs` level graph wired into region holding, `region.rs`), and a
+  `SetSimulationDistance` packet when it changes at runtime.
+- **World time/weather** persist in `level.dat` (`15a69e9e`); runtime worlds (`write_level`) do not yet.
+- **Plugin auto-convert without `rustc`**: `ferrite-dynamic-plugins` loads C-ABI vtables whose function
+  pointers carry no user-data pointer, so an in-process interpreter cannot reuse that path one instance
+  per plugin. Options: (a) a new `DynamicPluginInstance` variant that dispatches `ExtractedHandler`s in
+  Rust (about 39 vtable call sites in `ferrite-dynamic-plugins/src/lib.rs`), or (b) a prebuilt generic
+  cdylib that reads a handler table. (a) is simpler and keeps hot reload.
+- Re-checked and need no change: `physics.rs` second `speed_factor` call (vanilla `getBlockPosBelowThatAffectsMyMovement`
+  semantics), `queued_explosions`, `moving_pistons`, datapack brewing recipes (vanilla brewing is not data-driven).
