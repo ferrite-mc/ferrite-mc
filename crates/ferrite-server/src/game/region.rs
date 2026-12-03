@@ -19515,6 +19515,14 @@ impl Region {
         let Some(source) = ctx.source.as_deref() else {
             return;
         };
+        if let Some(arc) = ctx.source.as_ref() {
+            super::explosion::ensure_reach_loaded(
+                arc,
+                center,
+                power,
+                std::time::Duration::from_millis(250),
+            );
+        }
         // Players are not in the entity store; vanilla pushes them like any other entity.
         let hits: Vec<(Uuid, Option<[f64; 3]>, f32)> = self
             .players
