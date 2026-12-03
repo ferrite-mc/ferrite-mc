@@ -104,8 +104,8 @@ pub fn cast(
     // `0.6 / length` plus a triangular spread of 0.5 +- 0.0103365 on every axis.
     let rad = std::f32::consts::PI / 180.0;
     let yaw_arg = -yaw * rad - std::f32::consts::PI;
-    let cos_yaw = f64::from(yaw_arg.cos() as f32);
-    let sin_yaw = f64::from(yaw_arg.sin() as f32);
+    let cos_yaw = f64::from(yaw_arg.cos());
+    let sin_yaw = f64::from(yaw_arg.sin());
     let cos_pitch = -f64::from((-pitch * rad).cos());
     let sin_pitch = f64::from((-pitch * rad).sin());
     let aim = Vec3::new(

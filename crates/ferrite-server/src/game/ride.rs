@@ -100,6 +100,7 @@ fn passenger_point(vehicle: &str, rider: &str, index: usize, count: usize) -> Op
 /// vehicle's yaw (`EntityAttachments.transformPoint`: `yRot(-yaw * pi/180)`), minus the rider's own
 /// `VEHICLE` attachment point. Scale (babies) and the horse rearing offset
 /// (`AbstractHorse.getPassengerAttachmentPoint` with `standAnim` 0) are not applied.
+#[cfg(test)]
 pub fn seat_offset(vehicle: &str, yaw: f32, rider: &str) -> [f64; 3] {
     seat_offset_at(vehicle, yaw, rider, 0, 1)
 }

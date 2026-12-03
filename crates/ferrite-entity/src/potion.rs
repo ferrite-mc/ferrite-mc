@@ -1102,8 +1102,9 @@ mod tests {
             MobEffectInstance::new(Effect::Speed.id(), 100, 0),
             MobEffectInstance::new(Effect::Poison.id(), 100, 1),
         ];
-        let expect =
-            ((0x33 + 2 * 0x87) / 3) << 16 | ((0xEB + 2 * 0xA3) / 3) << 8 | (0xFF + 2 * 0x63) / 3;
+        let expect = (((0x33 + 2 * 0x87) / 3) << 16)
+            | (((0xEB + 2 * 0xA3) / 3) << 8)
+            | ((0xFF + 2 * 0x63) / 3);
         assert_eq!(cloud_at_origin(&effects).color(), expect);
         // A hidden effect does not count; with nothing visible the water colour remains.
         let mut hidden = MobEffectInstance::new(Effect::Speed.id(), 100, 0);
