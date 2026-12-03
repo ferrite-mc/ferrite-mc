@@ -22,8 +22,8 @@ use super::region::Player;
 
 use ferrite_entity::raid as rules;
 pub use ferrite_entity::raid::{
-    BAD_OMEN_DURATION, CELEBRATION_TICKS, HERO_DURATION, RAID_TIMEOUT_TICKS, SPAWN_RADIUS,
-    VILLAGE_RANGE, WAVE_BREAK_TICKS,
+    BAD_OMEN_DURATION, CELEBRATION_TICKS, HERO_DURATION, RAID_TIMEOUT_TICKS, VILLAGE_RANGE,
+    WAVE_BREAK_TICKS,
 };
 
 /// Where a raid is in its lifecycle.
@@ -57,12 +57,12 @@ pub struct Raid {
 }
 
 impl Raid {
-    fn new(center: [i32; 3], dimension: Dimension, amplifier: i32) -> Self {
+    fn new(center: [i32; 3], dimension: Dimension, amplifier: i32, difficulty: i32) -> Self {
         Self {
             center,
             dimension,
             wave: 0,
-            total_waves: rules::wave_count(amplifier),
+            total_waves: rules::wave_count_for_difficulty(difficulty.clamp(1, 3), amplifier),
             status: RaidStatus::Ongoing,
             ticks: 0,
             next_wave: None,
@@ -211,6 +211,7 @@ impl RaidManager {
         blocks: &impl BlockGetter,
         dimension: Dimension,
         raids_enabled: bool,
+        difficulty: i32,
     ) {
         // The common case (no raid and nobody carrying Bad Omen) skips the village scan
         // entirely; this runs every region tick.
@@ -223,7 +224,7 @@ impl RaidManager {
         }
         // The `raids` rule stops new Bad Omen raids; a raid already in progress keeps ticking.
         if raids_enabled {
-            self.start_ready(store, players, rng, blocks, dimension);
+            self.start_ready(store, players, rng, blocks, dimension, difficulty);
         }
         for raid in &mut self.raids {
             if raid.dimension != dimension {
@@ -244,7 +245,7 @@ impl RaidManager {
                         Some(_) => {
                             raid.wave += 1;
                             raid.next_wave = None;
-                            spawn_wave(raid, store, rng, blocks);
+                            spawn_wave(raid, store, rng, blocks, difficulty);
                         }
                         None if raid.wave + 1 >= raid.total_waves => {
                             begin_victory(raid, store, players);
@@ -273,6 +274,7 @@ impl RaidManager {
         rng: &mut Rng,
         blocks: &impl BlockGetter,
         dimension: Dimension,
+        difficulty: i32,
     ) {
         if dimension != Dimension::Overworld {
             return;
@@ -311,8 +313,8 @@ impl RaidManager {
             starts.push((center, amplifier));
         }
         for (center, amplifier) in starts {
-            let mut raid = Raid::new(center, dimension, amplifier);
-            spawn_wave(&mut raid, store, rng, blocks);
+            let mut raid = Raid::new(center, dimension, amplifier, difficulty);
+            spawn_wave(&mut raid, store, rng, blocks, difficulty);
             self.raids.push(raid);
         }
     }
@@ -427,18 +429,91 @@ fn nearest_village(store: &EntityStore, at: [f64; 3]) -> Option<Vec3> {
     best.map(|(_, pos)| pos)
 }
 
-fn spawn_wave(raid: &mut Raid, store: &mut EntityStore, rng: &mut Rng, blocks: &impl BlockGetter) {
-    let raiders = rules::wave_raiders(raid.wave);
-    let count = raiders.len().max(1) as f64;
-    for (index, kind) in raiders.into_iter().enumerate() {
-        let angle = std::f64::consts::TAU * index as f64 / count;
-        let x = f64::from(raid.center[0]) + 0.5 + angle.cos() * SPAWN_RADIUS;
-        let z = f64::from(raid.center[2]) + 0.5 + angle.sin() * SPAWN_RADIUS;
-        let y = surface_y(blocks, x.floor() as i32, z.floor() as i32, raid.center[1]);
+/// `Raid.findRandomSpawnPos`: up to 20 random points on a ring of 64, 32, then 0 blocks around
+/// the village centre (`+ nextInt(5)` jitter), taking the first standable one that is not
+/// inside the village (a villager within five sections) until the last, centre-most attempt.
+fn find_spawn_pos(
+    raid: &Raid,
+    store: &EntityStore,
+    rng: &mut Rng,
+    blocks: &impl BlockGetter,
+) -> Option<[i32; 3]> {
+    for outer in 0..=2u32 {
+        let radius = rules::spawn_ring_radius(outer);
+        for _ in 0..20 {
+            let angle = f64::from(rng.next_f32()) * std::f64::consts::TAU;
+            let x = raid.center[0] + (angle.cos() * radius).floor() as i32 + rng.next_int(5);
+            let z = raid.center[2] + (angle.sin() * radius).floor() as i32 + rng.next_int(5);
+            let Some(y) = top_block_y(blocks, x, z, raid.center[1]) else {
+                continue;
+            };
+            let in_village = nearest_village(store, [f64::from(x), f64::from(y), f64::from(z)])
+                .is_some_and(|pos| (pos.x - f64::from(x)).hypot(pos.z - f64::from(z)) <= 80.0);
+            if in_village && outer < 2 {
+                continue;
+            }
+            if standable(blocks, x, y, z) {
+                return Some([x, y, z]);
+            }
+        }
+    }
+    None
+}
+
+/// `Heightmap.WORLD_SURFACE` around `around`: the y of the first block above the top
+/// non-air block (fluids count as surface).
+fn top_block_y(blocks: &impl BlockGetter, x: i32, z: i32, around: i32) -> Option<i32> {
+    (around - 48..=around + 48).rev().find_map(|y| {
+        let (name, _) = blocks
+            .block_state(x, y, z)
+            .and_then(ferrite_data::blocks::state)?;
+        (!name.ends_with("air")).then_some(y + 1)
+    })
+}
+
+/// `SpawnPlacements.isSpawnPositionOk`: solid ground below, free body space, no fluid.
+fn standable(blocks: &impl BlockGetter, x: i32, y: i32, z: i32) -> bool {
+    let solid = |y| {
+        blocks
+            .block_state(x, y, z)
+            .is_some_and(ferrite_entity::spawn::is_solid)
+    };
+    let clear = |y| {
+        blocks
+            .block_state(x, y, z)
+            .and_then(ferrite_data::blocks::state)
+            .is_some_and(|(name, _)| name.ends_with("air"))
+    };
+    solid(y - 1) && clear(y) && clear(y + 1)
+}
+
+fn spawn_wave(
+    raid: &mut Raid,
+    store: &mut EntityStore,
+    rng: &mut Rng,
+    blocks: &impl BlockGetter,
+    difficulty: i32,
+) {
+    let difficulty = difficulty.clamp(1, 3);
+    let base_groups = rules::wave_count_for_difficulty(difficulty, 0);
+    let is_bonus = raid.wave >= base_groups;
+    let raiders = rules::wave_composition(raid.wave, difficulty, is_bonus, rng);
+    // Vanilla spawns the whole group at one position; a centre fallback keeps the wave alive when
+    // no standable point exists.
+    let [px, py, pz] = find_spawn_pos(raid, store, rng, blocks).unwrap_or_else(|| {
+        let [x, y, z] = raid.center;
+        [x, surface_y(blocks, x, z, y) as i32, z]
+    });
+    let (x, y, z) = (f64::from(px) + 0.5, f64::from(py), f64::from(pz) + 0.5);
+    let mut leader_set = false;
+    for kind in raiders {
         let mut record = mob::new_mob(kind, Vec3::new(x, y, z), rng);
         if let Some(state) = record.data.mob.as_mut() {
-            // The first raider of the first wave carries the raid's Bad Omen.
-            state.raid_captain = raid.wave == 0 && index == 0;
+            // The first raider able to carry the banner leads the wave; only the first wave's
+            // captain carries the raid's Bad Omen here.
+            let leads = !leader_set && kind != MobKind::Ravager && kind != MobKind::Witch;
+            leader_set |= leads;
+            state.raid_captain = raid.wave == 0 && leads;
             state.raid_home = Some(raid.center);
         }
         let weapon = match kind {
@@ -568,13 +643,42 @@ mod tests {
 
     impl BlockGetter for Ground {
         fn block_state(&self, _x: i32, y: i32, _z: i32) -> Option<u16> {
-            (y <= 63).then(|| ferrite_data::blocks::default_state("stone").unwrap())
+            ferrite_data::blocks::default_state(if y <= 63 { "stone" } else { "air" })
         }
     }
 
     #[test]
     fn waves_spawn_on_the_block_surface() {
         assert_eq!(surface_y(&Ground, 0, 0, 64), 64.0);
+    }
+
+    #[test]
+    fn a_wave_spawns_as_one_group_on_the_outer_ring_with_difficulty_counts() {
+        let mut raid = Raid::new([0, 64, 0], Dimension::Overworld, 0, 3);
+        assert_eq!(raid.total_waves, 7, "Hard raids have seven groups");
+        let mut store = EntityStore::default();
+        let mut rng = Rng::new(9);
+        spawn_wave(&mut raid, &mut store, &mut rng, &Ground, 3);
+        // Hard wave 1: 4 pillagers plus 0..=2 bonus pillagers and 0..=2 bonus vindicators.
+        assert!(
+            (4..=8).contains(&raid.spawned.len()),
+            "{}",
+            raid.spawned.len()
+        );
+        let positions: Vec<_> = store
+            .keys()
+            .iter()
+            .filter_map(|&key| store.pos(key))
+            .collect();
+        // One spawn point, on the 64-block ring (no villagers: first ring attempt is accepted).
+        assert!(
+            positions
+                .windows(2)
+                .all(|w| w[0].x == w[1].x && w[0].z == w[1].z)
+        );
+        let distance = positions[0].x.hypot(positions[0].z);
+        assert!((59.0..=70.0).contains(&distance), "{distance}");
+        assert_eq!(positions[0].y, 64.0);
     }
 
     #[test]
@@ -590,6 +694,7 @@ mod tests {
             &Ground,
             Dimension::Overworld,
             true,
+            2,
         );
         assert!(manager.raids.is_empty());
     }
@@ -599,7 +704,7 @@ mod tests {
         let mut manager = RaidManager::default();
         manager
             .raids
-            .push(Raid::new([0, 64, 0], Dimension::Overworld, 0));
+            .push(Raid::new([0, 64, 0], Dimension::Overworld, 0, 2));
         let mut store = EntityStore::default();
         let mut players = HashMap::new();
         let mut rng = Rng::new(1);
@@ -610,6 +715,7 @@ mod tests {
             &Ground,
             Dimension::Overworld,
             false,
+            2,
         );
         assert_eq!(manager.raids.len(), 1);
         assert_eq!(manager.raids[0].ticks, 1);
@@ -617,7 +723,7 @@ mod tests {
 
     #[test]
     fn a_raid_survives_the_nbt_round_trip() {
-        let mut raid = Raid::new([10, 64, -20], Dimension::Overworld, 1);
+        let mut raid = Raid::new([10, 64, -20], Dimension::Overworld, 1, 2);
         raid.wave = 2;
         raid.ticks = 77;
         raid.next_wave = Some(123);
@@ -627,7 +733,7 @@ mod tests {
         assert_eq!(loaded.center, raid.center);
         assert_eq!(loaded.dimension, raid.dimension);
         assert_eq!(loaded.wave, 2);
-        assert_eq!(loaded.total_waves, 4);
+        assert_eq!(loaded.total_waves, 6);
         assert_eq!(loaded.ticks, 77);
         assert_eq!(loaded.next_wave, Some(123));
         assert_eq!(loaded.spawned, raid.spawned);
@@ -641,7 +747,7 @@ mod tests {
             Uuid::from_u128(7)
         ));
         let _ = std::fs::remove_dir_all(&dir);
-        let mut raid = Raid::new([1, 2, 3], Dimension::Overworld, 0);
+        let mut raid = Raid::new([1, 2, 3], Dimension::Overworld, 0, 2);
         raid.spawned.push(Uuid::from_u128(9));
         save_raids(&dir, std::slice::from_ref(&raid)).unwrap();
         let loaded = load_raids(&dir);
@@ -658,7 +764,7 @@ mod tests {
         let mut manager = RaidManager::default();
         manager
             .raids
-            .push(Raid::new([0, 64, 0], Dimension::Overworld, 0));
+            .push(Raid::new([0, 64, 0], Dimension::Overworld, 0, 2));
         let other = manager.split(|pos| pos[0] >= 0);
         assert!(manager.raids.is_empty());
         assert_eq!(other.raids.len(), 1);

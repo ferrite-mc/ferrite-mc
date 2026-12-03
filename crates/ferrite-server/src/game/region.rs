@@ -20597,6 +20597,7 @@ impl Region {
                 &blocks,
                 ctx.dimension,
                 rules.raids,
+                lock_game_state(&ctx.state, ctx.profiler.as_deref()).difficulty,
             );
             self.trial_spawners.tick(
                 &mut self.entities,
