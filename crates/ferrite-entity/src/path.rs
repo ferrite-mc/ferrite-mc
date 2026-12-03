@@ -148,6 +148,9 @@ pub struct PathOptions {
     /// Mobs at least one block wide (`WalkNodeEvaluator.entityWidth > 1`): their box also covers
     /// the neighbouring column, and danger there costs at most `BIG_MOBS_CLOSE_TO_DANGER`.
     pub big: bool,
+    /// `WalkNodeEvaluator.entityWidth` / `entityHeight` (`floor(size + 1)` cells) of the wide
+    /// box when `big`; `[0, 0]` means the minimum big box of 2 x 2 columns and 2 cells high.
+    pub box_cells: [u8; 2],
     /// Set by the search: the mob starts on or above a rail. Other mobs treat rails as blocked
     /// (`PathType.UNPASSABLE_RAIL`).
     pub on_rail: bool,
@@ -457,8 +460,12 @@ fn hazard_cost(
         // The wide box also occupies the +x/+z neighbours; the worst hazard there counts, capped
         // at the big-mob malus unless it is blocking.
         let mut worst = 0;
-        for (dx, dz) in [(1, 0), (0, 1), (1, 1)] {
-            for dy in [0, 1] {
+        let [width_cells, height_cells] = options.box_cells.map(|c| i32::from(c.max(2)));
+        for (dx, dz) in (0..width_cells).flat_map(|dx| (0..width_cells).map(move |dz| (dx, dz))) {
+            for dy in 0..height_cells {
+                if dx == 0 && dz == 0 && dy < 2 {
+                    continue;
+                }
                 let Some(cell) = state(blocks_, x + dx, y + dy, z + dz) else {
                     continue;
                 };
@@ -773,12 +780,38 @@ thread_local! {
 }
 
 /// [`find_path`] with per-mob [`PathOptions`] (wall climbing, doors, water, sunlight avoidance).
+/// An unreachable goal yields an empty path.
 pub fn find_path_with(
     blocks: &impl BlockGetter,
     start: [i32; 3],
     goal: [i32; 3],
     max_range: i32,
     options: &PathOptions,
+) -> Vec<[i32; 3]> {
+    find_path_impl(blocks, start, goal, max_range, options, false)
+}
+
+/// Like [`find_path_with`], but when the goal is not reached (budget exhausted or enclosed) it
+/// returns the path to the visited node closest to the goal, as vanilla `PathFinder.findPath`
+/// does for an unreachable target (`Path.canReach() == false`). The path is empty only when no
+/// visited node is closer than the start.
+pub fn find_path_best_effort(
+    blocks: &impl BlockGetter,
+    start: [i32; 3],
+    goal: [i32; 3],
+    max_range: i32,
+    options: &PathOptions,
+) -> Vec<[i32; 3]> {
+    find_path_impl(blocks, start, goal, max_range, options, true)
+}
+
+fn find_path_impl(
+    blocks: &impl BlockGetter,
+    start: [i32; 3],
+    goal: [i32; 3],
+    max_range: i32,
+    options: &PathOptions,
+    partial: bool,
 ) -> Vec<[i32; 3]> {
     let on_rail = [0, -1]
         .iter()
@@ -850,6 +883,17 @@ pub fn find_path_with(
         open.push(weighted_f(0, start), start);
         let mut goal_node = None;
         let mut expanded = 0;
+        // Closest visited node to the goal (squared block distance, then lower `g`).
+        let dist2 = |p: [i32; 3]| -> i64 {
+            let d = [
+                i64::from(p[0] - goal[0]),
+                i64::from(p[1] - goal[1]),
+                i64::from(p[2] - goal[2]),
+            ];
+            d[0] * d[0] + d[1] * d[1] + d[2] * d[2]
+        };
+        let mut best_node = start;
+        let mut best_dist = dist2(start);
 
         while let Some((_, node)) = open.pop() {
             if at_goal(node) {
@@ -865,6 +909,11 @@ pub fn find_path_with(
             }
             entry.closed = true;
             let base = entry.g;
+            let d = dist2(node);
+            if d < best_dist {
+                best_dist = d;
+                best_node = node;
+            }
 
             expanded += 1;
             if expanded > budget {
@@ -1040,7 +1089,8 @@ pub fn find_path_with(
             }
         }
 
-        let Some(mut node) = goal_node else {
+        let Some(mut node) = goal_node.or((partial && best_node != start).then_some(best_node))
+        else {
             return Vec::new();
         };
         let mut path = Vec::new();
@@ -1427,6 +1477,55 @@ mod tests {
             path.iter().all(|p| p[0] != 3 || p[2] != 5),
             "a wide mob needs the +x neighbour column free too: {path:?}"
         );
+    }
+
+    #[test]
+    fn wide_box_height_follows_entity_height() {
+        // An iron-golem-sized box (2 x 3 x 2 cells) sees a cactus two blocks up in the +x column.
+        let mut world = World::flat(64);
+        world.blocks.insert([4, 66, 0], "cactus");
+        let golem = PathOptions {
+            big: true,
+            tall: true,
+            box_cells: [2, 3],
+            ..Default::default()
+        };
+        let low = PathOptions {
+            box_cells: [2, 2],
+            ..golem
+        };
+        let hit = |opts: &PathOptions| {
+            hazard_cost(
+                &world,
+                [3, 64, 0],
+                [
+                    blocks::default_state("air").unwrap(),
+                    blocks::default_state("air").unwrap(),
+                    blocks::default_state("stone").unwrap(),
+                ],
+                opts,
+                false,
+            )
+        };
+        assert_eq!(hit(&golem), None);
+        assert!(hit(&low).is_some());
+    }
+
+    #[test]
+    fn best_effort_path_walks_towards_an_unreachable_goal() {
+        // A long wall with no gap inside the search window: strict search fails, best effort
+        // returns the closest approach (vanilla `Path.canReach() == false`).
+        let mut world = World::flat(64);
+        for z in -60..=60 {
+            world.wall(4, z, 64, 3);
+        }
+        let opts = PathOptions::default();
+        assert!(find_path_with(&world, [0, 64, 0], [8, 64, 0], 32, &opts).is_empty());
+        let partial = find_path_best_effort(&world, [0, 64, 0], [8, 64, 0], 32, &opts);
+        let last = *partial.last().expect("partial path");
+        assert!(last[0] >= 2 && last[0] <= 3, "{last:?}");
+        // Already at the closest point: nothing to follow.
+        assert!(find_path_best_effort(&world, [3, 64, 0], [8, 64, 0], 32, &opts).len() <= 1);
     }
 
     #[test]

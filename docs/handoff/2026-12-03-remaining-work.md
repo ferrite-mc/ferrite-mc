@@ -163,15 +163,21 @@ Approximations still present (file, issue):
   block AABB march (passes through unloaded chunks), not `ClipContext`.
 - `dragon.rs` ~L733: dive/fireball cycle is a constant-based simplification. `end_fight.rs` ~L380:
   unloaded columns assume surface `y = 63`.
-- `raid.rs`: fixed groups instead of per-difficulty spawn counts; village distance approximated.
+- `raid.rs`: landed (branch worktree-agent-a838a8cc56708322c): per-difficulty wave tables with `getPotentialBonusSpawns`, vanilla `RaiderType` order, one group position found like `findRandomSpawnPos` (64/32/0 block rings, 20 tries each). Still open: `isVillage` is a villager-within-80-blocks proxy (no POI sections), ravagers do not carry a rider, only wave 1's captain gives Bad Omen, banner not equipped.
 - Turtle (34-chunk area approximated by the target chunk; water search is 24 random probes, not POI),
   panda (scared/eating, some genes/goals), fox (thunder, village check), piglin (some pickups,
   hunt celebration), shoulder parrot metadata (`region.rs` ~L13940).
-- Pathfinding: `UNPASSABLE_RAIL` and `BIG_MOBS_CLOSE_TO_DANGER` use a box one column wider on +x/+z;
-  A* budget 4096 nodes returns an empty path instead of the best partial path.
-- Not modelled: cat goals, parrot shoulder landing, shulker peek/defence, evoker `wololo`,
-  `getPosAway` dispersal, raid POI list. Natural-spawn census reads the previous two ticks'
-  snapshot instead of lockstep across regions.
+- Pathfinding: landed. `PathOptions.box_cells` sizes the wide-mob box as `floor(size + 1)` cells (was a fixed 2x2x2),
+  and `find_path_best_effort` returns the path to the closest visited node when the goal is unreachable or the
+  budget runs out (used by `follow_path_with`); `find_path_with` stays strict. Heightmap-based spawn Y is unchanged.
+- Stale entries removed: cat goals (`cat.rs`), parrot shoulder landing (`ai.rs` `tick_land_on_shoulder`), shulker
+  peek/defence and evoker `wololo` are already modelled. `getPosAway` landed: `flee_scattered` picks a destination
+  `sqrt(nextDouble) * sqrt(2) * 16` away within 90 degrees (10 tries inside the 16-block square), keeps it until
+  reached/100 ticks/threat gone, and rejects one nearer the threat; it has no terrain check (no block access there).
+  Still open: raid POI list, and the natural-spawn census, which reads the previous two ticks' snapshot instead of
+  lockstep because regions tick independently (true lockstep would need a cross-region barrier).
+- Creeper/skeleton "approximated" items could not be pinned to a concrete deviation without the decompiled
+  sources (only class dirs exist under `/tmp`); not changed.
 - Non-`MobKind` entities lack metadata/behaviour coverage.
 
 ## 3. World tick, projectiles, loot, protocol, commands, saves

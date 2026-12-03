@@ -1131,6 +1131,8 @@ pub struct MobState {
     pub flee_jitter: f32,
     /// Ticks the current flee path has run; a new path is picked after [`FLEE_REPATH`].
     pub flee_ticks: u16,
+    /// Destination of the current flee path (`DefaultRandomPos.getPosAway` result).
+    pub flee_target: Option<Vec3>,
     /// Air supply of a dolphin (`Entity.airSupply`, 4800 when full).
     pub air: i32,
     /// Dolphin moistness (`Dolphin.MOISTNESS`, 2400 when wet).
@@ -1280,6 +1282,7 @@ impl MobState {
             poi_scan: 0,
             flee_jitter: 0.0,
             flee_ticks: 0,
+            flee_target: None,
             air: 4800,
             moisture: 2400,
             raid_visited: [0; 15],
