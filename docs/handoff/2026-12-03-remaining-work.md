@@ -110,12 +110,12 @@ Same 81 chunks after the fix (oracle / ours / same):
 | `infested_stone` / `infested_deepslate` | 166 / 163 | 0 / 0 | 169 / 164 | 166 / 163 | fixed |
 | `emerald_ore` | 25 | 0 | 25 | 25 | exact |
 | `snow` | 108 | 0 | 111 | 106 | fixed |
-| `oak_log` / `oak_leaves` | 894 / 9,018 | 769 / 8,603 | 881 / 10,517 | 785 / 7,661 | leaves now +17%, still open |
+| `oak_log` / `oak_leaves` | 894 / 9,018 | 769 / 8,603 | 881 / 8,773 | 811 / 7,845 | fancy oak foliage disc fixed (`fancy_foliage_skips`); leaves were +17%, now -2.7%. 225 of 244 trunk bases match; the rest is tree placement/terrain |
 | `cave_air` | 8,844 | 42,495 | 9,943 | 6,630 | rest is mineshafts in sulfur caves |
 | `sulfur_spike` | 2,587 | 7,105 | 7,174 | 240 | still 2.8x; speleothem/sulfur_pool stream differs |
 | `potent_sulfur` | 32 | 0 | 0 | 0 | `sulfur_pool` second sequence entry (wet potent_sulfur on pool water) not placed |
-| `bubble_column` | 673 | 0 | 0 | 0 | needs magma scheduled tick / `BubbleColumnBlock.updateColumn` in worldgen |
-| `hay_block` | 24 | 0 | 0 | 0 | village content |
+| `bubble_column` | 673 | 0 | 1,496 | 395 | `apply_bubble_columns` (rust_gen.rs) matches the oracle rule on every shared magma cell; the excess is `underwater_magma` placement (ours 190 magma, 61 same, oracle 238) |
+| `hay_block` | 24 | 0 | 0 | 0 | `feature_pool_element` (`pile_hay`, `BlockPileFeature`) is laid out by `rust_jigsaw_exact.rs` (`Element::Feature`) but never placed as blocks; not done |
 | `seagrass` | 45 | 182 | 182 | 31 | |
 | `glow_lichen` | 341 | 158 | 159 | 58 | |
 | `dead_bush` | 0 | 77 | gone from the top list | | was the badlands bug |
