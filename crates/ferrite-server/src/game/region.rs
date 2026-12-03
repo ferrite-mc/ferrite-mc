@@ -1329,6 +1329,13 @@ impl super::command_block::Runner for BlockCommands<'_> {
         if success { Ok(output) } else { Err(output) }
     }
 }
+/// The game-state and rule readings one mob pass needs, taken once per region tick.
+struct MobTickEnv {
+    clock_time: i64,
+    game_time: i64,
+    difficulty: i32,
+    griefing: bool,
+}
 /// Block access for entity physics, memoized per chunk for one tick.
 pub(super) struct TickBlocks<'a> {
     source: Option<&'a super::anvil::AnvilChunkSource>,
@@ -1709,7 +1716,7 @@ pub struct Region {
     /// paths that do not receive [`SurvivalRules`] still honour it.
     universal_anger: bool,
     /// UUIDs this region last published into `TickContext::command_entities`.
-    published_entities: HashSet<Uuid>,
+    published_entities: super::entity_index::OwnedSet,
     /// Entity UUIDs this region last published into the command index.
     published_facts: HashSet<Uuid>,
     /// Hives destroyed by anything but a player, with the occupants taken when the block entity
@@ -1725,7 +1732,10 @@ pub struct Region {
     scratch_entity_keys: Vec<ferrite_entity::EntityKey>,
     scratch_targets: Vec<ai::Target>,
     scratch_mob_players: HashMap<Uuid, ferrite_math::Vec3>,
-    scratch_mob_held: HashMap<Uuid, [Option<&'static str>; 2]>,
+    scratch_mob_held: FxMap<Uuid, [Option<&'static str>; 2]>,
+    scratch_mob_sleepers: FxSet<Uuid>,
+    scratch_mob_positions: Vec<ferrite_math::Vec3>,
+    scratch_holder_positions: Vec<(Uuid, ferrite_math::Vec3)>,
     scratch_mob_falling: Vec<(ferrite_entity::EntityKey, f32)>,
     ai_scratch: ai::AiScratch,
     /// The mob whose blast is being applied, named in the death message of a player it kills.
@@ -1876,7 +1886,7 @@ impl RegionData for Region {
             gen_checked: HashSet::new(),
             profile_slot: None,
             timings: self.timings.clone(),
-            published_entities: HashSet::new(),
+            published_entities: Default::default(),
             published_facts: HashSet::new(),
             pending_hive_breaks: hive_breaks,
             scratch_ids: Vec::new(),
@@ -1887,7 +1897,10 @@ impl RegionData for Region {
             scratch_entity_keys: Vec::new(),
             scratch_targets: Vec::new(),
             scratch_mob_players: HashMap::new(),
-            scratch_mob_held: HashMap::new(),
+            scratch_mob_held: FxMap::default(),
+            scratch_mob_sleepers: FxSet::default(),
+            scratch_mob_positions: Vec::new(),
+            scratch_holder_positions: Vec::new(),
             explosion_source: None,
             scratch_mob_falling: Vec::new(),
             ai_scratch: ai::AiScratch::default(),
@@ -8926,25 +8939,53 @@ impl Region {
         self.tick_mobs_with_owner_attacks(ctx, blocks, &[]);
     }
 
+    /// Locks the game state and rules for one mob pass. `Region::tick` already holds both
+    /// readings and calls [`Region::tick_mobs_with_env`] directly.
+    #[cfg(test)]
     fn tick_mobs_with_owner_attacks(
         &mut self,
         ctx: &TickContext,
         blocks: &TickBlocks<'_>,
         owner_attacks: &[(Uuid, ferrite_entity::EntityKey)],
     ) {
+        let (clock_time, game_time, difficulty) = {
+            let state = lock_game_state(&ctx.state, ctx.profiler.as_deref());
+            (state.clock_time, state.game_time, state.difficulty)
+        };
+        let (spawn_rules, griefing) = {
+            let rules = ctx.rules.lock().unwrap_or_else(|error| error.into_inner());
+            (
+                SurvivalRules::from(&rules),
+                rules.get_bool("mob_griefing").unwrap_or(true),
+            )
+        };
+        let env = MobTickEnv {
+            clock_time,
+            game_time,
+            difficulty,
+            griefing,
+        };
+        self.tick_mobs_with_env(ctx, blocks, owner_attacks, &env, &spawn_rules);
+    }
+
+    fn tick_mobs_with_env(
+        &mut self,
+        ctx: &TickContext,
+        blocks: &TickBlocks<'_>,
+        owner_attacks: &[(Uuid, ferrite_entity::EntityKey)],
+        env: &MobTickEnv,
+        spawn_rules: &SurvivalRules,
+    ) {
         self.tick_inhabited();
         // The villager schedule runs before AI so each villager has this tick's activity and
         // destination. `/tick freeze` already guards this call at the region level.
-        let (day_time, game_time, difficulty, hard, peaceful) = {
-            let state = lock_game_state(&ctx.state, ctx.profiler.as_deref());
-            (
-                state.clock_time,
-                state.game_time,
-                state.difficulty,
-                state.difficulty == 3,
-                state.difficulty == 0,
-            )
-        };
+        let (day_time, game_time, difficulty, hard, peaceful) = (
+            env.clock_time,
+            env.game_time,
+            env.difficulty,
+            env.difficulty == 3,
+            env.difficulty == 0,
+        );
         ferrite_entity::villager::tick_all(&mut self.entities, blocks, day_time, game_time);
         // Breeding checks are cheap but pairwise, so run them on a slow cadence.
         if game_time % 20 == 0 {
@@ -9019,36 +9060,54 @@ impl Region {
                     )
                 }),
         );
+        // One pass over the region's mobs gathers everything the steps below would each scan
+        // for: which cross-region tables the AI reads, fall distances (captured before the AI
+        // resets them on landing; the turtle-egg fall-on rule needs to know the mob fell this
+        // tick), and the candidates for the snow golem / piglin / trader / leash steps.
         let mut has_enderman = false;
         let mut needs_player_info = false;
+        let mut has_trader = false;
+        let mut has_leash_candidate = false;
+        let mut falling = std::mem::take(&mut self.scratch_mob_falling);
+        falling.clear();
+        let mut conversions = std::mem::take(&mut self.scratch_entity_keys);
+        conversions.clear();
         for &key in self.entities.keys() {
-            if let Some(m) = mob::state(&self.entities, key) {
-                match m.kind {
-                    MobKind::Enderman => has_enderman = true,
-                    MobKind::Piglin | MobKind::Witch | MobKind::Fox => needs_player_info = true,
-                    _ => {}
+            let Some(m) = mob::state(&self.entities, key) else {
+                continue;
+            };
+            match m.kind {
+                MobKind::Enderman => has_enderman = true,
+                MobKind::Piglin => {
+                    needs_player_info = true;
+                    conversions.push(key);
                 }
-                if has_enderman && needs_player_info {
-                    break;
-                }
+                MobKind::Witch | MobKind::Fox => needs_player_info = true,
+                MobKind::SnowGolem => conversions.push(key),
+                MobKind::WanderingTrader | MobKind::TraderLlama => has_trader = true,
+                _ => {}
+            }
+            has_leash_candidate |= m.leash.is_some();
+            if m.fall_distance > 0.0 {
+                falling.push((key, m.fall_distance));
             }
         }
         // Only clone the global 400-player snapshot table when a mob in this region reads it.
         let player_info = if needs_player_info {
             super::targeting::snapshots()
         } else {
-            HashMap::new()
+            Default::default()
         };
         let bright_outside = is_bright_outside(ctx.dimension, day_time);
-        // The AI `MobRules` binding shadows `rules` below, so the survival rules the
-        // natural-spawn section needs are snapshotted here (live `/gamerule` values).
-        let (spawn_rules, mob_griefing) = {
-            let rules = ctx.rules.lock().unwrap_or_else(|error| error.into_inner());
-            (
-                SurvivalRules::from(&rules),
-                rules.get_bool("mob_griefing").unwrap_or(true),
-            )
-        };
+        let mob_griefing = env.griefing;
+        let mut sleepers = std::mem::take(&mut self.scratch_mob_sleepers);
+        sleepers.clear();
+        sleepers.extend(
+            self.players
+                .iter()
+                .filter(|(_, p)| p.sleeping.is_some())
+                .map(|(&id, _)| id),
+        );
         let rules = ai::MobRules {
             untargetable: super::targeting::untargetable(),
             player_info,
@@ -9058,36 +9117,26 @@ impl Region {
             gazes: if has_enderman {
                 super::targeting::gazes()
             } else {
-                HashMap::new()
+                Default::default()
             },
             held_items,
             raining: ctx.raining,
             // Daylight only exists in the overworld during daytime ticks.
             monsters_burn: bright_outside,
             bright_outside: Some(bright_outside),
-            sleepers: self
-                .players
-                .iter()
-                .filter(|(_, p)| p.sleeping.is_some())
-                .map(|(&id, _)| id)
-                .collect(),
+            sleepers,
             griefing: mob_griefing,
         };
-        // Capture fall distance before AI resets it on landing; the turtle-egg fall-on rule
-        // needs to know that the mob actually fell this tick.
-        let mut falling = std::mem::take(&mut self.scratch_mob_falling);
-        falling.clear();
-        falling.extend(self.entities.keys().iter().filter_map(|&key| {
-            let state = mob::state(&self.entities, key)?;
-            (state.fall_distance > 0.0).then_some((key, state.fall_distance))
-        }));
         let mut targets = std::mem::take(&mut self.scratch_targets);
         targets.clear();
         targets.extend(players.iter().map(|(&uuid, &pos)| ai::Target { uuid, pos }));
         self.scratch_mob_players = players;
         let trading = self.trading_traders();
-        self.tick_trader_lifetimes(&trading, ctx);
-        let has_leashes = self.has_leashes();
+        if has_trader {
+            self.tick_trader_lifetimes(&trading, ctx);
+        }
+        // Nothing in between adds a lead, so a region whose mobs held none above still has none.
+        let has_leashes = has_leash_candidate && self.has_leashes();
         let holders = if has_leashes {
             // A test world's clock must not prune another test's last sighting.
             #[cfg(test)]
@@ -9099,19 +9148,13 @@ impl Region {
         if has_leashes {
             self.refresh_leash_ids(ctx, &holders);
         }
-        let holder_positions: Vec<(Uuid, ferrite_math::Vec3)> = if has_leashes {
-            holders
-                .iter()
-                .map(|(holder, (pos, _))| (*holder, *pos))
-                .collect()
-        } else {
-            Vec::new()
-        };
+        let mut holder_positions = std::mem::take(&mut self.scratch_holder_positions);
+        holder_positions.clear();
+        if has_leashes {
+            holder_positions.extend(holders.iter().map(|(holder, (pos, _))| (*holder, *pos)));
+        }
         let piglin_safe = ctx.dimension == super::Dimension::Nether;
-        let mut keys = std::mem::take(&mut self.scratch_entity_keys);
-        keys.clear();
-        keys.extend_from_slice(self.entities.keys());
-        for &key in &keys {
+        for &key in &conversions {
             if let Some(mob_state) = mob::state(&self.entities, key) {
                 if mob_state.kind == MobKind::SnowGolem
                     && !mob_state.is_dead()
@@ -9138,6 +9181,7 @@ impl Region {
                 }
             }
         }
+        self.scratch_entity_keys = conversions;
         let events = ai::tick_full_with_scratch(
             &mut self.entities,
             blocks,
@@ -9148,7 +9192,9 @@ impl Region {
             &mut self.rng,
             &mut self.ai_scratch,
         );
-        let positions: Vec<_> = targets.iter().map(|target| target.pos).collect();
+        let mut positions = std::mem::take(&mut self.scratch_mob_positions);
+        positions.clear();
+        positions.extend(targets.iter().map(|target| target.pos));
         let moon = super::variants::moon_brightness(day_time);
         self.scratch_targets = targets;
         for event in events {
@@ -10432,8 +10478,15 @@ impl Region {
         ferrite_entity::dragon::heal_from_crystals(&mut self.entities);
         self.tick_zombie_villager_curing(ctx);
         self.play_mob_sounds();
-        let ai::MobRules { held_items, .. } = rules;
+        let ai::MobRules {
+            held_items,
+            sleepers,
+            ..
+        } = rules;
         self.scratch_mob_held = held_items;
+        self.scratch_mob_sleepers = sleepers;
+        self.scratch_mob_positions = positions;
+        self.scratch_holder_positions = holder_positions;
     }
     /// `DamageSource` party of the mob at `key`: its custom name, else its translated type name.
     fn mob_party(&self, key: ferrite_entity::EntityKey) -> Option<super::damage_source::Party> {
@@ -20097,24 +20150,33 @@ impl Region {
         }
         // Vanilla sends a vehicle's passenger list in `ServerEntity.sendPairingData`. The ride
         // table is keyed by UUID; publish the network ids on the tracker state before pairing.
-        if super::ride::is_empty() {
-            for data in self.entities.tracking_slices_mut().3 {
-                data.tracker.passengers.clear();
-            }
-        } else {
-            self.scratch_entity_ids.clear();
-            for (uuid, player) in &self.players {
-                self.scratch_entity_ids.insert(*uuid, player.entity);
-            }
-            for data in self.entities.tracking_slices_mut().3.iter() {
-                self.scratch_entity_ids.insert(data.uuid, data.id);
-            }
-            let ids = &self.scratch_entity_ids;
-            for data in self.entities.tracking_slices_mut().3 {
-                data.tracker.passengers = super::ride::passengers_of(data.uuid)
-                    .into_iter()
-                    .filter_map(|rider| ids.get(&rider).copied())
-                    .collect();
+        for data in self.entities.tracking_slices_mut().3 {
+            data.tracker.passengers.clear();
+        }
+        if !super::ride::is_empty() {
+            let table = super::ride::passenger_table();
+            if self
+                .entities
+                .tracking_slices_mut()
+                .3
+                .iter()
+                .any(|data| table.contains_key(&data.uuid))
+            {
+                self.scratch_entity_ids.clear();
+                for (uuid, player) in &self.players {
+                    self.scratch_entity_ids.insert(*uuid, player.entity);
+                }
+                for data in self.entities.tracking_slices_mut().3.iter() {
+                    self.scratch_entity_ids.insert(data.uuid, data.id);
+                }
+                let ids = &self.scratch_entity_ids;
+                for data in self.entities.tracking_slices_mut().3 {
+                    if let Some(riders) = table.get(&data.uuid) {
+                        data.tracker
+                            .passengers
+                            .extend(riders.iter().filter_map(|rider| ids.get(rider).copied()));
+                    }
+                }
             }
         }
         let mut viewers = Vec::with_capacity(self.players.len());
@@ -20356,11 +20418,12 @@ impl Region {
                 stage.replace(timings.as_ref().map(|t| t.scope($name)));
             };
         }
-        let (rules, spectator_chunks) = {
+        let (rules, spectator_chunks, mob_griefing) = {
             let guard = ctx.rules.lock().unwrap_or_else(|error| error.into_inner());
             (
                 SurvivalRules::from(&guard),
                 guard.get_bool("spectators_generate_chunks").unwrap_or(true),
+                guard.get_bool("mob_griefing").unwrap_or(true),
             )
         };
         self.universal_anger = rules.universal_anger;
@@ -20699,7 +20762,7 @@ impl Region {
             } = self;
             hoppers.tick(source, entities, rng);
         }
-        let (is_raining, entities_run, day_time, peaceful) = {
+        let (is_raining, entities_run, day_time, peaceful, game_time, difficulty) = {
             let state = lock_game_state(&ctx.state, ctx.profiler.as_deref());
             (
                 ctx.dimension == super::Dimension::Overworld
@@ -20707,7 +20770,15 @@ impl Region {
                 state.more.tick.simulating(),
                 state.clock_time,
                 state.difficulty == 0,
+                state.game_time,
+                state.difficulty,
             )
+        };
+        let mob_env = MobTickEnv {
+            clock_time: day_time,
+            game_time,
+            difficulty,
+            griefing: mob_griefing,
         };
         stage!("fire");
         // Vanilla `FireBlock.tick` runs on scheduled ticks and changes blocks through the same
@@ -20839,7 +20910,7 @@ impl Region {
                 self.land_tridents();
                 self.tick_potion_clouds();
                 self.tick_mob_effects(ctx);
-                self.tick_mobs_with_owner_attacks(ctx, &blocks, &owner_attacks);
+                self.tick_mobs_with_env(ctx, &blocks, &owner_attacks, &mob_env, &rules);
                 self.tick_allays(ctx, &blocks);
                 self.tick_mob_pickups(ctx);
             } else {

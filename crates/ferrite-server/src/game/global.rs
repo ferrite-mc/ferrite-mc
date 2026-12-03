@@ -202,6 +202,8 @@ pub struct GlobalPlayer {
     /// Registry id of `minecraft:chat` used to decorate broadcast messages.
     pub chat_type: i32,
     pub chat: PlayerChatState,
+    /// Dense tracking slot, assigned by [`GlobalRegion::join`]. `u32::MAX` until then.
+    slot: u32,
 }
 impl GlobalPlayer {
     #[allow(clippy::too_many_arguments)]
@@ -232,6 +234,7 @@ impl GlobalPlayer {
             chat_visibility,
             chat_type,
             chat: PlayerChatState::new(secure_chat),
+            slot: u32::MAX,
         }
     }
     fn info(&self) -> PlayerInfo {
@@ -664,7 +667,11 @@ pub struct GlobalRegion {
     /// Poses and world identities seen by the last tracking pass. A tick with no change to any
     /// of them cannot add, remove or move a tracked target, so it can skip the 800x800 scan
     /// entirely while keeping the previous visible sets.
-    last_poses: FxMap<Uuid, TrackedPose>,
+    ///
+    /// Indexed by the player's dense slot, so a tick never hashes a UUID to find a pose.
+    last_poses: Vec<Option<TrackedPose>>,
+    /// Number of `Some` entries in `last_poses`.
+    last_pose_count: usize,
     /// Viewer/target pairs hidden via Bukkit `hidePlayer`.
     hidden: std::collections::HashSet<(Uuid, Uuid)>,
     hidden_dirty: bool,
@@ -685,7 +692,8 @@ impl Default for GlobalRegion {
             single_scratch: WorkerScratch::default(),
             observed_buf: Vec::new(),
             workers: None,
-            last_poses: FxMap::default(),
+            last_poses: Vec::new(),
+            last_pose_count: 0,
             hidden: std::collections::HashSet::new(),
             hidden_dirty: false,
             #[cfg(test)]
@@ -911,7 +919,7 @@ fn movement_packets(
 }
 
 impl GlobalRegion {
-    pub fn join(&mut self, p: GlobalPlayer) {
+    pub fn join(&mut self, mut p: GlobalPlayer) {
         let joined = encode_for_fanout(self.shared_encoder.as_deref(), &p.info());
         let mut all_entries = Vec::with_capacity(self.players.len() + 1);
         for old in self.players.values() {
@@ -931,6 +939,14 @@ impl GlobalRegion {
             }
         });
         let slot_idx = slot as usize;
+        p.slot = slot;
+        // A reused slot must not inherit the previous occupant's remembered pose, or a new
+        // player standing exactly where the old one did would look unchanged.
+        if let Some(last) = self.last_poses.get_mut(slot_idx)
+            && last.take().is_some()
+        {
+            self.last_pose_count -= 1;
+        }
         if slot_idx >= self.visible.len() {
             self.visible.resize_with(slot_idx + 1, SeenSet::default);
         } else {
@@ -1169,6 +1185,11 @@ impl GlobalRegion {
     pub fn leave(&mut self, id: Uuid) {
         if let Some(p) = self.players.remove(&id) {
             let removed_slot = self.player_slots.remove(&id);
+            if let Some(last) = removed_slot.and_then(|s| self.last_poses.get_mut(s as usize))
+                && last.take().is_some()
+            {
+                self.last_pose_count -= 1;
+            }
             let info_remove = encode_for_fanout(
                 self.shared_encoder.as_deref(),
                 &PlayerInfoRemove { uuids: vec![id] },
@@ -1323,25 +1344,29 @@ impl GlobalRegion {
     /// join or leave; the per-player comparison also catches a same-size replacement and direct
     /// position/world edits made outside [`GlobalRegion::update`].
     fn tracking_changed(&self) -> bool {
-        if self.hidden_dirty || self.players.len() != self.last_poses.len() {
+        if self.hidden_dirty || self.players.len() != self.last_pose_count {
             return true;
         }
         self.players.values().any(|p| {
             self.last_poses
-                .get(&p.uuid)
-                .is_none_or(|last| *last != TrackedPose::from(p))
+                .get(p.slot as usize)
+                .copied()
+                .flatten()
+                .is_none_or(|last| last != TrackedPose::from(p))
         })
     }
 
     /// Replaces the remembered pose set with the live players. The map keeps its capacity, so
     /// this is allocation-free after the first full pass.
     fn remember_poses(&mut self) {
-        self.last_poses.clear();
-        self.last_poses.extend(
-            self.players
-                .values()
-                .map(|p| (p.uuid, TrackedPose::from(p))),
-        );
+        self.last_poses.fill(None);
+        if self.last_poses.len() < self.next_slot as usize {
+            self.last_poses.resize(self.next_slot as usize, None);
+        }
+        for p in self.players.values() {
+            self.last_poses[p.slot as usize] = Some(TrackedPose::from(p));
+        }
+        self.last_pose_count = self.players.len();
     }
 
     pub fn tick(&mut self) {
@@ -1359,10 +1384,11 @@ impl GlobalRegion {
             let input = Arc::get_mut(&mut self.tick_input)
                 .expect("global tracking workers hold no lingering input reference");
             input.players.clear();
-            input.players.extend(self.players.values().map(|p| {
-                let slot = self.player_slots[&p.uuid];
-                TickPlayer::from_player(p, slot)
-            }));
+            input.players.extend(
+                self.players
+                    .values()
+                    .map(|p| TickPlayer::from_player(p, p.slot)),
+            );
             for (_, mut bucket) in input.grid.drain() {
                 bucket.clear();
                 input.grid_pool.push(bucket);
@@ -1379,7 +1405,7 @@ impl GlobalRegion {
                 bucket.push(i);
                 input.slot_to_ti[p.slot as usize] = i as u32;
             }
-            input.full_scan = self.hidden_dirty || self.last_poses.len() != input.players.len();
+            input.full_scan = self.hidden_dirty || self.last_pose_count != input.players.len();
             input.hidden.clear();
             if !self.hidden.is_empty() {
                 input.hidden.extend(self.hidden.iter().copied());
@@ -1399,7 +1425,10 @@ impl GlobalRegion {
                 input.shared_moves.resize_with(input.players.len(), || None);
             }
             for (i, p) in input.players.iter().enumerate() {
-                let prev = self.last_poses.get(&p.uuid);
+                let prev = self
+                    .last_poses
+                    .get(p.slot as usize)
+                    .and_then(Option::as_ref);
                 let cur_tracked = TrackedPose::from(p);
                 let changed = input.full_scan || prev.is_none_or(|last| *last != cur_tracked);
                 input.observer_dirty[i] = changed;

@@ -319,6 +319,31 @@ pub fn passengers_of(vehicle: Uuid) -> Vec<Uuid> {
     seated.into_iter().map(|(_, r)| r).collect()
 }
 
+/// Every vehicle's riders in boarding order, built under one lock. A caller that asks
+/// [`passengers_of`] for each entity of a region would scan every ride once per entity.
+pub fn passenger_table() -> super::fx::FxMap<Uuid, Vec<Uuid>> {
+    let mut table: super::fx::FxMap<Uuid, Vec<(u64, Uuid)>> = super::fx::FxMap::default();
+    if is_empty() {
+        return super::fx::FxMap::default();
+    }
+    for (rider, seat) in rides().iter() {
+        table
+            .entry(seat.vehicle)
+            .or_default()
+            .push((seat.order, *rider));
+    }
+    table
+        .into_iter()
+        .map(|(vehicle, mut seated)| {
+            seated.sort_unstable();
+            (
+                vehicle,
+                seated.into_iter().map(|(_, rider)| rider).collect(),
+            )
+        })
+        .collect()
+}
+
 /// A player pressed sneak: dismount them on the next tick.
 pub fn request_dismount(rider: Uuid) {
     if is_empty() {

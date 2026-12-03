@@ -204,16 +204,20 @@ pub fn move_entity_with_step(
     blocks: &impl BlockGetter,
     step_height: f64,
 ) {
-    let (Some(pos), Some(bbox), Some(mut flags)) =
-        (store.pos(key), store.bbox(key), store.flags(key))
-    else {
+    // Resolve the dense index once; every column read and write below reuses it.
+    let Some(dense) = store.dense(key) else {
         return;
     };
+    let (pos, bbox, mut flags) = (
+        store.positions()[dense],
+        store.boxes()[dense],
+        store.all_flags()[dense],
+    );
     if flags.has(Flags::NO_PHYSICS) {
-        store.set_pos(key, pos + delta);
+        store.set_pos_at(key, dense, pos + delta);
         flags.set(Flags::HORIZONTAL_COLLISION, false);
         flags.set(Flags::VERTICAL_COLLISION, false);
-        *store.flags_mut(key).unwrap() = flags;
+        store.set_flags_at(dense, flags);
         return;
     }
     thread_local! {
@@ -243,7 +247,7 @@ pub fn move_entity_with_step(
     let mut pos = pos;
     if length > 1.0E-7 || delta.length_sqr() - length < 1.0E-7 {
         pos += movement;
-        store.set_pos(key, pos);
+        store.set_pos_at(key, dense, pos);
     }
     let x_collision = !mth_equal(delta.x, movement.x);
     let z_collision = !mth_equal(delta.z, movement.z);
@@ -256,7 +260,7 @@ pub fn move_entity_with_step(
         flags.set(Flags::VERTICAL_COLLISION, vertical);
         flags.set(Flags::ON_GROUND, vertical && delta.y < 0.0);
     }
-    let mut vel = store.vel(key).unwrap_or_default();
+    let mut vel = store.velocities()[dense];
     if moved_vertically && vertical || horizontal {
         if x_collision {
             vel.x = 0.0;
@@ -287,8 +291,8 @@ pub fn move_entity_with_step(
     };
     vel.x *= factor;
     vel.z *= factor;
-    store.set_vel(key, vel);
-    *store.flags_mut(key).unwrap() = flags;
+    store.set_vel_at(dense, vel);
+    store.set_flags_at(dense, flags);
 }
 
 /// Moves an entity by `delta` with zero step-up.
