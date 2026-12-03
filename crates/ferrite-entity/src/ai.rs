@@ -1191,25 +1191,24 @@ pub fn tick_full_with_scratch(
         );
         hostile_scratch.as_slice()
     };
-    for &k in keys.iter() {
-        if let Some(s) = mob::state(store, k)
+    // One walk over the dense columns collects every animal and threat position the goals below
+    // read; nothing has moved yet, so dense order is the order of `keys`.
+    for ((&k, data), &p) in store
+        .keys()
+        .iter()
+        .zip(store.data_slice())
+        .zip(store.positions())
+    {
+        if let Some(s) = data.mob.as_ref()
             && s.health > 0.0
         {
             if s.kind == MobKind::Cat {
-                if let Some(p) = store.pos(k) {
-                    cats.push(p);
-                }
-            } else if s.kind == MobKind::Wolf
-                && let Some(p) = store.pos(k)
-            {
+                cats.push(p);
+            } else if s.kind == MobKind::Wolf {
                 wolves.push(p);
-            } else if s.kind.is_llama()
-                && let Some(p) = store.pos(k)
-            {
+            } else if s.kind.is_llama() {
                 llamas.push((p, crate::horse::llama_strength(store, k)));
-            } else if is_villager_threat(s.kind)
-                && let Some(p) = store.pos(k)
-            {
+            } else if is_villager_threat(s.kind) {
                 villager_threats.push(p);
             }
         }
@@ -6755,7 +6754,7 @@ mod tests {
         ));
         let creative = target(0.5, 0.5);
         let hidden = MobRules {
-            untargetable: [creative.uuid].into(),
+            untargetable: std::sync::Arc::new([creative.uuid].into_iter().collect()),
             ..Default::default()
         };
         let mut rng = Rng::new(2);
@@ -7958,7 +7957,7 @@ mod tests {
         let player_pos = Vec3::new(8.5, 64.0, 0.5);
         let player_eye = Vec3::new(player_pos.x, player_pos.y + 1.62, player_pos.z);
         let mut rules = MobRules::default();
-        rules.gazes.insert(
+        std::sync::Arc::make_mut(&mut rules.gazes).insert(
             player_id,
             crate::enderman::Gaze {
                 look: (mob_eye - player_eye).normalize(),
@@ -8538,7 +8537,7 @@ mod tests {
         let (mut store, zombie) = one_mob(MobKind::Zombie, 0.5);
         let player_id = Uuid::from_u128(71);
         let mut rules = MobRules::default();
-        rules.untargetable.insert(player_id);
+        std::sync::Arc::make_mut(&mut rules.untargetable).insert(player_id);
         let targets = [Target {
             uuid: player_id,
             pos: Vec3::new(0.5, 64.0, 6.5),
@@ -9550,7 +9549,7 @@ mod tests {
         ));
         air_store.set_vel(air_blaze, Vec3::new(0.0, -0.5, 0.0));
         let mut no_aggro_rules = MobRules::default();
-        no_aggro_rules.untargetable.insert(Uuid::from_u128(0xB1A4));
+        std::sync::Arc::make_mut(&mut no_aggro_rules.untargetable).insert(Uuid::from_u128(0xB1A4));
         let high_target = [Target {
             uuid: Uuid::from_u128(0xB1A4),
             pos: Vec3::new(10.5, 86.0, 0.5),
@@ -9630,7 +9629,7 @@ mod tests {
         let throw_for = |dist: f64, snapshot: PlayerSnapshot| -> Option<(Vec3, mob::WitchPotion)> {
             let (mut store, _) = one_mob(MobKind::Witch, 0.5);
             let mut rules = MobRules::default();
-            rules.player_info.insert(target_id, snapshot);
+            std::sync::Arc::make_mut(&mut rules.player_info).insert(target_id, snapshot);
             let targets = [Target {
                 uuid: target_id,
                 pos: Vec3::new(0.5 + dist, 64.0, 0.5),
@@ -9675,7 +9674,7 @@ mod tests {
         let mut saw_weakness = false;
         let (mut store, witch) = one_mob(MobKind::Witch, 0.5);
         let mut rules = MobRules::default();
-        rules.player_info.insert(
+        std::sync::Arc::make_mut(&mut rules.player_info).insert(
             target_id,
             PlayerSnapshot {
                 health: 6.0,
@@ -9759,7 +9758,7 @@ mod tests {
         let (mut heal_store, heal_witch) = one_mob(MobKind::Witch, 0.5);
         mob::state_mut(&mut heal_store, heal_witch).unwrap().health = 10.0;
         let mut heal_rules = MobRules::default();
-        heal_rules.untargetable.insert(target_id);
+        std::sync::Arc::make_mut(&mut heal_rules.untargetable).insert(target_id);
         let nearby = [Target {
             uuid: target_id,
             pos: Vec3::new(5.5, 64.0, 0.5),
@@ -9821,7 +9820,7 @@ mod tests {
 
         // Gold armor keeps a calm piglin neutral.
         let mut gold_rules = MobRules::default();
-        gold_rules.player_info.insert(
+        std::sync::Arc::make_mut(&mut gold_rules.player_info).insert(
             player,
             PlayerSnapshot {
                 wearing_gold: true,
@@ -10487,7 +10486,7 @@ mod tests {
             &mut rng,
         ));
         let mut rules_watched = MobRules::default();
-        rules_watched.gazes.insert(
+        std::sync::Arc::make_mut(&mut rules_watched.gazes).insert(
             player_id,
             crate::enderman::Gaze {
                 look: Vec3::new(-1.0, 0.0, 0.0),

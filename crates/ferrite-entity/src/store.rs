@@ -416,6 +416,11 @@ impl EntityStore {
         &self.flags
     }
 
+    /// The data column in dense order, parallel to [`EntityStore::keys`].
+    pub fn data_slice(&self) -> &[EntityData] {
+        &self.data
+    }
+
     /// Dense slices needed by the entity tracker, allowing parallel disjoint iteration.
     pub fn tracking_slices_mut(&mut self) -> (&[Vec3], &[Vec3], &mut [Flags], &mut [EntityData]) {
         (&self.pos, &self.vel, &mut self.flags, &mut self.data)
@@ -449,6 +454,17 @@ impl EntityStore {
         self.dense(key).map(|i| &mut self.data[i])
     }
 
+    /// [`EntityStore::set_vel`] for a dense index the caller already resolved with
+    /// [`EntityStore::dense`].
+    pub fn set_vel_at(&mut self, dense: usize, vel: Vec3) {
+        self.vel[dense] = vel;
+    }
+
+    /// Overwrites the flags column at a dense index resolved with [`EntityStore::dense`].
+    pub fn set_flags_at(&mut self, dense: usize, flags: Flags) {
+        self.flags[dense] = flags;
+    }
+
     pub fn set_vel(&mut self, key: EntityKey, vel: Vec3) {
         if let Some(i) = self.dense(key) {
             self.vel[i] = vel;
@@ -458,6 +474,11 @@ impl EntityStore {
     /// Moves an entity, keeping its box and section listing in step.
     pub fn set_pos(&mut self, key: EntityKey, pos: Vec3) {
         let Some(i) = self.dense(key) else { return };
+        self.set_pos_at(key, i, pos);
+    }
+
+    /// [`EntityStore::set_pos`] for a dense index the caller already resolved.
+    pub fn set_pos_at(&mut self, key: EntityKey, i: usize, pos: Vec3) {
         self.pos[i] = pos;
         self.bbox[i] = self.data[i].bounding_box(pos);
         let cell = Cell::containing(pos);

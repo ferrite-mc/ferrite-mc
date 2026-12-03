@@ -7,7 +7,6 @@ use crate::physics::BlockGetter;
 use crate::rng::Rng;
 use crate::{EntityKey, EntityStore};
 use ferrite_math::Vec3;
-use std::collections::HashSet;
 use uuid::Uuid;
 
 /// Vanilla `Cat$CatRelaxOnOwnerGoal`/`CatLieOnBlockGoal` move speed (`1.1`).

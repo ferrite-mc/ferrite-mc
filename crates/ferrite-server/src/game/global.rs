@@ -1384,9 +1384,11 @@ impl GlobalRegion {
             let input = Arc::get_mut(&mut self.tick_input)
                 .expect("global tracking workers hold no lingering input reference");
             input.players.clear();
-            input.players.extend(self.players.values().map(|p| {
-                TickPlayer::from_player(p, p.slot)
-            }));
+            input.players.extend(
+                self.players
+                    .values()
+                    .map(|p| TickPlayer::from_player(p, p.slot)),
+            );
             for (_, mut bucket) in input.grid.drain() {
                 bucket.clear();
                 input.grid_pool.push(bucket);
@@ -1423,7 +1425,10 @@ impl GlobalRegion {
                 input.shared_moves.resize_with(input.players.len(), || None);
             }
             for (i, p) in input.players.iter().enumerate() {
-                let prev = self.last_poses.get(p.slot as usize).and_then(Option::as_ref);
+                let prev = self
+                    .last_poses
+                    .get(p.slot as usize)
+                    .and_then(Option::as_ref);
                 let cur_tracked = TrackedPose::from(p);
                 let changed = input.full_scan || prev.is_none_or(|last| *last != cur_tracked);
                 input.observer_dirty[i] = changed;
