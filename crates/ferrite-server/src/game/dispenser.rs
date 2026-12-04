@@ -96,7 +96,22 @@ pub enum Action {
         velocity: [f64; 3],
         stack: ItemStack,
     },
-    /// Nothing could move (empty, or a blocked facing side).
+    /// Several effects of one dispense (a bucket placed and its empty remainder ejected).
+    Many(Vec<Action>),
+    /// A TNT block or item lit at the block: it becomes a primed TNT entity.
+    PrimeTnt { pos: [i32; 3] },
+    /// Bone meal grew something at `at`: the blocks that changed, and a stage-1 sapling the region
+    /// has to grow into a tree.
+    BoneMeal {
+        at: [i32; 3],
+        changed: Vec<[i32; 3]>,
+        tree: Option<[i32; 3]>,
+    },
+    /// The behaviour had nothing to act on (the failure click, `DispenserBlock` `1001`).
+    Failed,
+    /// The dispenser had no item to give (vanilla plays only the failure click).
+    Empty,
+    /// Nothing could move (a blocked facing side).
     Nothing,
 }
 
@@ -287,7 +302,11 @@ pub fn dispense(source: &AnvilChunkSource, pos: [i32; 3], kind: Kind) -> Action 
     let target = [pos[0] + offset[0], pos[1] + offset[1], pos[2] + offset[2]];
     let mut data = load(source, pos);
     let Some(slot) = first_slot(&data.items) else {
-        return Action::Nothing;
+        return if kind == Kind::Crafter {
+            Action::Nothing
+        } else {
+            Action::Empty
+        };
     };
     let name = data.items[slot]
         .name()
@@ -400,6 +419,10 @@ pub fn dispense(source: &AnvilChunkSource, pos: [i32; 3], kind: Kind) -> Action 
         return eject(&mut data, source, pos, kind, slot, offset);
     }
 
+    if let Some(action) = special(source, pos, kind, &mut data, slot, &name, target) {
+        return action;
+    }
+
     let action = match name.as_str() {
         "arrow" => Action::Arrow {
             pos: center(pos, offset),
@@ -468,6 +491,252 @@ pub fn dispense(source: &AnvilChunkSource, pos: [i32; 3], kind: Kind) -> Action 
     }
     store(source, pos, kind, &data);
     action
+}
+
+/// Reads the facing block's state.
+fn state_at(source: &AnvilChunkSource, pos: [i32; 3]) -> Option<u16> {
+    source
+        .block(pos[0], pos[1], pos[2])
+        .and_then(|state| u16::try_from(state).ok())
+}
+
+/// Fire placement checks over a bare chunk source.
+struct SourceFire<'a>(&'a AnvilChunkSource);
+
+impl super::fire::FireWorld for SourceFire<'_> {
+    fn block(&self, x: i32, y: i32, z: i32) -> Option<u16> {
+        state_at(self.0, [x, y, z])
+    }
+    fn set_block(&mut self, x: i32, y: i32, z: i32, state: u16) {
+        let _ = self.0.set_block(x, y, z, u32::from(state));
+    }
+    fn owns(&self, _x: i32, _z: i32) -> bool {
+        true
+    }
+}
+
+/// Vanilla `DefaultDispenseItemBehavior.consumeWithRemainder`: one item is used up and its
+/// remainder (an empty bucket) takes its place, joins another stack, or is ejected.
+fn consume_with_remainder(
+    data: &mut DispenserData,
+    slot: usize,
+    remainder: ItemStack,
+    pos: [i32; 3],
+    offset: [i32; 3],
+) -> Option<Action> {
+    data.items[slot].count -= 1;
+    if data.items[slot].count <= 0 {
+        data.items[slot] = remainder;
+        return None;
+    }
+    let left = super::hopper::insert(&mut data.items, remainder)?;
+    Some(Action::Drop {
+        pos: center(pos, offset),
+        velocity: [
+            f64::from(offset[0]) * 0.2,
+            f64::from(offset[1]) * 0.2,
+            f64::from(offset[2]) * 0.2,
+        ],
+        stack: left,
+    })
+}
+
+fn with_remainder(
+    source: &AnvilChunkSource,
+    pos: [i32; 3],
+    kind: Kind,
+    data: &mut DispenserData,
+    slot: usize,
+    remainder: &str,
+    first: Action,
+) -> Action {
+    let offset = facing(source, pos).unwrap_or([0, 1, 0]);
+    let leftover = ItemStack::from_name(remainder)
+        .and_then(|bucket| consume_with_remainder(data, slot, bucket, pos, offset));
+    store(source, pos, kind, data);
+    match leftover {
+        Some(drop) => Action::Many(vec![first, drop]),
+        None => first,
+    }
+}
+
+/// Vanilla `DispenseItemBehavior` entries that act on the facing block: buckets, flint and
+/// steel, bone meal, TNT and glowstone. `None` means the item has no such behaviour here (or it
+/// does not apply), so the caller falls back to the default: the item is ejected.
+fn special(
+    source: &AnvilChunkSource,
+    pos: [i32; 3],
+    kind: Kind,
+    data: &mut DispenserData,
+    slot: usize,
+    name: &str,
+    target: [i32; 3],
+) -> Option<Action> {
+    let state = state_at(source, target)?;
+    let (block, props) = blocks::state(state)?;
+    let block_flags = ferrite_data::block_props::get(state);
+    match name {
+        // `BucketItem.emptyContents`: fluid goes into air or a replaceable block.
+        "water_bucket" | "lava_bucket" | "powder_snow_bucket" => {
+            if !(block_flags.is_air || block_flags.replaceable) {
+                return None;
+            }
+            let placed = blocks::default_state(match name {
+                "water_bucket" => "water",
+                "lava_bucket" => "lava",
+                _ => "powder_snow",
+            })?;
+            Some(with_remainder(
+                source,
+                pos,
+                kind,
+                data,
+                slot,
+                "minecraft:bucket",
+                Action::PlaceBlock {
+                    pos: target,
+                    state: placed,
+                },
+            ))
+        }
+        // `BucketPickup.pickupBlock`: a source block of water or lava, or powder snow.
+        "bucket" => {
+            let source_block = props.iter().any(|(k, v)| *k == "level" && *v == "0");
+            let filled = match block {
+                "minecraft:water" if source_block => "minecraft:water_bucket",
+                "minecraft:lava" if source_block => "minecraft:lava_bucket",
+                "minecraft:powder_snow" => "minecraft:powder_snow_bucket",
+                _ => return None,
+            };
+            let air = blocks::default_state("air")?;
+            Some(with_remainder(
+                source,
+                pos,
+                kind,
+                data,
+                slot,
+                filled,
+                Action::PlaceBlock {
+                    pos: target,
+                    state: air,
+                },
+            ))
+        }
+        // `FlintAndSteelItem` behaviour: fire on a valid spot, a candle or campfire lit, TNT primed.
+        "flint_and_steel" => {
+            let fire = SourceFire(source);
+            let action = if super::fire::can_be_placed_at(&fire, target) {
+                let soul_base =
+                    blocks::state(state_at(source, [target[0], target[1] - 1, target[2]])?)
+                        .is_some_and(|(below, _)| {
+                            matches!(below, "minecraft:soul_sand" | "minecraft:soul_soil")
+                        });
+                let fire_state =
+                    blocks::default_state(if soul_base { "soul_fire" } else { "fire" })?;
+                Action::PlaceBlock {
+                    pos: target,
+                    state: fire_state,
+                }
+            } else if (block.ends_with("campfire") || block.ends_with("candle"))
+                && props.iter().any(|(k, v)| *k == "lit" && *v == "false")
+                && !props
+                    .iter()
+                    .any(|(k, v)| *k == "waterlogged" && *v == "true")
+            {
+                let mut wanted: Vec<(&str, &str)> = props.to_vec();
+                for entry in &mut wanted {
+                    if entry.0 == "lit" {
+                        entry.1 = "true";
+                    }
+                }
+                Action::PlaceBlock {
+                    pos: target,
+                    state: blocks::state_id(block, &wanted)?,
+                }
+            } else if block == "minecraft:tnt" {
+                Action::Many(vec![
+                    Action::PlaceBlock {
+                        pos: target,
+                        state: blocks::default_state("air")?,
+                    },
+                    Action::PrimeTnt { pos: target },
+                ])
+            } else {
+                return Some(Action::Failed);
+            };
+            // `hurtAndBreak(1)`: the item takes one point of damage, and the last one breaks it.
+            let item = &mut data.items[slot];
+            let worn = item.damage() + 1;
+            if item.max_damage().is_some_and(|max| worn >= max) {
+                *item = ItemStack::empty();
+            } else {
+                item.components.insert(
+                    ferrite_item::component_ids::DAMAGE,
+                    ferrite_item::Component::Damage(worn),
+                );
+            }
+            store(source, pos, kind, data);
+            Some(action)
+        }
+        // `BoneMealItem.growCrop`; a failure keeps the item.
+        "bone_meal" => {
+            let seed = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.as_nanos() as u64)
+                ^ (pos[0] as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15)
+                ^ (pos[2] as u64);
+            let mut rng = Rng::new(seed);
+            let Some(outcome) =
+                super::special_items::apply_bone_meal(source, target, state, &mut rng)
+            else {
+                return Some(Action::Failed);
+            };
+            data.items[slot].count -= 1;
+            if data.items[slot].count <= 0 {
+                data.items[slot] = ItemStack::empty();
+            }
+            store(source, pos, kind, data);
+            Some(Action::BoneMeal {
+                at: target,
+                changed: outcome.changes.iter().map(|(at, _)| *at).collect(),
+                tree: outcome.grow_tree,
+            })
+        }
+        // `TNT`: a primed TNT appears at the facing block, whatever is there.
+        "tnt" => {
+            data.items[slot].count -= 1;
+            if data.items[slot].count <= 0 {
+                data.items[slot] = ItemStack::empty();
+            }
+            store(source, pos, kind, data);
+            Some(Action::PrimeTnt { pos: target })
+        }
+        // A respawn anchor takes the glowstone as a charge; anything else ejects it.
+        "glowstone" => {
+            if block != "minecraft:respawn_anchor" {
+                return None;
+            }
+            let charges: u8 = props
+                .iter()
+                .find(|(k, _)| *k == "charges")
+                .and_then(|(_, v)| v.parse().ok())?;
+            if charges >= 4 {
+                return None;
+            }
+            let next = (charges + 1).to_string();
+            let charged = super::blocks::with_props(state, &[("charges", next.as_str())])?;
+            data.items[slot].count -= 1;
+            if data.items[slot].count <= 0 {
+                data.items[slot] = ItemStack::empty();
+            }
+            store(source, pos, kind, data);
+            Some(Action::PlaceBlock {
+                pos: target,
+                state: charged,
+            })
+        }
+        _ => None,
+    }
 }
 
 fn one(stack: ItemStack) -> ItemStack {
@@ -666,11 +935,8 @@ mod tests {
         assert!(load(&source, [4, 66, 4]).items.iter().all(|s| s.is_empty()));
         let target = block_container::load_slots(&source, [4, 65, 4], 27);
         assert_eq!(target[0].name(), Some("minecraft:stone"));
-        // Empty droppers do nothing.
-        assert_eq!(
-            dispense(&source, [4, 66, 4], Kind::Dropper),
-            Action::Nothing
-        );
+        // Empty droppers click (1001) and move nothing.
+        assert_eq!(dispense(&source, [4, 66, 4], Kind::Dropper), Action::Empty);
     }
 
     /// A dropper outside the simulation distance ignores its rising redstone edge; the pulse
@@ -780,6 +1046,76 @@ mod tests {
             dispense(&source, [7, 70, 7], Kind::Dispenser),
             Action::Fire { velocity, .. } if velocity[0] > 0.0 && velocity[1] == 0.0
         ));
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn buckets_place_and_pick_up_fluids_and_the_empty_one_remains() {
+        let source = loaded().await;
+        source
+            .set_block(7, 70, 7, state("dispenser", "east"))
+            .unwrap();
+        put(&source, [7, 70, 7], Kind::Dispenser, "water_bucket");
+        let action = dispense(&source, [7, 70, 7], Kind::Dispenser);
+        assert!(matches!(
+            action,
+            Action::PlaceBlock {
+                pos: [8, 70, 7],
+                ..
+            }
+        ));
+        let items = load(&source, [7, 70, 7]).items;
+        assert_eq!(items[0].name(), Some("minecraft:bucket"));
+
+        // A source of water goes into an empty bucket.
+        let water = blocks::default_state("water").unwrap();
+        source.set_block(8, 70, 7, u32::from(water)).unwrap();
+        let action = dispense(&source, [7, 70, 7], Kind::Dispenser);
+        assert!(matches!(
+            action,
+            Action::PlaceBlock {
+                pos: [8, 70, 7],
+                ..
+            }
+        ));
+        assert_eq!(
+            load(&source, [7, 70, 7]).items[0].name(),
+            Some("minecraft:water_bucket")
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn tnt_flint_and_glowstone_follow_their_dispense_behaviours() {
+        let source = loaded().await;
+        source
+            .set_block(7, 70, 7, state("dispenser", "east"))
+            .unwrap();
+        put(&source, [7, 70, 7], Kind::Dispenser, "tnt");
+        assert_eq!(
+            dispense(&source, [7, 70, 7], Kind::Dispenser),
+            Action::PrimeTnt { pos: [8, 70, 7] }
+        );
+        assert!(load(&source, [7, 70, 7]).items.iter().all(|s| s.is_empty()));
+
+        // Flint and steel against stone has nothing to light: the failure click, item kept.
+        source
+            .set_block(8, 70, 7, u32::from(blocks::state_id("stone", &[]).unwrap()))
+            .unwrap();
+        put(&source, [7, 70, 7], Kind::Dispenser, "flint_and_steel");
+        assert_eq!(
+            dispense(&source, [7, 70, 7], Kind::Dispenser),
+            Action::Failed
+        );
+        assert_eq!(load(&source, [7, 70, 7]).items[0].count, 1);
+
+        // An empty dispenser clicks too.
+        put(&source, [7, 70, 7], Kind::Dispenser, "stone");
+        let mut data = load(&source, [7, 70, 7]);
+        data.items = vec![ItemStack::empty(); data.items.len()];
+        store(&source, [7, 70, 7], Kind::Dispenser, &data);
+        assert_eq!(
+            dispense(&source, [7, 70, 7], Kind::Dispenser),
+            Action::Empty
+        );
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

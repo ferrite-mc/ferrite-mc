@@ -19135,8 +19135,74 @@ impl Region {
             let world = super::fluid::RegionFluidWorld::new(source, held_chunks, &ctx.tracking);
             dispensers.tick_in(source, redstone, &world, ticking)
         };
-        for (_, action) in actions {
+        for (dispenser, action) in actions {
+            self.dispense_effects(ctx, source, dispenser, &action);
+            self.apply_dispense(ctx, action);
+        }
+    }
+
+    /// Vanilla `DispenserBlock.dispenseFrom` events: `1000` click on success, `1001` when
+    /// nothing was dispensed, and `2000` smoke in the facing direction.
+    fn dispense_effects(
+        &self,
+        ctx: &TickContext,
+        source: &super::anvil::AnvilChunkSource,
+        at: [i32; 3],
+        action: &super::dispenser::Action,
+    ) {
+        use super::dispenser::Action;
+        let event = |event: i32, data: i32| {
+            let _ = ctx.signals.send(Signal::LevelEvent {
+                dimension: ctx.dimension,
+                event,
+                at,
+                data,
+                global: false,
+            });
+        };
+        if matches!(action, Action::Failed | Action::Empty) {
+            event(1001, 0);
+            return;
+        }
+        event(1000, 0);
+        if let Some(d) = super::dispenser::facing(source, at) {
+            let data = match d {
+                [0, -1, 0] => 0,
+                [0, 1, 0] => 1,
+                [0, 0, -1] => 2,
+                [0, 0, 1] => 3,
+                [-1, 0, 0] => 4,
+                _ => 5,
+            };
+            event(2000, data);
+        }
+    }
+
+    fn apply_dispense(&mut self, ctx: &TickContext, action: super::dispenser::Action) {
+        {
             match action {
+                super::dispenser::Action::Many(list) => {
+                    for each in list {
+                        self.apply_dispense(ctx, each);
+                    }
+                }
+                super::dispenser::Action::PrimeTnt { pos } => self.spawn_tnt(pos, 80),
+                super::dispenser::Action::BoneMeal { at, changed, tree } => {
+                    for pos in changed {
+                        self.updates.block_changed(pos);
+                    }
+                    if let Some(tree) = tree {
+                        self.random_ticks.bone_meal.push(tree);
+                    }
+                    let _ = ctx.signals.send(Signal::LevelEvent {
+                        dimension: ctx.dimension,
+                        event: 1505,
+                        at,
+                        data: 15,
+                        global: false,
+                    });
+                }
+                super::dispenser::Action::Failed | super::dispenser::Action::Empty => {}
                 super::dispenser::Action::Arrow { pos, velocity } => {
                     let record = ferrite_entity::arrow::new_arrow(
                         ferrite_math::Vec3::new(pos[0], pos[1], pos[2]),
