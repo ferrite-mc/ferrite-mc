@@ -769,6 +769,12 @@ pub(super) fn entity_to_nbt(record: &EntityRecord) -> Option<Compound> {
                 c.insert("ignited".into(), Tag::Byte(1));
             }
         }
+        if matches!(
+            mob.kind,
+            MobKind::Zombie | MobKind::Husk | MobKind::Drowned | MobKind::ZombieVillager
+        ) {
+            c.insert("CanBreakDoors".into(), Tag::Byte(mob.can_break_doors as i8));
+        }
         if matches!(mob.kind, MobKind::Zombie | MobKind::Husk) && mob.in_water_time > 0 {
             c.insert("InWaterTime".into(), Tag::Int(i32::from(mob.in_water_time)));
         }
@@ -1356,6 +1362,7 @@ pub fn entity_from_nbt(c: &Compound) -> Option<EntityRecord> {
             );
         }
         if kind.is_zombie_like() {
+            mob.can_break_doors = boolean(c, "CanBreakDoors");
             mob.in_water_time = match c.get("InWaterTime") {
                 Some(Tag::Int(t)) if *t > 0 => (*t).min(i32::from(u16::MAX)) as u16,
                 _ => 0,
@@ -2496,6 +2503,7 @@ mod tests {
             m.equipment[5] = helmet;
             m.equipment[mob::MAIN_HAND as usize] = sword;
             m.in_water_time = 250;
+            m.can_break_doors = true;
         }
         // `new_mob` may have rolled a vanilla weapon or armor stack (5% on Hard); explicit
         // stacks outrank the packed ids, so clear them to keep this test deterministic.
@@ -2522,6 +2530,7 @@ mod tests {
         assert_eq!(lz.equipment[5], helmet);
         assert_eq!(lz.equipment[mob::MAIN_HAND as usize], sword);
         assert_eq!(lz.in_water_time, 250);
+        assert!(lz.can_break_doors, "CanBreakDoors survives a save");
         let lc = loaded[1].data.mob.as_ref().unwrap();
         assert!(lc.ignited);
         assert_eq!((lc.fuse, lc.explosion_radius), (12, 5));

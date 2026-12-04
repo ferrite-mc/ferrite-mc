@@ -511,3 +511,8 @@ interpreted (every 2 s, with the native watcher). A changed jar is analysed agai
 (`DynamicPluginHooks::reload_interpreted`, which also refreshes client command trees); a removed or no longer
 convertible jar is unloaded (`unload_interpreted`). A new jar dropped in while running still needs a restart
 (the build attempt and analysis only run at startup).
+
+Zombie door breaking (2026-12-04): checked against CFR `Zombie.finalizeSpawn` / `BreakDoorGoal`. `CanBreakDoors` was
+never saved or loaded (a door-breaker lost the ability on restart); now both. Natural spawns roll it with
+`nextFloat() < specialMultiplier * 0.1` in `region.rs` (it was a flat 10%; `/summon` and other `new_mob` paths still
+use the flat 10%). `BreakDoorGoal` itself matches (240 ticks, Hard only, `mobGriefing`, closed door).

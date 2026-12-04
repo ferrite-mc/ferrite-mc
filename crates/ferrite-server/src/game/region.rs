@@ -10185,6 +10185,14 @@ impl Region {
                 moon as f32,
             );
             mob::apply_default_armor(&mut record.data, &mut self.rng, hard, special);
+            // `Zombie.finalizeSpawn`: `random.nextFloat() < difficultyModifier * 0.1`.
+            if matches!(
+                kind,
+                Some(MobKind::Zombie | MobKind::Husk | MobKind::Drowned | MobKind::ZombieVillager)
+            ) && let Some(state) = record.data.mob.as_mut()
+            {
+                state.can_break_doors = self.rng.next_f32() < special * 0.1;
+            }
             if kind == Some(MobKind::Spider)
                 && let Some(effect) =
                     ferrite_entity::spider::random_spawn_effect(&mut self.rng, rules.hard)
