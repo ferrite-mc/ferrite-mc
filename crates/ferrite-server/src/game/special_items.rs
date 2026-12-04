@@ -154,7 +154,7 @@ pub fn apply_bone_meal(
         }
         "minecraft:sweet_berry_bush" => return set_age(3, 1),
         "minecraft:cocoa" => return set_age(2, 1),
-        "minecraft:pitcher_crop" => return set_age(4, 2),
+        "minecraft:pitcher_crop" => return grow_pitcher(source, pos, state),
         _ => {}
     }
     let hanging = property(state, "hanging") == Some("true");
@@ -180,6 +180,64 @@ pub fn apply_bone_meal(
         return Some(grass_spread(source, pos, rng));
     }
     None
+}
+
+/// `PitcherCropBlock.performBonemeal`: the lower half ages by one (clicking the upper half works
+/// too), and from age 3 on the upper half is placed above when that cell is air or a pitcher
+/// crop. The light check of `canGrow` is not applied.
+fn grow_pitcher(source: &AnvilChunkSource, pos: [i32; 3], state: u16) -> Option<BoneMeal> {
+    let read = |p: [i32; 3]| {
+        source
+            .block(p[0], p[1], p[2])
+            .and_then(|s| u16::try_from(s).ok())
+    };
+    let (lower_pos, lower) = if property(state, "half") == Some("upper") {
+        let below = [pos[0], pos[1] - 1, pos[2]];
+        let below_state = read(below)?;
+        if ferrite_data::blocks::state(below_state)?.0 != "minecraft:pitcher_crop"
+            || property(below_state, "half") != Some("lower")
+        {
+            return None;
+        }
+        (below, below_state)
+    } else {
+        (pos, state)
+    };
+    let age = crop_age(lower);
+    if age >= 4 {
+        return None;
+    }
+    let next = age + 1;
+    let upper_pos = [lower_pos[0], lower_pos[1] + 1, lower_pos[2]];
+    if next >= 3 {
+        let above = read(upper_pos)?;
+        let free = ferrite_data::block_props::get(above).is_air
+            || ferrite_data::blocks::state(above)?.0 == "minecraft:pitcher_crop";
+        if !free {
+            return None;
+        }
+    }
+    let age_str = next.to_string();
+    let new_lower = with_props(lower, &[("age", age_str.as_str())])?;
+    let _ = source.set_block(
+        lower_pos[0],
+        lower_pos[1],
+        lower_pos[2],
+        u32::from(new_lower),
+    );
+    let mut outcome = BoneMeal::default();
+    outcome.changes.push((lower_pos, new_lower));
+    if next >= 3 {
+        let new_upper = with_props(new_lower, &[("half", "upper")])?;
+        let _ = source.set_block(
+            upper_pos[0],
+            upper_pos[1],
+            upper_pos[2],
+            u32::from(new_upper),
+        );
+        outcome.changes.push((upper_pos, new_upper));
+    }
+    Some(outcome)
 }
 
 /// `GrassBlock.performBonemeal`: 128 random walks over the surrounding grass blocks, each
@@ -483,5 +541,25 @@ mod tests {
         let before = source.block(6, 64, 6);
         apply_bone_meal(&source, [6, 63, 6], grass, &mut rng).unwrap();
         assert_eq!(source.block(6, 64, 6), before);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn bone_meal_grows_a_pitcher_crop_one_stage_and_adds_the_upper_half_from_age_three() {
+        let source = world().await;
+        let mut rng = ferrite_entity::Rng::new(4);
+        let id = |age: &str, half: &str| {
+            ferrite_data::blocks::state_id("pitcher_crop", &[("age", age), ("half", half)]).unwrap()
+        };
+        let _ = source.set_block(2, 64, 2, u32::from(id("1", "lower")));
+        let grown = apply_bone_meal(&source, [2, 64, 2], id("1", "lower"), &mut rng).unwrap();
+        assert_eq!(grown.changes.len(), 1);
+        assert_eq!(property(grown.changes[0].1, "age"), Some("2"));
+        let grown = apply_bone_meal(&source, [2, 64, 2], id("2", "lower"), &mut rng).unwrap();
+        assert_eq!(grown.changes.len(), 2);
+        assert_eq!(property(grown.changes[1].1, "half"), Some("upper"));
+        // Blocked above: nothing grows.
+        let stone = ferrite_data::blocks::default_state("stone").unwrap();
+        let _ = source.set_block(5, 65, 5, u32::from(stone));
+        assert!(apply_bone_meal(&source, [5, 64, 5], id("2", "lower"), &mut rng).is_none());
     }
 }
