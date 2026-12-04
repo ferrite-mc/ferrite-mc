@@ -416,3 +416,13 @@ Blocks / IO / network:
 - `getPosAway` flee spots roll a height of up to 7 blocks and are checked for ground, fluid and fire.
 - Still open from the AI list: creeper/skeleton "approximations" (no decompiled sources to compare),
   the natural-spawn census (previous two ticks' snapshot, needs a cross-region barrier).
+
+## 9. Known flaky tests (2026-12-04)
+
+Under a full parallel `cargo test -p ferrite-server --lib` run (about 215 s) these fail intermittently and pass alone:
+`game::ride::tests::a_vehicle_in_transit_between_regions_keeps_its_rider_for_a_short_grace`,
+`game::ride::tests::a_vehicle_that_leaves_detaches_its_passenger_instead_of_orphaning_it`,
+`game::integration::four_crystals_respawn_the_dragon_through_the_full_sequence`,
+`game::integration::two_bots_move_stream_chat_and_disconnect`. The ride ones share the global `RIDES` table;
+`mod.rs` guards `ride::plan` with `test_turn()`, but the region tests that call `ride::mount` (region.rs ~14433,
+~14518, ~14568) do not take it. Giving them the turn lock is the likely fix.
