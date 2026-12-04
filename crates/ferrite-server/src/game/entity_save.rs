@@ -775,6 +775,9 @@ pub(super) fn entity_to_nbt(record: &EntityRecord) -> Option<Compound> {
         ) {
             c.insert("CanBreakDoors".into(), Tag::Byte(mob.can_break_doors as i8));
         }
+        if mob.kind == MobKind::Armadillo && mob.scute_time > 0 {
+            c.insert("scute_time".into(), Tag::Int(mob.scute_time));
+        }
         if matches!(mob.kind, MobKind::Zombie | MobKind::Husk) && mob.in_water_time > 0 {
             c.insert("InWaterTime".into(), Tag::Int(i32::from(mob.in_water_time)));
         }
@@ -1360,6 +1363,11 @@ pub fn entity_from_nbt(c: &Compound) -> Option<EntityRecord> {
                 ferrite_entity::creeper::IGNITED_INDEX,
                 ferrite_protocol::packets::play::MetaValue::Boolean(mob.ignited),
             );
+        }
+        if kind == MobKind::Armadillo
+            && let Some(Tag::Int(time)) = c.get("scute_time")
+        {
+            mob.scute_time = *time;
         }
         if kind.is_zombie_like() {
             mob.can_break_doors = boolean(c, "CanBreakDoors");

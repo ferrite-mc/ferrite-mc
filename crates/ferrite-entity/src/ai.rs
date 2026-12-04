@@ -3441,6 +3441,29 @@ pub fn tick_full_with_scratch(
                     }
                 }
                 MobKind::Armadillo => {
+                    // `Armadillo.customServerAiStep`: an adult sheds a scute every 5 to 10
+                    // minutes (`nextInt(6000) + 6000`).
+                    if let Some(state) = mob::state_mut(store, key)
+                        && state.age >= 0
+                    {
+                        if state.scute_time <= 0 {
+                            state.scute_time = rng.next_int(6000) + 6000;
+                        }
+                        state.scute_time -= 1;
+                        if state.scute_time <= 0 {
+                            state.scute_time = rng.next_int(6000) + 6000;
+                            events.push(MobEvent::DropItem {
+                                at: start,
+                                item_name: "minecraft:armadillo_scute",
+                            });
+                            events.push(MobEvent::Sound {
+                                at: start,
+                                sound: "minecraft:entity.armadillo.scute_drop",
+                                volume: 1.0,
+                                pitch: 1.0 + (rng.next_f32() - rng.next_f32()) * 0.2,
+                            });
+                        }
+                    }
                     let threatened = panic > 0
                         || players
                             .iter()
@@ -12417,6 +12440,37 @@ mod tests {
             );
         }
         assert_eq!(store.len(), 20);
+    }
+
+    #[test]
+    fn an_adult_armadillo_sheds_a_scute_after_its_timer_and_a_baby_never_does() {
+        let world = TestWorld::flat(64);
+        let mut rng = Rng::new(21);
+        let mut store = EntityStore::default();
+        let adult = store.insert(new_mob(
+            MobKind::Armadillo,
+            Vec3::new(0.5, 64.0, 0.5),
+            &mut rng,
+        ));
+        let baby = store.insert(new_mob(
+            MobKind::Armadillo,
+            Vec3::new(8.5, 64.0, 0.5),
+            &mut rng,
+        ));
+        mob::state_mut(&mut store, baby).unwrap().age = -24_000;
+        mob::state_mut(&mut store, adult).unwrap().scute_time = 3;
+        mob::state_mut(&mut store, baby).unwrap().scute_time = 3;
+        let mut dropped = 0;
+        for _ in 0..5 {
+            for event in tick_with(&mut store, &world, &[], &mut rng) {
+                if matches!(event, MobEvent::DropItem { item_name, .. } if item_name == "minecraft:armadillo_scute")
+                {
+                    dropped += 1;
+                }
+            }
+        }
+        assert_eq!(dropped, 1);
+        assert!(mob::state(&store, adult).unwrap().scute_time >= 6000 - 3);
     }
 
     #[test]

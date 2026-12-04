@@ -12654,6 +12654,9 @@ impl Region {
                 if self.use_shears_on_mooshroom(uuid, key, name, slot, gamemode) {
                     continue;
                 }
+                if self.use_brush_on_armadillo(uuid, key, name, slot, gamemode) {
+                    continue;
+                }
                 if self.use_shears_on_wolf(uuid, key, name, slot, gamemode) {
                     continue;
                 }
@@ -12923,8 +12926,53 @@ impl Region {
         true
     }
 
+    /// `Armadillo.brushOffScute`: an adult armadillo drops a scute; babies refuse.
+    fn brush_armadillo(&mut self, key: ferrite_entity::EntityKey) -> bool {
+        let Some(state) = mob::state(&self.entities, key).copied() else {
+            return false;
+        };
+        if state.kind != MobKind::Armadillo || state.age < 0 || state.is_dead() {
+            return false;
+        }
+        let Some(pos) = self.entities.pos(key) else {
+            return false;
+        };
+        if let Some(scute) = ferrite_item::ItemStack::from_name("minecraft:armadillo_scute") {
+            let record = item::new_item_stack(
+                ferrite_math::Vec3::new(pos.x, pos.y + 0.3, pos.z),
+                ferrite_math::Vec3::ZERO,
+                &scute,
+                &mut self.rng,
+            );
+            self.entities.insert(record);
+        }
+        self.play_sound_near(pos, "minecraft:entity.armadillo.brush", 1.0, 1.0);
+        true
+    }
+
+    /// A player's brush on an armadillo wears the brush by sixteen.
+    fn use_brush_on_armadillo(
+        &mut self,
+        player: Uuid,
+        key: ferrite_entity::EntityKey,
+        held: &str,
+        slot: usize,
+        gamemode: i32,
+    ) -> bool {
+        if held != "minecraft:brush" || !self.brush_armadillo(key) {
+            return false;
+        }
+        self.wear_tool(player, slot, gamemode, 16);
+        true
+    }
+
     /// Vanilla `ItemStack.hurtAndBreak(1, ...)` for the shears in `slot`; creative keeps them.
     fn wear_shears(&mut self, player: Uuid, slot: usize, gamemode: i32) {
+        self.wear_tool(player, slot, gamemode, 1);
+    }
+
+    /// `ItemStack.hurtAndBreak(amount, ...)` for the tool in `slot`; creative keeps it.
+    fn wear_tool(&mut self, player: Uuid, slot: usize, gamemode: i32, amount: i32) {
         if gamemode == 1 {
             return;
         }
@@ -12934,7 +12982,7 @@ impl Region {
         let stack = p.inventory.get(slot).clone();
         let item = stack.name().map(str::to_owned);
         let max = ferrite_item::item_defaults(stack.item).and_then(|d| d.max_damage);
-        let damage = stack.damage() + 1;
+        let damage = stack.damage() + amount;
         let worn = match max {
             Some(max) if damage >= max => Some(ferrite_item::ItemStack::default()),
             _ => worn_stack(stack, damage),
@@ -19238,7 +19286,7 @@ impl Region {
                 global: false,
             });
         };
-        if matches!(action, Action::Shear { .. }) {
+        if matches!(action, Action::Shear { .. } | Action::Brush { .. }) {
             return;
         }
         if matches!(action, Action::Failed | Action::Empty) {
@@ -19380,6 +19428,31 @@ impl Region {
                     });
                 }
                 super::dispenser::Action::Failed | super::dispenser::Action::Empty => {}
+                super::dispenser::Action::Brush { at } => {
+                    let cell = ferrite_math::AABB::new(
+                        f64::from(at[0]),
+                        f64::from(at[1]),
+                        f64::from(at[2]),
+                        f64::from(at[0]) + 1.0,
+                        f64::from(at[1]) + 1.0,
+                        f64::from(at[2]) + 1.0,
+                    );
+                    let brushed = self
+                        .entities
+                        .query_vec(cell)
+                        .into_iter()
+                        .any(|key| self.brush_armadillo(key));
+                    let _ = ctx.signals.send(Signal::LevelEvent {
+                        dimension: ctx.dimension,
+                        event: if brushed { 1000 } else { 1001 },
+                        at: dispenser,
+                        data: 0,
+                        global: false,
+                    });
+                    if brushed {
+                        super::dispenser::wear_item(source, dispenser, "minecraft:brush", 16);
+                    }
+                }
                 super::dispenser::Action::Shear { at } => {
                     let cell = ferrite_math::AABB::new(
                         f64::from(at[0]),
@@ -29360,6 +29433,32 @@ mod tests {
                 .is_some()
         );
         assert!(!region.equip_from_dispenser([8, 70, 7], &boots, feet));
+    }
+
+    #[test]
+    fn brushing_an_adult_armadillo_drops_a_scute_and_a_baby_refuses() {
+        let mut region = Region::default();
+        let armadillo = mob::new_mob(
+            MobKind::Armadillo,
+            ferrite_math::Vec3::new(8.5, 70.0, 7.5),
+            &mut region.rng,
+        );
+        let adult = region.entities.insert(armadillo);
+        assert!(region.brush_armadillo(adult));
+        let scutes = region
+            .entities
+            .keys()
+            .into_iter()
+            .filter(|&k| {
+                region
+                    .entities
+                    .data(*k)
+                    .is_some_and(|d| d.mob.is_none() && d.kind == ferrite_entity::item::item_type())
+            })
+            .count();
+        assert_eq!(scutes, 1);
+        mob::state_mut(&mut region.entities, adult).unwrap().age = -100;
+        assert!(!region.brush_armadillo(adult));
     }
 
     #[test]

@@ -985,6 +985,8 @@ pub struct MobState {
     pub last_killer: Option<uuid::Uuid>,
     /// Ticks until the next melee attack (`Mob.attackStrengthTicker`-like cooldown).
     pub attack_cooldown: u16,
+    /// Armadillo: ticks until the next shed scute (`Armadillo.scuteTime`); 0 until first rolled.
+    pub scute_time: i32,
     /// Spear charge/retreat state (vanilla `SpearUseGoal`).
     pub spear: crate::spear::SpearUse,
     /// Silverfish: ticks until a hurt one wakes the infested blocks around it (0 = idle).
@@ -1269,6 +1271,7 @@ impl MobState {
             ticks_without_nectar: 0,
             special_cooldown: 0,
             special_timer: 0,
+            scute_time: 0,
             spell_next: [0; 3],
             spell_warmup: 0,
             spell_hold: 0,

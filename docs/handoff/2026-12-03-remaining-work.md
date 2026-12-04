@@ -575,3 +575,7 @@ and none of moss, azalea, kelp, sea pickle, mushrooms, cave vines, big dripleaf,
 - Armor stand gear now lives in the entity's `equipment` (it was a process-global map keyed by
   uuid: never tracked to clients, never saved). Player clicks and dispensers both use it.
   Only the armadillo brush (scutes are not modelled at all) is left of the dispenser list.
+- Armadillos shed a scute every 5-10 minutes (`scute_time`, saved) and can be brushed by a player
+  (brush wears by 16) or a dispenser. The armadillo roll-up AI itself is still the approximation
+  (rolls up whenever a player is within 4 blocks; vanilla `ArmadilloAi` uses
+  vibration/panic/ball-up behaviours).

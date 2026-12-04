@@ -146,6 +146,9 @@ pub enum Action {
         eject: [f64; 3],
         velocity: [f64; 3],
     },
+    /// A brush on whatever stands in the facing block (`BrushItem` dispense): an adult
+    /// armadillo sheds a scute and the brush wears by sixteen.
+    Brush { at: [i32; 3] },
     /// A level event with no block change of its own (honeycomb's wax-on `3003`).
     Event { event: i32, at: [i32; 3], data: i32 },
     /// The behaviour had nothing to act on (the failure click, `DispenserBlock` `1001`).
@@ -589,7 +592,11 @@ fn block_is_air(source: &AnvilChunkSource, pos: [i32; 3]) -> bool {
 
 /// `ItemStack.hurtAndBreak(1)`: one point of damage, and the last point breaks the item.
 fn hurt_and_break(item: &mut ItemStack) {
-    let worn = item.damage() + 1;
+    hurt_and_break_by(item, 1);
+}
+
+fn hurt_and_break_by(item: &mut ItemStack, amount: i32) {
+    let worn = item.damage() + amount;
     if item.max_damage().is_some_and(|max| worn >= max) {
         *item = ItemStack::empty();
     } else {
@@ -602,13 +609,18 @@ fn hurt_and_break(item: &mut ItemStack) {
 
 /// Wears the dispenser's first pair of shears by one (a successful `ShearsDispenseItemBehavior`).
 pub fn wear_shears(source: &AnvilChunkSource, pos: [i32; 3]) {
+    wear_item(source, pos, "minecraft:shears", 1);
+}
+
+/// Wears the dispenser's first `name` item by `amount` points.
+pub fn wear_item(source: &AnvilChunkSource, pos: [i32; 3], name: &str, amount: i32) {
     let mut data = load(source, pos);
     if let Some(slot) = data
         .items
         .iter()
-        .position(|stack| stack.name() == Some("minecraft:shears"))
+        .position(|stack| stack.name() == Some(name))
     {
-        hurt_and_break(&mut data.items[slot]);
+        hurt_and_break_by(&mut data.items[slot], amount);
         store(source, pos, Kind::Dispenser, &data);
     }
 }
@@ -1117,6 +1129,7 @@ fn special(
                 state: placed,
             }]))
         }
+        "brush" => Some(Action::Brush { at: target }),
         // `ShearsDispenseItemBehavior`: a full beehive is harvested here; entities are the region's.
         "shears" => {
             let honey = props.iter().any(|(k, v)| *k == "honey_level" && *v == "5");
@@ -1761,6 +1774,21 @@ mod tests {
             load(&source, [7, 70, 7]).items[0].name(),
             Some("minecraft:honey_bottle")
         );
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_brush_is_left_to_the_region_to_use_on_an_armadillo() {
+        let source = loaded().await;
+        source
+            .set_block(7, 70, 7, state("dispenser", "east"))
+            .unwrap();
+        put(&source, [7, 70, 7], Kind::Dispenser, "brush");
+        assert_eq!(
+            dispense(&source, [7, 70, 7], Kind::Dispenser),
+            Action::Brush { at: [8, 70, 7] }
+        );
+        wear_item(&source, [7, 70, 7], "minecraft:brush", 16);
+        assert_eq!(load(&source, [7, 70, 7]).items[0].damage(), 16);
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
