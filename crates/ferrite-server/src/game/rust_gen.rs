@@ -6375,14 +6375,14 @@ mod tests {
                             if a != b {
                                 wrong += 1;
                                 if let Ok(want) = std::env::var("STRUCTURE_CELLS")
-                                    && want == format!("{a}>{b}")
+                                    && (want == "*" || want == format!("{a}>{b}"))
                                 {
                                     let t = piece
                                         .templates
                                         .first()
                                         .map_or("-", |t| t.location.as_str());
                                     eprintln!(
-                                        "DBGSTRUCTCELL {wx},{y},{wz} piece {piece_index} {t} rot {} bounds {:?}",
+                                        "DBGSTRUCTCELL {wx},{y},{wz} piece {piece_index} {t} rot {} bounds {:?} {a}>{b}",
                                         piece.rotation, piece.bounds
                                     );
                                 }
