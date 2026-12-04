@@ -7416,11 +7416,14 @@ mod tests {
                     };
                     let (_, tag) = ferrite_nbt::binary::read_named(&bytes).unwrap();
 
+                    // `FORTRESS_FULL_ONLY=1` skips chunks whose neighbours had not yet written
+                    // their features into them.
+                    let full_only = std::env::var("FORTRESS_FULL_ONLY").is_ok();
                     if !matches!(&tag, Tag::Compound(c)
                         if matches!(c.get("Status"), Some(Tag::String(s)) if s.ends_with("full")
-                            || s.ends_with("features")
+                            || (!full_only && (s.ends_with("features")
                             || s.ends_with("light")
-                            || s.ends_with("spawn")))
+                            || s.ends_with("spawn")))))
                     {
                         continue;
                     }

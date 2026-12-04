@@ -171,6 +171,8 @@ enum Anchor {
     Absolute(i32),
     AboveBottom(i32),
     BelowTop(i32),
+    /// `VerticalAnchor.aboveBottom`-style anchor relative to the dimension's sea level.
+    RelativeToSeaLevel(i32),
 }
 
 impl Anchor {
@@ -179,6 +181,10 @@ impl Anchor {
             Anchor::Absolute(y) => y,
             Anchor::AboveBottom(offset) => min_y + offset,
             Anchor::BelowTop(offset) => depth - 1 + min_y - offset,
+            // The Nether (0..128) has sea level 32 (lava ocean); the other dimensions 63.
+            Anchor::RelativeToSeaLevel(offset) => {
+                offset + if min_y == 0 && depth == 128 { 32 } else { 63 }
+            }
         }
     }
 }
@@ -246,6 +252,8 @@ enum Predicate {
     WouldSurvive(u16, [i32; 3]),
     HasSturdyFace([i32; 3]),
     Replaceable([i32; 3]),
+    /// `HeightRangePredicate`: the tested block's own y within the resolved anchors.
+    HeightRange(Anchor, Anchor),
     Not(Box<Predicate>),
     AnyOf(Vec<Predicate>),
     AllOf(Vec<Predicate>),
@@ -583,6 +591,18 @@ struct UnderwaterMagma {
     placement_probability: f32,
 }
 
+/// `SteppedColumnClusterFeature` (`small_basalt_columns`, `large_basalt_columns`).
+struct SteppedColumnCluster {
+    block: StateProvider,
+    continue_through: Predicate,
+    can_replace: Predicate,
+    cannot_place_on: Arc<Vec<bool>>,
+    cluster_reach: IntProvider,
+    column_count: IntProvider,
+    column_reach: IntProvider,
+    height: IntProvider,
+}
+
 struct BlockBlob {
     can_place_on: Predicate,
     state: u16,
@@ -746,6 +766,7 @@ enum Kind {
     FreezeTopLayer,
     UnderwaterMagma(UnderwaterMagma),
     BlockBlob(Box<BlockBlob>),
+    SteppedColumnCluster(Box<SteppedColumnCluster>),
     Bamboo(f32),
     Vines,
     MultifaceGrowth(Box<MultifaceGrowth>),
@@ -932,6 +953,9 @@ fn anchor(value: &Value) -> Option<Anchor> {
     if let Some(y) = value["above_bottom"].as_i64() {
         return Some(Anchor::AboveBottom(y as i32));
     }
+    if let Some(y) = value["relative_to_sea_level"].as_i64() {
+        return Some(Anchor::RelativeToSeaLevel(y as i32));
+    }
     value["below_top"]
         .as_i64()
         .map(|y| Anchor::BelowTop(y as i32))
@@ -981,6 +1005,10 @@ fn predicate(value: &Value) -> Option<Predicate> {
         )),
         "has_sturdy_face" => Some(Predicate::HasSturdyFace(offset_of(value))),
         "replaceable" => Some(Predicate::Replaceable(offset_of(value))),
+        "height_range" => Some(Predicate::HeightRange(
+            anchor(&value["min_inclusive"])?,
+            anchor(&value["max_inclusive"])?,
+        )),
         "not" => Some(Predicate::Not(Box::new(predicate(&value["predicate"])?))),
         "any_of" => Some(Predicate::AnyOf(list("predicates")?)),
         "all_of" => Some(Predicate::AllOf(list("predicates")?)),
@@ -1837,6 +1865,18 @@ fn parse_kind(data_root: &Path, value: &Value) -> Option<Kind> {
                 .as_f64()
                 .unwrap_or(0.5) as f32,
         })),
+        "stepped_column_cluster" => {
+            Some(Kind::SteppedColumnCluster(Box::new(SteppedColumnCluster {
+                block: state_provider(Some(data_root), &value["block"])?,
+                continue_through: predicate(&value["continue_through"])?,
+                can_replace: predicate(&value["can_replace"])?,
+                cannot_place_on: tag_bitmap(value["cannot_place_on"].as_str()?)?,
+                cluster_reach: int_provider(&value["cluster_reach"])?,
+                column_count: int_provider(&value["column_count"])?,
+                column_reach: int_provider(&value["column_reach"])?,
+                height: int_provider(&value["height"])?,
+            })))
+        }
         "block_blob" => Some(Kind::BlockBlob(Box::new(BlockBlob {
             can_place_on: predicate(&value["can_place_on"]).unwrap_or(Predicate::True),
             state: super::structure_blocks::parse_state_json(&value["state"])?,
@@ -2740,6 +2780,9 @@ impl World<'_> {
                 Kind::ScatteredOre(ore) => self.place_scattered_ore(ore, random, pos),
                 Kind::UnderwaterMagma(cfg) => self.place_underwater_magma(cfg, random, pos),
                 Kind::BlockBlob(cfg) => self.place_block_blob(cfg, random, pos),
+                Kind::SteppedColumnCluster(cfg) => {
+                    self.place_stepped_column_cluster(cfg, random, pos);
+                }
                 Kind::Bamboo(prob) => self.place_bamboo(*prob, random, pos),
                 Kind::Vines => self.place_vines(pos),
                 Kind::MultifaceGrowth(cfg) => self.place_multiface_growth(cfg, random, pos),
@@ -3237,6 +3280,32 @@ impl World<'_> {
             "minecraft:dead_bush" | "minecraft:short_dry_grass" | "minecraft:tall_dry_grass" => {
                 below.is_some_and(|s| Self::tag_has("minecraft:supports_dry_vegetation", s))
             }
+            // `NetherRootsBlock`, `NetherSproutsBlock` and `NetherFungusBlock`: the block below
+            // must carry the block's own support tag.
+            "minecraft:crimson_roots" => {
+                below.is_some_and(|s| Self::tag_has("minecraft:supports_crimson_roots", s))
+            }
+            "minecraft:warped_roots" => {
+                below.is_some_and(|s| Self::tag_has("minecraft:supports_warped_roots", s))
+            }
+            "minecraft:nether_sprouts" => {
+                below.is_some_and(|s| Self::tag_has("minecraft:supports_nether_sprouts", s))
+            }
+            "minecraft:crimson_fungus" => {
+                below.is_some_and(|s| Self::tag_has("minecraft:supports_crimson_fungus", s))
+            }
+            "minecraft:warped_fungus" => {
+                below.is_some_and(|s| Self::tag_has("minecraft:supports_warped_fungus", s))
+            }
+            // `SoulFireBlock.canSurviveOnBlock`.
+            "minecraft:soul_fire" => {
+                below.is_some_and(|s| Self::tag_has("minecraft:soul_fire_base_blocks", s))
+            }
+            // `FireBlock.canSurvive`: a sturdy top face below, or any flammable neighbour (the
+            // Nether's blocks do not burn, so only the sturdy face is ported).
+            "minecraft:fire" => {
+                below.is_some_and(|s| ferrite_data::block_props::get(s).full_collision)
+            }
             "minecraft:azalea" | "minecraft:flowering_azalea" => {
                 below.is_some_and(|s| Self::tag_has("minecraft:supports_azalea", s))
             }
@@ -3325,6 +3394,13 @@ impl World<'_> {
             Predicate::Replaceable(by) => self
                 .block_at(pos[0] + by[0], pos[1] + by[1], pos[2] + by[2])
                 .is_some_and(|s| ferrite_data::block_props::get(s).replaceable),
+            Predicate::HeightRange(min, max) => {
+                let (lo, hi) = (
+                    min.resolve(self.min_y, self.depth),
+                    max.resolve(self.min_y, self.depth),
+                );
+                pos[1] >= lo && pos[1] <= hi
+            }
             Predicate::Not(inner) => !self.test(inner, pos),
             Predicate::AnyOf(list) => list.iter().any(|p| self.test(p, pos)),
             Predicate::AllOf(list) => list.iter().all(|p| self.test(p, pos)),
@@ -3729,9 +3805,7 @@ impl World<'_> {
         for (layer, h) in col.layers.iter().zip(heights) {
             for _ in 0..h {
                 let state = self.sample_provider(&layer.state, random, pos);
-                if let Some(at) = self.index(pos[0], pos[1], pos[2]) {
-                    self.blocks[at] = state;
-                }
+                self.set_world_block(pos[0], pos[1], pos[2], state);
                 pos[1] += col.direction;
             }
         }
@@ -4276,6 +4350,123 @@ impl World<'_> {
                     });
                     if !adj_air_or_water && let Some(at) = self.index(wx, wy, wz) {
                         self.blocks[at] = magma;
+                    }
+                }
+            }
+        }
+    }
+
+    /// `SteppedColumnClusterFeature.canPlaceAt`.
+    fn stepped_can_place_at(&self, cfg: &SteppedColumnCluster, pos: [i32; 3]) -> bool {
+        if !self.test(&cfg.can_replace, pos) {
+            return false;
+        }
+        self.block_at(pos[0], pos[1] - 1, pos[2]).is_some_and(|s| {
+            !ferrite_data::block_props::get(s).is_air
+                && !cfg
+                    .cannot_place_on
+                    .get(usize::from(s))
+                    .copied()
+                    .unwrap_or(false)
+        })
+    }
+
+    /// `SteppedColumnClusterFeature.place`: `BlockPos.randomBetweenClosed` over the cluster, each
+    /// column placed by `placeColumn`.
+    fn place_stepped_column_cluster(
+        &mut self,
+        cfg: &SteppedColumnCluster,
+        random: &mut WorldgenRandom,
+        origin: [i32; 3],
+    ) {
+        if !self.stepped_can_place_at(cfg, origin) {
+            return;
+        }
+        let height = cfg.height.sample(random);
+        let reach = height.min(cfg.cluster_reach.sample(random));
+        let count = cfg.column_count.sample(random);
+        let width = 2 * reach + 1;
+        for _ in 0..count {
+            let pos = [
+                origin[0] - reach + random.next_i32_bound(width),
+                origin[1] + random.next_i32_bound(1),
+                origin[2] - reach + random.next_i32_bound(width),
+            ];
+            let dist = (pos[0] - origin[0]).abs()
+                + (pos[1] - origin[1]).abs()
+                + (pos[2] - origin[2]).abs();
+            let blocks_y = height - dist;
+            if blocks_y < 0 {
+                continue;
+            }
+            let column_reach = cfg.column_reach.sample(random);
+            self.place_stepped_column(cfg, random, pos, blocks_y, column_reach);
+        }
+    }
+
+    /// `SteppedColumnClusterFeature.placeColumn` (with `findSurface` and `findAir`).
+    fn place_stepped_column(
+        &mut self,
+        cfg: &SteppedColumnCluster,
+        random: &mut WorldgenRandom,
+        origin: [i32; 3],
+        column_height: i32,
+        reach: i32,
+    ) {
+        // `BlockPos.betweenClosed` walks x fastest, then y, then z.
+        for dz in -reach..=reach {
+            for dx in -reach..=reach {
+                let pos = [origin[0] + dx, origin[1], origin[2] + dz];
+                let step_limit = dx.abs() + dz.abs();
+                let mut cursor = pos;
+                let found = if self.test(&cfg.can_replace, pos) {
+                    // `findSurface`
+                    let mut limit = step_limit;
+                    let mut found = false;
+                    while cursor[1] > self.min_y + 1 && limit > 0 {
+                        limit -= 1;
+                        if self.stepped_can_place_at(cfg, cursor) {
+                            found = true;
+                            break;
+                        }
+                        cursor[1] -= 1;
+                    }
+                    found
+                } else {
+                    // `findAir`
+                    let mut limit = step_limit;
+                    let mut found = false;
+                    while limit > 0 {
+                        limit -= 1;
+                        let state = self.block_at(cursor[0], cursor[1], cursor[2]);
+                        if state.is_some_and(|s| {
+                            cfg.cannot_place_on
+                                .get(usize::from(s))
+                                .copied()
+                                .unwrap_or(false)
+                        }) {
+                            break;
+                        }
+                        if state.is_some_and(|s| ferrite_data::block_props::get(s).is_air) {
+                            found = true;
+                            break;
+                        }
+                        cursor[1] += 1;
+                    }
+                    found
+                };
+                if !found {
+                    continue;
+                }
+                for _ in 0..=(column_height - step_limit / 2) {
+                    if self.test(&cfg.can_replace, cursor) {
+                        let state = self.sample_provider(&cfg.block, random, cursor);
+                        self.set_world_block(cursor[0], cursor[1], cursor[2], state);
+                        cursor[1] += 1;
+                    } else if self.test(&cfg.continue_through, cursor) {
+                        cursor[1] += 1;
+                    } else {
+                        break;
                     }
                 }
             }
@@ -5384,7 +5575,8 @@ impl World<'_> {
         })
     }
 
-    /// `HugeFungusFeature.place`: `crimson_fungi` and `warped_fungi` in Nether forests.
+    /// `HugeFungusFeature.place` (exact 26.3: the stem loops `-r..=r`, the hat draws a random
+    /// radius per layer and the decor/hat/vine draws in vanilla's order).
     fn place_huge_fungus(
         &mut self,
         cfg: &HugeFungus,
@@ -5401,48 +5593,159 @@ impl World<'_> {
         if !cfg.planted && origin[1] + height + 1 >= self.min_y + self.depth {
             return;
         }
-        let thick = !cfg.planted && random.next_f32() < 0.06;
-        // Stem
-        let stem_rad = i32::from(thick);
-        for dy in 0..height {
-            for dx in 0..=stem_rad {
-                for dz in 0..=stem_rad {
+        let huge = !cfg.planted && random.next_f32() < 0.06;
+        let air = ferrite_data::blocks::default_state("minecraft:air").unwrap_or(0);
+        self.set_world_block(origin[0], origin[1], origin[2], air);
+        self.place_fungus_stem(cfg, random, origin, height, huge);
+        self.place_fungus_hat(cfg, random, origin, height, huge);
+    }
+
+    /// `HugeFungusFeature.isReplaceable`.
+    fn fungus_replaceable(&self, cfg: &HugeFungus, pos: [i32; 3], plants: bool) -> bool {
+        self.block_at(pos[0], pos[1], pos[2])
+            .is_some_and(|s| ferrite_data::block_props::get(s).replaceable)
+            || (plants && self.test(&cfg.replaceable_blocks, pos))
+    }
+
+    fn place_fungus_stem(
+        &mut self,
+        cfg: &HugeFungus,
+        random: &mut WorldgenRandom,
+        origin: [i32; 3],
+        height: i32,
+        huge: bool,
+    ) {
+        let radius = i32::from(huge);
+        for dx in -radius..=radius {
+            for dz in -radius..=radius {
+                let corner = huge && dx.abs() == radius && dz.abs() == radius;
+                for dy in 0..height {
                     let p = [origin[0] + dx, origin[1] + dy, origin[2] + dz];
-                    if (self
-                        .block_at(p[0], p[1], p[2])
-                        .is_some_and(|s| ferrite_data::block_props::get(s).is_air)
-                        || self.test(&cfg.replaceable_blocks, p))
-                        && let Some(at) = self.index(p[0], p[1], p[2])
-                    {
-                        self.blocks[at] = cfg.stem_state;
+                    if !self.fungus_replaceable(cfg, p, true) {
+                        continue;
+                    }
+                    if cfg.planted || !corner || random.next_f32() < 0.1 {
+                        self.set_world_block(p[0], p[1], p[2], cfg.stem_state);
                     }
                 }
             }
         }
-        // Hat
-        let hat_start = (height - 4).max(3);
+    }
+
+    fn place_fungus_hat(
+        &mut self,
+        cfg: &HugeFungus,
+        random: &mut WorldgenRandom,
+        origin: [i32; 3],
+        height: i32,
+        huge: bool,
+    ) {
+        let vines = ferrite_data::blocks::state(cfg.hat_state)
+            .is_some_and(|(name, _)| name == "minecraft:nether_wart_block");
+        let chance = |p: f32| if vines { p } else { 0.0 };
+        let hat_height = (random.next_i32_bound(1 + height / 3) + 5).min(height);
+        let hat_start = height - hat_height;
         for dy in hat_start..=height {
-            let rad: i32 = if dy < height { 2 } else { 1 };
-            for dx in -rad..=rad {
-                for dz in -rad..=rad {
-                    let corner = dx.abs() == rad && dz.abs() == rad;
-                    if corner && dy == height {
+            let mut radius = if dy < height - random.next_i32_bound(3) {
+                2
+            } else {
+                1
+            };
+            if hat_height > 8 && dy < hat_start + 4 {
+                radius = 3;
+            }
+            if huge {
+                radius += 1;
+            }
+            for dx in -radius..=radius {
+                for dz in -radius..=radius {
+                    let edge_x = dx == -radius || dx == radius;
+                    let edge_z = dz == -radius || dz == radius;
+                    let inside = !edge_x && !edge_z && dy != height;
+                    let corner = edge_x && edge_z;
+                    let p = [origin[0] + dx, origin[1] + dy, origin[2] + dz];
+                    if !self.fungus_replaceable(cfg, p, false) {
                         continue;
                     }
-                    let p = [origin[0] + dx, origin[1] + dy, origin[2] + dz];
-                    if self
-                        .block_at(p[0], p[1], p[2])
-                        .is_some_and(|s| ferrite_data::block_props::get(s).is_air)
-                        && let Some(at) = self.index(p[0], p[1], p[2])
-                    {
-                        self.blocks[at] = if random.next_f32() < 0.05 {
-                            cfg.decor_state
-                        } else {
-                            cfg.hat_state
-                        };
+                    if dy < hat_start + 3 {
+                        if !inside {
+                            self.fungus_hat_drop(cfg, random, p, vines);
+                        }
+                    } else if inside {
+                        self.fungus_hat_block(cfg, random, p, [0.1, 0.2, chance(0.1)]);
+                    } else if corner {
+                        self.fungus_hat_block(cfg, random, p, [0.01, 0.7, chance(0.083)]);
+                    } else {
+                        self.fungus_hat_block(cfg, random, p, [5.0e-4, 0.98, chance(0.07)]);
                     }
                 }
             }
+        }
+    }
+
+    /// `HugeFungusFeature.placeHatBlock`; `odds` is `[decor, hat, vines]`.
+    fn fungus_hat_block(
+        &mut self,
+        cfg: &HugeFungus,
+        random: &mut WorldgenRandom,
+        p: [i32; 3],
+        odds: [f32; 3],
+    ) {
+        if random.next_f32() < odds[0] {
+            self.set_world_block(p[0], p[1], p[2], cfg.decor_state);
+        } else if random.next_f32() < odds[1] {
+            self.set_world_block(p[0], p[1], p[2], cfg.hat_state);
+            if random.next_f32() < odds[2] {
+                self.try_place_weeping_vines(random, p);
+            }
+        }
+    }
+
+    /// `HugeFungusFeature.placeHatDropBlock`.
+    fn fungus_hat_drop(
+        &mut self,
+        cfg: &HugeFungus,
+        random: &mut WorldgenRandom,
+        p: [i32; 3],
+        vines: bool,
+    ) {
+        if self.block_at(p[0], p[1] - 1, p[2]) == Some(cfg.hat_state) {
+            self.set_world_block(p[0], p[1], p[2], cfg.hat_state);
+        } else if f64::from(random.next_f32()) < 0.15 {
+            self.set_world_block(p[0], p[1], p[2], cfg.hat_state);
+            if vines && random.next_i32_bound(11) == 0 {
+                self.try_place_weeping_vines(random, p);
+            }
+        }
+    }
+
+    /// `HugeFungusFeature.tryPlaceWeepingVines` and `placeWeepingVinesColumn` (ages 23..=25).
+    fn try_place_weeping_vines(&mut self, random: &mut WorldgenRandom, hat: [i32; 3]) {
+        let mut at = [hat[0], hat[1] - 1, hat[2]];
+        if !self.is_air(at[0], at[1], at[2]) {
+            return;
+        }
+        let mut goal = between(random, 1, 5);
+        if random.next_i32_bound(7) == 0 {
+            goal *= 2;
+        }
+        let (Some(head), Some(plant)) = (
+            ferrite_data::blocks::default_state("minecraft:weeping_vines"),
+            ferrite_data::blocks::default_state("minecraft:weeping_vines_plant"),
+        ) else {
+            return;
+        };
+        for height in 0..=goal {
+            if self.is_air(at[0], at[1], at[2]) {
+                if height == goal || !self.is_air(at[0], at[1] - 1, at[2]) {
+                    let age = between(random, 23, 25).to_string();
+                    let state = set_property(head, "age", &age);
+                    self.set_world_block(at[0], at[1], at[2], state);
+                    break;
+                }
+                self.set_world_block(at[0], at[1], at[2], plant);
+            }
+            at[1] -= 1;
         }
     }
 
@@ -8010,6 +8313,43 @@ mod tests {
     }
 
     use super::*;
+
+    /// Regression: features that fail to parse are dropped silently, and `small_basalt_columns`
+    /// and `large_basalt_columns` (`stepped_column_cluster`, `height_range` predicate,
+    /// `relative_to_sea_level` anchor) did exactly that. Every placed feature of every Nether
+    /// biome must load.
+    #[test]
+    fn every_nether_biome_feature_parses() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../vanilla/26.3/generated/data/minecraft");
+        if !root.exists() {
+            return;
+        }
+        for biome in [
+            "nether_wastes",
+            "crimson_forest",
+            "warped_forest",
+            "soul_sand_valley",
+            "basalt_deltas",
+        ] {
+            let json = read_json(&root.join(format!("worldgen/biome/{biome}.json"))).unwrap();
+            for step in json["features"].as_array().unwrap() {
+                for id in step.as_array().unwrap() {
+                    let short = id.as_str().unwrap().trim_start_matches("minecraft:");
+                    assert!(
+                        parse_placed(&root, short).is_some(),
+                        "{biome}: {short} does not parse"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn sea_level_anchor_is_32_in_the_nether_and_63_elsewhere() {
+        assert_eq!(Anchor::RelativeToSeaLevel(0).resolve(0, 128), 32);
+        assert_eq!(Anchor::RelativeToSeaLevel(2).resolve(-64, 384), 65);
+    }
 
     /// `BlockPos.withinManhattan` yields each depth by x, a cell then its z mirror.
     #[test]
