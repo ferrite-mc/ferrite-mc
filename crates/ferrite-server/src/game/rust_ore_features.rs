@@ -2964,23 +2964,32 @@ impl World<'_> {
                 }
             }
             Modifier::CountOnEveryLayer(count) => {
+                // `PlacementModifier.getPositions` collects every position of the scan into a
+                // stream builder, so all the scan's draws and heightmap reads happen before the
+                // first downstream modifier or feature runs.
+                let mut found = Vec::new();
                 let mut layer = 0;
                 loop {
                     let mut found_any = false;
-                    let n = count.sample(random);
-                    for _ in 0..n.max(0) {
+                    let mut i = 0;
+                    // `for (i = 0; i < count.sample(random); ++i)` samples the count every pass.
+                    while i < count.sample(random) {
+                        i += 1;
                         let x = random.next_i32_bound(16) + pos[0];
                         let z = random.next_i32_bound(16) + pos[2];
                         let top = self.heightmap_at(HeightmapKind::MotionBlocking, x, z);
                         if let Some(y) = self.find_on_ground_y(x, top, z, layer) {
                             found_any = true;
-                            self.run_modifiers(modifiers, kind, biomes, random, at + 1, [x, y, z]);
+                            found.push([x, y, z]);
                         }
                     }
                     layer += 1;
                     if !found_any {
                         break;
                     }
+                }
+                for p in found {
+                    self.run_modifiers(modifiers, kind, biomes, random, at + 1, p);
                 }
             }
             Modifier::FixedPlacement(positions) => {
