@@ -2366,6 +2366,16 @@ pub fn hurt_with(
     if state.is_dead() {
         return None;
     }
+    // `Armadillo.hurtServer`: a scared (rolled-up) armadillo takes `(amount - 1) / 2` of a hit
+    // before the usual hurt rules run.
+    let amount = if state.kind == MobKind::Armadillo && rolled_up(store, key) {
+        ((amount - 1.0) / 2.0).max(0.0)
+    } else {
+        amount
+    };
+    if amount <= 0.0 {
+        return Some(Hurt::Immune);
+    }
     if state.kind == MobKind::Wither && state.special_timer > 0 {
         return Some(Hurt::Immune);
     }
@@ -2434,6 +2444,16 @@ pub fn hurt_with(
     } else {
         Some(Hurt::Survived { health })
     }
+}
+
+/// Vanilla `Armadillo.isScared`: the synched armadillo state is anything but idle.
+fn rolled_up(store: &EntityStore, key: EntityKey) -> bool {
+    store.data(key).is_some_and(|data| {
+        matches!(
+            data.metadata.get(crate::metadata::armadillo::STATE),
+            Some(ferrite_protocol::packets::play::MetaValue::ArmadilloState(n)) if *n != 0
+        )
+    })
 }
 
 /// Applies the health side of effect events to a mob (`LivingEntity` instant health/damage,
@@ -3064,6 +3084,40 @@ mod tests {
         assert_eq!(
             hurt(&mut store, key, 2.0, None),
             Some(Hurt::Survived { health: 7.0 })
+        );
+    }
+
+    #[test]
+    fn a_rolled_up_armadillo_takes_half_damage_rounded_down() {
+        let (mut store, key) = spawn(MobKind::Armadillo);
+        let full = MobKind::Armadillo.max_health();
+        let set_state = |store: &mut EntityStore, state: i32| {
+            store.data_mut(key).unwrap().metadata.set(
+                crate::metadata::armadillo::STATE,
+                ferrite_protocol::packets::play::MetaValue::ArmadilloState(state),
+            );
+        };
+        // `Armadillo.hurtServer`: `(amount - 1) / 2` while rolled up (states 1-3).
+        set_state(&mut store, 2);
+        assert_eq!(
+            hurt(&mut store, key, 10.0, None),
+            Some(Hurt::Survived { health: full - 4.5 })
+        );
+        // A hit of one point or less cannot get through the shell at all.
+        for _ in 0..HURT_COOLDOWN {
+            tick_clock(&mut store, key);
+        }
+        assert_eq!(hurt(&mut store, key, 1.0, None), Some(Hurt::Immune));
+        // Unrolled, the same component of damage lands in full.
+        set_state(&mut store, 0);
+        for _ in 0..HURT_COOLDOWN {
+            tick_clock(&mut store, key);
+        }
+        assert_eq!(
+            hurt(&mut store, key, 5.0, None),
+            Some(Hurt::Survived {
+                health: full - 4.5 - 5.0
+            })
         );
     }
 
