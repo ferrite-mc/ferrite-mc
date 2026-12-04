@@ -75,10 +75,22 @@ pub const SKELETON_COOLDOWN_HARD: u16 = 20;
 pub const BOW_DRAW_TICKS: i16 = 20;
 /// Bow arrow launch speed of `AbstractSkeleton.performRangedAttack`.
 pub const SKELETON_ARROW_SPEED: f64 = 1.6;
-/// Vanilla `AbstractSkeleton.performRangedAttack`: `14 - difficulty * 4` inaccuracy. Normal and
-/// easy are not distinguished here, so both use Normal's 6; Hard uses 2.
+/// Vanilla `AbstractSkeleton.performRangedAttack`: `14 - difficulty * 4` inaccuracy; Normal's 6
+/// here, Easy and Hard have their own constants.
 pub const SKELETON_INACCURACY: f64 = 6.0;
+/// The same on Easy (`14 - 1 * 4`).
+pub const SKELETON_INACCURACY_EASY: f64 = 10.0;
 pub const SKELETON_INACCURACY_HARD: f64 = 2.0;
+/// `RangedAttackMob.rangedAttackUncertainty`: `14 - difficulty * 4` (peaceful has no skeletons).
+pub fn skeleton_inaccuracy(hard: bool, easy: bool) -> f64 {
+    if hard {
+        SKELETON_INACCURACY_HARD
+    } else if easy {
+        SKELETON_INACCURACY_EASY
+    } else {
+        SKELETON_INACCURACY
+    }
+}
 /// Vanilla `Zombie.TOTAL_CONVERSION_TIME` (600 ticks / 30 seconds underwater).
 pub const DROWNED_CONVERSION_TICKS: u16 = 600;
 /// Blaze ranged/melee attack constants (`Blaze.java`, `Blaze$BlazeAttackGoal`).
@@ -1087,6 +1099,8 @@ pub struct MobRules {
     pub hard: bool,
     /// Peaceful difficulty (`difficulty == 0`): hostile monsters despawn immediately.
     pub peaceful: bool,
+    /// Easy difficulty (`difficulty == 1`): `RangedAttackMob.rangedAttackUncertainty` is 10.
+    pub easy: bool,
 }
 
 /// Reusable buffers for the per-tick mob goal pass. The region keeps one across ticks so the
@@ -1150,6 +1164,7 @@ pub fn tick_full_with_scratch(
         player_info,
         hard,
         peaceful,
+        easy,
         gazes,
         held_items,
         raining,
@@ -1163,11 +1178,7 @@ pub fn tick_full_with_scratch(
     } else {
         SKELETON_COOLDOWN
     };
-    let bow_inaccuracy = if *hard {
-        SKELETON_INACCURACY_HARD
-    } else {
-        SKELETON_INACCURACY
-    };
+    let bow_inaccuracy = skeleton_inaccuracy(*hard, *easy);
     let AiScratch {
         keys,
         player_positions,
@@ -12379,6 +12390,13 @@ mod tests {
             );
         }
         assert_eq!(store.len(), 20);
+    }
+
+    #[test]
+    fn skeleton_arrow_spread_follows_the_difficulty() {
+        assert_eq!(skeleton_inaccuracy(false, true), 14.0 - 4.0);
+        assert_eq!(skeleton_inaccuracy(false, false), 14.0 - 2.0 * 4.0);
+        assert_eq!(skeleton_inaccuracy(true, false), 14.0 - 3.0 * 4.0);
     }
 
     #[test]

@@ -265,8 +265,8 @@ Approximations still present (file, issue):
   reached/100 ticks/threat gone, and rejects one nearer the threat; it has no terrain check (no block access there).
   Still open: raid POI list, and the natural-spawn census, which reads the previous two ticks' snapshot instead of
   lockstep because regions tick independently (true lockstep would need a cross-region barrier).
-- Creeper/skeleton "approximated" items could not be pinned to a concrete deviation without the decompiled
-  sources (only class dirs exist under `/tmp`); not changed.
+- Creeper/skeleton: compared with CFR decompiles of `Creeper`, `SwellGoal`, `RangedBowAttackGoal`,
+  `AbstractSkeleton` and `RangedAttackMob` (see section 10); the goal logic matched, three concrete deviations fixed.
 - Non-`MobKind` entities lack metadata/behaviour coverage.
 
 ## 3. World tick, projectiles, loot, protocol, commands, saves
@@ -460,3 +460,16 @@ Under a full parallel `cargo test -p ferrite-server --lib` run (about 215 s) the
 `game::integration::two_bots_move_stream_chat_and_disconnect`. The ride ones share the global `RIDES` table;
 `mod.rs` guards `ride::plan` with `test_turn()`, but the region tests that call `ride::mount` (region.rs ~14433,
 ~14518, ~14568) do not take it. Giving them the turn lock is the likely fix.
+
+## 10. Creeper and skeleton audit (2026-12-04)
+
+Decompiled the 26.3 classes with CFR into `/tmp/cdec` (not committed). `SwellGoal`/`Creeper.tick` and
+`RangedBowAttackGoal` already matched (swell +-1, 3-block trigger, 7-block and line-of-sight abort, 20-tick draw,
+strafing). Fixed: creeper `Fuse` and `ExplosionRadius` were constants (now `MobState::fuse` /
+`explosion_radius`, saved and loaded, so `/summon creeper {Fuse:..,ExplosionRadius:..}` works); the explosion
+centre was 0.5 above the feet (vanilla uses `getY()`); `Creeper.causeFallDamage` winds the swell by
+`fall * 1.5`, capped at `fuse - 5` (`creeper::fall_swell`); skeleton arrow spread is `14 - difficulty * 4`
+(Easy 10 was treated as Normal 6; `MobRules::easy`). Not done: `Creeper.setTarget` ignoring goats, the
+`getTarget`-based `getMaxFallDistance`. Also checked and not gaps: the world clock is one global `GameState`
+(runtime worlds share it, nothing to persist), and `level.dat` `GameType` is overridden by `server.properties`
+on a dedicated server, as in vanilla.

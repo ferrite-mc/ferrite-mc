@@ -9242,6 +9242,7 @@ impl Region {
             // Vanilla `Difficulty.HARD` is 3, `PEACEFUL` is 0.
             hard,
             peaceful,
+            easy: difficulty == 1,
             gazes: if has_enderman {
                 super::targeting::gazes()
             } else {
