@@ -111,7 +111,7 @@ fn crop_boost(rng: &mut ferrite_entity::Rng) -> u8 {
 /// Vanilla `BoneMealItem.growCrop`: `isValidBonemealTarget`, then `isBonemealSuccess`, then
 /// `performBonemeal`. `Some` means the target was valid, so the item is used up even when the
 /// success roll failed (saplings) or the crop did not change (a beetroot's `nextInt(2..5) / 3`).
-/// Grass blocks spread only a short-grass tuft above (vanilla runs a placed feature).
+/// Grass blocks run [`grass_spread`].
 pub fn apply_bone_meal(
     source: &AnvilChunkSource,
     pos: [i32; 3],
@@ -171,20 +171,65 @@ pub fn apply_bone_meal(
         return Some(outcome);
     }
     if name == "minecraft:grass_block" {
-        let above = [pos[0], pos[1] + 1, pos[2]];
-        let air_above = source
-            .block(above[0], above[1], above[2])
-            .and_then(|s| u16::try_from(s).ok())
-            .is_some_and(|s| ferrite_data::block_props::get(s).is_air);
-        if air_above && let Some(grass) = ferrite_data::blocks::default_state("short_grass") {
-            let _ = source.set_block(above[0], above[1], above[2], u32::from(grass));
-            return Some(BoneMeal {
-                changes: vec![(above, grass)],
-                grow_tree: None,
-            });
-        }
+        return Some(grass_spread(source, pos, rng));
     }
     None
+}
+
+/// `GrassBlock.performBonemeal`: 128 random walks over the surrounding grass blocks, each
+/// planting short grass in an air cell (the 1-in-8 flower roll needs the biome's flower list,
+/// so it plants nothing) and turning short grass into tall grass one time in ten.
+fn grass_spread(
+    source: &AnvilChunkSource,
+    pos: [i32; 3],
+    rng: &mut ferrite_entity::Rng,
+) -> BoneMeal {
+    let read = |p: [i32; 3]| {
+        source
+            .block(p[0], p[1], p[2])
+            .and_then(|s| u16::try_from(s).ok())
+    };
+    let name_of = |p: [i32; 3]| read(p).and_then(|s| ferrite_data::blocks::state(s).map(|b| b.0));
+    let mut outcome = BoneMeal::default();
+    let (Some(short), Some(tall_lower), Some(tall_upper)) = (
+        ferrite_data::blocks::default_state("short_grass"),
+        ferrite_data::blocks::state_id("tall_grass", &[("half", "lower")]),
+        ferrite_data::blocks::state_id("tall_grass", &[("half", "upper")]),
+    ) else {
+        return outcome;
+    };
+    let set = |outcome: &mut BoneMeal, p: [i32; 3], state: u16| {
+        let _ = source.set_block(p[0], p[1], p[2], u32::from(state));
+        outcome.changes.push((p, state));
+    };
+    'attempt: for i in 0..128 {
+        let mut p = [pos[0], pos[1] + 1, pos[2]];
+        for _ in 0..i / 16 {
+            p[0] += rng.next_int(3) - 1;
+            p[1] += (rng.next_int(3) - 1) * rng.next_int(3) / 2;
+            p[2] += rng.next_int(3) - 1;
+            let below = [p[0], p[1] - 1, p[2]];
+            let full = read(p).is_some_and(|s| ferrite_data::block_props::get(s).full_collision);
+            if name_of(below) != Some("minecraft:grass_block") || full {
+                continue 'attempt;
+            }
+        }
+        let Some(current) = read(p) else { continue };
+        if name_of(p) == Some("minecraft:short_grass") && rng.next_int(10) == 0 {
+            let up = [p[0], p[1] + 1, p[2]];
+            if read(up).is_some_and(|s| ferrite_data::block_props::get(s).is_air) {
+                set(&mut outcome, p, tall_lower);
+                set(&mut outcome, up, tall_upper);
+            }
+        }
+        if ferrite_data::block_props::get(current).is_air
+            && read(p).is_some_and(|s| ferrite_data::block_props::get(s).is_air)
+            && rng.next_int(8) != 0
+        {
+            set(&mut outcome, p, short);
+        }
+    }
+    outcome
 }
 
 /// Outcome of right-clicking a `minecraft:respawn_anchor`.
@@ -401,5 +446,36 @@ mod tests {
         assert_eq!(property(grown.changes[0].1, "age"), Some("4"));
         let done = with_props(hanging, &[("age", "4")]).unwrap();
         assert!(apply_bone_meal(&source, [3, 64, 3], done, &mut rng).is_none());
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn bone_meal_on_a_grass_block_spreads_grass_over_the_neighbouring_grass() {
+        let source = world().await;
+        let mut rng = ferrite_entity::Rng::new(3);
+        let grass = ferrite_data::blocks::default_state("grass_block").unwrap();
+        for x in 0..12 {
+            for z in 0..12 {
+                let _ = source.set_block(x, 63, z, u32::from(grass));
+                for y in 64..67 {
+                    let _ = source.set_block(x, y, z, 0);
+                }
+            }
+        }
+        let outcome = apply_bone_meal(&source, [6, 63, 6], grass, &mut rng).unwrap();
+        assert!(outcome.changes.len() > 10, "{}", outcome.changes.len());
+        assert!(
+            outcome
+                .changes
+                .iter()
+                .all(|([_, y, _], _)| (64..=65).contains(y))
+        );
+        let short = ferrite_data::blocks::default_state("short_grass").unwrap();
+        assert!(outcome.changes.iter().any(|(_, s)| *s == short));
+        // Nothing grows on grass that is covered by a solid block.
+        let stone = ferrite_data::blocks::default_state("stone").unwrap();
+        let _ = source.set_block(6, 64, 6, u32::from(stone));
+        let before = source.block(6, 64, 6);
+        apply_bone_meal(&source, [6, 63, 6], grass, &mut rng).unwrap();
+        assert_eq!(source.block(6, 64, 6), before);
     }
 }
