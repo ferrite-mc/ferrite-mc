@@ -1982,6 +1982,11 @@ impl RustGenerator {
                                 self.seed,
                                 x,
                                 z,
+                                tpl.raw_blocks()
+                                    .filter(|(_, st, nbt)| {
+                                        nbt.is_some() && pieces::is_randomizable_container(*st)
+                                    })
+                                    .count(),
                                 base_surface,
                                 |wx, wy, wz| {
                                     let terrain =

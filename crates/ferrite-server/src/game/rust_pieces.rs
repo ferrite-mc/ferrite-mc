@@ -30,6 +30,17 @@ pub(super) struct TemplatePiece {
     pub(super) feature_index: i64,
 }
 
+/// Whether a template block is a block entity vanilla treats as a `RandomizableContainer`.
+pub(super) fn is_randomizable_container(state: u16) -> bool {
+    ferrite_data::blocks::state(state).is_some_and(|(name, _)| {
+        let name = name.strip_prefix("minecraft:").unwrap_or(name);
+        matches!(
+            name,
+            "chest" | "trapped_chest" | "barrel" | "dispenser" | "dropper" | "hopper"
+        ) || name.ends_with("shulker_box")
+    })
+}
+
 /// Whether `short` (structure id without `minecraft:`) is placed via [`RustGenerator::template_pieces`].
 pub(super) fn has_template_pieces(short: &str) -> bool {
     matches!(
@@ -879,6 +890,7 @@ pub(super) fn spread_ruined_portal<F, G>(
     world_seed: u64,
     cx: i32,
     cz: i32,
+    loot_containers: usize,
     base_surface: F,
     neighbour_block: G,
 ) where
@@ -888,11 +900,17 @@ pub(super) fn spread_ruined_portal<F, G>(
     use super::ore_features::decoration_random;
 
     let [x0, y0, z0, x1, _y1, z1] = piece.bounds;
-    // `BoundingBox.getCenter()` is the integer midpoint of the two corners.
-    let center_x = (x0 + x1) / 2;
-    let center_z = (z0 + z1) / 2;
+    // `BoundingBox.getCenter()` is `min + span / 2`: one block above the midpoint of the corners
+    // when the span is even.
+    let center_x = x0 + (x1 - x0 + 1) / 2;
+    let center_z = z0 + (z1 - z0 + 1) / 2;
     let average_width = ((x1 - x0 + 1) + (z1 - z0 + 1)) / 2;
     let mut random = decoration_random(world_seed, cx, cz, piece.feature_index, 4);
+    // `StructureTemplate.placeInWorld` runs first on the same random and draws a `LootTableSeed`
+    // long for every placed block entity that is a `RandomizableContainer`.
+    for _ in 0..loot_containers {
+        random.next_i64();
+    }
     let distance_adjustment = random.next_i32_bound((8 - average_width / 2).max(1));
 
     let default = |name: &str| ferrite_data::blocks::default_state(name).unwrap_or(0);
@@ -1046,7 +1064,8 @@ pub(super) fn spread_ruined_portal<F, G>(
 
 #[cfg(test)]
 mod tests {
-    use super::{age_block, apply_rules};
+    use super::{TemplatePiece, age_block, apply_rules, is_randomizable_container};
+    use super::super::ore_features::decoration_random;
 
     fn name(state: u16) -> &'static str {
         ferrite_data::blocks::state(state).map_or("?", |(name, _)| name)
@@ -1097,5 +1116,108 @@ mod tests {
             name(apply_rules(state("minecraft:netherrack"), true, 27, 41, 17)),
             "minecraft:netherrack"
         );
+    }
+
+    const BASE_X: i32 = 16;
+    const MIN_Y: i32 = 0;
+    const LAYERS: usize = 64;
+
+    fn portal() -> TemplatePiece {
+        TemplatePiece {
+            location: "ruined_portal/portal_1".to_owned(),
+            origin: [16, 38, 16],
+            rotation: 0,
+            mirror: 0,
+            pivot: [0, 0],
+            // 14 x 9 columns: an even x span, so `getCenter` is one above the corner midpoint.
+            bounds: [17, 38, 16, 30, 46, 24],
+            snap_to_surface: false,
+            ocean_floor: true,
+            mossiness: 0.0,
+            air_pocket: false,
+            ruined_portal: true,
+            overgrown: false,
+            feature_index: 33,
+        }
+    }
+
+    /// Runs the spread over flat stone with the surface at `y = 37` and returns the chunk.
+    fn spread(seed: u64, loot_containers: usize) -> Vec<u16> {
+        let stone = state("minecraft:stone");
+        let mut blocks = vec![state("minecraft:air"); LAYERS * 256];
+        for layer in 0..38 {
+            blocks[layer * 256..(layer + 1) * 256].fill(stone);
+        }
+        let floors = [38i32; 256];
+        super::spread_ruined_portal(
+            &portal(),
+            &mut blocks,
+            &floors,
+            MIN_Y,
+            LAYERS,
+            BASE_X,
+            BASE_X,
+            seed,
+            1,
+            1,
+            loot_containers,
+            |_, _| 37,
+            |_, _, _| None,
+        );
+        blocks
+    }
+
+    fn placed(blocks: &[u16], x: i32, z: i32) -> bool {
+        let at = blocks[37 * 256 + ((z & 15) * 16 + (x & 15)) as usize];
+        matches!(name(at), "minecraft:netherrack" | "minecraft:magma_block")
+    }
+
+    /// `BoundingBox.getCenter()` is `min + span / 2`: the box x 17..30 is centred on x = 24, so a
+    /// column at Manhattan distance 6 (probability 1 with no adjustment) reaches x = 30.
+    #[test]
+    fn ruined_portal_spread_is_centred_like_bounding_box_get_center() {
+        let mut checked = 0;
+        for seed in 0..400u64 {
+            let mut random = decoration_random(seed, 1, 1, 33, 4);
+            if random.next_i32_bound(3) != 0 {
+                continue;
+            }
+            checked += 1;
+            let blocks = spread(seed, 0);
+            assert!(
+                placed(&blocks, 30, 20),
+                "seed {seed}: x = 24 + 6 not spread"
+            );
+            assert!(
+                placed(&blocks, 18, 20),
+                "seed {seed}: x = 24 - 6 not spread"
+            );
+        }
+        assert!(checked > 50, "too few seeds drew an adjustment of 0");
+    }
+
+    /// `StructureTemplate.placeInWorld` draws one `LootTableSeed` long per placed
+    /// `RandomizableContainer` (the portal chest) before the spread starts, on the same random.
+    #[test]
+    fn ruined_portal_spread_skips_one_draw_per_loot_container() {
+        let chest = state("minecraft:chest");
+        assert!(is_randomizable_container(chest));
+        assert!(!is_randomizable_container(state("minecraft:furnace")));
+        let mut shifted = 0;
+        for seed in 0..40u64 {
+            let mut random = decoration_random(seed, 1, 1, 33, 4);
+            random.next_i64();
+            let adjustment = random.next_i32_bound(3);
+            // With the extra draw the diamond shrinks by the new adjustment: the far corner
+            // column at distance 6 + adjustment is only certain while it stays under 7.
+            let blocks = spread(seed, 1);
+            if adjustment == 0 {
+                assert!(placed(&blocks, 30, 20), "seed {seed}");
+            }
+            if spread(seed, 0) != blocks {
+                shifted += 1;
+            }
+        }
+        assert!(shifted > 30, "the chest draw must change the stream");
     }
 }
