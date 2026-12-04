@@ -1274,6 +1274,25 @@ fn sapling_tick(world: &mut dyn RandomWorld, p: Pos, state: u32, rng: &mut Rng) 
     }
 }
 
+/// `BoneMealItem` on a stage-1 sapling: `SaplingBlock.advanceTree` grows the tree now, not on a
+/// roll. Positions that are no longer a stage-1 sapling (or a hanging propagule) are ignored.
+fn grow_bone_mealed_saplings(world: &mut dyn RandomWorld, positions: Vec<[i32; 3]>, rng: &mut Rng) {
+    for pos in positions {
+        let p = (pos[0], pos[1], pos[2]);
+        let state = world.block(p);
+        let Some(name) = short_name(state) else {
+            continue;
+        };
+        if (name.ends_with("_sapling") || name == "mangrove_propagule")
+            && property(state, "stage", "1")
+            && !(named(state, "mangrove_propagule") && property(state, "hanging", "true"))
+            && let Some(request) = select_sapling_tree(world, p, state, rng)
+        {
+            world.request_tree(request);
+        }
+    }
+}
+
 pub(super) fn sapling_empty_replacement(sapling_state: u32) -> u32 {
     if property(sapling_state, "waterlogged", "true") {
         default_block("water")
@@ -1801,6 +1820,8 @@ pub(super) struct RandomTicks {
     rng: Rng,
     /// Stage-1 sapling origins waiting on an in-flight worldgen feature host request.
     pub(super) pending_trees: HashSet<[i32; 3]>,
+    /// Stage-1 saplings a player fed bone meal: `SaplingBlock.advanceTree` grows the tree.
+    pub(super) bone_meal: Vec<[i32; 3]>,
 }
 impl Default for RandomTicks {
     fn default() -> Self {
@@ -1808,12 +1829,14 @@ impl Default for RandomTicks {
         Self {
             rng: Rng::new(SEED.fetch_add(0x9e3779b97f4a7c15, Ordering::Relaxed)),
             pending_trees: HashSet::new(),
+            bone_meal: Vec::new(),
         }
     }
 }
 impl RandomTicks {
     pub fn merge(&mut self, other: Self) {
         self.pending_trees.extend(other.pending_trees);
+        self.bone_meal.extend(other.bone_meal);
     }
 
     pub fn split(&mut self, mut in_sections: impl FnMut([i32; 3]) -> bool) -> Self {
@@ -1821,9 +1844,14 @@ impl RandomTicks {
             .into_iter()
             .partition(|&pos| in_sections(pos));
         self.pending_trees = staying;
+        let (moving_meal, staying_meal): (Vec<_>, Vec<_>) = std::mem::take(&mut self.bone_meal)
+            .into_iter()
+            .partition(|&pos| in_sections(pos));
+        self.bone_meal = staying_meal;
         Self {
             rng: Rng::default(),
             pending_trees: moving,
+            bone_meal: moving_meal,
         }
     }
 
@@ -1856,6 +1884,11 @@ impl RandomTicks {
             raining,
             max_snow_height,
         };
+        grow_bone_mealed_saplings(
+            &mut world,
+            std::mem::take(&mut self.bone_meal),
+            &mut self.rng,
+        );
         let mut turtle_eggs = Vec::new();
         let mut sections = Vec::with_capacity(24);
         for chunk in held.keys() {
@@ -2332,6 +2365,24 @@ mod tests {
             light: 15,
             ..Grid::default()
         }
+    }
+
+    #[test]
+    fn bone_mealed_stage_one_saplings_request_their_tree_and_others_do_not() {
+        let mut grid = growth_grid();
+        let stage1 =
+            u32::from(ferrite_data::blocks::state_id("oak_sapling", &[("stage", "1")]).unwrap());
+        let stage0 = u32::from(ferrite_data::blocks::default_state("oak_sapling").unwrap());
+        grid.set_block((0, 64, 0), stage1);
+        grid.set_block((4, 64, 0), stage0);
+        let mut rng = Rng::new(7);
+        grow_bone_mealed_saplings(
+            &mut grid,
+            vec![[0, 64, 0], [4, 64, 0], [8, 64, 0]],
+            &mut rng,
+        );
+        assert_eq!(grid.requests.len(), 1, "only the stage-1 sapling grows");
+        assert_eq!(grid.requests[0].origin, [0, 64, 0]);
     }
 
     #[test]

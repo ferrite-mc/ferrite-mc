@@ -20085,7 +20085,18 @@ impl Region {
     }
     /// Spawns what a player threw (Q, clicks outside a screen, overflowing crafts) as item
     /// entities in front of it. The entities carry the stacks' components.
-    fn spawn_thrown(&mut self, p: &mut Player) {
+    fn spawn_thrown(&mut self, p: &mut Player, ctx: &TickContext) {
+        for at in p.menus.bone_meal_used.drain(..) {
+            // `BoneMealItem.useOn`: `levelEvent(1505, pos, 15)` for everyone nearby.
+            let _ = ctx.signals.send(Signal::LevelEvent {
+                dimension: ctx.dimension,
+                event: 1505,
+                at,
+                data: 15,
+                global: false,
+            });
+        }
+        self.random_ticks.bone_meal.append(&mut p.menus.tree_growth);
         for (block, stack) in p.menus.spilled.drain(..) {
             for record in item::drop_from_container_stack(block, &stack, &mut self.rng) {
                 self.entities.insert(record);
@@ -20679,7 +20690,7 @@ impl Region {
             if let Some(at) = p.gateway_used.take() {
                 self.gateway_teleported(ctx, at);
             }
-            self.spawn_thrown(&mut p);
+            self.spawn_thrown(&mut p, ctx);
             self.spawn_primed_tnt(&mut p);
             self.spawn_crystals(&mut p);
             self.build_golems(&mut p, ctx);

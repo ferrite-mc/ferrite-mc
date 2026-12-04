@@ -89,46 +89,86 @@ pub fn handle_sponge(
     drained
 }
 
-/// Vanilla `BoneMealItem.growCrop`: advances crop age, sapling stage, or sprouts grass/flowers
-/// on `grass_block`. Returns changed `(pos, new_state)` pairs if the bone meal had an effect.
+/// What bone meal did to a block: the block changes, and a stage-1 sapling whose tree the region
+/// has to grow (it needs the worldgen feature host).
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct BoneMeal {
+    pub changes: Vec<([i32; 3], u16)>,
+    pub grow_tree: Option<[i32; 3]>,
+}
+
+fn crop_age(state: u16) -> u8 {
+    property(state, "age")
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(0)
+}
+
+/// `Mth.nextInt(random, 2, 5)`.
+fn crop_boost(rng: &mut ferrite_entity::Rng) -> u8 {
+    2 + rng.next_int(4) as u8
+}
+
+/// Vanilla `BoneMealItem.growCrop`: `isValidBonemealTarget`, then `isBonemealSuccess`, then
+/// `performBonemeal`. `Some` means the target was valid, so the item is used up even when the
+/// success roll failed (saplings) or the crop did not change (a beetroot's `nextInt(2..5) / 3`).
+/// Grass blocks spread only a short-grass tuft above (vanilla runs a placed feature).
 pub fn apply_bone_meal(
     source: &AnvilChunkSource,
     pos: [i32; 3],
     state: u16,
-) -> Option<Vec<([i32; 3], u16)>> {
+    rng: &mut ferrite_entity::Rng,
+) -> Option<BoneMeal> {
     let (name, _) = ferrite_data::blocks::state(state)?;
-    let max_age: Option<u8> = match name {
-        "minecraft:wheat"
-        | "minecraft:carrots"
-        | "minecraft:potatoes"
-        | "minecraft:melon_stem"
-        | "minecraft:pumpkin_stem" => Some(7),
-        "minecraft:beetroots" | "minecraft:sweet_berry_bush" => Some(3),
-        "minecraft:cocoa" => Some(2),
-        "minecraft:torchflower_crop" => Some(1),
-        "minecraft:pitcher_crop" => Some(4),
-        _ => None,
-    };
-    if let Some(max) = max_age {
-        let cur: u8 = property(state, "age")
-            .and_then(|v| v.parse().ok())
-            .unwrap_or(0);
-        if cur >= max {
+    let set_age = |max: u8, boost: u8| -> Option<BoneMeal> {
+        let age = crop_age(state);
+        if age >= max {
             return None;
         }
-        let next_age = (cur + 2).min(max);
-        let age_str = next_age.to_string();
-        let next_state = with_props(state, &[("age", age_str.as_str())])?;
-        let _ = source.set_block(pos[0], pos[1], pos[2], u32::from(next_state));
-        return Some(vec![(pos, next_state)]);
-    }
-    if name.ends_with("_sapling") {
-        let cur = property(state, "stage").unwrap_or("0");
-        if cur == "0" {
-            let next_state = with_props(state, &[("stage", "1")])?;
+        let next = (age + boost).min(max);
+        let mut outcome = BoneMeal::default();
+        if next != age {
+            let age_str = next.to_string();
+            let next_state = with_props(state, &[("age", age_str.as_str())])?;
             let _ = source.set_block(pos[0], pos[1], pos[2], u32::from(next_state));
-            return Some(vec![(pos, next_state)]);
+            outcome.changes.push((pos, next_state));
         }
+        Some(outcome)
+    };
+    match name {
+        // `CropBlock.growCrops`: `nextInt(2..5)`; `BeetrootBlock` divides it by three and
+        // `TorchflowerCropBlock` adds one.
+        "minecraft:wheat" | "minecraft:carrots" | "minecraft:potatoes" => {
+            return set_age(7, crop_boost(rng));
+        }
+        "minecraft:beetroots" => return set_age(3, crop_boost(rng) / 3),
+        "minecraft:torchflower_crop" => return set_age(1, 1),
+        // `StemBlock.performBonemeal` (the fruit roll at age 7 is not run).
+        "minecraft:melon_stem" | "minecraft:pumpkin_stem" => {
+            return set_age(7, crop_boost(rng));
+        }
+        "minecraft:sweet_berry_bush" => return set_age(3, 1),
+        "minecraft:cocoa" => return set_age(2, 1),
+        "minecraft:pitcher_crop" => return set_age(4, 2),
+        _ => {}
+    }
+    let hanging = property(state, "hanging") == Some("true");
+    if name == "minecraft:mangrove_propagule" && hanging {
+        // `MangrovePropaguleBlock`: a hanging propagule ages by one, no roll.
+        return set_age(4, 1);
+    }
+    if name.ends_with("_sapling") || name == "minecraft:mangrove_propagule" {
+        // `SaplingBlock.isBonemealSuccess`: 45%; `performBonemeal` is `advanceTree`.
+        let mut outcome = BoneMeal::default();
+        if rng.next_f32() < 0.45 {
+            if property(state, "stage").unwrap_or("0") == "0" {
+                let next_state = with_props(state, &[("stage", "1")])?;
+                let _ = source.set_block(pos[0], pos[1], pos[2], u32::from(next_state));
+                outcome.changes.push((pos, next_state));
+            } else {
+                outcome.grow_tree = Some(pos);
+            }
+        }
+        return Some(outcome);
     }
     if name == "minecraft:grass_block" {
         let above = [pos[0], pos[1] + 1, pos[2]];
@@ -138,7 +178,10 @@ pub fn apply_bone_meal(
             .is_some_and(|s| ferrite_data::block_props::get(s).is_air);
         if air_above && let Some(grass) = ferrite_data::blocks::default_state("short_grass") {
             let _ = source.set_block(above[0], above[1], above[2], u32::from(grass));
-            return Some(vec![(above, grass)]);
+            return Some(BoneMeal {
+                changes: vec![(above, grass)],
+                grow_tree: None,
+            });
         }
     }
     None
@@ -240,8 +283,16 @@ mod tests {
         // 2. Bone meal advances wheat crop age.
         let wheat = ferrite_data::blocks::default_state("wheat").unwrap();
         source.set_block(2, 64, 2, u32::from(wheat)).unwrap();
-        let grown = apply_bone_meal(&source, [2, 64, 2], wheat).unwrap();
-        assert_eq!(property(grown[0].1, "age"), Some("2"));
+        let grown =
+            apply_bone_meal(&source, [2, 64, 2], wheat, &mut ferrite_entity::Rng::new(1)).unwrap();
+        let age: u8 = property(grown.changes[0].1, "age")
+            .unwrap()
+            .parse()
+            .unwrap();
+        assert!(
+            (2..=5).contains(&age),
+            "wheat grows by two to five stages, got {age}"
+        );
 
         // 3. Respawn anchor charges with glowstone, sets respawn in Nether, explodes in Overworld.
         let anchor = ferrite_data::blocks::default_state("respawn_anchor").unwrap();
@@ -269,5 +320,86 @@ mod tests {
             property(toggle_copper_bulb(lit).unwrap(), "lit"),
             Some("false")
         );
+    }
+
+    async fn world() -> std::sync::Arc<AnvilChunkSource> {
+        let source = AnvilChunkSource::new_memory();
+        while source.get(0, 0, 0).is_none() {
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+        source
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn bone_meal_follows_each_crops_vanilla_growth() {
+        let source = world().await;
+        let mut rng = ferrite_entity::Rng::new(9);
+        let age_of = |state: u16| crop_age(state);
+        // Wheat gains two to five stages, beetroots zero or one (`nextInt(2..5) / 3`), berries
+        // and cocoa exactly one.
+        let wheat = ferrite_data::blocks::default_state("wheat").unwrap();
+        let mut gains = std::collections::BTreeSet::new();
+        for _ in 0..200 {
+            let grown = apply_bone_meal(&source, [1, 64, 1], wheat, &mut rng).unwrap();
+            gains.insert(age_of(grown.changes[0].1));
+        }
+        assert_eq!(gains, (2..=5).collect());
+        let beet = ferrite_data::blocks::default_state("beetroots").unwrap();
+        let mut steps = std::collections::BTreeSet::new();
+        for _ in 0..200 {
+            let grown = apply_bone_meal(&source, [1, 64, 2], beet, &mut rng).unwrap();
+            steps.insert(grown.changes.first().map_or(0, |c| age_of(c.1)));
+        }
+        assert_eq!(
+            steps,
+            [0, 1].into_iter().collect(),
+            "an empty roll still uses the meal"
+        );
+        let bush = ferrite_data::blocks::default_state("sweet_berry_bush").unwrap();
+        let grown = apply_bone_meal(&source, [1, 64, 3], bush, &mut rng).unwrap();
+        assert_eq!(age_of(grown.changes[0].1), 1);
+        // A full-grown crop is not a valid target, so the meal is kept.
+        let full = with_props(wheat, &[("age", "7")]).unwrap();
+        assert!(apply_bone_meal(&source, [1, 64, 4], full, &mut rng).is_none());
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn bone_meal_on_a_sapling_rolls_forty_five_percent_and_grows_the_tree_at_stage_one() {
+        let source = world().await;
+        let mut rng = ferrite_entity::Rng::new(4);
+        let stage0 = ferrite_data::blocks::default_state("oak_sapling").unwrap();
+        let stage1 = with_props(stage0, &[("stage", "1")]).unwrap();
+        let (mut advanced, mut trees, mut kept) = (0, 0, 0);
+        for _ in 0..2000 {
+            let first = apply_bone_meal(&source, [2, 64, 2], stage0, &mut rng).unwrap();
+            if first.changes.is_empty() {
+                kept += 1;
+            } else {
+                assert_eq!(property(first.changes[0].1, "stage"), Some("1"));
+                advanced += 1;
+            }
+            let second = apply_bone_meal(&source, [2, 64, 3], stage1, &mut rng).unwrap();
+            if second.grow_tree == Some([2, 64, 3]) {
+                trees += 1;
+            }
+        }
+        assert!(
+            (800..=1000).contains(&advanced),
+            "{advanced} of 2000 advanced"
+        );
+        assert_eq!(advanced + kept, 2000, "every use is valid and consumed");
+        assert!((800..=1000).contains(&trees), "{trees} of 2000 grew a tree");
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn bone_meal_ages_a_hanging_propagule_without_a_roll_and_not_past_four() {
+        let source = world().await;
+        let mut rng = ferrite_entity::Rng::new(1);
+        let propagule = ferrite_data::blocks::default_state("mangrove_propagule").unwrap();
+        let hanging = with_props(propagule, &[("hanging", "true"), ("age", "3")]).unwrap();
+        let grown = apply_bone_meal(&source, [3, 64, 3], hanging, &mut rng).unwrap();
+        assert_eq!(property(grown.changes[0].1, "age"), Some("4"));
+        let done = with_props(hanging, &[("age", "4")]).unwrap();
+        assert!(apply_bone_meal(&source, [3, 64, 3], done, &mut rng).is_none());
     }
 }

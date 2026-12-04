@@ -46,6 +46,10 @@ pub struct Containers {
     pub open_at: Option<OpenAt>,
     /// Contents of broken inventory blocks, spilled as item entities by the region this tick.
     pub spilled: Vec<([i32; 3], ItemStack)>,
+    /// Blocks the player used bone meal on: the region broadcasts the growth particles.
+    pub bone_meal_used: Vec<[i32; 3]>,
+    /// Stage-1 saplings bone meal grew: the region asks the worldgen host for the tree.
+    pub tree_growth: Vec<[i32; 3]>,
     /// What the shulker boxes this player just broke wrote onto their items, by position, until
     /// the drop is rolled (or, in creative mode, dropped) this tick.
     pub broken_entities:
@@ -170,6 +174,8 @@ impl Default for Containers {
             fishing: Vec::new(),
             open_at: None,
             spilled: Vec::new(),
+            bone_meal_used: Vec::new(),
+            tree_growth: Vec::new(),
             broken_entities: Default::default(),
             drag: None,
             ender_chest: std::array::from_fn(|_| ItemStack::empty()),
@@ -2314,10 +2320,20 @@ impl Player {
         if let Some(cur_state) = state.and_then(|s| u16::try_from(s).ok()) {
             let hand_slot = self.hand_slot(hand);
             if self.inventory.get(hand_slot).name() == Some("minecraft:bone_meal")
-                && let Some(updates) =
-                    super::special_items::apply_bone_meal(&source, [pos.x, pos.y, pos.z], cur_state)
+                && let Some(outcome) = super::special_items::apply_bone_meal(
+                    &source,
+                    [pos.x, pos.y, pos.z],
+                    cur_state,
+                    &mut self.rng,
+                )
             {
-                for (upos, ustate) in updates {
+                // `BoneMealItem.useOn`: the growth particles (level event 1505), then the tree
+                // of a stage-1 sapling, which the region grows.
+                self.menus.bone_meal_used.push([pos.x, pos.y, pos.z]);
+                if let Some(tree) = outcome.grow_tree {
+                    self.menus.tree_growth.push(tree);
+                }
+                for (upos, ustate) in outcome.changes {
                     let uloc =
                         ferrite_protocol::types::BlockPos::new(upos[0], upos[1], upos[2]).pack();
                     self.change_block(uloc, None, u32::from(ustate));

@@ -523,3 +523,15 @@ the range was one block too wide); `canSeeSky` is sky light 15 at the block (`su
 scan only as a fallback for worlds without light data); a hiding spot needs `0.5 - lightMagic < 0`, i.e. a lit
 spot (light about 13+), not just any shade; the goal needs the mob to be on fire (and helmetless, bright
 outside), so a skeleton no longer runs before it ignites. `RestrictSunGoal` stays the path-cost penalty.
+
+Bone meal (2026-12-04): `special_items::apply_bone_meal` now follows `BoneMealItem.growCrop` (decompiled
+`CropBlock`, `StemBlock`, `SaplingBlock`, `SweetBerryBushBlock`, `CocoaBlock`, `BeetrootBlock`,
+`TorchflowerCropBlock`, `MangrovePropaguleBlock`): crops gain `nextInt(2..5)` (beetroots that divided by three,
+torchflower one), berries and cocoa one, a hanging propagule one, a sapling rolls 45% and a stage-1 one grows its
+tree (the player queues it in `menus.tree_growth`, the region hands it to `RandomTicks::bone_meal`, which asks the
+worldgen host like a random tick does); a valid target always uses the meal, and level event 1505 reaches everyone
+nearby. Before, stage-1 saplings never grew from bone meal, crops always gained exactly two stages and a failed
+roll could not use the meal. Still approximate: grass blocks only get one short-grass tuft (vanilla runs the
+`grass_bonemeal` placed feature), stems at age 7 skip the fruit roll, pitcher crops are not the two-block `grow`,
+and none of moss, azalea, kelp, sea pickle, mushrooms, cave vines, big dripleaf, bamboo, cactus flower, seagrass
+(`growWaterPlant`) or dispenser bone meal are bonemealable yet.
