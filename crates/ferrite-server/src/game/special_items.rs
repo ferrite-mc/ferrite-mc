@@ -184,7 +184,8 @@ pub fn apply_bone_meal(
 
 /// `PitcherCropBlock.performBonemeal`: the lower half ages by one (clicking the upper half works
 /// too), and from age 3 on the upper half is placed above when that cell is air or a pitcher
-/// crop. The light check of `canGrow` is not applied.
+/// crop. `canGrow` refuses a dark cell and the top of the build height, where the upper half has
+/// no cell.
 fn grow_pitcher(source: &AnvilChunkSource, pos: [i32; 3], state: u16) -> Option<BoneMeal> {
     let read = |p: [i32; 3]| {
         source
@@ -208,6 +209,11 @@ fn grow_pitcher(source: &AnvilChunkSource, pos: [i32; 3], state: u16) -> Option<
         return None;
     }
     let next = age + 1;
+    // `PitcherCropBlock.canGrow`: a non-max-age lower half with at least nine raw light and a
+    // cell for its upper half inside the build height.
+    if !sufficient_light(source, lower_pos) || !room_above(source, lower_pos) {
+        return None;
+    }
     let upper_pos = [lower_pos[0], lower_pos[1] + 1, lower_pos[2]];
     if next >= 3 {
         let above = read(upper_pos)?;
@@ -238,6 +244,22 @@ fn grow_pitcher(source: &AnvilChunkSource, pos: [i32; 3], state: u16) -> Option<
         outcome.changes.push((upper_pos, new_upper));
     }
     Some(outcome)
+}
+
+/// Vanilla `CropBlock.hasSufficientLight` for a pitcher crop: `getRawBrightness(pos, 0) >= 9`,
+/// i.e. the raw sky or block light of the plant's own cell (no time-of-day darkening). A chunk
+/// without stored light data answers from an open-sky scan, which starts on the plant itself and
+/// so always dark, so the cell above is read as well: the air the plant grows into.
+fn sufficient_light(source: &AnvilChunkSource, pos: [i32; 3]) -> bool {
+    let light = |y: i32| source.light_level(pos[0], y, pos[2]).unwrap_or(0);
+    light(pos[1]) >= 9 || light(pos[1] + 1) >= 9
+}
+
+/// Vanilla `Level.isInsideBuildHeight` for the cell above `pos`, which `PitcherCropBlock.canGrow`
+/// requires before it can put the upper half there.
+fn room_above(source: &AnvilChunkSource, pos: [i32; 3]) -> bool {
+    let dimension = source.dimension();
+    pos[1] + 1 < dimension.min_y() + dimension.height()
 }
 
 /// `GrassBlock.performBonemeal`: 128 random walks over the surrounding grass blocks, each
@@ -561,5 +583,44 @@ mod tests {
         let stone = ferrite_data::blocks::default_state("stone").unwrap();
         let _ = source.set_block(5, 65, 5, u32::from(stone));
         assert!(apply_bone_meal(&source, [5, 64, 5], id("2", "lower"), &mut rng).is_none());
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn bone_meal_on_a_pitcher_crop_needs_a_cell_for_its_upper_half_in_the_build_height() {
+        let source = world().await;
+        let mut rng = ferrite_entity::Rng::new(4);
+        let id = |age: &str, half: &str| {
+            ferrite_data::blocks::state_id("pitcher_crop", &[("age", age), ("half", half)]).unwrap()
+        };
+        // The overworld tops out at y = 319, so a lower half there can never place its upper half
+        // (`canGrow` requires `isInsideBuildHeight(pos.above())`).
+        let _ = source.set_block(3, 319, 3, u32::from(id("3", "lower")));
+        assert!(
+            apply_bone_meal(&source, [3, 319, 3], id("3", "lower"), &mut rng).is_none(),
+            "the top of the build height has no cell for the upper half"
+        );
+        // Inside the build height a full crop still grows into both cells.
+        let _ = source.set_block(7, 64, 7, u32::from(id("3", "lower")));
+        let grown = apply_bone_meal(&source, [7, 64, 7], id("3", "lower"), &mut rng).unwrap();
+        assert_eq!(grown.changes.len(), 2);
+        assert_eq!(grown.changes[1].0, [7, 65, 7]);
+        assert_eq!(property(grown.changes[1].1, "age"), Some("4"));
+        assert_eq!(property(grown.changes[1].1, "half"), Some("upper"));
+
+        // `hasSufficientLight`: a covered crop is too dark even for a single-stage growth.
+        let _ = source.set_block(6, 64, 6, u32::from(id("1", "lower")));
+        let _ = source.set_block(
+            6,
+            65,
+            6,
+            u32::from(ferrite_data::blocks::default_state("stone").unwrap()),
+        );
+        assert!(
+            apply_bone_meal(&source, [6, 64, 6], id("1", "lower"), &mut rng).is_none(),
+            "a covered crop has no light"
+        );
+        let _ = source.set_block(6, 65, 6, 0);
+        let grown = apply_bone_meal(&source, [6, 64, 6], id("1", "lower"), &mut rng).unwrap();
+        assert_eq!(property(grown.changes[0].1, "age"), Some("2"));
     }
 }
