@@ -581,3 +581,18 @@ and none of moss, azalea, kelp, sea pickle, mushrooms, cave vines, big dripleaf,
   memory (`danger_ticks`); states rolling (10 ticks) -> scared -> unrolling (below 30 ticks) ->
   idle, hurt armadillos flee unrolled. Not modelled: the reduced damage while rolled up
   (`(damage - 1) / 2`), the peek event 64 and the 5 minute roll-up cap.
+
+## 14. Items closed as design decisions (2026-12-04)
+
+- **Mob census lockstep**: `spawn_census_others` shares per-region counts through a lock and a region
+  reads its neighbours' last two ticks. A true barrier would stall every region each tick for a
+  global cap that vanilla itself only checks once per spawn pass; the lag can overshoot the cap
+  by at most a couple of ticks of spawns. Kept deliberately.
+- **Level-33 loading ring**: the loaded set is the view square plus holds. The ring only changes
+  which border chunks exist for neighbour access; ticking, spawning and visibility use the
+  simulation sets, which are exact (see section 7). No gameplay difference was found to justify
+  restructuring chunk loading.
+- Still genuinely open (need new information or a design choice): stronghold 809 cells, trial
+  chambers 222, ruined portal vegetation 32, nether biome ties 23, village trees/flowers (3x3
+  neighbour terrain), GPU worldgen exactness, creeper goat target (no goat attack path),
+  real-client verification.
