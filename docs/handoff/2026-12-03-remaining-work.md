@@ -209,6 +209,23 @@ Still approximate or open (from `docs/worldgen-parity-2026-11-29.md` and the aud
   `canSupportCenter` family (`canHangChainBelow`) also covers walls, bars and panes, which are
   approximated by name there. Not tried: 26.3's `Beardifier.sampleVolume` grid step (the chunk
   volume is 1x1x1 per block, so per-block sampling is right).
+  Follow-up (2026-12-04, no further fix yet, 809 wrong cells unchanged). Ruled out for the first wrong
+  piece in chunk -30,-105 (piece 18, LeftTurn `[-471,28,-1673,-467,32,-1669]`, first diff at
+  `(-467,29,-1671)`, the wall column is the oracle shifted by one draw, i.e. ours drew one extra time
+  earlier in the piece's `y=29` layer): our `LeftTurn.postProcess` equals the decompiled one, the
+  mineshaft pieces around it (corridors 89/111, crossing 109) match the oracle's saved `Children`
+  (bounds, order, orientation), and forcing any single cell of the box to air (every non-air
+  pre-stronghold cell, edge stone included) or to stone (every air cell) never lowers the count (best
+  is +3). Outside the boxes the mineshaft materials match the oracle except one cobweb at
+  `(-478,30,-1670)` (ours only) and noise in air-vs-cave_air. So the extra draw is probably a
+  two-cell effect, or an earlier piece of the chunk (7, 10, 17) drawing differently without a visible
+  brick difference (chests, spawners, doors). Chunk -30,-109 is the smallest case (3 pieces: Straight
+  `[-482,26,-1735,-478,30,-1729]`, Straight, LeftTurn; 45 wrong): its first Straight already differs
+  at the `x=-478` wall and the `y=30` row pattern is the oracle shifted by exactly one `z` row, and the
+  `Straight.postProcess` code also equals the decompiled one, so start there. Method that worked for the
+  pillar bug: (1) oracle `.mca` plus ours with strongholds switched off, compared outside the boxes;
+  (2) hack single cells to air/stone before `place_chunk` and watch the wrong count; (3) read the
+  oracle's saved `structures.starts.*.Children` NBT to confirm layouts.
 - Ruined portal spread (97.2%, was 91.2%): fixed. Two bugs: (1) `BoundingBox.getCenter()` is
   `min + span / 2` (24 for x 17..30), not `(min + max) / 2` (23); (2)
   `StructureTemplate.placeInWorld` draws `random.nextLong()` (the `LootTableSeed`) for every placed
