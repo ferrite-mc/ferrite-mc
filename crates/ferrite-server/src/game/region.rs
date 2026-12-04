@@ -12568,15 +12568,36 @@ impl Region {
                         .unwrap_or(ferrite_data::entity_props::get(ent.kind).key);
                     let ent_uuid = ent.uuid;
                     if ek == "armor_stand" {
-                        let (returned, consumed) = {
-                            static ARMOR_STANDS: std::sync::LazyLock<
-                                std::sync::Mutex<HashMap<Uuid, [ferrite_item::ItemStack; 5]>>,
-                            > = std::sync::LazyLock::new(|| std::sync::Mutex::new(HashMap::new()));
-                            let mut map = ARMOR_STANDS.lock().unwrap_or_else(|e| e.into_inner());
-                            let slots = map.entry(ent_uuid).or_insert_with(|| {
-                                std::array::from_fn(|_| ferrite_item::ItemStack::empty())
-                            });
-                            ferrite_entity::non_mob::interact_armor_stand(slots, &held)
+                        // The stand's gear lives in the entity's equipment, so it is tracked to
+                        // clients and saved with the entity.
+                        let order = [
+                            ferrite_entity::EquipmentSlot::Feet,
+                            ferrite_entity::EquipmentSlot::Legs,
+                            ferrite_entity::EquipmentSlot::Chest,
+                            ferrite_entity::EquipmentSlot::Head,
+                            ferrite_entity::EquipmentSlot::MainHand,
+                        ];
+                        let (returned, consumed) = match self.entities.data_mut(key) {
+                            Some(data) => {
+                                let mut slots: [ferrite_item::ItemStack; 5] =
+                                    std::array::from_fn(|i| {
+                                        data.equipment
+                                            .get(order[i])
+                                            .cloned()
+                                            .unwrap_or_else(ferrite_item::ItemStack::empty)
+                                    });
+                                let result = ferrite_entity::non_mob::interact_armor_stand(
+                                    &mut slots, &held,
+                                );
+                                for (slot, stack) in order.iter().zip(slots) {
+                                    let next = (!stack.is_empty()).then_some(stack);
+                                    if data.equipment.get(*slot) != next.as_ref() {
+                                        data.equipment.set(*slot, next);
+                                    }
+                                }
+                                result
+                            }
+                            None => (ferrite_item::ItemStack::empty(), false),
                         };
                         if let Some(p) = self.players.get_mut(&uuid) {
                             if consumed && gamemode != 1 && !held.is_empty() {
@@ -19287,6 +19308,23 @@ impl Region {
                 continue;
             };
             let Some(kind) = data.mob.as_ref().map(|m| m.kind) else {
+                // An armor stand wears the four armor pieces straight into its equipment.
+                let is_stand =
+                    ferrite_data::entity_props::get(data.kind).key == "minecraft:armor_stand";
+                let half = data.width / 2.0;
+                let (min, max) = (
+                    [pos.x - half, pos.y, pos.z - half],
+                    [pos.x + half, pos.y + data.height, pos.z + half],
+                );
+                if is_stand
+                    && matches!(slot, Slot::Feet | Slot::Legs | Slot::Chest | Slot::Head)
+                    && data.equipment.get(slot).is_none()
+                    && touches(min, max)
+                    && let Some(data) = self.entities.data_mut(key)
+                {
+                    data.equipment.set(slot, Some(stack.clone()));
+                    return true;
+                }
                 continue;
             };
             if !mob::can_use_equipment_slot(kind, slot) || data.equipment.get(slot).is_some() {
@@ -29297,6 +29335,31 @@ mod tests {
             !ferrite_entity::horse::add_chest(&mut region.entities, key),
             "already has one"
         );
+    }
+
+    #[test]
+    fn a_dispenser_puts_armor_on_an_empty_armor_stand_slot() {
+        let mut region = Region::default();
+        let stand = ferrite_entity::non_mob::new_non_mob(
+            "armor_stand",
+            ferrite_math::Vec3::new(8.5, 70.0, 7.5),
+            0.0,
+        )
+        .unwrap();
+        let key = region.entities.insert(stand);
+        let boots = ferrite_item::ItemStack::from_name("minecraft:iron_boots").unwrap();
+        let feet = ferrite_entity::EquipmentSlot::Feet;
+        assert!(region.equip_from_dispenser([8, 70, 7], &boots, feet));
+        assert!(
+            region
+                .entities
+                .data(key)
+                .unwrap()
+                .equipment
+                .get(feet)
+                .is_some()
+        );
+        assert!(!region.equip_from_dispenser([8, 70, 7], &boots, feet));
     }
 
     #[test]

@@ -572,3 +572,6 @@ and none of moss, azalea, kelp, sea pickle, mushrooms, cave vines, big dripleaf,
   hive. Creeper `setTarget(Goat)` stays unmodelled (no goat attack path exists).
 - Dispenser chests go onto a tame donkey, mule or llama in front (else are ejected). Still not
   dispensed: armor stand (not a mob here) and brush (armadillo scutes).
+- Armor stand gear now lives in the entity's `equipment` (it was a process-global map keyed by
+  uuid: never tracked to clients, never saved). Player clicks and dispensers both use it.
+  Only the armadillo brush (scutes are not modelled at all) is left of the dispenser list.
