@@ -29020,8 +29020,10 @@ mod tests {
     #[test]
     fn summoned_zombies_roll_doors_with_the_local_difficulty_not_a_flat_ten_percent() {
         let doors = |difficulty: i32, game_time: i64| {
-            let mut region = Region::default();
-            region.summon_env = Some((difficulty, game_time, 0));
+            let mut region = Region {
+                summon_env: Some((difficulty, game_time, 0)),
+                ..Region::default()
+            };
             let mut count = 0;
             for _ in 0..400 {
                 let mut zombie = mob::new_mob(

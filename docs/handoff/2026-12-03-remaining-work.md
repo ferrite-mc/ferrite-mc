@@ -535,3 +535,19 @@ roll could not use the meal. Still approximate: grass blocks only get one short-
 `grass_bonemeal` placed feature), stems at age 7 skip the fruit roll, pitcher crops are not the two-block `grow`,
 and none of moss, azalea, kelp, sea pickle, mushrooms, cave vines, big dripleaf, bamboo, cactus flower, seagrass
 (`growWaterPlant`) or dispenser bone meal are bonemealable yet.
+
+## 11. Dispenser, bone meal and summon follow-ups (2026-12-04)
+
+- Dispensers now run vanilla behaviours for water/lava/powder-snow buckets, empty bucket
+  pickup, flint and steel, bone meal, TNT and glowstone→respawn anchor, with level events
+  1000/1001/2000 (and 1505 for bone meal). Not yet ported: armor stand, boats, minecarts,
+  shulker boxes, glass bottle, shears, brush, honeycomb, wither skull, armor equip, fireworks,
+  spawn eggs.
+- Bone meal: grass block spread (flower 1-in-8 roll plants nothing, needs biome flower lists),
+  stems at age 7 run their random tick, pitcher crop grows one stage with its upper half
+  (light check of `canGrow` not applied).
+- `/summon` zombie door roll now uses `special_multiplier * 0.1` via `Region::roll_summoned_doors`
+  (needs one region tick first, otherwise the old flat Hard roll remains).
+- Deliberately left: creeper `setTarget(Goat)` ignore (no goat→creeper hurt path exists) and
+  `getMaxFallDistance` (path.rs hard-codes `MAX_DROP = 3` for every mob; making it per-mob is a
+  pathfinder refactor).
