@@ -339,7 +339,7 @@ pub fn shoot_velocity(
 /// Vanilla `DispenserBlock.dispenseFrom`: consumes one item and reports what the region must
 /// spawn or apply. `dropper` containers receive the item through [`hopper`](super::hopper)'s
 /// insertion rules.
-pub fn dispense(source: &AnvilChunkSource, pos: [i32; 3], kind: Kind) -> Action {
+pub fn dispense(source: &AnvilChunkSource, pos: [i32; 3], kind: Kind, peaceful: bool) -> Action {
     let Some(offset) = facing(source, pos) else {
         return Action::Nothing;
     };
@@ -511,6 +511,12 @@ pub fn dispense(source: &AnvilChunkSource, pos: [i32; 3], kind: Kind) -> Action 
                 f64::from(offset[2]) * 0.2,
             ],
         };
+    }
+    if kind == Kind::Dispenser
+        && name == "wither_skeleton_skull"
+        && let Some(action) = wither_skull(source, pos, kind, &mut data, slot, target, peaceful)
+    {
+        return action;
     }
     if let Some(action) = special(source, pos, kind, &mut data, slot, &name, target) {
         return action;
@@ -695,6 +701,63 @@ fn with_remainder(
 /// Vanilla `DispenseItemBehavior` entries that act on the facing block: buckets, flint and
 /// steel, bone meal, TNT and glowstone. `None` means the item has no such behaviour here (or it
 /// does not apply), so the caller falls back to the default: the item is ejected.
+/// `WitherSkullBlock` dispense behaviour: a skull is placed only where it would complete the
+/// wither pattern and the world allows the summon (`canSpawnMob`: the soul sand T below, at least
+/// two blocks above the bottom of the world, never in Peaceful). Otherwise it is worn like any
+/// other head equipment.
+fn wither_skull(
+    source: &AnvilChunkSource,
+    pos: [i32; 3],
+    kind: Kind,
+    data: &mut DispenserData,
+    slot: usize,
+    target: [i32; 3],
+    peaceful: bool,
+) -> Option<Action> {
+    let state = state_at(source, target)?;
+    let flags = ferrite_data::block_props::get(state);
+    let base = super::golem::can_spawn_wither(target, |x, y, z| state_at(source, [x, y, z]));
+    let d = [target[0] - pos[0], target[1] - pos[1], target[2] - pos[2]];
+    if !flags.is_air || peaceful || target[1] < source.dimension().min_y() + 2 || !base {
+        let single = one(data.items[slot].clone());
+        data.items[slot].count -= 1;
+        if data.items[slot].count <= 0 {
+            data.items[slot] = ItemStack::empty();
+        }
+        store(source, pos, kind, data);
+        return Some(Action::Equip {
+            at: target,
+            stack: single,
+            slot: ferrite_entity::EquipmentSlot::Head,
+            eject: center(pos, d),
+            velocity: [
+                f64::from(d[0]) * 0.2,
+                f64::from(d[1]) * 0.2,
+                f64::from(d[2]) * 0.2,
+            ],
+        });
+    }
+    // `Direction.getOpposite().get2DDataValue() * 4` (south 0, west 1, north 2, east 3).
+    let rotation = match d {
+        [0, 0, -1] => 0,
+        [1, 0, 0] => 4,
+        [0, 0, 1] => 8,
+        [-1, 0, 0] => 12,
+        _ => 0,
+    }
+    .to_string();
+    let skull = blocks::state_id("wither_skeleton_skull", &[("rotation", rotation.as_str())])?;
+    data.items[slot].count -= 1;
+    if data.items[slot].count <= 0 {
+        data.items[slot] = ItemStack::empty();
+    }
+    store(source, pos, kind, data);
+    Some(Action::PlaceBlock {
+        pos: target,
+        state: skull,
+    })
+}
+
 fn special(
     source: &AnvilChunkSource,
     pos: [i32; 3],
@@ -1054,34 +1117,6 @@ fn special(
                 explosions,
             })
         }
-        // `WitherSkullBlock` dispense: a skull on air, rotated to face the dispenser; the
-        // region then checks for the wither pattern.
-        "wither_skeleton_skull" => {
-            if !block_flags.is_air {
-                return None;
-            }
-            let d = [target[0] - pos[0], target[1] - pos[1], target[2] - pos[2]];
-            // `Direction.getOpposite().get2DDataValue() * 4` (south 0, west 1, north 2, east 3).
-            let rotation = match d {
-                [0, 0, -1] => 0,
-                [1, 0, 0] => 4,
-                [0, 0, 1] => 8,
-                [-1, 0, 0] => 12,
-                _ => 0,
-            }
-            .to_string();
-            let skull =
-                blocks::state_id("wither_skeleton_skull", &[("rotation", rotation.as_str())])?;
-            data.items[slot].count -= 1;
-            if data.items[slot].count <= 0 {
-                data.items[slot] = ItemStack::empty();
-            }
-            store(source, pos, kind, data);
-            Some(Action::PlaceBlock {
-                pos: target,
-                state: skull,
-            })
-        }
         // `ShulkerBoxDispenseBehavior`: the box is placed with its contents, facing the dispense
         // direction (up when the cell below the target is solid).
         _ if block_container::is_shulker_box(name) => {
@@ -1278,6 +1313,7 @@ impl Dispensers {
         redstone: &Redstone,
         world: &impl RedstoneWorld,
         ticking: &super::chunk_level::TickingChunks,
+        peaceful: bool,
     ) -> Vec<([i32; 3], Action)> {
         if self.powered.is_empty() {
             return Vec::new();
@@ -1298,7 +1334,7 @@ impl Dispensers {
             let powered = redstone.power_at(world, pos) > 0;
             let previous = self.powered.insert(pos, powered).unwrap_or(false);
             if powered && !previous {
-                let action = dispense(source, pos, kind);
+                let action = dispense(source, pos, kind, peaceful);
                 if action != Action::Nothing {
                     actions.push((pos, action));
                 }
@@ -1374,14 +1410,17 @@ mod tests {
             .unwrap();
         put(&source, [4, 66, 4], Kind::Dropper, "stone");
         assert_eq!(
-            dispense(&source, [4, 66, 4], Kind::Dropper),
+            dispense(&source, [4, 66, 4], Kind::Dropper, false),
             Action::Nothing
         );
         assert!(load(&source, [4, 66, 4]).items.iter().all(|s| s.is_empty()));
         let target = block_container::load_slots(&source, [4, 65, 4], 27);
         assert_eq!(target[0].name(), Some("minecraft:stone"));
         // Empty droppers click (1001) and move nothing.
-        assert_eq!(dispense(&source, [4, 66, 4], Kind::Dropper), Action::Empty);
+        assert_eq!(
+            dispense(&source, [4, 66, 4], Kind::Dropper, false),
+            Action::Empty
+        );
     }
 
     /// A dropper outside the simulation distance ignores its rising redstone edge; the pulse
@@ -1418,12 +1457,12 @@ mod tests {
         let world = super::super::fluid::RegionFluidWorld::new(&source, &held, &tracking);
         let far = super::super::chunk_level::TickingChunks::around(&held, &[(40, 40)]);
         for _ in 0..10 {
-            dispensers.tick_in(&source, &redstone, &world, &far);
+            dispensers.tick_in(&source, &redstone, &world, &far, false);
         }
         let chest = block_container::load_slots(&source, [4, 65, 4], 27);
         assert!(chest[0].is_empty(), "a frozen dropper does not fire");
         let near = super::super::chunk_level::TickingChunks::around(&held, &[(0, 0)]);
-        dispensers.tick_in(&source, &redstone, &world, &near);
+        dispensers.tick_in(&source, &redstone, &world, &near, false);
         let chest = block_container::load_slots(&source, [4, 65, 4], 27);
         assert_eq!(chest[0].name(), Some("minecraft:stone"));
     }
@@ -1437,7 +1476,7 @@ mod tests {
             .unwrap();
         for (item, expect) in [("egg", Thrown::Egg), ("snowball", Thrown::Snowball)] {
             put(&source, [7, 72, 7], Kind::Dispenser, item);
-            let action = dispense(&source, [7, 72, 7], Kind::Dispenser);
+            let action = dispense(&source, [7, 72, 7], Kind::Dispenser, false);
             let Action::Throw {
                 kind,
                 pos,
@@ -1482,13 +1521,13 @@ mod tests {
             .set_block(7, 70, 7, state("dispenser", "east"))
             .unwrap();
         put(&source, [7, 70, 7], Kind::Dispenser, "arrow");
-        let action = dispense(&source, [7, 70, 7], Kind::Dispenser);
+        let action = dispense(&source, [7, 70, 7], Kind::Dispenser, false);
         assert!(matches!(action, Action::Arrow { velocity, .. } if velocity[0] > 1.0));
         assert!(load(&source, [7, 70, 7]).items.iter().all(|s| s.is_empty()));
 
         put(&source, [7, 70, 7], Kind::Dispenser, "fire_charge");
         assert!(matches!(
-            dispense(&source, [7, 70, 7], Kind::Dispenser),
+            dispense(&source, [7, 70, 7], Kind::Dispenser, false),
             Action::Fire { velocity, .. } if velocity[0] > 0.0 && velocity[1] == 0.0
         ));
     }
@@ -1500,7 +1539,7 @@ mod tests {
             .set_block(7, 70, 7, state("dispenser", "east"))
             .unwrap();
         put(&source, [7, 70, 7], Kind::Dispenser, "water_bucket");
-        let action = dispense(&source, [7, 70, 7], Kind::Dispenser);
+        let action = dispense(&source, [7, 70, 7], Kind::Dispenser, false);
         assert!(matches!(
             action,
             Action::PlaceBlock {
@@ -1514,7 +1553,7 @@ mod tests {
         // A source of water goes into an empty bucket.
         let water = blocks::default_state("water").unwrap();
         source.set_block(8, 70, 7, u32::from(water)).unwrap();
-        let action = dispense(&source, [7, 70, 7], Kind::Dispenser);
+        let action = dispense(&source, [7, 70, 7], Kind::Dispenser, false);
         assert!(matches!(
             action,
             Action::PlaceBlock {
@@ -1536,7 +1575,7 @@ mod tests {
             .unwrap();
         put(&source, [7, 70, 7], Kind::Dispenser, "tnt");
         assert_eq!(
-            dispense(&source, [7, 70, 7], Kind::Dispenser),
+            dispense(&source, [7, 70, 7], Kind::Dispenser, false),
             Action::PrimeTnt { pos: [8, 70, 7] }
         );
         assert!(load(&source, [7, 70, 7]).items.iter().all(|s| s.is_empty()));
@@ -1547,7 +1586,7 @@ mod tests {
             .unwrap();
         put(&source, [7, 70, 7], Kind::Dispenser, "flint_and_steel");
         assert_eq!(
-            dispense(&source, [7, 70, 7], Kind::Dispenser),
+            dispense(&source, [7, 70, 7], Kind::Dispenser, false),
             Action::Failed
         );
         assert_eq!(load(&source, [7, 70, 7]).items[0].count, 1);
@@ -1558,7 +1597,7 @@ mod tests {
         data.items = vec![ItemStack::empty(); data.items.len()];
         store(&source, [7, 70, 7], Kind::Dispenser, &data);
         assert_eq!(
-            dispense(&source, [7, 70, 7], Kind::Dispenser),
+            dispense(&source, [7, 70, 7], Kind::Dispenser, false),
             Action::Empty
         );
     }
@@ -1572,13 +1611,13 @@ mod tests {
         // A boat needs water (or air above water) in front: air over land ejects it instead.
         put(&source, [7, 70, 7], Kind::Dispenser, "oak_boat");
         assert!(matches!(
-            dispense(&source, [7, 70, 7], Kind::Dispenser),
+            dispense(&source, [7, 70, 7], Kind::Dispenser, false),
             Action::Drop { .. }
         ));
         put(&source, [7, 70, 7], Kind::Dispenser, "oak_boat");
         let water = blocks::default_state("water").unwrap();
         source.set_block(8, 70, 7, u32::from(water)).unwrap();
-        let action = dispense(&source, [7, 70, 7], Kind::Dispenser);
+        let action = dispense(&source, [7, 70, 7], Kind::Dispenser, false);
         assert!(
             matches!(&action, Action::Vehicle { name, pos, yaw } if name == "oak_boat" && pos[0] > 8.5 && pos[1] > 70.9 && *yaw == 270.0),
             "{action:?}"
@@ -1590,14 +1629,14 @@ mod tests {
             .unwrap();
         put(&source, [7, 70, 7], Kind::Dispenser, "minecart");
         assert!(matches!(
-            dispense(&source, [7, 70, 7], Kind::Dispenser),
+            dispense(&source, [7, 70, 7], Kind::Dispenser, false),
             Action::Vehicle { name, .. } if name == "minecart"
         ));
 
         // A spawn egg places its mob at the facing block.
         put(&source, [7, 70, 7], Kind::Dispenser, "cow_spawn_egg");
         assert!(matches!(
-            dispense(&source, [7, 70, 7], Kind::Dispenser),
+            dispense(&source, [7, 70, 7], Kind::Dispenser, false),
             Action::SpawnMob { pos, .. } if pos == [8.5, 70.0, 7.5]
         ));
 
@@ -1611,7 +1650,7 @@ mod tests {
             )
             .unwrap();
         put(&source, [7, 70, 7], Kind::Dispenser, "honeycomb");
-        let action = dispense(&source, [7, 70, 7], Kind::Dispenser);
+        let action = dispense(&source, [7, 70, 7], Kind::Dispenser, false);
         let waxed = blocks::state_id("waxed_copper_block", &[]).unwrap();
         assert!(matches!(&action, Action::Many(list)
             if list.contains(&Action::PlaceBlock { pos: [8, 70, 7], state: waxed })
@@ -1625,7 +1664,7 @@ mod tests {
             .set_block(7, 70, 7, state("dispenser", "east"))
             .unwrap();
         put(&source, [7, 70, 7], Kind::Dispenser, "iron_helmet");
-        let action = dispense(&source, [7, 70, 7], Kind::Dispenser);
+        let action = dispense(&source, [7, 70, 7], Kind::Dispenser, false);
         assert!(
             matches!(
                 &action,
@@ -1645,13 +1684,13 @@ mod tests {
             .unwrap();
         put(&source, [7, 70, 7], Kind::Dispenser, "glass_bottle");
         assert!(matches!(
-            dispense(&source, [7, 70, 7], Kind::Dispenser),
+            dispense(&source, [7, 70, 7], Kind::Dispenser, false),
             Action::Drop { .. }
         ));
         put(&source, [7, 70, 7], Kind::Dispenser, "glass_bottle");
         let water = blocks::default_state("water").unwrap();
         source.set_block(8, 70, 7, u32::from(water)).unwrap();
-        dispense(&source, [7, 70, 7], Kind::Dispenser);
+        dispense(&source, [7, 70, 7], Kind::Dispenser, false);
         assert_eq!(
             load(&source, [7, 70, 7]).items[0].name(),
             Some("minecraft:potion")
@@ -1665,27 +1704,79 @@ mod tests {
             .set_block(7, 70, 7, state("dispenser", "east"))
             .unwrap();
         put(&source, [7, 70, 7], Kind::Dispenser, "firework_rocket");
-        let action = dispense(&source, [7, 70, 7], Kind::Dispenser);
+        let action = dispense(&source, [7, 70, 7], Kind::Dispenser, false);
         assert!(
             matches!(&action, Action::Firework { direction, pos, .. } if *direction == [1.0, 0.0, 0.0] && pos[1] > 70.9),
             "{action:?}"
         );
+        // A skull on plain air does not complete the wither pattern, so it is worn instead; see
+        // `a_wither_skull_is_dispensed_only_where_it_would_summon_the_wither`.
         put(
             &source,
             [7, 70, 7],
             Kind::Dispenser,
             "wither_skeleton_skull",
         );
-        let action = dispense(&source, [7, 70, 7], Kind::Dispenser);
+        assert!(matches!(
+            dispense(&source, [7, 70, 7], Kind::Dispenser, false),
+            Action::Equip { .. }
+        ));
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_wither_skull_is_dispensed_only_where_it_would_summon_the_wither() {
+        let source = loaded().await;
+        source
+            .set_block(7, 70, 7, state("dispenser", "east"))
+            .unwrap();
+        let soul_sand = u32::from(blocks::default_state("soul_sand").unwrap());
+        // The T of soul sand under the skull cell, with air under both arms.
+        for (x, y, z) in [(7, 69, 7), (8, 69, 7), (9, 69, 7), (8, 68, 7)] {
+            source.set_block(x, y, z, soul_sand).unwrap();
+        }
+        put(
+            &source,
+            [7, 70, 7],
+            Kind::Dispenser,
+            "wither_skeleton_skull",
+        );
         let expected = blocks::state_id("wither_skeleton_skull", &[("rotation", "4")]).unwrap();
         assert_eq!(
-            action,
+            dispense(&source, [7, 70, 7], Kind::Dispenser, false),
             Action::PlaceBlock {
                 pos: [8, 70, 7],
                 state: expected
             }
         );
-        // Not on air: it is worn (equip request) instead.
+        // `canSpawnMob` refuses in Peaceful, so the skull is worn rather than placed.
+        put(
+            &source,
+            [7, 70, 7],
+            Kind::Dispenser,
+            "wither_skeleton_skull",
+        );
+        assert!(matches!(
+            dispense(&source, [7, 70, 7], Kind::Dispenser, true),
+            Action::Equip {
+                at: [8, 70, 7],
+                slot: ferrite_entity::EquipmentSlot::Head,
+                ..
+            }
+        ));
+        // An incomplete pattern is refused the same way.
+        source.set_block(8, 68, 7, 0).unwrap();
+        put(
+            &source,
+            [7, 70, 7],
+            Kind::Dispenser,
+            "wither_skeleton_skull",
+        );
+        assert!(matches!(
+            dispense(&source, [7, 70, 7], Kind::Dispenser, false),
+            Action::Equip { .. }
+        ));
+        // The skull cell itself has to be air.
+        source.set_block(8, 68, 7, soul_sand).unwrap();
         source
             .set_block(8, 70, 7, u32::from(blocks::state_id("stone", &[]).unwrap()))
             .unwrap();
@@ -1696,7 +1787,7 @@ mod tests {
             "wither_skeleton_skull",
         );
         assert!(matches!(
-            dispense(&source, [7, 70, 7], Kind::Dispenser),
+            dispense(&source, [7, 70, 7], Kind::Dispenser, false),
             Action::Equip { .. }
         ));
     }
@@ -1716,7 +1807,7 @@ mod tests {
         let mut data = load(&source, [7, 70, 7]);
         data.items[0] = shulker;
         store(&source, [7, 70, 7], Kind::Dispenser, &data);
-        let action = dispense(&source, [7, 70, 7], Kind::Dispenser);
+        let action = dispense(&source, [7, 70, 7], Kind::Dispenser, false);
         assert!(
             matches!(&action, Action::Many(list) if matches!(list[0], Action::PlaceBlock { pos: [8, 70, 7], .. })),
             "{action:?}"
@@ -1734,7 +1825,7 @@ mod tests {
             .unwrap();
         put(&source, [7, 70, 7], Kind::Dispenser, "shears");
         assert_eq!(
-            dispense(&source, [7, 70, 7], Kind::Dispenser),
+            dispense(&source, [7, 70, 7], Kind::Dispenser, false),
             Action::Shear { at: [8, 70, 7] }
         );
         assert_eq!(
@@ -1744,7 +1835,7 @@ mod tests {
         );
         let hive = blocks::state_id("beehive", &[("honey_level", "5")]).unwrap();
         source.set_block(8, 70, 7, u32::from(hive)).unwrap();
-        let action = dispense(&source, [7, 70, 7], Kind::Dispenser);
+        let action = dispense(&source, [7, 70, 7], Kind::Dispenser, false);
         assert!(
             matches!(&action, Action::Many(list) if matches!(
             &list[1], Action::Drop { stack, .. } if stack.count == 3)),
@@ -1764,7 +1855,7 @@ mod tests {
         let hive = blocks::state_id("beehive", &[("honey_level", "5")]).unwrap();
         source.set_block(8, 70, 7, u32::from(hive)).unwrap();
         put(&source, [7, 70, 7], Kind::Dispenser, "glass_bottle");
-        let action = dispense(&source, [7, 70, 7], Kind::Dispenser);
+        let action = dispense(&source, [7, 70, 7], Kind::Dispenser, false);
         let emptied = blocks::state_id("beehive", &[("honey_level", "0")]).unwrap();
         assert!(
             matches!(&action, Action::Many(list) if list[0] == Action::PlaceBlock { pos: [8, 70, 7], state: emptied }),
@@ -1784,7 +1875,7 @@ mod tests {
             .unwrap();
         put(&source, [7, 70, 7], Kind::Dispenser, "brush");
         assert_eq!(
-            dispense(&source, [7, 70, 7], Kind::Dispenser),
+            dispense(&source, [7, 70, 7], Kind::Dispenser, false),
             Action::Brush { at: [8, 70, 7] }
         );
         wear_item(&source, [7, 70, 7], "minecraft:brush", 16);
@@ -1808,7 +1899,7 @@ mod tests {
             .unwrap();
         put(&source, [10, 70, 10], Kind::Dispenser, "stone");
         assert_eq!(
-            dispense(&source, [10, 70, 10], Kind::Dispenser),
+            dispense(&source, [10, 70, 10], Kind::Dispenser, false),
             Action::Nothing
         );
         assert_eq!(load(&source, [10, 70, 10]).items[0].count, 1);
@@ -1857,7 +1948,7 @@ mod tests {
                 ..Default::default()
             },
         );
-        let action = dispense(&source, [6, 65, 6], Kind::Crafter);
+        let action = dispense(&source, [6, 65, 6], Kind::Crafter, false);
         match action {
             Action::Drop { stack, .. } => {
                 assert_eq!(stack.name(), Some("minecraft:oak_planks"));
@@ -1913,7 +2004,7 @@ mod tests {
             Some(&Tag::IntArray(vec![0]))
         );
         assert_eq!(
-            dispense(&source, [8, 65, 8], Kind::Crafter),
+            dispense(&source, [8, 65, 8], Kind::Crafter, false),
             Action::Nothing,
             "a disabled input does not craft"
         );
@@ -1929,7 +2020,7 @@ mod tests {
             },
         );
         assert!(matches!(
-            dispense(&source, [8, 65, 8], Kind::Crafter),
+            dispense(&source, [8, 65, 8], Kind::Crafter, false),
             Action::Drop { ref stack, .. } if stack.name() == Some("minecraft:oak_planks")
         ));
     }

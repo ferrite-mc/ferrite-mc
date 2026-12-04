@@ -19250,6 +19250,13 @@ impl Region {
         let Some(source) = ctx.source.as_deref() else {
             return;
         };
+        // `WitherSkullBlock.canSpawnMob` refuses to place a skull in Peaceful.
+        let peaceful = ctx
+            .state
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .difficulty
+            == 0;
         let actions = {
             let Self {
                 held_chunks,
@@ -19259,7 +19266,7 @@ impl Region {
                 ..
             } = self;
             let world = super::fluid::RegionFluidWorld::new(source, held_chunks, &ctx.tracking);
-            dispensers.tick_in(source, redstone, &world, ticking)
+            dispensers.tick_in(source, redstone, &world, ticking, peaceful)
         };
         for (dispenser, action) in actions {
             self.dispense_effects(ctx, source, dispenser, &action);

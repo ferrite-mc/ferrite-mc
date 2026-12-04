@@ -165,6 +165,46 @@ pub fn construction_at(
     None
 }
 
+/// Vanilla `WitherSkullBlock.canSpawnMob`: the base of the wither pattern
+/// (`getOrCreateWitherBase`) around the cell a skull is about to be placed in. The three skull
+/// cells are not checked: the placed skull is the last one of them, so the pattern only has to
+/// find the T of soul sand / soul soil below.
+pub fn can_spawn_wither(skull: [i32; 3], state: impl Fn(i32, i32, i32) -> Option<u16>) -> bool {
+    let [px, y, pz] = skull;
+    for (sx, sz) in [(1, 0), (0, 1)] {
+        for center_offset in [-1, 0, 1] {
+            let cx = px + sx * center_offset;
+            let cz = pz + sz * center_offset;
+            let air_cells = [[cx - sx, y - 2, cz - sz], [cx + sx, y - 2, cz + sz]];
+            if !air_cells
+                .iter()
+                .all(|at| state(at[0], at[1], at[2]).is_some_and(is_air))
+            {
+                continue;
+            }
+            let arms = [
+                [cx - sx, y - 1, cz - sz],
+                [cx, y - 1, cz],
+                [cx + sx, y - 1, cz + sz],
+            ];
+            let bottom = [cx, y - 2, cz];
+            let (Some(a0), Some(a1), Some(a2), Some(bot)) = (
+                state(arms[0][0], arms[0][1], arms[0][2]),
+                state(arms[1][0], arms[1][1], arms[1][2]),
+                state(arms[2][0], arms[2][1], arms[2][2]),
+                state(bottom[0], bottom[1], bottom[2]),
+            ) else {
+                continue;
+            };
+            if is_wither_base(a0) && is_wither_base(a1) && is_wither_base(a2) && is_wither_base(bot)
+            {
+                return true;
+            }
+        }
+    }
+    false
+}
+
 /// Vanilla `WitherSkullBlock.checkSpawn`: 3 wither skeleton skulls atop a T of 4 soul sand /
 /// soul soil blocks, with 2 air cells under the arms. Matches regardless of which of the 3 top
 /// skulls was placed last.
