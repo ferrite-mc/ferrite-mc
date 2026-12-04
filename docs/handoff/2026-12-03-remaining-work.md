@@ -627,8 +627,10 @@ and none of moss, azalea, kelp, sea pickle, mushrooms, cave vines, big dripleaf,
   restructuring chunk loading.
 - Still genuinely open (2026-12-04 end of day; need new information or a design choice):
   stronghold residual (34 of 43,735 cells after the spider-flag fix `841bff40`, was 79: 21 vanilla water vs
-  our cave_air, 12 glow_lichen vs cave_air, 1 wall_torch; none are brick draws any more, so they come from
-  the carver/aquifer and feature steps, not the stronghold pieces), trial chambers (180 -> 63 of 133,846 after
+  our cave_air, 12 glow_lichen vs cave_air, 1 wall_torch; none are brick draws any more. The 21 water
+  cells at (-462..-459,28..32,-1667..-1664) are flowing water in the oracle (`level` 8 falling and 1, no
+  source blocks), i.e. fluid ticks that ran after generation in the oracle server, not a generation
+  difference; the glow_lichen cells are the feature step), trial chambers (180 -> 63 of 133,846 after
   `underground_structures` is placed before its features; 25 glow_lichen, 6 deepslate_gold_ore, 32 dungeon
   cells left), ruined portal (31 cells: 30 seagrass/kelp stream desync, 1 carver/terrain gravel-vs-water),
   nether biome `lastResult` ties (79 cells, not reproducible), GPU worldgen exactness, real-client
