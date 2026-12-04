@@ -22057,7 +22057,8 @@ impl Region {
             let pick = players[self.rng.next_int(players.len() as i32) as usize];
             if let Some(state) = mob::state_mut(&mut self.entities, key) {
                 state.target = Some(pick);
-                state.anger = 400 + self.rng.next_int(380) as u16;
+                // `Bee.PERSISTENT_ANGER_TIME` is `rangeOfSeconds(20, 39)`, i.e. 400 to 780.
+                state.anger = 400 + self.rng.next_int(381) as u16;
             }
         }
     }
@@ -30520,7 +30521,11 @@ mod tests {
             Some(near),
             "the player inside the hive box is targeted"
         );
-        assert!(state.anger >= 400, "anger lasts 400 to 780 ticks");
+        assert!(
+            (400..=780).contains(&state.anger),
+            "anger lasts 400 to 780 ticks, got {}",
+            state.anger
+        );
 
         // Vanilla only picks players inside the box: with only the far player left nothing is
         // angered, however close the harvester was to the hive.
