@@ -1064,6 +1064,10 @@ pub struct MobState {
     pub temper: i32,
     /// Whether a creeper was ignited by flint and steel (`Creeper.DATA_IS_IGNITED`).
     pub ignited: bool,
+    /// Swell ticks before a creeper explodes (`Creeper.maxSwell`, NBT `Fuse`).
+    pub fuse: u16,
+    /// Base explosion radius of a creeper (`Creeper.explosionRadius`, NBT `ExplosionRadius`).
+    pub explosion_radius: u8,
     /// Ticks a zombie has spent submerged in water (`Zombie.inWaterTime`).
     pub in_water_time: u16,
     /// Whether a chicken spawned as a baby-zombie jockey (`Chicken.isChickenJockey`).
@@ -1250,6 +1254,8 @@ impl MobState {
             powered: false,
             swell_dir: -1,
             ignited: false,
+            fuse: crate::creeper::DEFAULT_FUSE,
+            explosion_radius: crate::creeper::DEFAULT_EXPLOSION_RADIUS,
             in_water_time: 0,
             is_chicken_jockey: false,
             has_stung: false,

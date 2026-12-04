@@ -18,6 +18,10 @@ pub const POWERED_INDEX: u8 = 17;
 pub const IGNITED_INDEX: u8 = 18;
 /// `Creeper.explosionRadius`, doubled while powered.
 pub const EXPLOSION_RADIUS: f32 = 3.0;
+/// `Creeper.DEFAULT_MAX_SWELL`: the fuse in swell ticks.
+pub const DEFAULT_FUSE: u16 = 30;
+/// `Creeper.DEFAULT_EXPLOSION_RADIUS`.
+pub const DEFAULT_EXPLOSION_RADIUS: u8 = 3;
 /// `SoundEvents.CREEPER_PRIMED`, played at volume 1 and pitch 0.5.
 pub const HISS_SOUND: &str = "minecraft:entity.creeper.primed";
 pub const HISS_VOLUME: f32 = 1.0;
@@ -106,12 +110,16 @@ pub fn flee_cat_direction(
 }
 
 /// The explosion power of a creeper (`explosionRadius * (powered ? 2 : 1)`).
-pub fn explosion_power(powered: bool) -> f32 {
-    if powered {
-        EXPLOSION_RADIUS * 2.0
-    } else {
-        EXPLOSION_RADIUS
-    }
+pub fn explosion_power(radius: u8, powered: bool) -> f32 {
+    f32::from(radius) * if powered { 2.0 } else { 1.0 }
+}
+
+/// `Creeper.causeFallDamage`: a fall winds the fuse forward by `fall_distance * 1.5` ticks, but
+/// never closer than five ticks to the explosion.
+pub fn fall_swell(swell: u16, fuse: u16, fall_distance: f64) -> u16 {
+    let cap = i64::from(fuse) - 5;
+    let wound = i64::from(swell) + (fall_distance * 1.5) as i64;
+    wound.min(cap).max(i64::from(swell)) as u16
 }
 
 /// Vanilla `Creeper.thunderHit`: a lightning bolt charges the creeper. Returns whether the
@@ -194,7 +202,8 @@ mod tests {
         assert!(!thunder_hit(&mut store, key), "already charged");
         let (power, _, _) = burn(&mut store);
         assert_eq!(power, 6.0);
-        assert_eq!(explosion_power(true), 2.0 * explosion_power(false));
+        assert_eq!(explosion_power(3, true), 2.0 * explosion_power(3, false));
+        assert_eq!(explosion_power(5, false), 5.0);
     }
 
     #[test]
@@ -298,6 +307,21 @@ mod tests {
             Some("minecraft:skeleton_skull")
         );
         assert_eq!(charged_skull_drop(false, MobKind::Skeleton), None);
+    }
+
+    #[test]
+    fn a_fall_winds_the_fuse_forward_but_stops_five_ticks_short() {
+        assert_eq!(fall_swell(0, 30, 4.0), 6);
+        assert_eq!(fall_swell(20, 30, 10.0), 25);
+        // Already past the cap: the fall never rewinds it.
+        assert_eq!(fall_swell(27, 30, 10.0), 27);
+        assert_eq!(fall_swell(0, 60, 100.0), 55);
+    }
+
+    #[test]
+    fn explosion_power_scales_with_the_radius_and_the_charge() {
+        assert_eq!(explosion_power(1, false), 1.0);
+        assert_eq!(explosion_power(4, true), 8.0);
     }
 
     #[test]

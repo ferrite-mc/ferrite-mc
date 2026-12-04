@@ -1851,18 +1851,21 @@ pub fn tick_full_with_scratch(
                                     state.swell = state.swell.saturating_add(1);
                                     state.swell_dir = 1;
                                     swelling = true;
-                                    explode = state.swell >= CREEPER_SWELL_TICKS;
+                                    explode = state.swell >= state.fuse;
                                 } else {
                                     state.swell = state.swell.saturating_sub(1);
                                     state.swell_dir = -1;
                                 }
-                                power = crate::creeper::explosion_power(state.powered);
+                                power = crate::creeper::explosion_power(
+                                    state.explosion_radius,
+                                    state.powered,
+                                );
                             }
                             if hiss {
                                 events.push(MobEvent::Hiss { at: start });
                             }
                             if explode {
-                                let center = Vec3::new(start.x, start.y + 0.5, start.z);
+                                let center = start;
                                 events.push(MobEvent::Explode {
                                     center,
                                     power,
@@ -3140,20 +3143,21 @@ pub fn tick_full_with_scratch(
                             hiss = state.swell == 0;
                             state.swell = state.swell.saturating_add(1);
                             state.swell_dir = 1;
-                            explode = state.swell >= CREEPER_SWELL_TICKS;
+                            explode = state.swell >= state.fuse;
                         } else {
                             // No target: `Creeper.tick` keeps adding the swell direction (-1), so a
                             // fuse that lost its target winds down instead of staying lit.
                             state.swell_dir = -1;
                             state.swell = state.swell.saturating_sub(1);
                         }
-                        power = crate::creeper::explosion_power(state.powered);
+                        power =
+                            crate::creeper::explosion_power(state.explosion_radius, state.powered);
                     }
                     if hiss {
                         events.push(MobEvent::Hiss { at: start });
                     }
                     if explode {
-                        let center = Vec3::new(start.x, start.y + 0.5, start.z);
+                        let center = start;
                         events.push(MobEvent::Explode {
                             center,
                             power,
@@ -4674,6 +4678,13 @@ pub fn tick_full_with_scratch(
             state.fall_distance = 0.0;
             if distance > 0.0 && !on_slime_block {
                 mob::apply_fall_damage(store, key, distance);
+                // `Creeper.causeFallDamage`: a landing winds the fuse forward.
+                if let Some(state) = mob::state_mut(store, key)
+                    && state.kind == MobKind::Creeper
+                {
+                    state.swell =
+                        crate::creeper::fall_swell(state.swell, state.fuse, f64::from(distance));
+                }
             }
         } else {
             state.fall_distance += fallen;

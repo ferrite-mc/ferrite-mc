@@ -760,6 +760,11 @@ pub(super) fn entity_to_nbt(record: &EntityRecord) -> Option<Compound> {
         }
         if mob.kind == MobKind::Creeper {
             c.insert("powered".into(), Tag::Byte(mob.powered as i8));
+            c.insert("Fuse".into(), Tag::Short(mob.fuse as i16));
+            c.insert(
+                "ExplosionRadius".into(),
+                Tag::Byte(mob.explosion_radius as i8),
+            );
             if mob.ignited {
                 c.insert("ignited".into(), Tag::Byte(1));
             }
@@ -1334,6 +1339,12 @@ pub fn entity_from_nbt(c: &Compound) -> Option<EntityRecord> {
         if kind == MobKind::Creeper {
             mob.powered = boolean(c, "powered");
             mob.ignited = boolean(c, "ignited");
+            if let Some(Tag::Short(fuse)) = c.get("Fuse") {
+                mob.fuse = (*fuse).max(0) as u16;
+            }
+            if let Some(Tag::Byte(radius)) = c.get("ExplosionRadius") {
+                mob.explosion_radius = (*radius).max(0) as u8;
+            }
             ferrite_entity::creeper::define_metadata(&mut data.metadata);
             data.metadata.set(
                 ferrite_entity::creeper::POWERED_INDEX,
@@ -2499,7 +2510,12 @@ mod tests {
             Vec3::new(2.5, 64.0, 0.5),
             &mut Rng::default(),
         );
-        creeper.data.mob.as_mut().unwrap().ignited = true;
+        {
+            let c = creeper.data.mob.as_mut().unwrap();
+            c.ignited = true;
+            c.fuse = 12;
+            c.explosion_radius = 5;
+        }
 
         let loaded = from_nbt(&to_nbt(&[zombie, creeper]));
         let lz = loaded[0].data.mob.as_ref().unwrap();
@@ -2508,6 +2524,7 @@ mod tests {
         assert_eq!(lz.in_water_time, 250);
         let lc = loaded[1].data.mob.as_ref().unwrap();
         assert!(lc.ignited);
+        assert_eq!((lc.fuse, lc.explosion_radius), (12, 5));
         assert_eq!(
             loaded[1]
                 .data
