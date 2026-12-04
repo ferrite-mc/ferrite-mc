@@ -165,11 +165,26 @@ Still approximate or open (from `docs/worldgen-parity-2026-11-29.md` and the aud
   `DeltaFeature` (`place_delta`): it wrote lava/magma over bricks (315 + 252 cells) because the
   port did not match 26.3 (rim and contents offset by the rim size, `withinManhattan` walk order,
   `CANNOT_REPLACE`, six-neighbour `isClear`). What is left in the boxes is nether decoration, not
-  pieces: basalt 505,227 vs 455,933 in the scanned chunks (deltas/pillars/blobs and blackstone vs
-  basalt surface), huge fungus counts (`nether_wart_block` 26.5k vs 38.9k, warped 10.4k vs 13.7k),
-  and features not ported at all (`crimson_roots`, `warped_roots`, `nether_sprouts`, fungi,
-  `fire`, `soul_fire`, most `weeping_vines`), plus flowing lava (levels 1..8, 400 cells) that vanilla
-  settles with fluid ticks.
+  pieces. Nether decoration pass (2026-12-04, same harness, 269 chunks): wrong cells inside the piece
+  boxes 5,370 to 3,564 of 261,618 (97.95% to 98.64%). Causes found: (1) the vegetation `can_survive`
+  rule rejected `crimson_roots`, `warped_roots`, `nether_sprouts`, both fungi, `fire` and `soul_fire`
+  (they were parsed but never placed; now `supports_*` tags, `soul_fire_base_blocks` and a sturdy
+  top face); (2) `small_basalt_columns` / `large_basalt_columns` did not parse (`stepped_column_cluster`,
+  `height_range` predicate, `relative_to_sea_level` anchor, Nether sea level 32), now ported from
+  `SteppedColumnClusterFeature`; (3) `HugeFungusFeature` was a rough sketch, now exact (stem loop
+  `-r..=r`, per-layer hat radius, decor/hat/vine draw order, weeping vine tails); (4) `count_on_every_layer`
+  ran the feature inside the scan, vanilla collects every position (all draws and heightmap reads)
+  before the first downstream modifier runs (5,138 to 3,775 alone); (5) `netherrack_replace_blobs`,
+  `random_neighbor_spread` and block columns now write across chunk edges through `set_world_block`.
+  Whole-chunk histogram (vanilla / ours): basalt 505,227 / ~505k (was 455,933, now inside 2%),
+  `nether_wart_block` 26,508 / 27,740 (was 38,887), `warped_wart_block` 10,355 / ~10.6k (was 13,729),
+  `crimson_roots` 2,800 / ~2.6k (was 0), `crimson_fungus` 330 / 370, `fire` 251 / 257,
+  `nether_sprouts` 628 / 693, `weeping_vines` 1,009 / 1,090 (was 168). `FORTRESS_FULL_ONLY=1` limits
+  the run to `full` chunks (identical result, so borders of unfinished chunks are not the cause).
+  Still open: basalt column clusters differ in height or position by a few blocks (508 basalt vs air,
+  141 air vs basalt) and the wart/stem cells (about 600 each way) are an RNG divergence, not a missing
+  feature; both need neighbour-chunk replay with decorated neighbours (the host only offers raw
+  terrain), plus flowing lava (levels 1..8, 400 cells) that vanilla settles with fluid ticks.
 - Trial chambers (closed): vanilla clears the bounds of every piece of an `encapsulate` structure to
   air before the templates write (templates such as `corridor/atrium_1` and `chamber/eruption` do not
   list their open ends). `place_structure_blocks` now does that for `encapsulate` only (trial

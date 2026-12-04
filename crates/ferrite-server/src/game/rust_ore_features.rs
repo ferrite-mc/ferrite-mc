@@ -5458,12 +5458,8 @@ impl World<'_> {
             [-1, 0, 0],
             [1, 0, 0],
         ];
-        let mut overlay: HashMap<[i32; 3], u16> = HashMap::new();
         let first = self.sample_provider(&cfg.block, random, origin);
-        overlay.insert(origin, first);
-        if let Some(at) = self.index(origin[0], origin[1], origin[2]) {
-            self.blocks[at] = first;
-        }
+        self.set_world_block(origin[0], origin[1], origin[2], first);
         let attempts = cfg.attempts.sample(random);
         for _ in 0..attempts {
             let dx = cfg.xz_offset.sample(random);
@@ -5475,27 +5471,19 @@ impl World<'_> {
             }
             let mut adj = 0;
             for d in DIRS {
-                let np = [p[0] + d[0], p[1] + d[1], p[2] + d[2]];
-                let ns = overlay
-                    .get(&np)
-                    .copied()
-                    .or_else(|| self.block_at(np[0], np[1], np[2]));
-                if let Some(st) = ns
-                    && let Some((name, _)) = ferrite_data::blocks::state(st)
-                    && cfg.accepted_neighbors.contains(name)
+                if self
+                    .name_at(p[0] + d[0], p[1] + d[1], p[2] + d[2])
+                    .is_some_and(|name| cfg.accepted_neighbors.contains(name))
                 {
                     adj += 1;
-                    if adj > 1 {
-                        break;
-                    }
+                }
+                if adj > 1 {
+                    break;
                 }
             }
             if adj == 1 {
                 let st = self.sample_provider(&cfg.block, random, p);
-                overlay.insert(p, st);
-                if let Some(at) = self.index(p[0], p[1], p[2]) {
-                    self.blocks[at] = st;
-                }
+                self.set_world_block(p[0], p[1], p[2], st);
             }
         }
     }
