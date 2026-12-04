@@ -121,6 +121,18 @@ fn face_full(state: u16, direction: usize) -> bool {
     ferrite_data::block_props::face_occlusion_id(state, direction) == 1
 }
 
+/// `Block.canSupportCenter(.., Direction.DOWN)`: a full bottom face, or a centre post the
+/// 2x2 centre of the face rests on (fences, walls, bars and panes). `MineShaftCorridor` uses it
+/// to decide whether a pillar can hang a chain below the block above.
+fn supports_center_below(state: u16) -> bool {
+    if face_full(state, 2) {
+        return true;
+    }
+    let name = name_of(state);
+    (name.ends_with("_fence") || name.ends_with("_wall") || name.ends_with("_pane"))
+        || name == "minecraft:iron_bars"
+}
+
 /// `StructurePiece.isReplaceableByStructures`.
 fn replaceable_by_structures(state: u16) -> bool {
     is_air(state)
@@ -472,7 +484,7 @@ impl Placer<'_, '_, '_> {
                 let at = [origin[0], world_y + distance, origin[2]];
                 let above = self.world_block(at);
                 let empty_above = replaceable_by_structures(above);
-                if !empty_above && face_full(above, 2) && !falling(above) {
+                if !empty_above && supports_center_below(above) && !falling(above) {
                     let fence = self.names.fence;
                     self.set_world([origin[0], world_y + 1, origin[2]], fence);
                     let chain = st("minecraft:iron_chain");
@@ -771,6 +783,60 @@ mod tests {
         assert_eq!(at(5, 41, 5), st("minecraft:cave_air"));
         assert_eq!(at(5, 39, 5), st("minecraft:oak_planks"));
         assert_eq!(at(3, 40, 5), st("minecraft:stone"));
+    }
+
+    #[test]
+    fn a_support_fence_above_a_pillar_hangs_it_instead_of_standing_it_on_the_ground() {
+        // Regression: `Block.canSupportCenter` accepts a fence's centre post, so a corridor
+        // support fence directly above the floor plank stops the pillar search at the first step
+        // (a chain-up with nothing to place). Requiring a full face made the search go on and put
+        // a log column all the way down to the ground, which shifted every later random draw of
+        // the stronghold built over it.
+        let layout = Layout {
+            pieces: vec![piece(Kind::Corridor, [4, 40, 2, 6, 42, 11], SOUTH)],
+            entrances: Vec::new(),
+            mesa: false,
+        };
+        let mut blocks = vec![st("minecraft:stone"); 256 * 128];
+        for y in 30..=39 {
+            for z in 2..=11 {
+                for x in 4..=6 {
+                    blocks[y * 256 + z * 16 + x] = st("minecraft:air");
+                }
+            }
+        }
+        let mut chunk = Chunk {
+            blocks: &mut blocks,
+            min_y: 0,
+            chunk_x: 0,
+            chunk_z: 0,
+            max_written_y: -1,
+            entities: Vec::new(),
+        };
+        let mut random = feature_random(777, 0, 0, INDEX_NORMAL);
+        let floors = [100; 256];
+        let around = Surroundings {
+            floors: &floors,
+            blocking_biome: &|_, _, _| false,
+        };
+        place_chunk(&layout, &mut chunk, &mut random, &around);
+        let at = |x: usize, y: usize, z: usize| blocks[y * 256 + z * 16 + x];
+        // The floor plank of the pillar column has a support fence right above it.
+        assert_eq!(at(4, 39, 4), st("minecraft:oak_planks"));
+        assert_eq!(name_of(at(4, 40, 4)), "minecraft:oak_fence");
+        for y in 30..39 {
+            assert_ne!(at(4, y, 4), st("minecraft:oak_log"), "log at y={y}");
+        }
+        assert_ne!(at(4, 41, 4), st("minecraft:iron_chain"));
+    }
+
+    #[test]
+    fn centre_support_accepts_fences_and_full_faces_only() {
+        assert!(supports_center_below(st("minecraft:oak_fence")));
+        assert!(supports_center_below(st("minecraft:stone")));
+        assert!(supports_center_below(st("minecraft:oak_planks")));
+        assert!(!supports_center_below(st("minecraft:cave_air")));
+        assert!(!supports_center_below(st("minecraft:oak_fence_gate")));
     }
 
     #[test]
