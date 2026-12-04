@@ -4317,20 +4317,22 @@ impl World<'_> {
         }
         let is_water =
             |s: u16| ferrite_data::blocks::state(s).is_some_and(|(n, _)| n == "minecraft:water");
-        let is_solid = |s: u16| !ferrite_data::block_props::get(s).is_air && !is_fluid_state(s);
-        let mut floor_y = None;
-        for step in 0..=cfg.floor_search_range {
-            let y = origin[1] - step;
-            let cur = self.block_at(origin[0], y, origin[2]).unwrap_or(0);
-            let below = self.block_at(origin[0], y - 1, origin[2]).unwrap_or(0);
-            if is_water(cur) && is_solid(below) {
-                floor_y = Some(y - 1);
+        let (ox, oz) = (origin[0], origin[2]);
+        // `findFloor` = `Column.scan(DOWN)` from the origin: the origin must be water and the
+        // scan stops at the first non-water block below it (`floor_search_range - 1` steps).
+        if !self.block_at(ox, origin[1], oz).is_some_and(is_water) {
+            return;
+        }
+        let mut y = origin[1];
+        for _ in 1..cfg.floor_search_range {
+            if !self.block_at(ox, y, oz).is_some_and(is_water) {
                 break;
             }
+            y -= 1;
         }
-        let Some(fy) = floor_y else {
+        if self.block_at(ox, y, oz).is_none_or(is_water) {
             return;
-        };
+        }
         let r = cfg.placement_radius;
         for dx in -r..=r {
             for dy in -r..=r {
@@ -4338,26 +4340,44 @@ impl World<'_> {
                     if random.next_f32() >= cfg.placement_probability {
                         continue;
                     }
-                    let (wx, wy, wz) = (origin[0] + dx, fy + dy, origin[2] + dz);
-                    let cur = self.block_at(wx, wy, wz).unwrap_or(0);
-                    if !is_solid(cur) {
+                    let p = [ox + dx, y + dy, oz + dz];
+                    if !self.underwater_magma_can_place(p) {
                         continue;
                     }
-                    let above = self.block_at(wx, wy + 1, wz).unwrap_or(0);
-                    if !is_water(above) {
-                        continue;
-                    }
-                    let adj_air_or_water = [[-1, 0], [1, 0], [0, -1], [0, 1]].iter().any(|d| {
-                        self.block_at(wx + d[0], wy, wz + d[1]).is_some_and(|s| {
-                            ferrite_data::block_props::get(s).is_air || is_water(s)
-                        })
-                    });
-                    if !adj_air_or_water && let Some(at) = self.index(wx, wy, wz) {
-                        self.blocks[at] = magma;
-                    }
+                    self.set_world_block(p[0], p[1], p[2], magma);
                 }
             }
         }
+    }
+
+    /// `UnderwaterMagmaFeature.isValidPlacement`: a non-air, non-water block none of whose faces
+    /// towards the water pocket are fully occluded.
+    fn underwater_magma_can_place(&self, p: [i32; 3]) -> bool {
+        let Some(state) = self.block_at(p[0], p[1], p[2]) else {
+            return false;
+        };
+        if ferrite_data::block_props::get(state).is_air || Self::is_water_state(state) {
+            return false;
+        }
+        // The block below must not show its top face (the magma sits on the pool floor).
+        if self.magma_face_visible([p[0], p[1] - 1, p[2]]) {
+            return false;
+        }
+        const HORIZONTAL: [[i32; 3]; 4] = [[-1, 0, 0], [1, 0, 0], [0, 0, -1], [0, 0, 1]];
+        HORIZONTAL
+            .iter()
+            .all(|d| !self.magma_face_visible([p[0] + d[0], p[1], p[2] + d[2]]))
+    }
+
+    /// `UnderwaterMagmaFeature.isVisibleFromOutside`: the face occlusion shape is empty or is not
+    /// the full block shape, so an opaque full cube hides the face.
+    fn magma_face_visible(&self, p: [i32; 3]) -> bool {
+        self.block_at(p[0], p[1], p[2])
+            .is_none_or(|s| !ferrite_data::block_props::get(s).full_occlusion)
+    }
+
+    fn is_water_state(state: u16) -> bool {
+        ferrite_data::blocks::state(state).is_some_and(|(n, _)| n == "minecraft:water")
     }
 
     /// `SteppedColumnClusterFeature.canPlaceAt`.

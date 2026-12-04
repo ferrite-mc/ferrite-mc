@@ -1742,27 +1742,10 @@ impl RustGenerator {
                     let Some(start) = self.jigsaw_start(dimension, short, scx, scz) else {
                         continue;
                     };
-                    // `encapsulate` structures (trial chambers) start from an empty box: every
-                    // cell of every piece's bounds is air before the templates write their blocks.
-                    // The 26.3 oracle shows it (3,384 of 105,305 cells wrong without it, 48 with).
-                    if terrain_adaptation(spec.id)
-                        == ferrite_worldgen::beardifier::TerrainAdjustment::Encapsulate
-                    {
-                        let air = self.palette.air;
-                        for piece in &start.pieces {
-                            let b = piece.bounds;
-                            for wz in b[2].max(base_z)..=b[5].min(base_z + 15) {
-                                for wx in b[0].max(base_x)..=b[3].min(base_x + 15) {
-                                    for wy in b[1].max(min_y)..=b[4].min(max_y) {
-                                        let at = (wy - min_y) as usize * 256
-                                            + (wz - base_z) as usize * 16
-                                            + (wx - base_x) as usize;
-                                        raw_blocks[at] = air;
-                                    }
-                                }
-                            }
-                        }
-                    }
+                    // No pre-clear of the piece bounds: vanilla only writes the blocks its
+                    // templates list (`SinglePoolElement` ignores structure blocks only), so the
+                    // cells a template omits keep the terrain — for `encapsulate` structures that
+                    // is the beardifier's stone shell around the carved rooms.
                     for piece in &start.pieces {
                         for feature in &piece.features {
                             feature_pieces.push((piece.position, feature.clone()));
@@ -5223,23 +5206,24 @@ mod tests {
         );
     }
 
-    /// Regression: a trial chamber piece's bounds are cleared before its template is placed, so the
-    /// cells the template does not list (the open ends of `corridor/atrium_1`) are air, not stone.
-    /// Start `(4, 2)` of seed 777, piece box `[106, -33, -16, 126, -14, 12]`.
+    /// Regression: piece bounds are not pre-cleared. A template only writes the blocks it lists,
+    /// so a cell inside `chamber/chamber_1`'s box that the template omits keeps the stone the
+    /// `encapsulate` beardifier put there — the 26.3 server has stone at this cell (start `(46,
+    /// 16)`, piece box `[708, -1, 245, 736, 12, 273]`, full-world oracle).
     #[test]
-    fn trial_chamber_bounds_are_cleared_before_templates_are_placed() {
+    fn trial_chamber_piece_bounds_keep_the_terrain_templates_do_not_write() {
         let base = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../vanilla/26.3/generated");
         if !base.exists() {
             return;
         }
         let registry = Arc::new(RuntimeRegistry::load(&base).unwrap());
         let g = RustGenerator::with_vanilla_data(777, Arc::clone(&registry), &base);
-        let chunk = g.generate(Dimension::Overworld, 6, -1).unwrap().chunk;
-        let air = ferrite_data::blocks::default_state("minecraft:air").unwrap();
-        // x 106..109 at z -16 is the open end strip of the atrium: no template block there.
-        for (lx, y) in [(10u8, -33), (10, -25), (13, -14)] {
-            assert_eq!(chunk.block(lx, y, 0), Some(u32::from(air) as _), "{lx},{y}");
-        }
+        let chunk = g.generate(Dimension::Overworld, 44, 17).unwrap().chunk;
+        let state = chunk.block(4, 5, 1).expect("block in range");
+        assert!(
+            !ferrite_data::block_props::get(state as u16).is_air,
+            "a box corner no template lists must keep the encapsulate shell"
+        );
     }
 
     #[test]
@@ -6435,8 +6419,97 @@ mod tests {
                     |(n, _)| n.trim_start_matches("minecraft:").to_owned(),
                 )
         };
+        let full = |c: &ferrite_world::Chunk, x: u8, y: i32, z: u8| {
+            c.block(x, y, z)
+                .and_then(|s| ferrite_data::blocks::state(s as u16))
+                .map_or_else(
+                    || "?".to_owned(),
+                    |(n, props)| {
+                        let mut out = n.trim_start_matches("minecraft:").to_owned();
+                        if !props.is_empty() {
+                            out.push('[');
+                            for (i, (k, v)) in props.iter().enumerate() {
+                                if i > 0 {
+                                    out.push(',');
+                                }
+                                out.push_str(&format!("{k}={v}"));
+                            }
+                            out.push(']');
+                        }
+                        out
+                    },
+                )
+        };
+        let detail = std::env::var("STRUCTURE_DETAIL").is_ok();
+        if let Ok(want) = std::env::var("STRUCTURE_COUNT") {
+            // Total count of one block name over the 3x3 chunks around the start, both worlds:
+            // tells a feature-stream shift (equal totals) from an over-placement.
+            let want = want.trim_start_matches("minecraft:").to_owned();
+            let (mut nv, mut no) = (0usize, 0usize);
+            for cz in sz - 1..=sz + 1 {
+                for cx in sx - 1..=sx + 1 {
+                    let Some(region) = regions.get(&(cx.div_euclid(32), cz.div_euclid(32))) else {
+                        continue;
+                    };
+                    let Ok(Some(bytes)) = region.read_chunk(cx, cz) else {
+                        continue;
+                    };
+                    let (_, tag) = ferrite_nbt::binary::read_named(&bytes).unwrap();
+                    let Ok(van) = ferrite_world::chunk_from_nbt(&tag, -64, 384, registry.as_ref())
+                    else {
+                        continue;
+                    };
+                    let ours = g.generate(Dimension::Overworld, cx, cz).unwrap().chunk;
+                    for y in -64..320 {
+                        for z in 0..16u8 {
+                            for x in 0..16u8 {
+                                if name_of(&van, x, y, z) == want {
+                                    nv += 1;
+                                }
+                                if name_of(&ours, x, y, z) == want {
+                                    no += 1;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            eprintln!("DBGSTRUCTCOUNT {want} vanilla {nv} ours {no}");
+            return;
+        }
+        let mut vcache: HashMap<(i32, i32), Option<ferrite_world::Chunk>> = HashMap::new();
+        let mut ocache: HashMap<(i32, i32), Option<ferrite_world::Chunk>> = HashMap::new();
+        if std::env::var("STRUCTURE_PIECES").is_ok() {
+            for (index, piece) in start.pieces.iter().enumerate() {
+                let t = piece.templates.first().map_or("-", |t| t.location.as_str());
+                eprintln!(
+                    "DBGSTRUCTPIECE {index} {t} rot {} pos {:?} bounds {:?}",
+                    piece.rotation, piece.position, piece.bounds
+                );
+            }
+        }
         let (mut total, mut wrong, mut chunks) = (0usize, 0usize, 0usize);
         let mut kinds: HashMap<(String, String), usize> = HashMap::new();
+        if let Ok(want) = std::env::var("STRUCTURE_AT") {
+            let mut it = want.split(',').map(|v| v.parse::<i32>().unwrap());
+            let at = [it.next().unwrap(), it.next().unwrap(), it.next().unwrap()];
+            for (index, piece) in start.pieces.iter().enumerate() {
+                let b = piece.bounds;
+                if at[0] >= b[0]
+                    && at[0] <= b[3]
+                    && at[1] >= b[1]
+                    && at[1] <= b[4]
+                    && at[2] >= b[2]
+                    && at[2] <= b[5]
+                {
+                    let t = piece.templates.first().map_or("-", |t| t.location.as_str());
+                    eprintln!(
+                        "DBGSTRUCTATPIECE {index} {t} rot {} pos {:?} bounds {:?}",
+                        piece.rotation, piece.position, piece.bounds
+                    );
+                }
+            }
+        }
         for cz in sz - 10..=sz + 10 {
             for cx in sx - 10..=sx + 10 {
                 let Some(region) = regions.get(&(cx.div_euclid(32), cz.div_euclid(32))) else {
@@ -6486,6 +6559,83 @@ mod tests {
                                         "DBGSTRUCTCELL {wx},{y},{wz} piece {piece_index} {t} rot {} bounds {:?} {a}>{b}",
                                         piece.rotation, piece.bounds
                                     );
+                                    if detail {
+                                        let mut abs =
+                                            |oracle: bool, wx: i32, wy: i32, wz: i32| -> String {
+                                                let (ccx, ccz) =
+                                                    (wx.div_euclid(16), wz.div_euclid(16));
+                                                let (lx, lz) = (
+                                                    wx.rem_euclid(16) as u8,
+                                                    wz.rem_euclid(16) as u8,
+                                                );
+                                                let chunk = if oracle {
+                                                    vcache
+                                                        .entry((ccx, ccz))
+                                                        .or_insert_with(|| {
+                                                            let region = regions.get(&(
+                                                                ccx.div_euclid(32),
+                                                                ccz.div_euclid(32),
+                                                            ))?;
+                                                            let bytes = region
+                                                                .read_chunk(ccx, ccz)
+                                                                .ok()??;
+                                                            let (_, tag) =
+                                                                ferrite_nbt::binary::read_named(
+                                                                    &bytes,
+                                                                )
+                                                                .ok()?;
+                                                            ferrite_world::chunk_from_nbt(
+                                                                &tag,
+                                                                -64,
+                                                                384,
+                                                                registry.as_ref(),
+                                                            )
+                                                            .ok()
+                                                        })
+                                                        .as_ref()
+                                                } else {
+                                                    ocache
+                                                        .entry((ccx, ccz))
+                                                        .or_insert_with(|| {
+                                                            g.generate(
+                                                                Dimension::Overworld,
+                                                                ccx,
+                                                                ccz,
+                                                            )
+                                                            .ok()
+                                                            .map(|r| r.chunk)
+                                                        })
+                                                        .as_ref()
+                                                };
+                                                chunk.map_or_else(
+                                                    || "?".to_owned(),
+                                                    |c| full(c, lx, wy, lz),
+                                                )
+                                            };
+                                        eprintln!(
+                                            "DBGSTRUCTAT {wx},{y},{wz} V {} | O {}",
+                                            abs(true, wx, y, wz),
+                                            abs(false, wx, y, wz)
+                                        );
+                                        for (dx, dy, dz) in [
+                                            (0, 1, 0),
+                                            (0, -1, 0),
+                                            (1, 0, 0),
+                                            (-1, 0, 0),
+                                            (0, 0, 1),
+                                            (0, 0, -1),
+                                        ] {
+                                            let (va, ob) = (
+                                                abs(true, wx + dx, y + dy, wz + dz),
+                                                abs(false, wx + dx, y + dy, wz + dz),
+                                            );
+                                            if va != ob {
+                                                eprintln!(
+                                                    "DBGSTRUCTNB {dx},{dy},{dz} V {va} | O {ob}"
+                                                );
+                                            }
+                                        }
+                                    }
                                 }
                                 *kinds.entry((a, b)).or_default() += 1;
                             }
