@@ -902,6 +902,31 @@ fn special(
                 },
             ]))
         }
+        // `DispenseItemBehavior` for glass bottles: water at the facing block fills the bottle.
+        "glass_bottle" => {
+            let in_water = block_flags.fluid.is_some_and(|(kind, _, _)| {
+                matches!(
+                    kind,
+                    ferrite_data::block_props::FluidKind::Water
+                        | ferrite_data::block_props::FluidKind::FlowingWater
+                )
+            });
+            if !in_water {
+                return None;
+            }
+            let mut bottle = ItemStack::from_name("minecraft:potion")?;
+            bottle.components.insert(
+                ferrite_item::component_ids::POTION_CONTENTS,
+                ferrite_item::Component::PotionContents(ferrite_item::PotionContents {
+                    potion: Some("minecraft:water".into()),
+                    ..Default::default()
+                }),
+            );
+            let offset = facing(source, pos).unwrap_or([0, 1, 0]);
+            let leftover = consume_with_remainder(data, slot, bottle, pos, offset);
+            store(source, pos, kind, data);
+            Some(leftover.unwrap_or(Action::Many(Vec::new())))
+        }
         // A respawn anchor takes the glowstone as a charge; anything else ejects it.
         "glowstone" => {
             if block != "minecraft:respawn_anchor" {
@@ -1381,6 +1406,27 @@ mod tests {
             "{action:?}"
         );
         assert!(load(&source, [7, 70, 7]).items.iter().all(|s| s.is_empty()));
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_glass_bottle_is_filled_from_water_in_front() {
+        let source = loaded().await;
+        source
+            .set_block(7, 70, 7, state("dispenser", "east"))
+            .unwrap();
+        put(&source, [7, 70, 7], Kind::Dispenser, "glass_bottle");
+        assert!(matches!(
+            dispense(&source, [7, 70, 7], Kind::Dispenser),
+            Action::Drop { .. }
+        ));
+        put(&source, [7, 70, 7], Kind::Dispenser, "glass_bottle");
+        let water = blocks::default_state("water").unwrap();
+        source.set_block(8, 70, 7, u32::from(water)).unwrap();
+        dispense(&source, [7, 70, 7], Kind::Dispenser);
+        assert_eq!(
+            load(&source, [7, 70, 7]).items[0].name(),
+            Some("minecraft:potion")
+        );
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

@@ -540,9 +540,9 @@ and none of moss, azalea, kelp, sea pickle, mushrooms, cave vines, big dripleaf,
 
 - Dispensers now run vanilla behaviours for water/lava/powder-snow buckets, empty bucket
   pickup, flint and steel, bone meal, TNT and glowstone→respawn anchor, with level events
-  1000/1001/2000 (and 1505 for bone meal). Boats, minecarts, spawn eggs and honeycomb (copper waxing) are in too. Not yet ported:
-  armor stand, shulker boxes (contents component), glass bottle, shears, brush, wither skull,
-  armor equip, fireworks, chest-on-horse, honey/beehive.
+  1000/1001/2000 (and 1505 for bone meal). Boats, minecarts, spawn eggs and honeycomb (copper waxing) are in too. Armor/wearables equip players and mobs in front (armor stands are not mobs here, so not
+  covered) and glass bottles fill from water. Not yet ported: armor stand, shulker boxes
+  (contents component), shears, brush, wither skull, fireworks, chest-on-horse, honey/beehive.
 - Bone meal: grass block spread (flower 1-in-8 roll plants nothing, needs biome flower lists),
   stems at age 7 run their random tick, pitcher crop grows one stage with its upper half
   (light check of `canGrow` not applied).
