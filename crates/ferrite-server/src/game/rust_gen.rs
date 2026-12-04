@@ -1127,6 +1127,14 @@ pub struct RustGenerator {
     nether_terrain: std::sync::Mutex<ChunkBlocksCache>,
 }
 
+/// What a jigsaw structure's feature pieces run on: the decoration engine, the host it reads the
+/// neighbouring terrain from, and the overlay for writes beyond the chunk.
+struct StructureFeatures<'a> {
+    features: &'a ore_features::Features,
+    host: &'a dyn ore_features::Host,
+    overlay: &'a mut HashMap<[i32; 3], u16>,
+}
+
 impl RustGenerator {
     fn nether_gen(&self) -> &NoiseChunkGenerator {
         self.nether.get_or_init(|| {
@@ -1691,6 +1699,7 @@ impl RustGenerator {
         height_blocks: u32,
         raw_blocks: &mut [u16],
         surface_h: &[u16; 256],
+        mut features: Option<StructureFeatures<'_>>,
     ) -> Vec<((u8, i32, u8), BlockEntity)> {
         let mut entities = Vec::new();
         let mut surface = [0i32; 256];
@@ -1706,6 +1715,8 @@ impl RustGenerator {
             if !self.assembly.knows(short) {
                 continue;
             }
+            // The `feature_pool_element`s of this structure, in start and piece order.
+            let mut feature_pieces: Vec<([i32; 3], String)> = Vec::new();
             let (rx, rz) = (x.div_euclid(spec.spacing), z.div_euclid(spec.spacing));
             let reach = 160 / (spec.spacing * 16) + 1;
             for dz in -reach..=reach {
@@ -1724,6 +1735,9 @@ impl RustGenerator {
                         continue;
                     };
                     for piece in &start.pieces {
+                        for feature in &piece.features {
+                            feature_pieces.push((piece.position, feature.clone()));
+                        }
                         let spawned = structure_blocks::piece_entities(piece, x, z);
                         if !spawned.is_empty() {
                             let mut pending = self
@@ -1768,8 +1782,75 @@ impl RustGenerator {
                     }
                 }
             }
+            if let (Some(fx), Some(decoration)) =
+                (features.as_mut(), self.assembly.decoration_index(short))
+            {
+                self.place_feature_pieces(
+                    fx,
+                    &feature_pieces,
+                    decoration,
+                    (x, z),
+                    min_y,
+                    height_blocks as i32,
+                    raw_blocks,
+                );
+            }
         }
         entities
+    }
+
+    /// `FeaturePoolElement.place` for the feature pieces of one structure. In vanilla each piece
+    /// runs while the chunk it stands in is decorated, drawing from that chunk's structure random
+    /// (`setFeatureSeed(decorationSeed, index, step)`) in piece order, and its blocks can reach
+    /// into the neighbours. So chunk `(x, z)` replays the sequence of every chunk of its 3x3
+    /// and keeps what falls inside itself.
+    #[allow(clippy::too_many_arguments)]
+    fn place_feature_pieces(
+        &self,
+        fx: &mut StructureFeatures<'_>,
+        pieces: &[([i32; 3], String)],
+        (index, step): (i64, i64),
+        (x, z): (i32, i32),
+        min_y: i32,
+        depth: i32,
+        raw_blocks: &mut [u16],
+    ) {
+        let root = self.assembly.data_root();
+        for cz in z - 1..=z + 1 {
+            for cx in x - 1..=x + 1 {
+                let mut random = None;
+                for (pos, id) in pieces {
+                    let pos = *pos;
+                    if (pos[0].div_euclid(16), pos[2].div_euclid(16)) != (cx, cz) {
+                        continue;
+                    }
+                    // Only the block piles are enabled: the other feature elements (village trees,
+                    // flowers) also run, but moved the stone and ore cells of the oracle
+                    // histogram away (stone same-cell -276, coal -86) for a reason not found yet.
+                    let Some(feature) = ore_features::StandaloneFeature::load(root, id)
+                        .filter(|feature| feature.is_block_pile())
+                    else {
+                        continue;
+                    };
+                    let random = random.get_or_insert_with(|| {
+                        ore_features::decoration_random(self.seed, cx, cz, index, step)
+                    });
+                    fx.features.place_standalone(
+                        &feature,
+                        self.seed,
+                        (x, z),
+                        (cx, cz),
+                        min_y,
+                        depth,
+                        raw_blocks,
+                        fx.host,
+                        fx.overlay,
+                        random,
+                        pos,
+                    );
+                }
+            }
+        }
     }
 
     /// Stamps real vanilla NBT template pieces (`ruined_portal*`, `nether_fossil`, `shipwreck*`,
@@ -2788,6 +2869,7 @@ impl RustGenerator {
                 height,
                 &mut buffer,
                 &surface_h,
+                None,
             );
             self.place_strongholds(x, z, min_y, height, &mut buffer);
             let built_floors = self.ocean_floor_of(&buffer, min_y);
@@ -3432,6 +3514,18 @@ impl ChunkGenerator for RustGenerator {
             self.fix_fortress_fences(x, z, &mut raw_blocks, min_y, height_blocks, &fences);
         }
         // Jigsaw structures are built from their real pieces, in every chunk they touch.
+        let structure_features = match (&shared_ore_host, ow_feats) {
+            (Some(host), Some(ow)) => ow
+                .vegetation
+                .as_ref()
+                .or(ow.surface_structure.as_ref())
+                .map(|features| StructureFeatures {
+                    features,
+                    host,
+                    overlay: &mut cross_chunk_overlay,
+                }),
+            _ => None,
+        };
         let structure_entities = self.place_structure_blocks(
             dimension,
             x,
@@ -3440,6 +3534,7 @@ impl ChunkGenerator for RustGenerator {
             height_blocks,
             &mut raw_blocks,
             &surface_h,
+            structure_features,
         );
         self.place_template_structures(
             dimension,

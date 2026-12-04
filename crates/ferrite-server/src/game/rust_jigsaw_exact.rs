@@ -161,6 +161,8 @@ enum Element {
     },
     Feature {
         rigid: bool,
+        /// The placed feature (`minecraft:pile_hay`).
+        feature: String,
     },
 }
 
@@ -185,10 +187,19 @@ impl Element {
         }
     }
 
+    /// The placed features of the `feature_pool_element`s of this element, in order.
+    fn features(&self) -> Vec<String> {
+        match self {
+            Self::Feature { feature, .. } => vec![feature.clone()],
+            Self::List { elements, .. } => elements.iter().flat_map(|e| e.features()).collect(),
+            Self::Empty | Self::Single { .. } => Vec::new(),
+        }
+    }
+
     fn rigid(&self) -> bool {
         match self {
             Self::Empty => true,
-            Self::Single { rigid, .. } | Self::List { rigid, .. } | Self::Feature { rigid } => {
+            Self::Single { rigid, .. } | Self::List { rigid, .. } | Self::Feature { rigid, .. } => {
                 *rigid
             }
         }
@@ -469,6 +480,8 @@ pub(super) struct PieceTemplate {
 pub(super) struct Piece {
     /// The templates placed at `position` with `rotation` (a list element has several).
     pub templates: Vec<PieceTemplate>,
+    /// The placed features a `feature_pool_element` runs at `position`, in order.
+    pub features: Vec<String>,
     pub position: [i32; 3],
     pub rotation: u8,
     pub bounds: Bounds,
@@ -492,6 +505,8 @@ pub(super) struct Library {
     templates: Mutex<HashMap<String, Option<Arc<Template>>>>,
     pools: Mutex<HashMap<String, Option<Arc<Pool>>>>,
     defs: Mutex<HashMap<String, Option<Arc<Def>>>>,
+    /// Structure id to `(index in its generation step, step ordinal)`, read on first use.
+    decoration: std::sync::OnceLock<HashMap<String, (i64, i64)>>,
 }
 
 impl Library {
@@ -501,7 +516,18 @@ impl Library {
             templates: Mutex::new(HashMap::new()),
             pools: Mutex::new(HashMap::new()),
             defs: Mutex::new(HashMap::new()),
+            decoration: std::sync::OnceLock::new(),
         }
+    }
+
+    /// Where a structure's pieces draw from in `ChunkGenerator.applyBiomeDecoration`: its index
+    /// among the structures of its generation step (the registry order, which is the sorted
+    /// resource id order) and the step's ordinal. `structure` is the id without namespace.
+    pub(super) fn decoration_index(&self, structure: &str) -> Option<(i64, i64)> {
+        let map = self
+            .decoration
+            .get_or_init(|| decoration_indices(&self.root));
+        map.get(structure).copied()
     }
 
     /// `<vanilla data>/data/minecraft`.
@@ -597,7 +623,10 @@ impl Library {
             .is_none_or(|p| p == "rigid");
         match kind.trim_start_matches("minecraft:") {
             "empty_pool_element" => Some(Element::Empty),
-            "feature_pool_element" => Some(Element::Feature { rigid }),
+            "feature_pool_element" => Some(Element::Feature {
+                rigid,
+                feature: normalise(json.get("feature")?.as_str()?),
+            }),
             "list_pool_element" => Some(Element::List {
                 elements: json
                     .get("elements")?
@@ -806,6 +835,7 @@ impl Library {
                 .into_iter()
                 .map(|p| Piece {
                     templates: p.element.templates(),
+                    features: p.element.features(),
                     position: p.position,
                     rotation: p.rotation,
                     bounds: p.bounds,
@@ -816,6 +846,53 @@ impl Library {
                 .collect(),
         })
     }
+}
+
+/// `(index in step, step ordinal)` of every structure under `<root>/worldgen/structure`.
+fn decoration_indices(root: &Path) -> HashMap<String, (i64, i64)> {
+    const STEPS: [&str; 11] = [
+        "raw_generation",
+        "lakes",
+        "local_modifications",
+        "underground_structures",
+        "surface_structures",
+        "strongholds",
+        "underground_ores",
+        "underground_decoration",
+        "fluid_springs",
+        "vegetal_decoration",
+        "top_layer_modification",
+    ];
+    let mut by_step: Vec<Vec<String>> = vec![Vec::new(); STEPS.len()];
+    for entry in std::fs::read_dir(root.join("worldgen/structure"))
+        .into_iter()
+        .flatten()
+        .flatten()
+    {
+        let path = entry.path();
+        let Some(name) = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .and_then(|n| n.strip_suffix(".json"))
+        else {
+            continue;
+        };
+        let step = std::fs::read_to_string(&path)
+            .ok()
+            .and_then(|text| serde_json::from_str::<Value>(&text).ok())
+            .and_then(|json| json.get("step")?.as_str().map(str::to_owned));
+        if let Some(at) = step.and_then(|step| STEPS.iter().position(|s| *s == step)) {
+            by_step[at].push(name.to_owned());
+        }
+    }
+    let mut map = HashMap::new();
+    for (step, names) in by_step.iter_mut().enumerate() {
+        names.sort();
+        for (index, name) in names.iter().enumerate() {
+            map.insert(name.clone(), (index as i64, step as i64));
+        }
+    }
+    map
 }
 
 /// `PoolAliasLookup.create`.
@@ -1339,5 +1416,33 @@ mod tests {
         let first = start.pieces[0].bounds;
         assert_eq!(start.position[0], (first[0] + first[3]) / 2);
         assert_eq!(start.position[2], (first[2] + first[5]) / 2);
+    }
+
+    /// A `feature_pool_element` piece carries its placed feature and no template, and the
+    /// structure's registry index (alphabetical among its step) seeds its random.
+    #[test]
+    fn feature_pieces_carry_their_feature_and_the_registry_index() {
+        let Some(lib) = library() else { return };
+        // `ruined_portal` draws from index 28 of `surface_structures` (step 4) in the oracle.
+        assert_eq!(lib.decoration_index("ruined_portal"), Some((28, 4)));
+        assert_eq!(lib.decoration_index("village_plains"), Some((40, 4)));
+        assert_eq!(lib.decoration_index("no_such_structure"), None);
+
+        let features: Vec<_> = (0..120)
+            .filter_map(|cx| lib.assemble("village_plains", 777, cx, 37, &Flat(-60)))
+            .flat_map(|start| start.pieces)
+            .filter(|piece| !piece.features.is_empty())
+            .collect();
+        assert!(!features.is_empty(), "villages place feature pieces");
+        for piece in &features {
+            assert!(piece.templates.is_empty());
+            assert_eq!(piece.bounds[0], piece.bounds[3]);
+        }
+        assert!(
+            features
+                .iter()
+                .any(|p| p.features.iter().any(|f| f == "minecraft:pile_hay")),
+            "some village has a hay pile"
+        );
     }
 }
