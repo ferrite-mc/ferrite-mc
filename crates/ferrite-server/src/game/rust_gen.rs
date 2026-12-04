@@ -1140,6 +1140,8 @@ pub struct RustGenerator {
 struct StructureFeatures<'a> {
     features: &'a ore_features::Features,
     host: &'a dyn ore_features::Host,
+    /// The chunk's `_WG` heightmaps, frozen before the `FEATURES` status.
+    frozen: Option<&'a ore_features::WorldgenHeights>,
     overlay: &'a mut HashMap<[i32; 3], u16>,
 }
 
@@ -1723,8 +1725,11 @@ impl RustGenerator {
             if !self.assembly.knows(short) {
                 continue;
             }
-            // The `feature_pool_element`s of this structure, in start and piece order.
-            let mut feature_pieces: Vec<([i32; 3], String)> = Vec::new();
+            let decoration = self.assembly.decoration_index(short);
+            // Per-chunk feature randoms for this structure, advanced in piece order like
+            // `StructureStart.placeInChunk`'s `setFeatureSeed(decorationSeed, index, step)`.
+            let mut feature_randoms: HashMap<(i32, i32), ore_features::WorldgenRandom> =
+                HashMap::new();
             let (rx, rz) = (x.div_euclid(spec.spacing), z.div_euclid(spec.spacing));
             let reach = 160 / (spec.spacing * 16) + 1;
             for dz in -reach..=reach {
@@ -1747,9 +1752,6 @@ impl RustGenerator {
                     // cells a template omits keep the terrain — for `encapsulate` structures that
                     // is the beardifier's stone shell around the carved rooms.
                     for piece in &start.pieces {
-                        for feature in &piece.features {
-                            feature_pieces.push((piece.position, feature.clone()));
-                        }
                         let spawned = structure_blocks::piece_entities(piece, x, z);
                         if !spawned.is_empty() {
                             let mut pending = self
@@ -1791,75 +1793,53 @@ impl RustGenerator {
                                 entities.push((key, BlockEntity { type_id, data: nbt }));
                             }
                         }
+                        // `StructureStart.placeInChunk` places a piece's template blocks and
+                        // then its `FeaturePoolElement`s, before the next piece, so a later
+                        // piece's template can overwrite what an earlier piece's feature wrote.
+                        if let (Some(fx), Some((index, step))) = (features.as_mut(), decoration) {
+                            for feature in &piece.features {
+                                let (pcx, pcz) = (
+                                    piece.position[0].div_euclid(16),
+                                    piece.position[2].div_euclid(16),
+                                );
+                                if (pcx - x).abs() > 1 || (pcz - z).abs() > 1 {
+                                    continue;
+                                }
+                                let Some(feature) =
+                                    ore_features::StandaloneFeature::load(root, feature)
+                                else {
+                                    continue;
+                                };
+                                // The feature draws from the decoration random of the chunk it
+                                // stands in, so a neighbour chunk's stream is replayed exactly
+                                // as if that chunk were the one being generated.
+                                let random =
+                                    feature_randoms.entry((pcx, pcz)).or_insert_with(|| {
+                                        ore_features::decoration_random(
+                                            self.seed, pcx, pcz, index, step,
+                                        )
+                                    });
+                                fx.features.place_standalone(
+                                    &feature,
+                                    self.seed,
+                                    (x, z),
+                                    (pcx, pcz),
+                                    min_y,
+                                    height_blocks as i32,
+                                    raw_blocks,
+                                    fx.host,
+                                    fx.frozen,
+                                    &mut *fx.overlay,
+                                    random,
+                                    piece.position,
+                                );
+                            }
+                        }
                     }
                 }
-            }
-            if let (Some(fx), Some(decoration)) =
-                (features.as_mut(), self.assembly.decoration_index(short))
-            {
-                self.place_feature_pieces(
-                    fx,
-                    &feature_pieces,
-                    decoration,
-                    (x, z),
-                    min_y,
-                    height_blocks as i32,
-                    raw_blocks,
-                );
             }
         }
         entities
-    }
-
-    /// `FeaturePoolElement.place` for the feature pieces of one structure. In vanilla each piece
-    /// runs while the chunk it stands in is decorated, drawing from that chunk's structure random
-    /// (`setFeatureSeed(decorationSeed, index, step)`) in piece order, and its blocks can reach
-    /// into the neighbours. So chunk `(x, z)` replays the sequence of every chunk of its 3x3
-    /// and keeps what falls inside itself.
-    #[allow(clippy::too_many_arguments)]
-    fn place_feature_pieces(
-        &self,
-        fx: &mut StructureFeatures<'_>,
-        pieces: &[([i32; 3], String)],
-        (index, step): (i64, i64),
-        (x, z): (i32, i32),
-        min_y: i32,
-        depth: i32,
-        raw_blocks: &mut [u16],
-    ) {
-        let root = self.assembly.data_root();
-        for cz in z - 1..=z + 1 {
-            for cx in x - 1..=x + 1 {
-                let mut random = None;
-                for (pos, id) in pieces {
-                    let pos = *pos;
-                    if (pos[0].div_euclid(16), pos[2].div_euclid(16)) != (cx, cz) {
-                        continue;
-                    }
-                    // Every feature element (village trees, flowers, block piles) places its
-                    // feature with no biome filter, like vanilla's `FeaturePoolElement`.
-                    let Some(feature) = ore_features::StandaloneFeature::load(root, id) else {
-                        continue;
-                    };
-                    let random = random.get_or_insert_with(|| {
-                        ore_features::decoration_random(self.seed, cx, cz, index, step)
-                    });
-                    fx.features.place_standalone(
-                        &feature,
-                        self.seed,
-                        (x, z),
-                        (cx, cz),
-                        min_y,
-                        depth,
-                        raw_blocks,
-                        fx.host,
-                        fx.overlay,
-                        random,
-                        pos,
-                    );
-                }
-            }
-        }
     }
 
     /// Stamps real vanilla NBT template pieces (`ruined_portal*`, `nether_fossil`, `shipwreck*`,
@@ -2841,6 +2821,22 @@ impl RustGenerator {
         out
     }
 
+    /// `Heightmap.WORLD_SURFACE_WG` of every column of a chunk's raw terrain: the first free y
+    /// above the highest non-air block.
+    fn world_surface_of(&self, blocks: &[u16], min_y: i32) -> [i32; 256] {
+        let layers = blocks.len() / 256;
+        let mut out = [min_y; 256];
+        for (column, slot) in out.iter_mut().enumerate() {
+            for y in (0..layers).rev() {
+                if !ferrite_data::block_props::get(blocks[y * 256 + column]).is_air {
+                    *slot = min_y + y as i32 + 1;
+                    break;
+                }
+            }
+        }
+        out
+    }
+
     /// The terrain of an overworld chunk, generating it when unseen.
     fn terrain_of(&self, x: i32, z: i32) -> Arc<Terrain> {
         let slot = {
@@ -3425,6 +3421,8 @@ impl ChunkGenerator for RustGenerator {
         let own_biomes = (dimension == Dimension::Overworld).then(|| chunk_biomes(&chunk));
         let terrain_floors =
             exact_ores.then(|| self.ocean_floor_of(&raw_blocks[..active_sections * 4096], min_y));
+        let terrain_surfaces =
+            exact_ores.then(|| self.world_surface_of(&raw_blocks[..active_sections * 4096], min_y));
         if !mineshafts_placed
             && let (Some(biomes), true) = (&own_biomes, dimension == Dimension::Overworld)
         {
@@ -3435,6 +3433,16 @@ impl ChunkGenerator for RustGenerator {
                 self.place_mineshafts(x, z, min_y, height_blocks, &mut raw_blocks, &floors, biomes);
         }
         let terrain_only = exact_ores.then(|| raw_blocks[..active_sections * 4096].to_vec());
+        // `OCEAN_FLOOR_WG`/`WORLD_SURFACE_WG` are frozen before the `FEATURES` status writes
+        // anything (`ChunkStatus.FEATURES` only tracks `FINAL_HEIGHTMAPS`), so feature heightmap
+        // modifiers must read the terrain heights, never pieces or previous features.
+        let worldgen_heights = match (&terrain_floors, &terrain_surfaces) {
+            (Some(ocean_floor), Some(world_surface)) => Some(ore_features::WorldgenHeights {
+                ocean_floor: *ocean_floor,
+                world_surface: *world_surface,
+            }),
+            _ => None,
+        };
         // `lakes` (step 1) and `local_modifications` (step 2, geodes). The terrain the neighbours
         // read is the snapshot before both (`terrain_of` cannot place them without recursing), so
         // the result does not depend on which chunk was generated first.
@@ -3470,6 +3478,7 @@ impl ChunkGenerator for RustGenerator {
                     height_blocks as i32,
                     &mut raw_blocks,
                     host,
+                    worldgen_heights.as_ref(),
                     &mut cross_chunk_overlay,
                 ));
             }
@@ -3481,6 +3490,7 @@ impl ChunkGenerator for RustGenerator {
                     height_blocks as i32,
                     &mut raw_blocks,
                     host,
+                    worldgen_heights.as_ref(),
                     &mut cross_chunk_overlay,
                 ));
             }
@@ -3492,6 +3502,7 @@ impl ChunkGenerator for RustGenerator {
                     height_blocks as i32,
                     &mut raw_blocks,
                     host,
+                    worldgen_heights.as_ref(),
                     &mut cross_chunk_overlay,
                 ));
             }
@@ -3503,6 +3514,7 @@ impl ChunkGenerator for RustGenerator {
                     height_blocks as i32,
                     &mut raw_blocks,
                     host,
+                    worldgen_heights.as_ref(),
                     &mut cross_chunk_overlay,
                 ));
             }
@@ -3560,6 +3572,7 @@ impl ChunkGenerator for RustGenerator {
                 .map(|features| StructureFeatures {
                     features,
                     host,
+                    frozen: worldgen_heights.as_ref(),
                     overlay: &mut cross_chunk_overlay,
                 }),
             _ => None,
@@ -3658,6 +3671,7 @@ impl ChunkGenerator for RustGenerator {
                 height_blocks as i32,
                 &mut raw_blocks,
                 host,
+                worldgen_heights.as_ref(),
                 &mut cross_chunk_overlay,
             );
             if let Some(ug_deco) = &ow.underground_decoration {
@@ -3668,6 +3682,7 @@ impl ChunkGenerator for RustGenerator {
                     height_blocks as i32,
                     &mut raw_blocks,
                     host,
+                    worldgen_heights.as_ref(),
                     &mut cross_chunk_overlay,
                 );
             }
@@ -3681,6 +3696,7 @@ impl ChunkGenerator for RustGenerator {
                     height_blocks as i32,
                     &mut raw_blocks,
                     host,
+                    worldgen_heights.as_ref(),
                     &mut cross_chunk_overlay,
                 );
             }
@@ -3692,6 +3708,7 @@ impl ChunkGenerator for RustGenerator {
                     height_blocks as i32,
                     &mut raw_blocks,
                     host,
+                    worldgen_heights.as_ref(),
                     &mut cross_chunk_overlay,
                 );
             }
@@ -3703,6 +3720,7 @@ impl ChunkGenerator for RustGenerator {
                     height_blocks as i32,
                     &mut raw_blocks,
                     host,
+                    worldgen_heights.as_ref(),
                     &mut cross_chunk_overlay,
                 );
             }
@@ -3725,6 +3743,7 @@ impl ChunkGenerator for RustGenerator {
                     128,
                     &mut raw_blocks,
                     &host,
+                    None,
                     &mut cross_chunk_overlay,
                 );
             }
@@ -3745,6 +3764,7 @@ impl ChunkGenerator for RustGenerator {
                     height_blocks as i32,
                     &mut raw_blocks,
                     &host,
+                    None,
                     &mut cross_chunk_overlay,
                 );
             }

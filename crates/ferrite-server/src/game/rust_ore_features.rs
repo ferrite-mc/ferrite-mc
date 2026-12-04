@@ -199,8 +199,22 @@ enum Height {
 enum HeightmapKind {
     OceanFloorWg,
     WorldSurfaceWg,
+    /// `OCEAN_FLOOR` without `_WG`: tracked through the whole `FEATURES` status.
+    OceanFloor,
+    /// `WORLD_SURFACE` without `_WG`: tracked through the whole `FEATURES` status.
+    WorldSurface,
     MotionBlocking,
     MotionBlockingNoLeaves,
+}
+
+/// The `_WG` heightmaps of a chunk, taken from its bare terrain. Vanilla freezes them before the
+/// `FEATURES` status writes anything: `ProtoChunk.setBlockState` only tracks the heightmaps in the
+/// persisted status's `heightmapsAfter`, and from `TERRAIN` on that set is `FINAL_HEIGHTMAPS`,
+/// which does not contain the `_WG` pair.
+#[derive(Clone, Copy)]
+pub(super) struct WorldgenHeights {
+    pub(super) ocean_floor: [i32; 256],
+    pub(super) world_surface: [i32; 256],
 }
 
 enum Modifier {
@@ -1210,8 +1224,10 @@ fn disk(data_root: Option<&Path>, value: &Value) -> Option<Disk> {
 
 fn heightmap_kind(name: &str) -> Option<HeightmapKind> {
     match name {
-        "OCEAN_FLOOR_WG" | "OCEAN_FLOOR" => Some(HeightmapKind::OceanFloorWg),
-        "WORLD_SURFACE_WG" | "WORLD_SURFACE" => Some(HeightmapKind::WorldSurfaceWg),
+        "OCEAN_FLOOR_WG" => Some(HeightmapKind::OceanFloorWg),
+        "OCEAN_FLOOR" => Some(HeightmapKind::OceanFloor),
+        "WORLD_SURFACE_WG" => Some(HeightmapKind::WorldSurfaceWg),
+        "WORLD_SURFACE" => Some(HeightmapKind::WorldSurface),
         "MOTION_BLOCKING" => Some(HeightmapKind::MotionBlocking),
         "MOTION_BLOCKING_NO_LEAVES" => Some(HeightmapKind::MotionBlockingNoLeaves),
         _ => None,
@@ -2494,6 +2510,7 @@ impl Features {
         depth: i32,
         blocks: &mut [u16],
         host: &dyn Host,
+        frozen: Option<&WorldgenHeights>,
         overlay: &mut HashMap<[i32; 3], u16>,
         random: &mut WorldgenRandom,
         pos: [i32; 3],
@@ -2507,6 +2524,7 @@ impl Features {
             depth,
             blocks,
             host,
+            frozen,
             scratch: &mut scratch,
             climates: &self.climates,
             overlay,
@@ -2527,7 +2545,7 @@ impl Features {
         host: &dyn Host,
     ) -> Vec<([i32; 3], super::decorate::DecoratedBlockEntity)> {
         let mut overlay = HashMap::new();
-        self.apply_with_overlay(seed, chunk, min_y, depth, blocks, host, &mut overlay)
+        self.apply_with_overlay(seed, chunk, min_y, depth, blocks, host, None, &mut overlay)
     }
 
     /// Like [`Self::apply`], sharing a caller-owned `overlay` of neighbor-chunk writes across
@@ -2542,6 +2560,7 @@ impl Features {
         depth: i32,
         blocks: &mut [u16],
         host: &dyn Host,
+        frozen: Option<&WorldgenHeights>,
         overlay: &mut HashMap<[i32; 3], u16>,
     ) -> Vec<([i32; 3], super::decorate::DecoratedBlockEntity)> {
         let mut scratch = Scratch::default();
@@ -2590,6 +2609,7 @@ impl Features {
                         depth,
                         blocks: &mut *blocks,
                         host,
+                        frozen,
                         scratch: &mut scratch,
                         climates: &self.climates,
                         overlay,
@@ -2620,6 +2640,9 @@ struct World<'a> {
     depth: i32,
     blocks: &'a mut [u16],
     host: &'a dyn Host,
+    /// The chunk's `_WG` heightmaps, frozen before the `FEATURES` status (see
+    /// [`WorldgenHeights`]). `None` keeps the old live scan for dimensions that do not pass them.
+    frozen: Option<&'a WorldgenHeights>,
     scratch: &'a mut Scratch,
     climates: &'a HashMap<String, BiomeClimate>,
     overlay: &'a mut HashMap<[i32; 3], u16>,
@@ -3137,25 +3160,34 @@ impl World<'_> {
         }
     }
 
+    /// The `blocks_motion_in_heightmap` tag as a per-state flag: vanilla's `OCEAN_FLOOR_WG`
+    /// predicate.
+    fn ocean_floor_blocks() -> &'static Vec<bool> {
+        static BLOCKING: std::sync::OnceLock<Vec<bool>> = std::sync::OnceLock::new();
+        BLOCKING.get_or_init(|| {
+            let members = crate::game::block_tags::members("minecraft:blocks_motion_in_heightmap");
+            (0..ferrite_data::blocks::STATE_COUNT)
+                .map(|id| {
+                    members.as_ref().is_some_and(|set| {
+                        ferrite_data::blocks::state(id as u16).is_some_and(|(n, _)| set.contains(n))
+                    })
+                })
+                .collect()
+        })
+    }
+
     fn heightmap_at(&self, kind: HeightmapKind, x: i32, z: i32) -> i32 {
+        let (lx, lz) = (x - self.chunk.0 * 16, z - self.chunk.1 * 16);
         match kind {
             HeightmapKind::OceanFloorWg => {
-                let (lx, lz) = (x - self.chunk.0 * 16, z - self.chunk.1 * 16);
+                if let Some(heights) = self.frozen
+                    && (0..16).contains(&lx)
+                    && (0..16).contains(&lz)
+                {
+                    return heights.ocean_floor[lz as usize * 16 + lx as usize];
+                }
                 if (0..16).contains(&lx) && (0..16).contains(&lz) {
-                    static BLOCKING: std::sync::OnceLock<Vec<bool>> = std::sync::OnceLock::new();
-                    let blocking = BLOCKING.get_or_init(|| {
-                        let members = crate::game::block_tags::members(
-                            "minecraft:blocks_motion_in_heightmap",
-                        );
-                        (0..ferrite_data::blocks::STATE_COUNT)
-                            .map(|id| {
-                                members.as_ref().is_some_and(|set| {
-                                    ferrite_data::blocks::state(id as u16)
-                                        .is_some_and(|(n, _)| set.contains(n))
-                                })
-                            })
-                            .collect()
-                    });
+                    let blocking = Self::ocean_floor_blocks();
                     let layers = self.blocks.len() / 256;
                     let col = lz as usize * 16 + lx as usize;
                     for y in (0..layers).rev() {
@@ -3173,7 +3205,12 @@ impl World<'_> {
                 }
             }
             HeightmapKind::WorldSurfaceWg => {
-                let (lx, lz) = (x - self.chunk.0 * 16, z - self.chunk.1 * 16);
+                if let Some(heights) = self.frozen
+                    && (0..16).contains(&lx)
+                    && (0..16).contains(&lz)
+                {
+                    return heights.world_surface[lz as usize * 16 + lx as usize];
+                }
                 if (0..16).contains(&lx) && (0..16).contains(&lz) {
                     let layers = self.blocks.len() / 256;
                     let col = lz as usize * 16 + lx as usize;
@@ -3184,17 +3221,45 @@ impl World<'_> {
                     }
                     return self.min_y;
                 }
-                let mut top = self.min_y + self.depth - 1;
-                if self.overlay.is_empty()
-                    && let Some(cap) = self.host.block_top_y(x, z)
-                {
-                    top = top.min(cap);
-                }
+                // A neighbour's frozen heightmap is its bare terrain: feature writes this pass
+                // has put into the overlay never update a `_WG` heightmap.
+                let top = self
+                    .host
+                    .block_top_y(x, z)
+                    .unwrap_or(self.min_y + self.depth - 1);
                 for y in (self.min_y..=top).rev() {
                     if self
-                        .block_at(x, y, z)
+                        .host
+                        .block(x, y, z)
                         .is_some_and(|s| !ferrite_data::block_props::get(s).is_air)
                     {
+                        return y + 1;
+                    }
+                }
+                self.min_y
+            }
+            // The non-`_WG` heightmaps are tracked by `ProtoChunk.setBlockState` through the
+            // whole `FEATURES` status, so they do see structure and feature blocks.
+            HeightmapKind::OceanFloor | HeightmapKind::WorldSurface => {
+                let blocking = Self::ocean_floor_blocks();
+                let matches = |state: u16| match kind {
+                    HeightmapKind::OceanFloor => {
+                        blocking.get(usize::from(state)).copied().unwrap_or(false)
+                    }
+                    _ => !ferrite_data::block_props::get(state).is_air,
+                };
+                if (0..16).contains(&lx) && (0..16).contains(&lz) {
+                    let layers = self.blocks.len() / 256;
+                    let col = lz as usize * 16 + lx as usize;
+                    for y in (0..layers).rev() {
+                        if matches(self.blocks[y * 256 + col]) {
+                            return self.min_y + y as i32 + 1;
+                        }
+                    }
+                    return self.min_y;
+                }
+                for y in (self.min_y..self.min_y + self.depth).rev() {
+                    if self.block_at(x, y, z).is_some_and(matches) {
                         return y + 1;
                     }
                 }
@@ -8430,6 +8495,7 @@ mod tests {
             depth: 32,
             blocks: &mut blocks,
             host: &host,
+            frozen: None,
             scratch: &mut scratch,
             climates: &HashMap::new(),
             overlay: &mut HashMap::new(),
@@ -8632,6 +8698,7 @@ mod tests {
             depth: 128,
             blocks: &mut blocks,
             host: &host,
+            frozen: None,
             scratch: &mut scratch,
             climates: &HashMap::new(),
             overlay: &mut HashMap::new(),
@@ -8787,6 +8854,7 @@ mod tests {
             depth: 16,
             blocks: &mut blocks,
             host: &host,
+            frozen: None,
             scratch: &mut scratch,
             climates: &HashMap::new(),
             overlay: &mut HashMap::new(),
@@ -8824,6 +8892,7 @@ mod tests {
                 depth: 16,
                 blocks: &mut blocks,
                 host: &host,
+                frozen: None,
                 scratch: &mut scratch,
                 climates: &HashMap::new(),
                 overlay: &mut HashMap::new(),
@@ -8871,6 +8940,7 @@ mod tests {
                 depth: 24,
                 blocks: &mut blocks,
                 host: &host,
+                frozen: None,
                 scratch: &mut scratch,
                 climates: &HashMap::new(),
                 overlay: &mut overlay,
@@ -8930,6 +9000,7 @@ mod tests {
                 depth: 16,
                 blocks: &mut blocks,
                 host: &host,
+                frozen: None,
                 scratch: &mut scratch,
                 climates: &HashMap::new(),
                 overlay: &mut overlay,
@@ -9072,6 +9143,7 @@ mod tests {
             depth: 32,
             blocks: &mut blocks,
             host: &host,
+            frozen: None,
             scratch: &mut scratch,
             climates: &HashMap::new(),
             overlay: &mut HashMap::new(),
@@ -9102,6 +9174,7 @@ mod tests {
             depth: 32,
             blocks: &mut blocks_water,
             host: &host,
+            frozen: None,
             scratch: &mut scratch,
             climates: &HashMap::new(),
             overlay: &mut HashMap::new(),
@@ -9127,6 +9200,70 @@ mod tests {
             veg.entries.len()
         );
         assert!(veg.entries.windows(2).all(|w| w[0].index < w[1].index));
+    }
+
+    /// `OCEAN_FLOOR_WG`/`WORLD_SURFACE_WG` are frozen before the `FEATURES` status
+    /// (`ProtoChunk.setBlockState` only tracks the heightmaps of the persisted status's
+    /// `heightmapsAfter`, which is `FINAL_HEIGHTMAPS` from `TERRAIN` on), while the same heightmaps
+    /// without `_WG` keep following the blocks features write. Reading live blocks for both made a
+    /// village path or tree move every later patch of grass and desynced the histogram.
+    #[test]
+    fn worldgen_heightmaps_stay_frozen_while_live_heightmaps_follow_feature_blocks() {
+        let air = ferrite_data::blocks::default_state("minecraft:air").unwrap();
+        let grass = ferrite_data::blocks::default_state("minecraft:grass_block").unwrap();
+        let stone = ferrite_data::blocks::default_state("minecraft:stone").unwrap();
+
+        struct FlatHost(u16, u16);
+        impl Host for FlatHost {
+            fn ocean_floor(&self, _: (i32, i32), _: i32, _: i32) -> i32 {
+                10
+            }
+            fn block(&self, _: i32, y: i32, _: i32) -> Option<u16> {
+                Some(if y < 10 { self.0 } else { self.1 })
+            }
+            fn biome(&self, _: i32, _: i32, _: i32) -> String {
+                "minecraft:plains".to_owned()
+            }
+        }
+
+        let mut blocks = vec![air; 32 * 256];
+        for col in 0..256usize {
+            blocks[9 * 256 + col] = grass;
+        }
+        // A feature wrote above the terrain after the heightmaps were taken.
+        blocks[19 * 256 + 8 * 16 + 8] = stone;
+        let frozen = WorldgenHeights {
+            ocean_floor: [10; 256],
+            world_surface: [10; 256],
+        };
+        let host = FlatHost(grass, air);
+        let mut scratch = Scratch::default();
+        let mut overlay = HashMap::new();
+        overlay.insert([40, 19, 40], stone);
+        let world = World {
+            seed: 777,
+            chunk: (0, 0),
+            origin: (0, 0),
+            min_y: 0,
+            depth: 32,
+            blocks: &mut blocks,
+            host: &host,
+            frozen: Some(&frozen),
+            scratch: &mut scratch,
+            climates: &HashMap::new(),
+            overlay: &mut overlay,
+        };
+        assert_eq!(world.heightmap_at(HeightmapKind::WorldSurfaceWg, 8, 8), 10);
+        assert_eq!(world.heightmap_at(HeightmapKind::OceanFloorWg, 8, 8), 10);
+        assert_eq!(world.heightmap_at(HeightmapKind::WorldSurface, 8, 8), 20);
+        assert_eq!(world.heightmap_at(HeightmapKind::OceanFloor, 8, 8), 20);
+        // A neighbour's `_WG` heightmap is its bare terrain: feature writes kept in the overlay
+        // must not raise it, while its live heightmap does see them.
+        assert_eq!(
+            world.heightmap_at(HeightmapKind::WorldSurfaceWg, 40, 40),
+            10
+        );
+        assert_eq!(world.heightmap_at(HeightmapKind::WorldSurface, 40, 40), 20);
     }
 
     #[test]
@@ -9163,6 +9300,7 @@ mod tests {
             depth: 32,
             blocks: &mut blocks,
             host: &host,
+            frozen: None,
             scratch: &mut scratch,
             climates: &HashMap::new(),
             overlay: &mut HashMap::new(),
@@ -9257,6 +9395,7 @@ mod tests {
                 depth: 48,
                 blocks: &mut blocks,
                 host: &host,
+                frozen: None,
                 scratch: &mut scratch,
                 climates: &HashMap::new(),
                 overlay: &mut HashMap::new(),
@@ -9327,6 +9466,7 @@ mod tests {
                 32,
                 &mut blocks,
                 &host,
+                None,
                 &mut overlay,
                 &mut random,
                 [8, 10, 8],
@@ -9363,6 +9503,7 @@ mod tests {
             32,
             &mut blocks,
             &host,
+            None,
             &mut overlay,
             &mut WorldgenRandom::new(5),
             [8, 4, 8],
@@ -9401,6 +9542,7 @@ mod tests {
             depth: 16,
             blocks: &mut blocks,
             host: &Nothing,
+            frozen: None,
             scratch: &mut scratch,
             climates: &HashMap::new(),
             overlay: &mut HashMap::new(),

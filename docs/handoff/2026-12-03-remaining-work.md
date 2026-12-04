@@ -148,10 +148,31 @@ vein, desyncing the rest of the entry's count loop. Passing the pre-structure `t
 here fixed it: with all pieces on, every stone/gravel/coal row of the 81-chunk histogram equals the
 `block_pile`-only run (stone same 914,827, gravel 32,805, coal 9,863), while `oak_leaves` same 7,845
 to 8,196 (oracle 9,018, ours 9,072), `oak_log` 811 to 844 (894, ours 904) and `dandelion` 9 to 28
-(36, ours 32). `short_grass` same drops 632 to 614 (oracle 727): the added piece flowers/patches
-occupy cells the later grass step used. Pieces are placed after all templates of the structure, not
-interleaved per piece. Regression: `village_tree_features_do_not_move_ores` (chunk 38,23, tree at
-618,97,368 and gravel at 622,-52,379).
+(36, ours 32). `short_grass` was the next miss (same-cell 614 of oracle 727). The feature steps already ran
+exactly, so the stream was right and the heightmap was not: `heightmap_at` read the live blocks for
+`WORLD_SURFACE_WG`/`OCEAN_FLOOR_WG`, while vanilla freezes the `_WG` pair before `FEATURES`
+(`javap` of `ProtoChunk.setBlockState` iterates `getPersistedStatus().heightmapsAfter()`; from
+`TERRAIN` on that set is `FINAL_HEIGHTMAPS`, which does not contain the `_WG` types). A village
+tree or a later patch therefore raised our `WORLD_SURFACE_WG` and moved the `patch_grass_*`
+`heightmap` modifier (they use `WORLD_SURFACE_WG`), while vanilla kept placing at terrain height.
+`rust_ore_features.rs` now has `WorldgenHeights` (the bare-terrain `_WG` pair built in
+`rust_gen.rs`) and `HeightmapKind` distinguishes `OCEAN_FLOOR`/`WORLD_SURFACE` (live, updated
+through `FEATURES`) from the frozen `_WG` pair; a neighbour's frozen heightmap is read from the
+host's bare terrain and ignores the feature overlay. The piece features also run inside the piece
+loop now, between that piece's template and the next piece (`StructureStart.placeInChunk` order)
+instead of after every template; that order did not move any block of this 81-chunk histogram.
+
+81 chunks after the change (oracle / ours / same): `short_grass` 727 / 705 / 702 (same was 614),
+`stone` 916,379 / 916,730 / 915,092 (same 914,827), `gravel` 33,137 / 33,001 / 32,929 (32,805),
+`coal_ore` 11,387 / 11,160 / 9,863 (unchanged), `oak_leaves` 9,018 / 9,045 / 8,150 (same was
+8,196), `oak_log` 894 / 904 / 844, `dandelion` 36 / 31 / 27, `dirt` 73,244 / 73,099 / 73,041,
+`hay_block` 24 / 24 / 24. Of the 25 grass cells still missing, 20 sit on village `dirt_path`:
+vanilla wrote them from a neighbouring chunk's feature before this chunk's structure placement
+(generation-order dependent), while our deterministic order places structures first; the other 5
+are an oxeye_daisy, two red tulips, an azure_bluet and a birch trunk winning the cell. Nether/End
+feature steps pass no frozen heights, so their `_WG` reads are still live. Regressions:
+`village_tree_features_do_not_move_ores` (chunk 38,23, tree at 618,97,368 and gravel at
+622,-52,379) and `worldgen_heightmaps_stay_frozen_while_live_heightmaps_follow_feature_blocks`.
 
 Still approximate or open (from `docs/worldgen-parity-2026-11-29.md` and the audit):
 
