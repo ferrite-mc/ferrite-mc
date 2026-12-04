@@ -7320,6 +7320,171 @@ mod tests {
         }
     }
 
+    /// Every block (not only fortress blocks) inside the piece boxes of every fortress that
+    /// reaches a full oracle chunk, vanilla against ours. `FERRITE_NETHER_REGIONS=<r.x.z.mca,..>`;
+    /// `FORTRESS_PER_CHUNK=1` lists the worst chunks, `FORTRESS_KIND=<name>` limits the report to
+    /// one piece kind.
+    #[test]
+    #[ignore = "needs an oracle world"]
+    fn debug_fortress_boxes() {
+        let files = std::env::var("FERRITE_NETHER_REGIONS").unwrap();
+        let base = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../vanilla/26.3/generated");
+        let registry = Arc::new(RuntimeRegistry::load(&base).unwrap());
+        let g = RustGenerator::with_vanilla_data(777, Arc::clone(&registry), &base);
+        let name_of = |c: &ferrite_world::Chunk, x: u8, y: i32, z: u8| {
+            c.block(x, y, z)
+                .and_then(|s| ferrite_data::blocks::state(s as u16))
+                .map_or_else(
+                    || "?".to_owned(),
+                    |(n, p)| format!("{}{p:?}", n.trim_start_matches("minecraft:")),
+                )
+        };
+        let (mut total, mut wrong, mut chunks) = (0usize, 0usize, 0usize);
+        let mut by_kind: HashMap<String, (usize, usize)> = HashMap::new();
+        let mut kinds: HashMap<(String, String), usize> = HashMap::new();
+        let mut per_chunk: Vec<(usize, i32, i32)> = Vec::new();
+        for file in files.split(',') {
+            let name = Path::new(file)
+                .file_name()
+                .unwrap()
+                .to_string_lossy()
+                .into_owned();
+            let parts: Vec<&str> = name.trim_end_matches(".mca").split('.').collect();
+            let (rx, rz): (i32, i32) = (parts[1].parse().unwrap(), parts[2].parse().unwrap());
+            let region = ferrite_world::RegionFile::open(Path::new(file), rx, rz).unwrap();
+            for lz in 0..32 {
+                for lx in 0..32 {
+                    let (cx, cz) = (rx * 32 + lx, rz * 32 + lz);
+                    let Ok(Some(bytes)) = region.read_chunk(cx, cz) else {
+                        continue;
+                    };
+                    let (_, tag) = ferrite_nbt::binary::read_named(&bytes).unwrap();
+
+                    if !matches!(&tag, Tag::Compound(c)
+                        if matches!(c.get("Status"), Some(Tag::String(s)) if s.ends_with("full")
+                            || s.ends_with("features")
+                            || s.ends_with("light")
+                            || s.ends_with("spawn")))
+                    {
+                        continue;
+                    }
+                    let pieces = g.fortress_pieces_near(cx, cz);
+                    if !pieces.iter().any(|p| {
+                        p.bounds[0] <= cx * 16 + 15
+                            && p.bounds[3] >= cx * 16
+                            && p.bounds[2] <= cz * 16 + 15
+                            && p.bounds[5] >= cz * 16
+                    }) {
+                        continue;
+                    }
+                    let van =
+                        ferrite_world::chunk_from_nbt(&tag, 0, 256, registry.as_ref()).unwrap();
+                    let ours = g.generate(Dimension::Nether, cx, cz).unwrap().chunk;
+                    chunks += 1;
+                    if let Ok(at) = std::env::var("FORTRESS_COLUMNS") {
+                        // `FORTRESS_COLUMNS=wx0,wz0,wx1,wz1`: y 30..80 of every column in the box.
+                        let v: Vec<i32> = at.split(',').map(|v| v.parse().unwrap()).collect();
+                        let code = |c: &ferrite_world::Chunk, x: u8, y: i32, z: u8| -> char {
+                            match name_of(c, x, y, z).split('[').next().unwrap_or("") {
+                                "air" => '.',
+                                "lava" => 'L',
+                                "netherrack" => 'n',
+                                "nether_bricks" => 'B',
+                                "soul_sand" => 's',
+                                "basalt" => 'b',
+                                "blackstone" => 'k',
+                                "magma_block" => 'm',
+                                "nether_brick_fence" => 'F',
+                                "nether_brick_stairs" => 'S',
+                                _ => '?',
+                            }
+                        };
+                        for wz in v[1]..=v[3] {
+                            for wx in v[0]..=v[2] {
+                                if wx.div_euclid(16) == cx && wz.div_euclid(16) == cz {
+                                    let (x, z) = (wx.rem_euclid(16) as u8, wz.rem_euclid(16) as u8);
+                                    let a: String = (30..80).map(|y| code(&van, x, y, z)).collect();
+                                    let b: String =
+                                        (30..80).map(|y| code(&ours, x, y, z)).collect();
+                                    if a != b {
+                                        eprintln!(
+                                            "DBGCOL {wx},{wz}\nDBGCOL  van {a}\nDBGCOL  our {b}"
+                                        );
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    let mut chunk_wrong = 0usize;
+                    for z in 0..16u8 {
+                        for x in 0..16u8 {
+                            let (wx, wz) = (cx * 16 + i32::from(x), cz * 16 + i32::from(z));
+                            for y in 0..256 {
+                                let Some(piece) = pieces.iter().find(|p| {
+                                    let b = p.bounds;
+                                    wx >= b[0]
+                                        && wx <= b[3]
+                                        && y >= b[1]
+                                        && y <= b[4]
+                                        && wz >= b[2]
+                                        && wz <= b[5]
+                                }) else {
+                                    continue;
+                                };
+                                let kind = format!("{:?}", piece.kind);
+                                if std::env::var("FORTRESS_KIND").is_ok_and(|k| k != kind) {
+                                    continue;
+                                }
+                                total += 1;
+                                let e = by_kind.entry(kind).or_default();
+                                e.0 += 1;
+                                let (a, b) = (name_of(&van, x, y, z), name_of(&ours, x, y, z));
+                                if a != b {
+                                    wrong += 1;
+                                    chunk_wrong += 1;
+                                    e.1 += 1;
+                                    if std::env::var("FORTRESS_CELLS").is_ok_and(|v| {
+                                        v.split('>').collect::<Vec<_>>().as_slice().eq(&[
+                                            a.split('[').next().unwrap(),
+                                            b.split('[').next().unwrap(),
+                                        ])
+                                    }) {
+                                        eprintln!(
+                                            "DBGFORTCELL {wx},{y},{wz} {} {a} -> {b}",
+                                            format!("{:?}", piece.kind)
+                                        );
+                                    }
+                                    *kinds.entry((a, b)).or_default() += 1;
+                                }
+                            }
+                        }
+                    }
+                    per_chunk.push((chunk_wrong, cx, cz));
+                }
+            }
+        }
+        eprintln!(
+            "DBGFORT chunks {chunks} total {total} wrong {wrong} exact {:.2}%",
+            100.0 * (total - wrong) as f64 / total.max(1) as f64
+        );
+        let mut top: Vec<_> = kinds.into_iter().collect();
+        top.sort_by_key(|(_, n)| std::cmp::Reverse(*n));
+        for ((a, b), n) in top.iter().take(30) {
+            eprintln!("DBGFORT  vanilla {a} ours {b}: {n}");
+        }
+        let mut kinds: Vec<_> = by_kind.into_iter().collect();
+        kinds.sort_by_key(|(_, v)| std::cmp::Reverse(v.1));
+        for (k, (t, w)) in kinds {
+            eprintln!("DBGFORT kind {k}: {w} wrong of {t}");
+        }
+        if std::env::var("FORTRESS_PER_CHUNK").is_ok() {
+            per_chunk.sort_by_key(|w| std::cmp::Reverse(w.0));
+            for (n, cx, cz) in per_chunk.iter().take(15) {
+                eprintln!("DBGFORT chunk {cx},{cz}: {n} wrong");
+            }
+        }
+    }
+
     #[test]
     #[ignore]
     fn print_fortress_start() {
