@@ -1893,6 +1893,7 @@ impl RustGenerator {
             ferrite_data::blocks::default_state("minecraft:cave_air"),
             ferrite_data::blocks::default_state("minecraft:void_air"),
         ];
+        let water_state = ferrite_data::blocks::default_state("minecraft:water");
         let mut seen: Vec<(&str, i32, i32)> = Vec::new();
         // Vanilla `getSurfaceY` reads the proto-chunk's `OCEAN_FLOOR_WG` heightmap, which neither
         // feature nor template writes during decoration update. Prefer the pre-decoration terrain
@@ -1984,6 +1985,10 @@ impl RustGenerator {
                         let Some(tpl) = tpl else {
                             continue;
                         };
+                        // Cells where the gold rule drops a template block into air: vanilla keeps
+                        // the ocean water there (the air never survives to the saved chunk, but it
+                        // is visible to the netherrack spread, which skips non-replaceable air).
+                        let mut restore_water: Vec<usize> = Vec::new();
                         let y_shift = if piece.snap_to_surface {
                             let (min_x, max_x) = (piece.bounds[0], piece.bounds[3]);
                             let (min_z, max_z) = (piece.bounds[2], piece.bounds[5]);
@@ -2044,12 +2049,19 @@ impl RustGenerator {
                             let lx = (wx - base_x) as usize;
                             let lz = (wz - base_z) as usize;
                             let idx = (wy - min_y) as usize * 256 + lz * 16 + lx;
+                            let before = raw_blocks[idx];
                             // Processors see the template state; the mirror/rotation is applied
                             // to the processed state afterwards (vanilla `processBlockInfos`).
                             let mut placed = st;
                             if piece.ruined_portal {
                                 placed = pieces::apply_rules(placed, piece.ocean_floor, wx, wy, wz);
                                 placed = pieces::age_block(placed, piece.mossiness, wx, wy, wz);
+                                if !piece.air_pocket
+                                    && air_states.contains(&Some(placed))
+                                    && Some(before) == water_state
+                                {
+                                    restore_water.push(idx);
+                                }
                             }
                             raw_blocks[idx] = transform_state(placed, rot, mirror);
                         }
@@ -2086,6 +2098,11 @@ impl RustGenerator {
                                     terrain.blocks.get(layer * 256 + col).copied()
                                 },
                             );
+                            if let Some(water) = water_state {
+                                for idx in restore_water {
+                                    raw_blocks[idx] = water;
+                                }
+                            }
                         }
                     }
                 }
@@ -8134,31 +8151,81 @@ mod tests {
         use std::collections::BTreeMap;
         let base = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../vanilla/26.3/generated");
         let registry = Arc::new(RuntimeRegistry::load(&base).unwrap());
-        let seed = -540_760_265i64 as u64;
+        let env = |name: &str| std::env::var(name).ok();
+        let seed = env("PORTAL_SEED")
+            .as_deref()
+            .and_then(|s| s.parse::<i64>().ok())
+            .unwrap_or(-540_760_265i64) as u64;
         let g = RustGenerator::with_vanilla_data(seed, Arc::clone(&registry), &base);
-        let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join(
-            "../../vanilla/26.3/fixture-world/world/dimensions/minecraft/overworld/region/r.0.0.mca",
-        );
-        let region = ferrite_world::RegionFile::open(&fixture, 0, 0).unwrap();
+        let world = env("PORTAL_WORLD").unwrap_or_else(|| {
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../vanilla/26.3/fixture-world")
+                .display()
+                .to_string()
+        });
+        let (cx, cz) = env("PORTAL_CHUNK")
+            .as_deref()
+            .map(|raw| {
+                let mut parts = raw.split(',').map(|p| p.trim().parse::<i32>().unwrap());
+                (parts.next().unwrap(), parts.next().unwrap())
+            })
+            .unwrap_or((1, 1));
+        let (rx, rz) = (cx.div_euclid(32), cz.div_euclid(32));
+        let path = Path::new(&world).join(format!(
+            "world/dimensions/minecraft/overworld/region/r.{rx}.{rz}.mca"
+        ));
+        let region = ferrite_world::RegionFile::open(&path, rx, rz).unwrap();
         let bytes = region
-            .read_chunk(1, 1)
+            .read_chunk(cx.rem_euclid(32), cz.rem_euclid(32))
             .unwrap()
-            .expect("fixture chunk (1,1)");
+            .unwrap_or_else(|| panic!("vanilla chunk ({cx},{cz}) in {}", path.display()));
         let (_, tag) = ferrite_nbt::binary::read_named(&bytes).unwrap();
         let van = ferrite_world::chunk_from_nbt(&tag, -64, 384, registry.as_ref()).unwrap();
-        let ours = g.generate(Dimension::Overworld, 1, 1).unwrap().chunk;
+        let ours = g.generate(Dimension::Overworld, cx, cz).unwrap().chunk;
         let name = |c: &ferrite_world::Chunk, x: u8, y: i32, z: u8| {
             c.block(x, y, z)
                 .and_then(|s| ferrite_data::blocks::state(s as u16))
                 .map_or("?", |(n, _)| n.trim_start_matches("minecraft:"))
         };
+        // `PORTAL_BOX=x0,y0,z0,x1,y1,z1` in world coordinates; `PORTAL_FULL_CHUNK=1` compares
+        // the whole chunk instead (local coordinates, every section).
+        let (x0, y0, z0, x1, y1, z1) = if env("PORTAL_FULL_CHUNK").is_some() {
+            (
+                cx * 16,
+                van.min_y(),
+                cz * 16,
+                cx * 16 + 15,
+                van.min_y() + van.height_blocks() as i32 - 1,
+                cz * 16 + 15,
+            )
+        } else {
+            let default = format!(
+                "{},{},{},{},{},{}",
+                cx * 16 + 1,
+                38,
+                cz * 16,
+                cx * 16 + 14,
+                46,
+                cz * 16 + 8
+            );
+            let raw = env("PORTAL_BOX").unwrap_or(default);
+            let mut parts = raw.split(',').map(|p| p.trim().parse::<i32>().unwrap());
+            (
+                parts.next().unwrap(),
+                parts.next().unwrap(),
+                parts.next().unwrap(),
+                parts.next().unwrap(),
+                parts.next().unwrap(),
+                parts.next().unwrap(),
+            )
+        };
         let mut total = 0usize;
         let mut same = 0usize;
         let mut pairs: BTreeMap<(String, String), usize> = BTreeMap::new();
         let mut coords: BTreeMap<(String, String), Vec<[i32; 3]>> = BTreeMap::new();
-        for y in 38..=46 {
-            for z in 16..=24 {
-                for x in 17..=30 {
+        for y in y0..=y1 {
+            for z in z0..=z1 {
+                for x in x0..=x1 {
                     total += 1;
                     let a = name(&van, (x & 15) as u8, y, (z & 15) as u8);
                     let b = name(&ours, (x & 15) as u8, y, (z & 15) as u8);
@@ -8193,24 +8260,55 @@ mod tests {
                 }
             }
         }
-        eprintln!("PORTAL total {total} same {same} diff {}", total - same);
+        eprintln!(
+            "PORTAL chunk ({cx},{cz}) box {x0},{y0},{z0}..{x1},{y1},{z1} total {total} same {same} diff {}",
+            total - same
+        );
+        let terrain = g.terrain_of(cx, cz);
+        let terrain_name = |x: i32, y: i32, z: i32| -> &'static str {
+            let Ok(layer) = usize::try_from(y - terrain.min_y) else {
+                return "?";
+            };
+            let col = ((z & 15) * 16 + (x & 15)) as usize;
+            terrain
+                .blocks
+                .get(layer * 256 + col)
+                .and_then(|s| ferrite_data::blocks::state(*s))
+                .map_or("?", |(n, _)| n.trim_start_matches("minecraft:"))
+        };
         for ((a, b), n) in pairs {
             let at = coords
                 .get(&(a.clone(), b.clone()))
-                .map(|v| v.iter().take(6).collect::<Vec<_>>())
+                .map(|v| v.iter().take(8).collect::<Vec<_>>())
                 .unwrap_or_default();
-            eprintln!("PAIR vanilla {a:22} ours {b:22} {n:4}  {at:?}");
+            let with_terrain: Vec<_> = at
+                .iter()
+                .map(|[x, y, z]| (*x, *y, *z, terrain_name(*x, *y, *z)))
+                .collect();
+            eprintln!("PAIR vanilla {a:22} ours {b:22} {n:4} terrain {with_terrain:?}");
         }
         // Compare the decoration stream with the vanilla xoroshiro port.
-        let mut rr = ore_features::decoration_random(seed, 1, 1, 33, 4);
+        let mut rr = ore_features::decoration_random(seed, cx, cz, 33, 4);
         let adj = rr.next_i32_bound(3);
         let doubles: Vec<f64> = (0..6).map(|_| rr.next_f64()).collect();
         eprintln!("RNG adj {adj} doubles {doubles:?}");
-        let pieces = g
-            .template_pieces(Dimension::Overworld, "ruined_portal_ocean", 1, 1)
-            .unwrap();
-        for p in &pieces {
-            eprintln!("PIECE origin {:?} bounds {:?}", p.origin, p.bounds);
+        let structure = env("PORTAL_STRUCTURE").unwrap_or_else(|| "ruined_portal_ocean".to_owned());
+        if let Some(pieces) = g.template_pieces(Dimension::Overworld, &structure, cx, cz) {
+            for p in &pieces {
+                eprintln!(
+                    "PIECE {} origin {:?} bounds {:?} rot {} mirror {} mossiness {} overgrown {} air_pocket {} ocean_floor {} feature {}",
+                    p.location,
+                    p.origin,
+                    p.bounds,
+                    p.rotation,
+                    p.mirror,
+                    p.mossiness,
+                    p.overgrown,
+                    p.air_pocket,
+                    p.ocean_floor,
+                    p.feature_index
+                );
+            }
         }
     }
 }

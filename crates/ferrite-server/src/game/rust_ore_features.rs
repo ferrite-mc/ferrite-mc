@@ -3771,7 +3771,9 @@ impl World<'_> {
     ) {
         let mut heights: Vec<i32> = col.layers.iter().map(|l| l.height.sample(random)).collect();
         let mut total: i32 = heights.iter().sum();
-        let mut cur = origin;
+        // Vanilla probes from the cell *above* the origin (`cursor.mutable().move(direction)`),
+        // so a column may overwrite a plant that already sits at its origin.
+        let mut cur = [origin[0], origin[1] + col.direction, origin[2]];
         let mut available = 0;
         while available < total && self.test(&col.allowed_placement, cur) {
             cur[1] += col.direction;
@@ -8386,6 +8388,77 @@ mod tests {
         assert_eq!(lo.resolve(-64, 384), -56);
         assert_eq!(hi.resolve(-64, 384), 315);
         assert!(modifier(&serde_json::json!({"type":"minecraft:heightmap"})).is_none());
+    }
+
+    /// `BlockColumnFeature` probes its `allowed_placement` from the cell *above* the origin, so a
+    /// kelp column overwrites the plant an earlier seagrass feature left at its origin.
+    #[test]
+    fn block_column_probes_from_above_its_origin_and_overwrites_a_plant() {
+        let water = ferrite_data::blocks::default_state("minecraft:water").unwrap();
+        let stone = ferrite_data::blocks::default_state("minecraft:stone").unwrap();
+        let seagrass = ferrite_data::blocks::default_state("minecraft:seagrass").unwrap();
+        let kelp_plant = ferrite_data::blocks::default_state("minecraft:kelp_plant").unwrap();
+        let kelp = ferrite_data::blocks::default_state("minecraft:kelp").unwrap();
+
+        struct WaterHost(u16, u16);
+        impl Host for WaterHost {
+            fn ocean_floor(&self, _: (i32, i32), _: i32, _: i32) -> i32 {
+                9
+            }
+            fn block(&self, _: i32, y: i32, _: i32) -> Option<u16> {
+                Some(if y < 10 { self.0 } else { self.1 })
+            }
+            fn biome(&self, _: i32, _: i32, _: i32) -> String {
+                "minecraft:ocean".to_owned()
+            }
+        }
+
+        let mut blocks = vec![water; 32 * 256];
+        for col in 0..256usize {
+            blocks[9 * 256 + col] = stone;
+        }
+        // The seagrass feature runs first (`seagrass_deep` precedes `kelp_cold` in the biome) and
+        // already occupies the kelp column's origin cell.
+        blocks[10 * 256 + 8 * 16 + 8] = seagrass;
+        let host = WaterHost(stone, water);
+        let mut scratch = Scratch::default();
+        let mut world = World {
+            seed: 777,
+            chunk: (0, 0),
+            origin: (0, 0),
+            min_y: 0,
+            depth: 32,
+            blocks: &mut blocks,
+            host: &host,
+            scratch: &mut scratch,
+            climates: &HashMap::new(),
+            overlay: &mut HashMap::new(),
+        };
+        let water_set = HashSet::from(["minecraft:water".to_owned()]);
+        let column = BlockColumn {
+            direction: 1,
+            allowed_placement: Predicate::AllOf(vec![
+                Predicate::Blocks(water_set.clone(), [0, 0, 0]),
+                Predicate::Blocks(water_set, [0, 1, 0]),
+            ]),
+            prioritize_tip: true,
+            layers: vec![
+                BlockColumnLayer {
+                    height: IntProvider::Constant(2),
+                    state: StateProvider::Simple(kelp_plant),
+                },
+                BlockColumnLayer {
+                    height: IntProvider::Constant(1),
+                    state: StateProvider::Simple(kelp),
+                },
+            ],
+        };
+        let mut random = WorldgenRandom::new(42);
+        world.place_block_column(&column, &mut random, [8, 10, 8]);
+        let at = |y: i32| ferrite_data::blocks::state(blocks[y as usize * 256 + 8 * 16 + 8]);
+        assert_eq!(at(10).map(|(name, _)| name), Some("minecraft:kelp_plant"));
+        assert_eq!(at(11).map(|(name, _)| name), Some("minecraft:kelp_plant"));
+        assert_eq!(at(12).map(|(name, _)| name), Some("minecraft:kelp"));
     }
 
     #[test]
