@@ -12950,9 +12950,15 @@ impl Region {
         slot: usize,
         gamemode: i32,
     ) -> bool {
-        if held != "minecraft:shears" {
+        if held != "minecraft:shears" || !self.shear_snow_golem(key) {
             return false;
         }
+        self.wear_shears(player, slot, gamemode);
+        true
+    }
+
+    /// The world half of `SnowGolem.shear` (also a dispenser's).
+    fn shear_snow_golem(&mut self, key: ferrite_entity::EntityKey) -> bool {
         match ferrite_entity::golem::shear(&mut self.entities, key) {
             None | Some(false) => return false,
             Some(true) => {}
@@ -12970,7 +12976,6 @@ impl Region {
                 ));
             }
         }
-        self.wear_shears(player, slot, gamemode);
         true
     }
 
@@ -13042,7 +13047,17 @@ impl Region {
         slot: usize,
         gamemode: i32,
     ) -> bool {
-        if held != "minecraft:shears" || !mob::is_mob(&self.entities, key) {
+        if held != "minecraft:shears" || !self.shear_mooshroom(key) {
+            return false;
+        }
+        self.wear_shears(player, slot, gamemode);
+        true
+    }
+
+    /// The world half of `MushroomCow.shear` (also a dispenser's): `false` for anything that is
+    /// not a living adult mooshroom.
+    fn shear_mooshroom(&mut self, key: ferrite_entity::EntityKey) -> bool {
+        if !mob::is_mob(&self.entities, key) {
             return false;
         }
         let Some(state) = mob::state(&self.entities, key).copied() else {
@@ -13085,7 +13100,6 @@ impl Region {
         mob::sync_state_metadata(&mut cow.data);
         let cow_key = self.entities.insert(cow);
         self.entities.set_vel(cow_key, vel);
-        self.wear_shears(player, slot, gamemode);
         true
     }
 
@@ -19339,7 +19353,10 @@ impl Region {
                     );
                     let mut sheared = false;
                     for key in self.entities.query_vec(cell) {
-                        if self.shear_sheep(key) == Some(true) {
+                        if self.shear_sheep(key) == Some(true)
+                            || self.shear_mooshroom(key)
+                            || self.shear_snow_golem(key)
+                        {
                             sheared = true;
                             break;
                         }

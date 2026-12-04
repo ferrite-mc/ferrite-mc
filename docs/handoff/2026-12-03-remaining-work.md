@@ -562,3 +562,11 @@ and none of moss, azalea, kelp, sea pickle, mushrooms, cave vines, big dripleaf,
 - `two_bots_move_stream_chat_and_disconnect` hit its 300 s timeout once in six full
   `ferrite-server --lib` runs (1412 tests, ~310 s); alone it takes 0.56 s and passed five of five
   repeats. Load-induced hang, not reproduced further. Ride tests did not fail in these six runs.
+
+## 13. Fall distance and more dispenser shears (2026-12-04)
+
+- Pathfinding no longer hard-codes a three-block drop for mobs that chase a target:
+  `PathOptions::extra_drop` carries `Mob.getMaxFallDistance` (`floor((health - maxHealth * 0.33)
+  - (3 - difficulty) * 4 + 3)`, creepers `health - 1 + 3`). `ai.rs::extra_fall_distance`.
+- Dispenser shears also shear mooshrooms and snow golems; glass bottles take honey from a full
+  hive. Creeper `setTarget(Goat)` stays unmodelled (no goat attack path exists).

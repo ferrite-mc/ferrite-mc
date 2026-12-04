@@ -154,6 +154,9 @@ pub struct PathOptions {
     /// Set by the search: the mob starts on or above a rail. Other mobs treat rails as blocked
     /// (`PathType.UNPASSABLE_RAIL`).
     pub on_rail: bool,
+    /// Blocks a mob may fall beyond the comfortable three (`Mob.getMaxFallDistance` is
+    /// `floor(allowedDamage + 3)`: a targeting mob accepts drops its health can pay for).
+    pub extra_drop: u8,
 }
 
 /// `PathType.BIG_MOBS_CLOSE_TO_DANGER` malus (4.0 blocks).
@@ -730,7 +733,7 @@ pub fn start_node_with(
             return Some(candidate);
         }
     }
-    for dy in 1..=MAX_DROP {
+    for dy in 1..=MAX_DROP + i32::from(options.extra_drop) {
         let candidate = [at[0], at[1] - dy, at[2]];
         if eval_node(
             blocks,
@@ -991,10 +994,8 @@ fn find_path_impl(
                 let allow_cling = options.can_climb;
                 // Level ground first, then a step up, then drops up to three blocks.
                 let mut next = None;
-                for dy in [0, 1, -1, -2, -3] {
-                    if dy < -MAX_DROP {
-                        continue;
-                    }
+                let max_drop = MAX_DROP + i32::from(options.extra_drop);
+                for dy in [0, 1].into_iter().chain((1..=max_drop).map(|drop| -drop)) {
                     let y = node[1] + dy;
                     let Some(cand) = eval_cached([x, y, z]) else {
                         continue;
@@ -1817,6 +1818,23 @@ mod tests {
             down.iter().any(|p| p[0] == 2 && (65..=69).contains(&p[1])),
             "descent must step along the wall face: {down:?}"
         );
+    }
+
+    #[test]
+    fn a_mob_that_may_fall_further_walks_off_a_taller_ledge() {
+        let mut world = World::flat(64);
+        for x in 3..=6 {
+            for z in -3..=3 {
+                world.wall(x, z, 64, 6);
+            }
+        }
+        let default = PathOptions::default();
+        assert!(find_path_with(&world, [3, 70, 0], [0, 64, 0], 32, &default).is_empty());
+        let reckless = PathOptions {
+            extra_drop: 3,
+            ..Default::default()
+        };
+        assert!(!find_path_with(&world, [3, 70, 0], [0, 64, 0], 32, &reckless).is_empty());
     }
 
     #[test]

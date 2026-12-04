@@ -1433,7 +1433,7 @@ pub fn tick_full_with_scratch(
                     .brightness(start_bx, start_by + 1, start_bz)
                     .is_some_and(|l| crate::sun::light_magic_value(l) > 0.5)
             });
-        let path_opts = mob_path_options(store, key, *hard, *griefing, bright_now);
+        let path_opts = mob_path_options(store, key, *hard, *easy, *griefing, bright_now);
 
         // `Mob.aiStep`: sun-sensitive monsters catch fire in daylight.
         crate::sun::tick_sun(store, key, blocks, *monsters_burn, *raining, rng);
@@ -4939,6 +4939,7 @@ fn mob_path_options(
     store: &EntityStore,
     key: crate::EntityKey,
     hard: bool,
+    easy: bool,
     griefing: bool,
     bright_now: bool,
 ) -> path::PathOptions {
@@ -4996,7 +4997,33 @@ fn mob_path_options(
             (state.kind.props().height + 1.0).floor().clamp(2.0, 255.0) as u8,
         ],
         on_rail: false,
+        extra_drop: extra_fall_distance(
+            state,
+            if hard {
+                3
+            } else if easy {
+                1
+            } else {
+                2
+            },
+        ),
     }
+}
+
+/// The blocks a mob will fall beyond three while it chases a target: vanilla
+/// `Mob.getMaxFallDistance` is `floor((health - maxHealth * 0.33) - (3 - difficulty) * 4 + 3)`,
+/// clamped at the comfortable three, and `Creeper` uses `health - 1` instead.
+fn extra_fall_distance(state: &mob::MobState, difficulty: i32) -> u8 {
+    if state.target.is_none() {
+        return 0;
+    }
+    let allowed = if state.kind == MobKind::Creeper {
+        state.health - 1.0
+    } else {
+        ((state.health - state.kind.max_health() * 0.33) as i32 - (3 - difficulty.clamp(0, 3)) * 4)
+            as f32
+    };
+    allowed.clamp(0.0, 250.0) as u8
 }
 
 /// Vertical + horizontal melee check matching vanilla `Mob.getAttackBoundingBox(reach)`:
@@ -12390,6 +12417,30 @@ mod tests {
             );
         }
         assert_eq!(store.len(), 20);
+    }
+
+    #[test]
+    fn targeting_mobs_accept_longer_falls_by_health_and_difficulty() {
+        let mut zombie = mob::MobState::new(MobKind::Zombie);
+        assert_eq!(
+            extra_fall_distance(&zombie, 3),
+            0,
+            "no target: the comfortable three"
+        );
+        zombie.target = Some(uuid::Uuid::from_u128(1));
+        // 20 health: (20 - 20 * 0.33) as i32 = 13, minus (3 - difficulty) * 4.
+        assert_eq!(extra_fall_distance(&zombie, 3), 13);
+        assert_eq!(extra_fall_distance(&zombie, 2), 9);
+        assert_eq!(extra_fall_distance(&zombie, 1), 5);
+        zombie.health = 4.0;
+        assert_eq!(extra_fall_distance(&zombie, 1), 0, "never below zero");
+        let mut creeper = mob::MobState::new(MobKind::Creeper);
+        creeper.target = Some(uuid::Uuid::from_u128(2));
+        assert_eq!(
+            extra_fall_distance(&creeper, 1),
+            19,
+            "creepers fall health - 1"
+        );
     }
 
     #[test]

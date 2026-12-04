@@ -936,6 +936,22 @@ fn special(
         }
         // `DispenseItemBehavior` for glass bottles: water at the facing block fills the bottle.
         "glass_bottle" => {
+            // A full beehive gives honey instead: `honey_level` resets and a honey bottle remains.
+            let full_hive = (block == "minecraft:beehive" || block == "minecraft:bee_nest")
+                && props.iter().any(|(k, v)| *k == "honey_level" && *v == "5");
+            if full_hive {
+                let emptied = super::blocks::with_props(state, &[("honey_level", "0")])?;
+                let honey = ItemStack::from_name("minecraft:honey_bottle")?;
+                let offset = facing(source, pos).unwrap_or([0, 1, 0]);
+                let leftover = consume_with_remainder(data, slot, honey, pos, offset);
+                store(source, pos, kind, data);
+                let mut actions = vec![Action::PlaceBlock {
+                    pos: target,
+                    state: emptied,
+                }];
+                actions.extend(leftover);
+                return Some(Action::Many(actions));
+            }
             let in_water = block_flags.fluid.is_some_and(|(kind, _, _)| {
                 matches!(
                     kind,
@@ -1698,6 +1714,27 @@ mod tests {
         assert_eq!(load(&source, [7, 70, 7]).items[0].damage(), 1);
         wear_shears(&source, [7, 70, 7]);
         assert_eq!(load(&source, [7, 70, 7]).items[0].damage(), 2);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_glass_bottle_takes_honey_from_a_full_beehive() {
+        let source = loaded().await;
+        source
+            .set_block(7, 70, 7, state("dispenser", "east"))
+            .unwrap();
+        let hive = blocks::state_id("beehive", &[("honey_level", "5")]).unwrap();
+        source.set_block(8, 70, 7, u32::from(hive)).unwrap();
+        put(&source, [7, 70, 7], Kind::Dispenser, "glass_bottle");
+        let action = dispense(&source, [7, 70, 7], Kind::Dispenser);
+        let emptied = blocks::state_id("beehive", &[("honey_level", "0")]).unwrap();
+        assert!(
+            matches!(&action, Action::Many(list) if list[0] == Action::PlaceBlock { pos: [8, 70, 7], state: emptied }),
+            "{action:?}"
+        );
+        assert_eq!(
+            load(&source, [7, 70, 7]).items[0].name(),
+            Some("minecraft:honey_bottle")
+        );
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
