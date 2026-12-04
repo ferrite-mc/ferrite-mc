@@ -118,6 +118,15 @@ pub enum Action {
         kind: ferrite_entity::mob::MobKind,
         pos: [f64; 3],
     },
+    /// Armor or another wearable dispensed at the facing block: the region puts it on the first
+    /// player or mob there that has the slot free, else ejects it (`EquipmentDispenseItemBehavior`).
+    Equip {
+        at: [i32; 3],
+        stack: ItemStack,
+        slot: ferrite_entity::EquipmentSlot,
+        eject: [f64; 3],
+        velocity: [f64; 3],
+    },
     /// A level event with no block change of its own (honeycomb's wax-on `3003`).
     Event { event: i32, at: [i32; 3], data: i32 },
     /// The behaviour had nothing to act on (the failure click, `DispenserBlock` `1001`).
@@ -432,6 +441,36 @@ pub fn dispense(source: &AnvilChunkSource, pos: [i32; 3], kind: Kind) -> Action 
         return eject(&mut data, source, pos, kind, slot, offset);
     }
 
+    if kind == Kind::Dispenser
+        && name != "carved_pumpkin"
+        && let Some(worn) = match ferrite_inventory::equipment_slot(&data.items[slot]) {
+            "feet" => Some(ferrite_entity::EquipmentSlot::Feet),
+            "legs" => Some(ferrite_entity::EquipmentSlot::Legs),
+            "chest" => Some(ferrite_entity::EquipmentSlot::Chest),
+            "head" => Some(ferrite_entity::EquipmentSlot::Head),
+            "body" => Some(ferrite_entity::EquipmentSlot::Body),
+            "saddle" => Some(ferrite_entity::EquipmentSlot::Saddle),
+            _ => None,
+        }
+    {
+        let single = one(data.items[slot].clone());
+        data.items[slot].count -= 1;
+        if data.items[slot].count <= 0 {
+            data.items[slot] = ItemStack::empty();
+        }
+        store(source, pos, kind, &data);
+        return Action::Equip {
+            at: target,
+            stack: single,
+            slot: worn,
+            eject: center(pos, offset),
+            velocity: [
+                f64::from(offset[0]) * 0.2,
+                f64::from(offset[1]) * 0.2,
+                f64::from(offset[2]) * 0.2,
+            ],
+        };
+    }
     if let Some(action) = special(source, pos, kind, &mut data, slot, &name, target) {
         return action;
     }
@@ -1323,6 +1362,25 @@ mod tests {
         assert!(matches!(&action, Action::Many(list)
             if list.contains(&Action::PlaceBlock { pos: [8, 70, 7], state: waxed })
                 && list.iter().any(|a| matches!(a, Action::Event { event: 3003, .. }))));
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn armor_is_dispensed_as_an_equip_request_for_the_facing_block() {
+        let source = loaded().await;
+        source
+            .set_block(7, 70, 7, state("dispenser", "east"))
+            .unwrap();
+        put(&source, [7, 70, 7], Kind::Dispenser, "iron_helmet");
+        let action = dispense(&source, [7, 70, 7], Kind::Dispenser);
+        assert!(
+            matches!(
+                &action,
+                Action::Equip { at: [8, 70, 7], slot: ferrite_entity::EquipmentSlot::Head, stack, .. }
+                    if stack.count == 1
+            ),
+            "{action:?}"
+        );
+        assert!(load(&source, [7, 70, 7]).items.iter().all(|s| s.is_empty()));
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

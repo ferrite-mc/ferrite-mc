@@ -19221,6 +19221,79 @@ impl Region {
         }
     }
 
+    /// `EquipmentDispenseItemBehavior.dispenseEquipment`: the first living entity standing in
+    /// the facing block that can wear the item and has the slot free puts it on. Players take
+    /// the four armor slots; mobs follow `can_use_equipment_slot`.
+    fn equip_from_dispenser(
+        &mut self,
+        at: [i32; 3],
+        stack: &ferrite_item::ItemStack,
+        slot: ferrite_entity::EquipmentSlot,
+    ) -> bool {
+        use ferrite_entity::EquipmentSlot as Slot;
+        let cell_min = [f64::from(at[0]), f64::from(at[1]), f64::from(at[2])];
+        let cell_max = [cell_min[0] + 1.0, cell_min[1] + 1.0, cell_min[2] + 1.0];
+        let touches = |min: [f64; 3], max: [f64; 3]| {
+            (0..3).all(|axis| min[axis] < cell_max[axis] && max[axis] > cell_min[axis])
+        };
+        let inventory_slot = match slot {
+            Slot::Feet => Some(ferrite_inventory::FEET),
+            Slot::Legs => Some(ferrite_inventory::LEGS),
+            Slot::Chest => Some(ferrite_inventory::CHEST),
+            Slot::Head => Some(ferrite_inventory::HEAD),
+            _ => None,
+        };
+        if let Some(index) = inventory_slot {
+            for p in self.players.values_mut() {
+                if p.gamemode == 3 {
+                    continue;
+                }
+                let height = if p.sneaking { 1.5 } else { 1.8 };
+                let min = [p.pos[0] - 0.3, p.pos[1], p.pos[2] - 0.3];
+                let max = [p.pos[0] + 0.3, p.pos[1] + height, p.pos[2] + 0.3];
+                if touches(min, max) && p.inventory.get(index).is_empty() {
+                    p.inventory.set(index, stack.clone());
+                    return true;
+                }
+            }
+        }
+        let bounds = ferrite_math::AABB::new(
+            cell_min[0],
+            cell_min[1],
+            cell_min[2],
+            cell_max[0],
+            cell_max[1],
+            cell_max[2],
+        );
+        for key in self.entities.query_vec(bounds) {
+            let (Some(pos), Some(data)) = (self.entities.pos(key), self.entities.data(key)) else {
+                continue;
+            };
+            let Some(kind) = data.mob.as_ref().map(|m| m.kind) else {
+                continue;
+            };
+            if !mob::can_use_equipment_slot(kind, slot) || data.equipment.get(slot).is_some() {
+                continue;
+            }
+            let half = data.width / 2.0;
+            let min = [pos.x - half, pos.y, pos.z - half];
+            let max = [pos.x + half, pos.y + data.height, pos.z + half];
+            if !touches(min, max) {
+                continue;
+            }
+            if mob::set_equipment_stack(&mut self.entities, key, slot, Some(stack.clone())) {
+                if let Some(data) = self.entities.data_mut(key) {
+                    data.equipment.set_guaranteed_drop(slot);
+                    if let Some(state) = data.mob.as_mut() {
+                        state.persistent = true;
+                    }
+                }
+                return true;
+            }
+        }
+        false
+    }
+
     fn apply_dispense(&mut self, ctx: &TickContext, action: super::dispenser::Action) {
         {
             match action {
@@ -19246,6 +19319,24 @@ impl Region {
                     });
                 }
                 super::dispenser::Action::Failed | super::dispenser::Action::Empty => {}
+                super::dispenser::Action::Equip {
+                    at,
+                    stack,
+                    slot,
+                    eject,
+                    velocity,
+                } => {
+                    if !self.equip_from_dispenser(at, &stack, slot) {
+                        let drop = super::dispenser::Action::Drop {
+                            pos: eject,
+                            velocity,
+                            stack,
+                        };
+                        if let Some(record) = super::dispenser::item_entity(&drop, &mut self.rng) {
+                            self.entities.insert(record);
+                        }
+                    }
+                }
                 super::dispenser::Action::Vehicle { name, pos, yaw } => {
                     let at = ferrite_math::Vec3::new(pos[0], pos[1], pos[2]);
                     let record = if ferrite_entity::vehicle::is_boat_name(&name) {
@@ -29043,6 +29134,34 @@ mod tests {
             closed_in_b,
             "owning Region B closes its own door after villager passes"
         );
+    }
+
+    #[test]
+    fn a_dispenser_equips_the_zombie_in_front_and_leaves_a_worn_slot_alone() {
+        let mut region = Region::default();
+        let zombie = mob::new_mob(
+            MobKind::Zombie,
+            ferrite_math::Vec3::new(8.5, 70.0, 7.5),
+            &mut region.rng,
+        );
+        let key = region.entities.insert(zombie);
+        let helmet = ferrite_item::ItemStack::from_name("minecraft:iron_helmet").unwrap();
+        let head = ferrite_entity::EquipmentSlot::Head;
+        assert!(region.equip_from_dispenser([8, 70, 7], &helmet, head));
+        let worn = region
+            .entities
+            .data(key)
+            .unwrap()
+            .equipment
+            .get(head)
+            .cloned();
+        assert_eq!(
+            worn.and_then(|s| s.name().map(str::to_owned)).as_deref(),
+            Some("minecraft:iron_helmet")
+        );
+        // The slot is taken now, and nothing stands at another cell.
+        assert!(!region.equip_from_dispenser([8, 70, 7], &helmet, head));
+        assert!(!region.equip_from_dispenser([20, 70, 7], &helmet, head));
     }
 
     #[test]
