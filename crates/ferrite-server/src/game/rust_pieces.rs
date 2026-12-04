@@ -1064,8 +1064,8 @@ pub(super) fn spread_ruined_portal<F, G>(
 
 #[cfg(test)]
 mod tests {
-    use super::{TemplatePiece, age_block, apply_rules, is_randomizable_container};
     use super::super::ore_features::decoration_random;
+    use super::{TemplatePiece, age_block, apply_rules, is_randomizable_container};
 
     fn name(state: u16) -> &'static str {
         ferrite_data::blocks::state(state).map_or("?", |(name, _)| name)
