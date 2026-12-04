@@ -1009,6 +1009,53 @@ fn special(
                 state: skull,
             })
         }
+        // `ShulkerBoxDispenseBehavior`: the box is placed with its contents, facing the dispense
+        // direction (up when the cell below the target is solid).
+        _ if block_container::is_shulker_box(name) => {
+            if !(block_flags.is_air || block_flags.replaceable) {
+                return None;
+            }
+            let d = [target[0] - pos[0], target[1] - pos[1], target[2] - pos[2]];
+            let below_empty = state_at(source, [target[0], target[1] - 1, target[2]])
+                .is_some_and(|s| ferrite_data::block_props::get(s).is_air);
+            let facing = if below_empty {
+                match d {
+                    [0, -1, 0] => "down",
+                    [0, 1, 0] => "up",
+                    [0, 0, -1] => "north",
+                    [0, 0, 1] => "south",
+                    [-1, 0, 0] => "west",
+                    _ => "east",
+                }
+            } else {
+                "up"
+            };
+            let placed = blocks::state_id(name, &[("facing", facing)])?;
+            let contents: Vec<ItemStack> = match data.items[slot]
+                .components
+                .get(ferrite_item::component_ids::CONTAINER)
+            {
+                Some(ferrite_item::Component::Container(slots)) => slots.clone(),
+                _ => Vec::new(),
+            };
+            data.items[slot].count -= 1;
+            if data.items[slot].count <= 0 {
+                data.items[slot] = ItemStack::empty();
+            }
+            store(source, pos, kind, data);
+            let _ = source.set_block(target[0], target[1], target[2], u32::from(placed));
+            if !contents.is_empty() {
+                let mut slots = vec![ItemStack::empty(); 27];
+                for (index, stack) in contents.into_iter().take(27).enumerate() {
+                    slots[index] = stack;
+                }
+                block_container::store_slots(source, target, name, &slots);
+            }
+            Some(Action::Many(vec![Action::PlaceBlock {
+                pos: target,
+                state: placed,
+            }]))
+        }
         // A respawn anchor takes the glowstone as a charge; anything else ejects it.
         "glowstone" => {
             if block != "minecraft:respawn_anchor" {
@@ -1552,6 +1599,31 @@ mod tests {
             dispense(&source, [7, 70, 7], Kind::Dispenser),
             Action::Equip { .. }
         ));
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_shulker_box_is_placed_with_its_contents() {
+        let source = loaded().await;
+        source
+            .set_block(7, 70, 7, state("dispenser", "east"))
+            .unwrap();
+        let mut shulker = ItemStack::from_name("purple_shulker_box").unwrap();
+        let stone = ItemStack::from_name("stone").unwrap().copy_with_count(5);
+        shulker.components.insert(
+            ferrite_item::component_ids::CONTAINER,
+            ferrite_item::Component::Container(vec![stone.clone()]),
+        );
+        let mut data = load(&source, [7, 70, 7]);
+        data.items[0] = shulker;
+        store(&source, [7, 70, 7], Kind::Dispenser, &data);
+        let action = dispense(&source, [7, 70, 7], Kind::Dispenser);
+        assert!(
+            matches!(&action, Action::Many(list) if matches!(list[0], Action::PlaceBlock { pos: [8, 70, 7], .. })),
+            "{action:?}"
+        );
+        let placed = block_container::load_slots(&source, [8, 70, 7], 27);
+        assert_eq!(placed[0].count, 5);
+        assert_eq!(placed[0].name(), Some("minecraft:stone"));
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
