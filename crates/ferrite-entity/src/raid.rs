@@ -7,8 +7,8 @@
 //! witches that heal them.
 //!
 //! Vanilla reference values: `Raids.RAID_REMOVE_DELAY`, `Raid.getNumGroups` with the Bad Omen
-//! amplifier, and `RaiderType` spawn counts. The exact per-difficulty counts are simplified to
-//! fixed groups; every raider spawned this way still uses the ordinary mob AI.
+//! amplifier, and `RaiderType.spawnsPerWaveBeforeBonus` and `Raid.getPotentialBonusSpawns` from
+//! the 26.3 jar. Every raider spawned this way still uses the ordinary mob AI.
 
 use crate::mob::MobKind;
 
@@ -217,37 +217,18 @@ pub fn wave_composition(
     raiders
 }
 
-/// `Raid.findRandomSpawnPos` ring: `outer` attempts 0, 1, 2 use 2, 1, 0 times 32 blocks.
-pub fn spawn_ring_radius(outer: u32) -> f64 {
-    SPAWN_RADIUS
-        * f64::from(if outer == 0 {
-            2
-        } else {
-            2u32.saturating_sub(outer)
-        })
+/// `Raid.findRandomSpawnPos` ring multiplier: `0.22 * (raidCooldownTicks / 20) - 0.24`. A raid
+/// starts every wave with a 300-tick cooldown, so the ring begins at `32 * 3.06` blocks.
+pub fn spawn_radius_multiplier(raid_cooldown_ticks: u32) -> f64 {
+    0.22 * f64::from(raid_cooldown_ticks / 20) - 0.24
 }
 
-/// The raiders of one wave, in spawn order. The first raider of the first wave is the captain,
-/// whose death gives the killer Bad Omen.
-pub fn wave_raiders(wave: u32) -> Vec<MobKind> {
-    let mut raiders = vec![MobKind::Pillager, MobKind::Pillager];
-    if wave >= 1 {
-        raiders.push(MobKind::Vindicator);
-        raiders.push(MobKind::Vindicator);
-    }
-    if wave >= 2 {
-        raiders.push(MobKind::Evoker);
-        raiders.push(MobKind::Ravager);
-        // Witches join to heal the raiders and are the reason `Raider.IS_CELEBRATING` is
-        // visible on a witch after a victory.
-        raiders.push(MobKind::Witch);
-    }
-    if wave >= 3 {
-        raiders.push(MobKind::Ravager);
-        raiders.push(MobKind::Witch);
-    }
-    raiders
-}
+/// Ticks a raid waits before a wave (`Raid` starts and resets `raidCooldownTicks` to this).
+pub const WAVE_SPAWN_COOLDOWN: u32 = 300;
+/// `Raid.findRandomSpawnPos` tries this many points on one ring while a raid ticks.
+pub const SPAWN_ATTEMPTS: u32 = 20;
+/// `Raid.findRandomSpawnPos` advances the ring angle by `π / 8` per attempt.
+pub const SPAWN_ANGLE_STEP: f64 = std::f64::consts::PI / 8.0;
 
 #[cfg(test)]
 mod tests {
@@ -285,30 +266,11 @@ mod tests {
     }
 
     #[test]
-    fn waves_grow_from_pillagers_to_evokers_and_witches() {
-        let first = wave_raiders(0);
-        assert_eq!(first, vec![MobKind::Pillager, MobKind::Pillager]);
-        assert!(first.iter().all(|kind| kind.is_raider()));
-
-        let second = wave_raiders(1);
-        assert!(second.contains(&MobKind::Vindicator));
-        assert!(!second.contains(&MobKind::Witch), "witches join later");
-
-        let third = wave_raiders(2);
-        assert!(third.contains(&MobKind::Evoker));
-        assert!(third.contains(&MobKind::Ravager));
-        assert!(third.contains(&MobKind::Witch));
-        assert!(third.iter().all(|kind| kind.is_raider()));
-
-        assert!(wave_raiders(3).len() > third.len());
-    }
-
-    #[test]
-    fn every_raid_has_a_captain_and_a_celebrating_witch_later() {
-        // The server marks `wave_raiders(0)[0]` as the captain. Later waves include a witch,
-        // whose `CELEBRATING` metadata is already wired in `mob::sync_state_metadata`.
-        assert_eq!(wave_raiders(0)[0], MobKind::Pillager);
-        assert!(wave_raiders(2).contains(&MobKind::Witch));
+    fn the_spawn_ring_starts_about_98_blocks_out_and_shrinks_with_the_cooldown() {
+        // 0.22 * (300 / 20) - 0.24 = 3.06, times the 32-block base radius.
+        assert!((spawn_radius_multiplier(WAVE_SPAWN_COOLDOWN) - 3.06).abs() < 1e-9);
+        assert!((spawn_radius_multiplier(300) * SPAWN_RADIUS - 97.92).abs() < 1e-9);
+        assert!((spawn_radius_multiplier(20) + 0.02).abs() < 1e-9);
         assert_eq!(RAID_DIMENSION, "overworld");
     }
 
@@ -350,9 +312,6 @@ mod tests {
             potential_bonus_spawns(MobKind::Ravager, &mut rng, 8, 1, true),
             0
         );
-        assert_eq!(spawn_ring_radius(0), 64.0);
-        assert_eq!(spawn_ring_radius(1), 32.0);
-        assert_eq!(spawn_ring_radius(2), 0.0);
     }
 
     #[test]

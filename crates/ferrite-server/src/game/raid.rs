@@ -499,40 +499,51 @@ fn is_village(pois: &[[i32; 3]], pos: [i32; 3]) -> bool {
         .any(|p| (0..3).all(|axis| ((p[axis] >> 4) - (pos[axis] >> 4)).abs() <= 2))
 }
 
-/// `Raid.findRandomSpawnPos`: up to 20 random points on a ring of 64, 32, then 0 blocks around
-/// the village centre (`+ nextInt(5)` jitter), taking the first standable one that is not
-/// inside the village (a villager within five sections) until the last, centre-most attempt.
+/// `Raid.findRandomSpawnPos`: 20 points on a ring around the village centre whose radius is
+/// `32 * (0.22 * (cooldown / 20) - 0.24)` blocks, i.e. about 98 when a wave starts with its
+/// 300-tick cooldown. The angle starts at one random value and steps by `π / 8`; each point
+/// gets `floor(nextInt(3) * multiplier)` blocks of jitter. A point is rejected when its surface
+/// is more than 96 blocks above or below the centre, when it is inside the village among the
+/// first eight attempts, or when it is not standable. The chunk-loaded and entity-ticking
+/// checks are left to the caller's loaded world.
 fn find_spawn_pos(
     raid: &Raid,
     pois: &[[i32; 3]],
     rng: &mut Rng,
     blocks: &impl BlockGetter,
 ) -> Option<[i32; 3]> {
-    for outer in 0..=2u32 {
-        let radius = rules::spawn_ring_radius(outer);
-        for _ in 0..20 {
-            let angle = f64::from(rng.next_f32()) * std::f64::consts::TAU;
-            let x = raid.center[0] + (angle.cos() * radius).floor() as i32 + rng.next_int(5);
-            let z = raid.center[2] + (angle.sin() * radius).floor() as i32 + rng.next_int(5);
-            let Some(y) = top_block_y(blocks, x, z, raid.center[1]) else {
-                continue;
-            };
-            let in_village = is_village(pois, [x, y, z]);
-            if in_village && outer < 2 {
-                continue;
-            }
-            if standable(blocks, x, y, z) {
-                return Some([x, y, z]);
-            }
+    let multiplier = rules::spawn_radius_multiplier(rules::WAVE_SPAWN_COOLDOWN);
+    let radius = rules::SPAWN_RADIUS * multiplier;
+    let start_angle = f64::from(rng.next_f32()) * std::f64::consts::TAU;
+    for attempt in 0..rules::SPAWN_ATTEMPTS {
+        let angle = start_angle + rules::SPAWN_ANGLE_STEP * f64::from(attempt);
+        let x = raid.center[0]
+            + (angle.cos() * radius).floor() as i32
+            + (f64::from(rng.next_int(3)) * multiplier).floor() as i32;
+        let z = raid.center[2]
+            + (angle.sin() * radius).floor() as i32
+            + (f64::from(rng.next_int(3)) * multiplier).floor() as i32;
+        let Some(y) = top_block_y(blocks, x, z) else {
+            continue;
+        };
+        if (y - raid.center[1]).abs() > 96 {
+            continue;
+        }
+        // The first eight attempts cannot be inside the village.
+        if attempt > 7 && is_village(pois, [x, y, z]) {
+            continue;
+        }
+        if standable(blocks, x, y, z) {
+            return Some([x, y, z]);
         }
     }
     None
 }
 
-/// `Heightmap.WORLD_SURFACE` around `around`: the y of the first block above the top
-/// non-air block (fluids count as surface).
-fn top_block_y(blocks: &impl BlockGetter, x: i32, z: i32, around: i32) -> Option<i32> {
-    (around - 48..=around + 48).rev().find_map(|y| {
+/// `Heightmap.WORLD_SURFACE`: the y of the first block above the top non-air block (fluids
+/// count as surface).
+fn top_block_y(blocks: &impl BlockGetter, x: i32, z: i32) -> Option<i32> {
+    (-64..=319).rev().find_map(|y| {
         let (name, _) = blocks
             .block_state(x, y, z)
             .and_then(ferrite_data::blocks::state)?;
@@ -800,14 +811,14 @@ mod tests {
             .iter()
             .filter_map(|&key| store.pos(key))
             .collect();
-        // One spawn point, on the 64-block ring (no villagers: first ring attempt is accepted).
+        // One spawn point, on the 98-block ring a fresh raid cooldown asks for.
         assert!(
             positions
                 .windows(2)
                 .all(|w| w[0].x == w[1].x && w[0].z == w[1].z)
         );
         let distance = positions[0].x.hypot(positions[0].z);
-        assert!((59.0..=70.0).contains(&distance), "{distance}");
+        assert!((91.0..=105.0).contains(&distance), "{distance}");
         assert_eq!(positions[0].y, 64.0);
     }
 
