@@ -939,6 +939,8 @@ async fn run_server(
         view_distance,
     };
     let mut interpreted_plugins = Vec::new();
+    // The jar each interpreted plugin came from, so the watcher below can reload it.
+    let mut interpreted_jars: Vec<(std::path::PathBuf, String)> = Vec::new();
     if config.plugins.auto_convert_native
         && let Ok(entries) = std::fs::read_dir(&config.plugins.dir)
     {
@@ -968,7 +970,9 @@ async fn run_server(
                                     reason = %reason,
                                     "native build unavailable; interpreting the converted plugin in-process"
                                 );
-                                interpreted_plugins.push(plugin_host::interpreted_from_plan(&plan));
+                                let plugin = plugin_host::interpreted_from_plan(&plan);
+                                interpreted_jars.push((path.clone(), plugin.name.clone()));
+                                interpreted_plugins.push(plugin);
                             }
                             _ => tracing::info!(
                                 jar = %path.display(),
@@ -1350,11 +1354,17 @@ async fn run_server(
     }
     let dynamic_watcher = dynamic_hooks.as_ref().map(|dynamic| {
         let dynamic = Arc::clone(dynamic);
+        let mut jars: Vec<(std::path::PathBuf, String, Option<std::time::SystemTime>)> =
+            interpreted_jars
+                .iter()
+                .map(|(jar, name)| (jar.clone(), name.clone(), jar_mtime(jar)))
+                .collect();
         tokio::spawn(async move {
             let mut interval = tokio::time::interval(std::time::Duration::from_secs(2));
             interval.tick().await;
             loop {
                 interval.tick().await;
+                reload_interpreted_jars(&dynamic, &mut jars);
                 let summary = dynamic.auto_reload_if_changed();
                 if !summary.loaded.is_empty()
                     || !summary.reloaded.is_empty()
@@ -1521,6 +1531,52 @@ fn favicon_data_uri(png: &[u8]) -> Result<String, String> {
         "data:image/png;base64,{}",
         base64::engine::general_purpose::STANDARD.encode(png)
     ))
+}
+
+fn jar_mtime(path: &std::path::Path) -> Option<std::time::SystemTime> {
+    std::fs::metadata(path).and_then(|m| m.modified()).ok()
+}
+
+/// Hot reload for jars that run in the interpreter (they have no library for the native
+/// watcher to see): a changed jar is analysed again and re-registered, a removed one unloaded.
+fn reload_interpreted_jars(
+    dynamic: &plugin_host::DynamicPluginHooks,
+    jars: &mut [(std::path::PathBuf, String, Option<std::time::SystemTime>)],
+) {
+    for (jar, name, seen) in jars.iter_mut() {
+        let now = jar_mtime(jar);
+        if now == *seen {
+            continue;
+        }
+        *seen = now;
+        if now.is_none() {
+            if dynamic.unload_interpreted(name) {
+                tracing::info!(plugin = %name, "interpreted plugin unloaded: its jar was removed");
+            }
+            continue;
+        }
+        match ferrite_plugin_convert::analyze_jar_for_auto_convert(jar) {
+            Ok(plan) if plan.auto_convertible => {
+                let plugin = plugin_host::interpreted_from_plan(&plan);
+                let renamed = plugin.name != *name;
+                if renamed {
+                    dynamic.unload_interpreted(name);
+                    *name = plugin.name.clone();
+                }
+                match dynamic.reload_interpreted(&plugin) {
+                    Ok(()) => tracing::info!(plugin = %plugin.name, "interpreted plugin reloaded"),
+                    Err(error) => {
+                        tracing::warn!(plugin = %plugin.name, %error, "interpreted plugin reload failed");
+                    }
+                }
+            }
+            _ => {
+                if dynamic.unload_interpreted(name) {
+                    tracing::warn!(plugin = %name, "changed jar is no longer convertible; plugin unloaded");
+                }
+            }
+        }
+    }
 }
 
 #[cfg(test)]

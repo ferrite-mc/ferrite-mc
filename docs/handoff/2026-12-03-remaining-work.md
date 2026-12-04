@@ -473,3 +473,9 @@ centre was 0.5 above the feet (vanilla uses `getY()`); `Creeper.causeFallDamage`
 `getTarget`-based `getMaxFallDistance`. Also checked and not gaps: the world clock is one global `GameState`
 (runtime worlds share it, nothing to persist), and `level.dat` `GameType` is overridden by `server.properties`
 on a dedicated server, as in vanilla.
+
+Interpreted plugins hot reload (2026-12-04): `main.rs` `reload_interpreted_jars` polls the mtime of each jar that runs
+interpreted (every 2 s, with the native watcher). A changed jar is analysed again and re-registered under its name
+(`DynamicPluginHooks::reload_interpreted`, which also refreshes client command trees); a removed or no longer
+convertible jar is unloaded (`unload_interpreted`). A new jar dropped in while running still needs a restart
+(the build attempt and analysis only run at startup).

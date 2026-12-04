@@ -71,6 +71,26 @@ impl DynamicPluginHooks {
         self.manager.register_interpreted(plugin).map(|_| ())
     }
 
+    /// Re-registers an interpreted plugin whose jar changed and refreshes the client command
+    /// trees. The old instance of the same name is replaced.
+    pub fn reload_interpreted(
+        &self,
+        plugin: &ferrite_dynamic_plugins::InterpretedPlugin,
+    ) -> Result<(), ferrite_dynamic_plugins::InterpretError> {
+        self.manager.register_interpreted(plugin)?;
+        self.broadcast_update_commands();
+        Ok(())
+    }
+
+    /// Unloads an interpreted plugin whose jar was removed. Returns whether it was loaded.
+    pub fn unload_interpreted(&self, name: &str) -> bool {
+        let removed = self.manager.unload_by_name(name);
+        if removed {
+            self.broadcast_update_commands();
+        }
+        removed
+    }
+
     /// Attaches the game-loop `PlayerCommand` sender used to refresh client command trees after
     /// live hot-load / hot-unload / hot-reload events and to execute C-ABI v2 host callbacks.
     pub fn set_command_sender(&self, tx: UnboundedSender<PlayerCommand>) {
@@ -1138,6 +1158,17 @@ mod tests {
             ),
             other => panic!("unexpected PlayerCommand: {other:?}"),
         }
+
+        // A changed jar re-registers under the same name and the command still runs.
+        hooks.reload_interpreted(&interpreted).unwrap();
+        while rx.try_recv().is_ok() {}
+        let res = hooks
+            .run_plugin_command(CommandSender::Player(player), "/vip")
+            .unwrap();
+        assert!(res.handled, "the reloaded plugin answers its command");
+        // A removed jar unloads it, once.
+        assert!(hooks.unload_interpreted(&interpreted.name));
+        assert!(!hooks.unload_interpreted(&interpreted.name));
 
         hooks.shutdown();
         let _ = std::fs::remove_dir_all(&dir);
