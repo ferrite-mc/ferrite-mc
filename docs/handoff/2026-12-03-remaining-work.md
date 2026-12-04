@@ -286,7 +286,10 @@ Still approximate or open (from `docs/worldgen-parity-2026-11-29.md` and the aud
   post-spread `overgrown` leaf pass. Dead end worth remembering: using the chunk's heightmap after
   the template is placed (so the frame counts) is worse (947 cells), vanilla's `*_WG` surface for
   the spread is the terrain-only one.
-- Nether biome ties (23): vanilla's thread-local RTree `lastResult`, not deterministic. Cannot match.
+- Nether biome ties: `Climate.RTree.build` is ported exactly (crimson/soul tie now crimson_forest). The 79
+  cells left in the seed-777 oracle (first column of chunks (42,12) and (62,53)) are vanilla's thread-local
+  `lastResult` hint from whichever chunk that worker generated before; a fresh-thread run of the 26.3
+  server classes gives wastes for both, so it is not reproducible from a saved world. Cannot match.
 - Buried treasure / shipwreck / ocean ruin / swamp hut `y`: vanilla corrects it from the chunk being
   written, so it depends on generation order. No fixed oracle.
 - GPU worldgen bridge (`gpu_worldgen.rs`) is `dead_code`: its density is not vanilla-exact.
@@ -622,7 +625,11 @@ and none of moss, azalea, kelp, sea pickle, mushrooms, cave vines, big dripleaf,
   which border chunks exist for neighbour access; ticking, spawning and visibility use the
   simulation sets, which are exact (see section 7). No gameplay difference was found to justify
   restructuring chunk loading.
-- Still genuinely open (need new information or a design choice): stronghold 809 cells, trial
-  chambers 222, ruined portal vegetation 32, nether biome ties 23, village trees/flowers (3x3
-  neighbour terrain), GPU worldgen exactness, creeper goat target (no goat attack path),
-  real-client verification.
+- Still genuinely open (2026-12-04 end of day; need new information or a design choice):
+  stronghold residual (79 cells before the spider-flag fix `841bff40`, not re-measured since; cell
+  (-478,29,-1734) under mineshaft Corridor 128 / Crossing 129), trial chambers (180 -> 63 of 133,846 after
+  `underground_structures` is placed before its features; 25 glow_lichen, 6 deepslate_gold_ore, 32 dungeon
+  cells left), ruined portal (31 cells: 30 seagrass/kelp stream desync, 1 carver/terrain gravel-vs-water),
+  nether biome `lastResult` ties (79 cells, not reproducible), GPU worldgen exactness, real-client
+  verification. Closed as non-issues: creeper `setTarget(Goat)` (no goat attack path), armadillo peek
+  event 64 (client-visual only). The earlier "trial chambers (closed)" note above was a superflat artifact.
