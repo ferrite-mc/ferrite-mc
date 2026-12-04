@@ -137,12 +137,21 @@ sources for `Speleothem*`, `LakeFeature`, `Column`, `MultifaceGrowthFeature`, `M
 
 `debug_block_histogram` ignores `air`; set nothing else, same command as above.
 
-Open after the hay change: only `block_pile` feature elements are enabled. Running all of them
-(village `oak`/`spruce`/`acacia` trees, `flower_plain`, patches) improved `oak_leaves` 8,773 to 9,072
-(oracle 9,018), `oak_log` 881 to 909 (894) and `dandelion` 13 to 32 (36), but moved stone/deepslate/
-gravel/coal cells away from the oracle (stone same-cell 912,400 to 912,124, coal_ore same 9,734 to 9,648;
-not the cross-chunk overlay, tested). Find that terrain side effect, then drop the `is_block_pile` filter in
-`place_feature_pieces`. Pieces are placed after all templates of the structure, not interleaved per piece.
+All feature elements are enabled now (village trees, flowers, patches, block piles). Enabling them
+used to move the ore cells (stone same-cell 914,656 to 914,380, coal 9,841 to 9,755, gravel 32,672 to
+32,433): before `underground_ores`, `rust_gen.rs` replaced the own chunk's `OreHost` terrain with a
+copy whose `built_floors` was recomputed after the piece writes. In vanilla `OCEAN_FLOOR_WG` is
+frozen before the `FEATURES` status writes anything (`ChunkStatus.FEATURES.heightmapsAfter()` is
+`FINAL_HEIGHTMAPS`, which excludes the worldgen heightmaps), so a village tree that raises a column
+can flip `OreFeature`'s reachability check, skip `doPlace` and consume fewer draws than a placed
+vein, desyncing the rest of the entry's count loop. Passing the pre-structure `terrain_floors`
+here fixed it: with all pieces on, every stone/gravel/coal row of the 81-chunk histogram equals the
+`block_pile`-only run (stone same 914,827, gravel 32,805, coal 9,863), while `oak_leaves` same 7,845
+to 8,196 (oracle 9,018, ours 9,072), `oak_log` 811 to 844 (894, ours 904) and `dandelion` 9 to 28
+(36, ours 32). `short_grass` same drops 632 to 614 (oracle 727): the added piece flowers/patches
+occupy cells the later grass step used. Pieces are placed after all templates of the structure, not
+interleaved per piece. Regression: `village_tree_features_do_not_move_ores` (chunk 38,23, tree at
+618,97,368 and gravel at 622,-52,379).
 
 Still approximate or open (from `docs/worldgen-parity-2026-11-29.md` and the audit):
 

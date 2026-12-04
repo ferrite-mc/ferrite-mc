@@ -1845,12 +1845,9 @@ impl RustGenerator {
                     if (pos[0].div_euclid(16), pos[2].div_euclid(16)) != (cx, cz) {
                         continue;
                     }
-                    // Only the block piles are enabled: the other feature elements (village trees,
-                    // flowers) also run, but moved the stone and ore cells of the oracle
-                    // histogram away (stone same-cell -276, coal -86) for a reason not found yet.
-                    let Some(feature) = ore_features::StandaloneFeature::load(root, id)
-                        .filter(|feature| feature.is_block_pile())
-                    else {
+                    // Every feature element (village trees, flowers, block piles) places its
+                    // feature with no biome filter, like vanilla's `FeaturePoolElement`.
+                    let Some(feature) = ore_features::StandaloneFeature::load(root, id) else {
                         continue;
                     };
                     let random = random.get_or_insert_with(|| {
@@ -3581,7 +3578,6 @@ impl ChunkGenerator for RustGenerator {
         );
         let stronghold_entities =
             self.place_strongholds(x, z, min_y, height_blocks, &mut raw_blocks);
-        let built_floors = exact_ores.then(|| self.ocean_floor_of(&raw_blocks, min_y));
         let starts: Vec<_> = starts
             .into_iter()
             .filter(|(id, _)| {
@@ -3622,23 +3618,21 @@ impl ChunkGenerator for RustGenerator {
 
         // The underground structures (mineshafts, dungeons) come before the ores in vanilla's
         // step order, so the ores only fill the stone they left.
-        if let (
-            Some(ow),
-            Some(ores),
-            Some(terrain_only),
-            Some(floors),
-            Some(built_floors),
-            Some(own_biomes),
-        ) = (
+        if let (Some(ow), Some(ores), Some(terrain_only), Some(floors), Some(own_biomes)) = (
             ow_feats,
             ow_feats.and_then(|f| f.ore.as_ref()),
             terrain_only,
             terrain_floors,
-            built_floors,
             own_biomes,
         ) {
-            let own_terrain =
-                self.terrain_from(terrain_only, floors, built_floors, min_y, own_biomes);
+            // `OCEAN_FLOOR_WG` is frozen before the `FEATURES` status writes anything:
+            // `ChunkStatus.FEATURES.heightmapsAfter()` is `FINAL_HEIGHTMAPS`, which does not
+            // contain the worldgen heightmaps, so `ProtoChunk.setBlockState` never updates them
+            // during structure or feature placement. Feeding the post-structure floors here made
+            // `OreFeature`'s reachability check flip whenever a feature (village tree) raised the
+            // column, which changes how many random draws the count loop consumes and desyncs
+            // the rest of the ore entry.
+            let own_terrain = self.terrain_from(terrain_only, floors, floors, min_y, own_biomes);
             self.remember_terrain(x, z, own_terrain.clone());
             let host = shared_ore_host.as_ref().unwrap();
             host.seen.borrow_mut().insert((x, z), own_terrain);
@@ -5277,6 +5271,39 @@ mod tests {
         }
         eprintln!("order-dependent blocks in {cx},{cz}: {differ}");
         assert_eq!(differ, 0, "chunk {cx},{cz} depends on generation order");
+    }
+
+    /// Regression: the village tree features raise the live column, but `OCEAN_FLOOR_WG` is frozen
+    /// before the `FEATURES` status, so they must not flip `OreFeature`'s reachability check and
+    /// desync the shared count stream (which used to drop the deep gravel vein at -52).
+    #[test]
+    fn village_tree_features_do_not_move_ores() {
+        let base = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../vanilla/26.3/generated");
+        if !base.exists() {
+            return;
+        }
+        let registry = Arc::new(RuntimeRegistry::load(&base).unwrap());
+        let chunk = RustGenerator::with_vanilla_data(777, registry, &base)
+            .generate(Dimension::Overworld, 38, 23)
+            .unwrap()
+            .chunk;
+        let state = |name: &str| ferrite_data::blocks::default_state(name).unwrap();
+        let (oak_log, dirt, gravel) = (
+            state("minecraft:oak_log"),
+            state("minecraft:dirt"),
+            state("minecraft:gravel"),
+        );
+        assert_eq!(chunk.block(10, 96, 0), Some(u32::from(dirt)), "tree soil");
+        assert_eq!(
+            chunk.block(10, 97, 0),
+            Some(u32::from(oak_log)),
+            "tree trunk"
+        );
+        assert_eq!(
+            chunk.block(14, -52, 11),
+            Some(u32::from(gravel)),
+            "deep gravel vein"
+        );
     }
 
     /// Air/solid mismatches around an oracle stronghold, outside its piece boxes (whose blocks are

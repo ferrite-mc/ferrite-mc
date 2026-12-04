@@ -1715,11 +1715,6 @@ pub(super) struct StandaloneFeature {
 }
 
 impl StandaloneFeature {
-    /// Whether this is a `BlockPileFeature` (`pile_hay`, `pile_melon`, ...).
-    pub(super) fn is_block_pile(&self) -> bool {
-        matches!(self.kind, Kind::BlockPile(_))
-    }
-
     /// Loads `id` (a placed feature name such as `minecraft:pile_hay`), memoised per data root.
     /// `None` when the file is missing or a config or modifier is not ported.
     pub(super) fn load(data_root: &Path, id: &str) -> Option<Arc<Self>> {
