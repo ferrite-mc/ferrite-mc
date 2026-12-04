@@ -5435,10 +5435,8 @@ impl World<'_> {
                         continue;
                     }
                     let (wx, wy, wz) = (origin[0] + dx, origin[1] + dy, origin[2] + dz);
-                    if self.block_at(wx, wy, wz) == Some(cfg.target)
-                        && let Some(at) = self.index(wx, wy, wz)
-                    {
-                        self.blocks[at] = cfg.state;
+                    if self.block_at(wx, wy, wz) == Some(cfg.target) {
+                        self.set_world_block(wx, wy, wz, cfg.state);
                     }
                 }
             }
