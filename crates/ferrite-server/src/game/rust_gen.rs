@@ -7343,6 +7343,8 @@ mod tests {
         let mut by_kind: HashMap<String, (usize, usize)> = HashMap::new();
         let mut kinds: HashMap<(String, String), usize> = HashMap::new();
         let mut per_chunk: Vec<(usize, i32, i32)> = Vec::new();
+        let mut hist: std::collections::BTreeMap<String, (usize, usize)> = Default::default();
+        let (mut piece_cells, mut piece_wrong) = (0usize, 0usize);
         for file in files.split(',') {
             let name = Path::new(file)
                 .file_name()
@@ -7415,6 +7417,19 @@ mod tests {
                             }
                         }
                     }
+                    if std::env::var("FORTRESS_HIST").is_ok() {
+                        for z in 0..16u8 {
+                            for x in 0..16u8 {
+                                for y in 0..256 {
+                                    let key = |c: &ferrite_world::Chunk| {
+                                        name_of(c, x, y, z).split('[').next().unwrap().to_owned()
+                                    };
+                                    hist.entry(key(&van)).or_default().0 += 1;
+                                    hist.entry(key(&ours)).or_default().1 += 1;
+                                }
+                            }
+                        }
+                    }
                     let mut chunk_wrong = 0usize;
                     for z in 0..16u8 {
                         for x in 0..16u8 {
@@ -7439,6 +7454,20 @@ mod tests {
                                 let e = by_kind.entry(kind).or_default();
                                 e.0 += 1;
                                 let (a, b) = (name_of(&van, x, y, z), name_of(&ours, x, y, z));
+                                let own = |n: &str| {
+                                    matches!(
+                                        n.split('[').next().unwrap_or(""),
+                                        "nether_bricks"
+                                            | "nether_brick_fence"
+                                            | "nether_brick_stairs"
+                                            | "chest"
+                                            | "spawner"
+                                    )
+                                };
+                                if own(&a) || own(&b) {
+                                    piece_cells += 1;
+                                    piece_wrong += usize::from(a != b);
+                                }
                                 if a != b {
                                     wrong += 1;
                                     chunk_wrong += 1;
@@ -7467,6 +7496,9 @@ mod tests {
             "DBGFORT chunks {chunks} total {total} wrong {wrong} exact {:.2}%",
             100.0 * (total - wrong) as f64 / total.max(1) as f64
         );
+        eprintln!(
+            "DBGFORT piece blocks (bricks, fences, stairs, chests, spawners): {piece_wrong} wrong of {piece_cells} cells where either side has one"
+        );
         let mut top: Vec<_> = kinds.into_iter().collect();
         top.sort_by_key(|(_, n)| std::cmp::Reverse(*n));
         for ((a, b), n) in top.iter().take(30) {
@@ -7476,6 +7508,11 @@ mod tests {
         kinds.sort_by_key(|(_, v)| std::cmp::Reverse(v.1));
         for (k, (t, w)) in kinds {
             eprintln!("DBGFORT kind {k}: {w} wrong of {t}");
+        }
+        for (name, (v, o)) in &hist {
+            if v.abs_diff(*o) * 50 > *v.max(o) {
+                eprintln!("DBGFORTHIST {name}: vanilla {v} ours {o}");
+            }
         }
         if std::env::var("FORTRESS_PER_CHUNK").is_ok() {
             per_chunk.sort_by_key(|w| std::cmp::Reverse(w.0));
