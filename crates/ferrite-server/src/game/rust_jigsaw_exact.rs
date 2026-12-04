@@ -1418,6 +1418,19 @@ mod tests {
         assert_eq!(start.position[2], (first[2] + first[5]) / 2);
     }
 
+    /// `applyBiomeDecoration` writes a step's structures before that step's features. Trial
+    /// chambers and mineshafts are both `underground_structures`, so the chambers are placed
+    /// before the `monster_room` dungeons that carve through them.
+    #[test]
+    fn trial_chambers_are_an_underground_structures_step_structure() {
+        let Some(lib) = library() else { return };
+        let step = Some(super::super::ore_features::UNDERGROUND_STRUCTURES_STEP as i64);
+        assert_eq!(lib.decoration_index("trial_chambers").map(|(_, s)| s), step);
+        assert_eq!(lib.decoration_index("mineshaft").map(|(_, s)| s), step);
+        assert_eq!(lib.decoration_index("mineshaft_mesa").map(|(_, s)| s), step);
+        assert_ne!(lib.decoration_index("village_plains").map(|(_, s)| s), step);
+    }
+
     /// A `feature_pool_element` piece carries its placed feature and no template, and the
     /// structure's registry index (alphabetical among its step) seeds its random.
     #[test]

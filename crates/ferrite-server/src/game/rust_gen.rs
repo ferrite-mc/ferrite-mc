@@ -1145,6 +1145,35 @@ struct StructureFeatures<'a> {
     overlay: &'a mut HashMap<[i32; 3], u16>,
 }
 
+/// Which steps' structures [`RustGenerator::place_structure_blocks`] writes.
+///
+/// `ChunkGenerator.applyBiomeDecoration` places the structures of a step before that step's
+/// features, so the `underground_structures` structures (here the trial chambers) must be written
+/// before the `monster_room` dungeons and every other structure after them.
+#[derive(Clone, Copy)]
+enum StructureSteps {
+    /// Every structure: the neighbour terrain snapshot features read through the host.
+    All,
+    /// Only `GenerationStep.Decoration.UNDERGROUND_STRUCTURES`.
+    Underground,
+    /// Every other step (surface structures such as villages and ruined portals).
+    Later,
+}
+
+impl StructureSteps {
+    /// Whether a structure of `step` is written in this pass. A structure without a step in the
+    /// data files is written in the later pass.
+    fn accepts(self, step: Option<i64>) -> bool {
+        let underground =
+            step.is_some_and(|step| step as usize == ore_features::UNDERGROUND_STRUCTURES_STEP);
+        match self {
+            StructureSteps::All => true,
+            StructureSteps::Underground => underground,
+            StructureSteps::Later => !underground,
+        }
+    }
+}
+
 impl RustGenerator {
     fn nether_gen(&self) -> &NoiseChunkGenerator {
         self.nether.get_or_init(|| {
@@ -1710,6 +1739,7 @@ impl RustGenerator {
         raw_blocks: &mut [u16],
         surface_h: &[u16; 256],
         mut features: Option<StructureFeatures<'_>>,
+        steps: StructureSteps,
     ) -> Vec<((u8, i32, u8), BlockEntity)> {
         let mut entities = Vec::new();
         let mut surface = [0i32; 256];
@@ -1726,6 +1756,9 @@ impl RustGenerator {
                 continue;
             }
             let decoration = self.assembly.decoration_index(short);
+            if !steps.accepts(decoration.map(|(_, step)| step)) {
+                continue;
+            }
             // Per-chunk feature randoms for this structure, advanced in piece order like
             // `StructureStart.placeInChunk`'s `setFeatureSeed(decorationSeed, index, step)`.
             let mut feature_randoms: HashMap<(i32, i32), ore_features::WorldgenRandom> =
@@ -2900,6 +2933,7 @@ impl RustGenerator {
                 &mut buffer,
                 &surface_h,
                 None,
+                StructureSteps::All,
             );
             self.place_strongholds(x, z, min_y, height, &mut buffer);
             let built_floors = self.ocean_floor_of(&buffer, min_y);
@@ -3465,10 +3499,7 @@ impl ChunkGenerator for RustGenerator {
             }
         });
         if let (Some(host), Some(ow)) = (&shared_ore_host, ow_feats)
-            && (ow.lake.is_some()
-                || ow.geode.is_some()
-                || ow.underground_structure.is_some()
-                || ow.surface_structure.is_some())
+            && (ow.lake.is_some() || ow.geode.is_some())
         {
             if let Some(lakes) = &ow.lake {
                 feature_entities.extend(lakes.apply_with_overlay(
@@ -3494,30 +3525,60 @@ impl ChunkGenerator for RustGenerator {
                     &mut cross_chunk_overlay,
                 ));
             }
-            if let Some(ug_structs) = &ow.underground_structure {
-                feature_entities.extend(ug_structs.apply_with_overlay(
-                    self.seed,
-                    (x, z),
-                    min_y,
-                    height_blocks as i32,
-                    &mut raw_blocks,
+        }
+
+        // `applyBiomeDecoration` places the structures of a step before that step's features.
+        // The trial chambers belong to `underground_structures`, so they are written before the
+        // `monster_room` dungeons of the same step: a dungeon that intersects a chamber carves its
+        // cobblestone and cave air into the chamber walls afterwards.
+        let pool_features =
+            ow_feats.and_then(|ow| ow.vegetation.as_ref().or(ow.surface_structure.as_ref()));
+        let mut structure_entities = self.place_structure_blocks(
+            dimension,
+            x,
+            z,
+            min_y,
+            height_blocks,
+            &mut raw_blocks,
+            &surface_h,
+            shared_ore_host
+                .as_ref()
+                .zip(pool_features)
+                .map(|(host, features)| StructureFeatures {
+                    features,
                     host,
-                    worldgen_heights.as_ref(),
-                    &mut cross_chunk_overlay,
-                ));
-            }
-            if let Some(surf_structs) = &ow.surface_structure {
-                feature_entities.extend(surf_structs.apply_with_overlay(
-                    self.seed,
-                    (x, z),
-                    min_y,
-                    height_blocks as i32,
-                    &mut raw_blocks,
-                    host,
-                    worldgen_heights.as_ref(),
-                    &mut cross_chunk_overlay,
-                ));
-            }
+                    frozen: worldgen_heights.as_ref(),
+                    overlay: &mut cross_chunk_overlay,
+                }),
+            StructureSteps::Underground,
+        );
+        if let (Some(host), Some(ow)) = (&shared_ore_host, ow_feats)
+            && let Some(ug_structs) = &ow.underground_structure
+        {
+            feature_entities.extend(ug_structs.apply_with_overlay(
+                self.seed,
+                (x, z),
+                min_y,
+                height_blocks as i32,
+                &mut raw_blocks,
+                host,
+                worldgen_heights.as_ref(),
+                &mut cross_chunk_overlay,
+            ));
+        }
+        if let (Some(host), Some(ow)) = (&shared_ore_host, ow_feats)
+            && let Some(surf_structs) = &ow.surface_structure
+        {
+            feature_entities.extend(surf_structs.apply_with_overlay(
+                self.seed,
+                (x, z),
+                min_y,
+                height_blocks as i32,
+                &mut raw_blocks,
+                host,
+                worldgen_heights.as_ref(),
+                &mut cross_chunk_overlay,
+            ));
         }
 
         let starts = self.structure_starts(dimension, x, z).unwrap_or_default();
@@ -3564,28 +3625,28 @@ impl ChunkGenerator for RustGenerator {
             self.fix_fortress_fences(x, z, &mut raw_blocks, min_y, height_blocks, &fences);
         }
         // Jigsaw structures are built from their real pieces, in every chunk they touch.
-        let structure_features = match (&shared_ore_host, ow_feats) {
-            (Some(host), Some(ow)) => ow
-                .vegetation
-                .as_ref()
-                .or(ow.surface_structure.as_ref())
-                .map(|features| StructureFeatures {
-                    features,
-                    host,
-                    frozen: worldgen_heights.as_ref(),
-                    overlay: &mut cross_chunk_overlay,
-                }),
-            _ => None,
-        };
-        let structure_entities = self.place_structure_blocks(
-            dimension,
-            x,
-            z,
-            min_y,
-            height_blocks,
-            &mut raw_blocks,
-            &surface_h,
-            structure_features,
+        // The structures of the later steps (villages, ruined portals, ...) are placed after the
+        // `underground_structures` features, as `applyBiomeDecoration` runs step by step.
+        structure_entities.extend(
+            self.place_structure_blocks(
+                dimension,
+                x,
+                z,
+                min_y,
+                height_blocks,
+                &mut raw_blocks,
+                &surface_h,
+                shared_ore_host
+                    .as_ref()
+                    .zip(pool_features)
+                    .map(|(host, features)| StructureFeatures {
+                        features,
+                        host,
+                        frozen: worldgen_heights.as_ref(),
+                        overlay: &mut cross_chunk_overlay,
+                    }),
+                StructureSteps::Later,
+            ),
         );
         self.place_template_structures(
             dimension,
@@ -6478,6 +6539,77 @@ mod tests {
                 )
         };
         let detail = std::env::var("STRUCTURE_DETAIL").is_ok();
+        if let Ok(want) = std::env::var("STRUCTURE_GRID") {
+            // `STRUCTURE_GRID=x0,x1,z0,z1,y0,y1`: both worlds' blocks of a box, one layer and z
+            // per line: `a` cave_air, `.` air, `C` cobblestone, `M` mossy cobblestone, `$` chest,
+            // `S` spawner, `B` tuff bricks, `t` tuff, `D` deepslate, `g` gravel, `#` other.
+            let mut it = want.split(',').map(|v| v.parse::<i32>().unwrap());
+            let (x0, x1, z0, z1, y0, y1) = (
+                it.next().unwrap(),
+                it.next().unwrap(),
+                it.next().unwrap(),
+                it.next().unwrap(),
+                it.next().unwrap(),
+                it.next().unwrap(),
+            );
+            let mut van: HashMap<(i32, i32), Option<ferrite_world::Chunk>> = HashMap::new();
+            let mut ours: HashMap<(i32, i32), Option<ferrite_world::Chunk>> = HashMap::new();
+            for cz in z0.div_euclid(16)..=z1.div_euclid(16) {
+                for cx in x0.div_euclid(16)..=x1.div_euclid(16) {
+                    let oracle = regions
+                        .get(&(cx.div_euclid(32), cz.div_euclid(32)))
+                        .and_then(|region| region.read_chunk(cx, cz).ok().flatten())
+                        .and_then(|bytes| ferrite_nbt::binary::read_named(&bytes).ok())
+                        .and_then(|(_, tag)| {
+                            ferrite_world::chunk_from_nbt(&tag, -64, 384, registry.as_ref()).ok()
+                        });
+                    van.insert((cx, cz), oracle);
+                    ours.insert(
+                        (cx, cz),
+                        g.generate(Dimension::Overworld, cx, cz)
+                            .ok()
+                            .map(|r| r.chunk),
+                    );
+                }
+            }
+            let sym = |name: &str| match name {
+                "cave_air" => 'a',
+                "air" => '.',
+                "cobblestone" => 'C',
+                "mossy_cobblestone" => 'M',
+                "chest" => '$',
+                "spawner" => 'S',
+                "tuff_bricks" => 'B',
+                "tuff" => 't',
+                "deepslate" => 'D',
+                "gravel" => 'g',
+                _ => '#',
+            };
+            for gy in y0..=y1 {
+                for gz in z0..=z1 {
+                    let mut rows = [String::new(), String::new()];
+                    for (side, row) in rows.iter_mut().enumerate() {
+                        let chunks = if side == 0 { &van } else { &ours };
+                        for gx in x0..=x1 {
+                            let chunk = chunks
+                                .get(&(gx.div_euclid(16), gz.div_euclid(16)))
+                                .and_then(Option::as_ref);
+                            row.push(chunk.map_or('?', |chunk| {
+                                sym(&name_of(
+                                    chunk,
+                                    gx.rem_euclid(16) as u8,
+                                    gy,
+                                    gz.rem_euclid(16) as u8,
+                                ))
+                            }));
+                        }
+                    }
+                    eprintln!("DBGSTRUCTGRID y {gy} z {gz} V {}", rows[0]);
+                    eprintln!("DBGSTRUCTGRID y {gy} z {gz} O {}", rows[1]);
+                }
+            }
+            return;
+        }
         if let Ok(want) = std::env::var("STRUCTURE_COUNT") {
             // Total count of one block name over the 3x3 chunks around the start, both worlds:
             // tells a feature-stream shift (equal totals) from an over-placement.
