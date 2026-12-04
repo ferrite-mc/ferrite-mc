@@ -19391,6 +19391,35 @@ impl Region {
                     record.vel = ferrite_math::Vec3::new(velocity[0], velocity[1], velocity[2]);
                     self.entities.insert(record);
                 }
+                super::dispenser::Action::HorseChest {
+                    at,
+                    stack,
+                    eject,
+                    velocity,
+                } => {
+                    let cell = ferrite_math::AABB::new(
+                        f64::from(at[0]),
+                        f64::from(at[1]),
+                        f64::from(at[2]),
+                        f64::from(at[0]) + 1.0,
+                        f64::from(at[1]) + 1.0,
+                        f64::from(at[2]) + 1.0,
+                    );
+                    let keys = self.entities.query_vec(cell);
+                    let placed = keys
+                        .into_iter()
+                        .any(|key| ferrite_entity::horse::add_chest(&mut self.entities, key));
+                    if !placed {
+                        let drop = super::dispenser::Action::Drop {
+                            pos: eject,
+                            velocity,
+                            stack,
+                        };
+                        if let Some(record) = super::dispenser::item_entity(&drop, &mut self.rng) {
+                            self.entities.insert(record);
+                        }
+                    }
+                }
                 super::dispenser::Action::Equip {
                     at,
                     stack,
@@ -29247,6 +29276,27 @@ mod tests {
         let key = region.entities.insert(sheep);
         assert_eq!(region.shear_sheep(key), Some(true));
         assert_eq!(region.shear_sheep(key), Some(false));
+    }
+
+    #[test]
+    fn a_dispenser_chest_goes_on_the_tame_mule_in_front_only() {
+        let mut region = Region::default();
+        let mule = mob::new_mob(
+            MobKind::Mule,
+            ferrite_math::Vec3::new(8.5, 70.0, 7.5),
+            &mut region.rng,
+        );
+        let key = region.entities.insert(mule);
+        assert!(
+            !ferrite_entity::horse::add_chest(&mut region.entities, key),
+            "wild"
+        );
+        mob::state_mut(&mut region.entities, key).unwrap().owner = Some(uuid::Uuid::from_u128(5));
+        assert!(ferrite_entity::horse::add_chest(&mut region.entities, key));
+        assert!(
+            !ferrite_entity::horse::add_chest(&mut region.entities, key),
+            "already has one"
+        );
     }
 
     #[test]

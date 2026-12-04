@@ -570,3 +570,5 @@ and none of moss, azalea, kelp, sea pickle, mushrooms, cave vines, big dripleaf,
   - (3 - difficulty) * 4 + 3)`, creepers `health - 1 + 3`). `ai.rs::extra_fall_distance`.
 - Dispenser shears also shear mooshrooms and snow golems; glass bottles take honey from a full
   hive. Creeper `setTarget(Goat)` stays unmodelled (no goat attack path exists).
+- Dispenser chests go onto a tame donkey, mule or llama in front (else are ejected). Still not
+  dispensed: armor stand (not a mob here) and brush (armadillo scutes).

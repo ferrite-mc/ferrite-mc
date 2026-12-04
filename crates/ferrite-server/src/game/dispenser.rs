@@ -138,6 +138,14 @@ pub enum Action {
     /// Shears used on whatever stands in the facing block (`ShearsDispenseItemBehavior`): the
     /// region shears the first shearable entity and wears the shears, else plays the failure click.
     Shear { at: [i32; 3] },
+    /// A chest for a tame donkey, mule or llama in the facing block (`ChestedHorse`); ejected
+    /// like a plain item when none stands there.
+    HorseChest {
+        at: [i32; 3],
+        stack: ItemStack,
+        eject: [f64; 3],
+        velocity: [f64; 3],
+    },
     /// A level event with no block change of its own (honeycomb's wax-on `3003`).
     Event { event: i32, at: [i32; 3], data: i32 },
     /// The behaviour had nothing to act on (the failure click, `DispenserBlock` `1001`).
@@ -452,6 +460,24 @@ pub fn dispense(source: &AnvilChunkSource, pos: [i32; 3], kind: Kind) -> Action 
         return eject(&mut data, source, pos, kind, slot, offset);
     }
 
+    if kind == Kind::Dispenser && name == "chest" {
+        let single = one(data.items[slot].clone());
+        data.items[slot].count -= 1;
+        if data.items[slot].count <= 0 {
+            data.items[slot] = ItemStack::empty();
+        }
+        store(source, pos, kind, &data);
+        return Action::HorseChest {
+            at: target,
+            stack: single,
+            eject: center(pos, offset),
+            velocity: [
+                f64::from(offset[0]) * 0.2,
+                f64::from(offset[1]) * 0.2,
+                f64::from(offset[2]) * 0.2,
+            ],
+        };
+    }
     if kind == Kind::Dispenser
         && name != "carved_pumpkin"
         && !(name == "wither_skeleton_skull" && block_is_air(source, target))
