@@ -576,6 +576,8 @@ and none of moss, azalea, kelp, sea pickle, mushrooms, cave vines, big dripleaf,
   uuid: never tracked to clients, never saved). Player clicks and dispensers both use it.
   Only the armadillo brush (scutes are not modelled at all) is left of the dispenser list.
 - Armadillos shed a scute every 5-10 minutes (`scute_time`, saved) and can be brushed by a player
-  (brush wears by 16) or a dispenser. The armadillo roll-up AI itself is still the approximation
-  (rolls up whenever a player is within 4 blocks; vanilla `ArmadilloAi` uses
-  vibration/panic/ball-up behaviours).
+  (brush wears by 16) or a dispenser. The roll-up AI follows `ArmadilloAi`/`ArmadilloScareDetector`:
+  a sprinting or riding player or an undead mob within 7 x 2 x 7 blocks sets an 80-tick danger
+  memory (`danger_ticks`); states rolling (10 ticks) -> scared -> unrolling (below 30 ticks) ->
+  idle, hurt armadillos flee unrolled. Not modelled: the reduced damage while rolled up
+  (`(damage - 1) / 2`), the peek event 64 and the 5 minute roll-up cap.

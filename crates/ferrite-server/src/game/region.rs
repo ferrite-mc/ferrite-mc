@@ -19672,6 +19672,8 @@ impl Region {
             wearing_gold,
             sneaking: p.sneaking,
             vel,
+            sprinting: p.survival.sprinting,
+            riding: super::ride::vehicle_of(p.uuid).is_some(),
         }
     }
 

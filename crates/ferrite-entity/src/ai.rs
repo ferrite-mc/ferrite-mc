@@ -536,6 +536,10 @@ pub struct PlayerSnapshot {
     pub wearing_gold: bool,
     pub sneaking: bool,
     pub vel: Vec3,
+    /// Sprinting players scare armadillos (`Armadillo.isScaredBy`).
+    pub sprinting: bool,
+    /// Riding players (`isPassenger`) scare armadillos too.
+    pub riding: bool,
 }
 
 impl PlayerSnapshot {
@@ -3464,20 +3468,111 @@ pub fn tick_full_with_scratch(
                             });
                         }
                     }
-                    let threatened = panic > 0
-                        || players
-                            .iter()
-                            .any(|p| start.distance_to_sqr(p.pos) <= 4.0 * 4.0);
-                    if let Some(data) = store.data_mut(key) {
-                        // Vanilla `ArmadilloState`: 0 = IDLE, 2 = SCARED (rolled up).
-                        data.metadata.set(
-                            crate::metadata::armadillo::STATE,
-                            ferrite_protocol::packets::play::MetaValue::ArmadilloState(
-                                if threatened { 2 } else { 0 },
-                            ),
-                        );
+                    // `ArmadilloScareDetector` (every few ticks in vanilla, every tick here) sets
+                    // `DANGER_DETECTED_RECENTLY` for 80 ticks while something scary is within
+                    // 7 x 2 x 7 blocks; the brain then rolls the armadillo up, peeks, and rolls
+                    // out once the memory is gone. A hurt (panicking) armadillo flees instead.
+                    let leashed = mob::state(store, key).is_some_and(|s| s.leash.is_some());
+                    let can_stay = panic == 0 && !leashed;
+                    let near_box = |other_min: Vec3, other_max: Vec3| {
+                        other_min.x < start.x + 0.35 + 7.0
+                            && other_max.x > start.x - 0.35 - 7.0
+                            && other_min.z < start.z + 0.35 + 7.0
+                            && other_max.z > start.z - 0.35 - 7.0
+                            && other_min.y < start.y + 0.65 + 2.0
+                            && other_max.y > start.y - 2.0
+                    };
+                    let mut scary = false;
+                    if can_stay {
+                        scary = players.iter().any(|t| {
+                            player_info
+                                .get(&t.uuid)
+                                .is_some_and(|s| s.sprinting || s.riding)
+                                && near_box(
+                                    Vec3::new(t.pos.x - 0.3, t.pos.y, t.pos.z - 0.3),
+                                    Vec3::new(t.pos.x + 0.3, t.pos.y + 1.8, t.pos.z + 0.3),
+                                )
+                        });
+                        if !scary {
+                            let area = ferrite_math::AABB::new(
+                                start.x - 7.35,
+                                start.y - 2.0,
+                                start.z - 7.35,
+                                start.x + 7.35,
+                                start.y + 2.65,
+                                start.z + 7.35,
+                            );
+                            scary = store.query_vec(area).into_iter().any(|other| {
+                                other != key
+                                    && mob::state(store, other)
+                                        .is_some_and(|m| m.kind.is_undead() && !m.is_dead())
+                            });
+                        }
                     }
-                    if threatened {
+                    let mut sound = None;
+                    let mut scared_now = false;
+                    if let Some(state) = mob::state_mut(store, key) {
+                        state.danger_ticks = if !can_stay {
+                            0
+                        } else if scary {
+                            80
+                        } else {
+                            state.danger_ticks.saturating_sub(1)
+                        };
+                    }
+                    if let Some(data) = store.data_mut(key) {
+                        let current = match data.metadata.get(crate::metadata::armadillo::STATE) {
+                            Some(ferrite_protocol::packets::play::MetaValue::ArmadilloState(n)) => {
+                                *n
+                            }
+                            _ => 0,
+                        };
+                        let (danger, in_state) = data
+                            .mob
+                            .as_ref()
+                            .map_or((0, 0), |m| (m.danger_ticks, m.state_ticks));
+                        // Ids: 0 idle, 1 rolling (10 ticks), 2 scared, 3 unrolling (30 ticks).
+                        let next = if current != 0 && (panic > 0 || danger == 0) {
+                            sound = Some("minecraft:entity.armadillo.unroll_finish");
+                            0
+                        } else if current == 0 && danger > 0 && can_stay {
+                            sound = Some("minecraft:entity.armadillo.roll");
+                            1
+                        } else {
+                            match current {
+                                1 if in_state > 10 => 2,
+                                2 if danger < 30 => {
+                                    sound = Some("minecraft:entity.armadillo.unroll_start");
+                                    3
+                                }
+                                3 if danger > 30 => 2,
+                                other => other,
+                            }
+                        };
+                        if let Some(m) = data.mob.as_mut() {
+                            m.state_ticks = if next == current {
+                                m.state_ticks.saturating_add(1)
+                            } else {
+                                0
+                            };
+                        }
+                        if next != current {
+                            data.metadata.set(
+                                crate::metadata::armadillo::STATE,
+                                ferrite_protocol::packets::play::MetaValue::ArmadilloState(next),
+                            );
+                        }
+                        scared_now = next != 0;
+                    }
+                    if let Some(sound) = sound {
+                        events.push(MobEvent::Sound {
+                            at: start,
+                            sound,
+                            volume: 1.0,
+                            pitch: 1.0,
+                        });
+                    }
+                    if scared_now {
                         directed = true;
                         walking = None;
                         speed = 0.0;
@@ -12179,47 +12274,80 @@ mod tests {
         assert!(saw_arrow, "illusioner must shoot arrows");
         store.remove(ill);
 
-        // 4. Armadillo rolls up (STATE=2) when player is nearby, unrolls (STATE=0) when far.
+        // 4. Armadillo: a sprinting player within 7 blocks starts the roll-up (1), then the
+        // armadillo stays scared (2); once the player stops, the 80-tick danger memory runs
+        // down: unrolling (3) below 30 ticks, idle (0) at zero. A walking player scares nothing.
         let arm = store.insert(new_mob(
             MobKind::Armadillo,
             Vec3::new(0.5, 64.0, 0.5),
             &mut rng,
         ));
-        let _ = tick_full(
-            &mut store,
-            &world,
-            &close,
-            &MobRules::default(),
-            &[],
-            &[],
-            &mut rng,
-        );
-        assert_eq!(
+        let state_of = |store: &EntityStore| {
             store
                 .data(arm)
                 .unwrap()
                 .metadata
-                .get(crate::metadata::armadillo::STATE),
-            Some(&ferrite_protocol::packets::play::MetaValue::ArmadilloState(
+                .get(crate::metadata::armadillo::STATE)
+                .cloned()
+        };
+        let mut info = ferrite_math::fx::FxMap::default();
+        info.insert(
+            close[0].uuid,
+            PlayerSnapshot {
+                sprinting: false,
+                ..PlayerSnapshot::full_health()
+            },
+        );
+        let walking = MobRules {
+            player_info: std::sync::Arc::new(info.clone()),
+            ..MobRules::default()
+        };
+        let _ = tick_full(&mut store, &world, &close, &walking, &[], &[], &mut rng);
+        assert_eq!(
+            state_of(&store),
+            Some(ferrite_protocol::packets::play::MetaValue::ArmadilloState(
+                0
+            ))
+        );
+        info.insert(
+            close[0].uuid,
+            PlayerSnapshot {
+                sprinting: true,
+                ..PlayerSnapshot::full_health()
+            },
+        );
+        let sprinting = MobRules {
+            player_info: std::sync::Arc::new(info),
+            ..MobRules::default()
+        };
+        let _ = tick_full(&mut store, &world, &close, &sprinting, &[], &[], &mut rng);
+        assert_eq!(
+            state_of(&store),
+            Some(ferrite_protocol::packets::play::MetaValue::ArmadilloState(
+                1
+            ))
+        );
+        for _ in 0..12 {
+            let _ = tick_full(&mut store, &world, &close, &sprinting, &[], &[], &mut rng);
+        }
+        assert_eq!(
+            state_of(&store),
+            Some(ferrite_protocol::packets::play::MetaValue::ArmadilloState(
                 2
             ))
         );
-        let _ = tick_full(
-            &mut store,
-            &world,
-            &far,
-            &MobRules::default(),
-            &[],
-            &[],
-            &mut rng,
-        );
+        let mut seen_unrolling = false;
+        for _ in 0..90 {
+            let _ = tick_full(&mut store, &world, &far, &walking, &[], &[], &mut rng);
+            seen_unrolling |= state_of(&store)
+                == Some(ferrite_protocol::packets::play::MetaValue::ArmadilloState(
+                    3,
+                ));
+        }
+        assert!(seen_unrolling);
         assert_eq!(
-            store
-                .data(arm)
-                .unwrap()
-                .metadata
-                .get(crate::metadata::armadillo::STATE),
-            Some(&ferrite_protocol::packets::play::MetaValue::ArmadilloState(
+            state_of(&store),
+            Some(ferrite_protocol::packets::play::MetaValue::ArmadilloState(
                 0
             ))
         );

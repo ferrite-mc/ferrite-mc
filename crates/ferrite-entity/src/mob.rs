@@ -985,6 +985,10 @@ pub struct MobState {
     pub last_killer: Option<uuid::Uuid>,
     /// Ticks until the next melee attack (`Mob.attackStrengthTicker`-like cooldown).
     pub attack_cooldown: u16,
+    /// Armadillo: ticks left of the `DANGER_DETECTED_RECENTLY` memory (80 after a scare).
+    pub danger_ticks: u8,
+    /// Armadillo: ticks since its `ArmadilloState` last changed (`inStateTicks`).
+    pub state_ticks: u16,
     /// Armadillo: ticks until the next shed scute (`Armadillo.scuteTime`); 0 until first rolled.
     pub scute_time: i32,
     /// Spear charge/retreat state (vanilla `SpearUseGoal`).
@@ -1272,6 +1276,8 @@ impl MobState {
             special_cooldown: 0,
             special_timer: 0,
             scute_time: 0,
+            danger_ticks: 0,
+            state_ticks: 0,
             spell_next: [0; 3],
             spell_warmup: 0,
             spell_hold: 0,
