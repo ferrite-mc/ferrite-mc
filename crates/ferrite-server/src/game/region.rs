@@ -1711,6 +1711,9 @@ pub struct Region {
     /// Ticks each held chunk has been inhabited by a player, vanilla `ChunkAccess.inhabitedTime`.
     /// Local difficulty reads it; a region split carries the counters with the chunks.
     inhabited: HashMap<ChunkPos, i64>,
+    /// Difficulty id, game time and day time of the last mob tick, for `/summon`'s local
+    /// difficulty roll (`None` until the region has ticked).
+    summon_env: Option<(i32, i64, i64)>,
     /// Chunks held for the first time this tick; their borders get the wake-up pass vanilla runs
     /// when a chunk becomes readable, so fluid and support rules that stopped at the chunk edge
     /// resume instead of staying frozen.
@@ -1900,6 +1903,7 @@ impl RegionData for Region {
             scratch_centers: Vec::new(),
             scratch_forced: Vec::new(),
             inhabited: HashMap::new(),
+            summon_env: None,
             pending_chunk_loads: Vec::new(),
             gen_checked: HashSet::new(),
             profile_slot: None,
@@ -8692,6 +8696,42 @@ impl Region {
         let mut world = super::fluid::RegionFluidWorld::new(source, &self.held_chunks, tracking);
         self.redstone.foreign_changed(&mut world, pos, origin);
     }
+    /// `Zombie.finalizeSpawn` for a `/summon`ed zombie: `nextFloat() < specialMultiplier * 0.1`
+    /// at the spawn position's local difficulty. A region that has not ticked yet keeps the
+    /// flat Hard-only roll.
+    pub fn roll_summoned_doors(&mut self, record: &mut ferrite_entity::EntityRecord) {
+        let Some((difficulty, game_time, day_time)) = self.summon_env else {
+            return;
+        };
+        let zombie_like = record.data.mob.as_ref().is_some_and(|m| {
+            matches!(
+                m.kind,
+                MobKind::Zombie | MobKind::Husk | MobKind::Drowned | MobKind::ZombieVillager
+            )
+        });
+        if !zombie_like {
+            return;
+        }
+        let inhabited = self
+            .inhabited
+            .get(&ChunkPos(
+                record.pos.x.floor() as i32 >> 4,
+                record.pos.z.floor() as i32 >> 4,
+            ))
+            .copied()
+            .unwrap_or(0);
+        let special = spawn::special_multiplier(
+            difficulty,
+            game_time,
+            inhabited,
+            super::variants::moon_brightness(day_time) as f32,
+        );
+        let roll = self.rng.next_f32() < special * 0.1;
+        if let Some(state) = record.data.mob.as_mut() {
+            state.can_break_doors = roll;
+        }
+    }
+
     /// Creates a mob at an absolute position with explicit Hard difficulty gating for zombie doors.
     pub fn summon_with_difficulty(
         &mut self,
@@ -8706,12 +8746,13 @@ impl Region {
         {
             return false;
         }
-        let record = mob::new_mob_with_difficulty(
+        let mut record = mob::new_mob_with_difficulty(
             kind,
             ferrite_math::Vec3::new(pos[0], pos[1], pos[2]),
             &mut self.rng,
             hard,
         );
+        self.roll_summoned_doors(&mut record);
         let key = self.entities.insert(record);
         if no_ai && let Some(mob) = mob::state_mut(&mut self.entities, key) {
             mob.no_ai = true;
@@ -8761,6 +8802,7 @@ impl Region {
             if let Some(uuid) = uuid {
                 record.data.uuid = uuid;
             }
+            self.roll_summoned_doors(&mut record);
             self.entities.insert(record);
             return true;
         }
@@ -9087,6 +9129,7 @@ impl Region {
                 rules.get_bool("mob_griefing").unwrap_or(true),
             )
         };
+        self.summon_env = Some((difficulty, game_time, clock_time));
         let env = MobTickEnv {
             clock_time,
             game_time,
@@ -28972,6 +29015,31 @@ mod tests {
             closed_in_b,
             "owning Region B closes its own door after villager passes"
         );
+    }
+
+    #[test]
+    fn summoned_zombies_roll_doors_with_the_local_difficulty_not_a_flat_ten_percent() {
+        let doors = |difficulty: i32, game_time: i64| {
+            let mut region = Region::default();
+            region.summon_env = Some((difficulty, game_time, 0));
+            let mut count = 0;
+            for _ in 0..400 {
+                let mut zombie = mob::new_mob(
+                    MobKind::Zombie,
+                    ferrite_math::Vec3::new(0.5, 65.0, 0.5),
+                    &mut region.rng,
+                );
+                zombie.data.mob.as_mut().unwrap().can_break_doors = false;
+                region.roll_summoned_doors(&mut zombie);
+                count += usize::from(zombie.data.mob.unwrap().can_break_doors);
+            }
+            count
+        };
+        // A fresh Normal world has a special multiplier of 0: never.
+        assert_eq!(doors(2, 0), 0);
+        // Saturated Hard: one in ten.
+        let saturated = doors(3, 1_000_000_000);
+        assert!((10..=80).contains(&saturated), "{saturated}");
     }
 
     #[test]

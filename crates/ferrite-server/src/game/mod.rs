@@ -1475,6 +1475,7 @@ fn summon_chain_in_difficulty(
             hard,
         );
         record.data.uuid = uuid;
+        region.roll_summoned_doors(&mut record);
         region.entities.insert(record);
     });
     true
