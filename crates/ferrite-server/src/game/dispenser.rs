@@ -127,6 +127,14 @@ pub enum Action {
         eject: [f64; 3],
         velocity: [f64; 3],
     },
+    /// A firework rocket launched along `direction` (`FireworkRocketItem` dispense config:
+    /// power 0.5, uncertainty 1.0).
+    Firework {
+        pos: [f64; 3],
+        direction: [f64; 3],
+        flight: u8,
+        explosions: u8,
+    },
     /// A level event with no block change of its own (honeycomb's wax-on `3003`).
     Event { event: i32, at: [i32; 3], data: i32 },
     /// The behaviour had nothing to act on (the failure click, `DispenserBlock` `1001`).
@@ -443,6 +451,7 @@ pub fn dispense(source: &AnvilChunkSource, pos: [i32; 3], kind: Kind) -> Action 
 
     if kind == Kind::Dispenser
         && name != "carved_pumpkin"
+        && !(name == "wither_skeleton_skull" && block_is_air(source, target))
         && let Some(worn) = match ferrite_inventory::equipment_slot(&data.items[slot]) {
             "feet" => Some(ferrite_entity::EquipmentSlot::Feet),
             "legs" => Some(ferrite_entity::EquipmentSlot::Legs),
@@ -543,6 +552,10 @@ pub fn dispense(source: &AnvilChunkSource, pos: [i32; 3], kind: Kind) -> Action 
     }
     store(source, pos, kind, &data);
     action
+}
+
+fn block_is_air(source: &AnvilChunkSource, pos: [i32; 3]) -> bool {
+    state_at(source, pos).is_some_and(|s| ferrite_data::block_props::get(s).is_air)
 }
 
 /// Reads the facing block's state.
@@ -926,6 +939,75 @@ fn special(
             let leftover = consume_with_remainder(data, slot, bottle, pos, offset);
             store(source, pos, kind, data);
             Some(leftover.unwrap_or(Action::Many(Vec::new())))
+        }
+        // `FireworkRocketItem` dispense config.
+        "firework_rocket" => {
+            let (flight, explosions) = match data.items[slot]
+                .effective_component(ferrite_item::component_ids::FIREWORKS)
+            {
+                Some(ferrite_item::Component::Opaque(Tag::Compound(fireworks))) => (
+                    match fireworks.get("flight_duration") {
+                        Some(Tag::Int(n)) => (*n).clamp(0, 255) as u8,
+                        Some(Tag::Byte(n)) => (*n).max(0) as u8,
+                        _ => 1,
+                    },
+                    match fireworks.get("explosions") {
+                        Some(Tag::List(ferrite_nbt::List::Compound(list))) => {
+                            list.len().min(255) as u8
+                        }
+                        _ => 0,
+                    },
+                ),
+                _ => (1, 0),
+            };
+            let offset = [target[0] - pos[0], target[1] - pos[1], target[2] - pos[2]];
+            data.items[slot].count -= 1;
+            if data.items[slot].count <= 0 {
+                data.items[slot] = ItemStack::empty();
+            }
+            store(source, pos, kind, data);
+            Some(Action::Firework {
+                pos: [
+                    f64::from(pos[0]) + 0.5 + f64::from(offset[0]) * 0.5,
+                    f64::from(pos[1]) + 0.5 + f64::from(offset[1]) * 0.5 + 0.5,
+                    f64::from(pos[2]) + 0.5 + f64::from(offset[2]) * 0.5,
+                ],
+                direction: [
+                    f64::from(offset[0]),
+                    f64::from(offset[1]),
+                    f64::from(offset[2]),
+                ],
+                flight,
+                explosions,
+            })
+        }
+        // `WitherSkullBlock` dispense: a skull on air, rotated to face the dispenser; the
+        // region then checks for the wither pattern.
+        "wither_skeleton_skull" => {
+            if !block_flags.is_air {
+                return None;
+            }
+            let d = [target[0] - pos[0], target[1] - pos[1], target[2] - pos[2]];
+            // `Direction.getOpposite().get2DDataValue() * 4` (south 0, west 1, north 2, east 3).
+            let rotation = match d {
+                [0, 0, -1] => 0,
+                [1, 0, 0] => 4,
+                [0, 0, 1] => 8,
+                [-1, 0, 0] => 12,
+                _ => 0,
+            }
+            .to_string();
+            let skull =
+                blocks::state_id("wither_skeleton_skull", &[("rotation", rotation.as_str())])?;
+            data.items[slot].count -= 1;
+            if data.items[slot].count <= 0 {
+                data.items[slot] = ItemStack::empty();
+            }
+            store(source, pos, kind, data);
+            Some(Action::PlaceBlock {
+                pos: target,
+                state: skull,
+            })
         }
         // A respawn anchor takes the glowstone as a charge; anything else ejects it.
         "glowstone" => {
@@ -1427,6 +1509,49 @@ mod tests {
             load(&source, [7, 70, 7]).items[0].name(),
             Some("minecraft:potion")
         );
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn rockets_fly_along_the_facing_and_wither_skulls_stand_rotated_on_air() {
+        let source = loaded().await;
+        source
+            .set_block(7, 70, 7, state("dispenser", "east"))
+            .unwrap();
+        put(&source, [7, 70, 7], Kind::Dispenser, "firework_rocket");
+        let action = dispense(&source, [7, 70, 7], Kind::Dispenser);
+        assert!(
+            matches!(&action, Action::Firework { direction, pos, .. } if *direction == [1.0, 0.0, 0.0] && pos[1] > 70.9),
+            "{action:?}"
+        );
+        put(
+            &source,
+            [7, 70, 7],
+            Kind::Dispenser,
+            "wither_skeleton_skull",
+        );
+        let action = dispense(&source, [7, 70, 7], Kind::Dispenser);
+        let expected = blocks::state_id("wither_skeleton_skull", &[("rotation", "4")]).unwrap();
+        assert_eq!(
+            action,
+            Action::PlaceBlock {
+                pos: [8, 70, 7],
+                state: expected
+            }
+        );
+        // Not on air: it is worn (equip request) instead.
+        source
+            .set_block(8, 70, 7, u32::from(blocks::state_id("stone", &[]).unwrap()))
+            .unwrap();
+        put(
+            &source,
+            [7, 70, 7],
+            Kind::Dispenser,
+            "wither_skeleton_skull",
+        );
+        assert!(matches!(
+            dispense(&source, [7, 70, 7], Kind::Dispenser),
+            Action::Equip { .. }
+        ));
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

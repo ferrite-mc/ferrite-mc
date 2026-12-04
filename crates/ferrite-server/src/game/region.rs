@@ -19319,6 +19319,24 @@ impl Region {
                     });
                 }
                 super::dispenser::Action::Failed | super::dispenser::Action::Empty => {}
+                super::dispenser::Action::Firework {
+                    pos,
+                    direction,
+                    flight,
+                    explosions,
+                } => {
+                    let velocity =
+                        super::dispenser::shoot_velocity(direction, 0.5, 1.0, &mut self.rng);
+                    let mut record = ferrite_entity::firework::new_firework(
+                        ferrite_math::Vec3::new(pos[0], pos[1], pos[2]),
+                        flight,
+                        explosions,
+                        None,
+                        &mut self.rng,
+                    );
+                    record.vel = ferrite_math::Vec3::new(velocity[0], velocity[1], velocity[2]);
+                    self.entities.insert(record);
+                }
                 super::dispenser::Action::Equip {
                     at,
                     stack,
