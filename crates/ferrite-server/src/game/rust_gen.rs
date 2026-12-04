@@ -7642,6 +7642,110 @@ mod tests {
         }
     }
 
+    /// Diagnostic: every biome cell of every full oracle nether chunk, vanilla against ours.
+    /// Prints the climate target and every biome tied at the minimum fitness for each cell that
+    /// differs.
+    #[test]
+    #[ignore = "needs the oracle world"]
+    fn debug_nether_biome_cells() {
+        let dir = std::env::var("FERRITE_NETHER_DIR").unwrap_or_else(|_| {
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../vanilla/26.3/oracle-world-full/world/dimensions/minecraft/the_nether/region")
+                .to_string_lossy()
+                .into_owned()
+        });
+        let base = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../vanilla/26.3/generated");
+        let registry = Arc::new(RuntimeRegistry::load(&base).unwrap());
+        let g = RustGenerator::with_vanilla_data(777, Arc::clone(&registry), &base);
+        let mut files: Vec<std::path::PathBuf> = std::fs::read_dir(&dir)
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .map(|e| e.path())
+            .filter(|p| p.extension().is_some_and(|x| x == "mca"))
+            .collect();
+        files.sort();
+        let (mut chunks, mut cells, mut diff) = (0usize, 0usize, 0usize);
+        let mut shown = 0usize;
+        for path in &files {
+            let name = path.file_name().unwrap().to_string_lossy().into_owned();
+            let parts: Vec<&str> = name.trim_end_matches(".mca").split('.').collect();
+            let (rx, rz): (i32, i32) = (parts[1].parse().unwrap(), parts[2].parse().unwrap());
+            let region = ferrite_world::RegionFile::open(path, rx, rz).unwrap();
+            for lz in 0..32 {
+                for lx in 0..32 {
+                    let (cx, cz) = (rx * 32 + lx, rz * 32 + lz);
+                    let Ok(Some(bytes)) = region.read_chunk(cx, cz) else {
+                        continue;
+                    };
+                    let (_, tag) = ferrite_nbt::binary::read_named(&bytes).unwrap();
+                    if !matches!(&tag, Tag::Compound(c)
+                        if matches!(c.get("Status"), Some(Tag::String(s)) if s.ends_with("full")))
+                    {
+                        continue;
+                    }
+                    let van =
+                        ferrite_world::chunk_from_nbt(&tag, 0, 256, registry.as_ref()).unwrap();
+                    let ours = g.generate(Dimension::Nether, cx, cz).unwrap().chunk;
+                    chunks += 1;
+                    for (sy, (a, b)) in van
+                        .sections()
+                        .iter()
+                        .zip(ours.sections().iter())
+                        .enumerate()
+                    {
+                        for i in 0..64 {
+                            let (va, vb) = (
+                                a.biomes().get(i).unwrap_or(0),
+                                b.biomes().get(i).unwrap_or(0),
+                            );
+                            cells += 1;
+                            if va == vb {
+                                continue;
+                            }
+                            diff += 1;
+                            if shown >= 400 {
+                                continue;
+                            }
+                            shown += 1;
+                            let by = i / 16;
+                            let rem = i % 16;
+                            let (bz, bx) = (rem / 4, rem % 4);
+                            let wx = cx * 16 + bx as i32 * 4;
+                            let wy = sy as i32 * 16 + by as i32 * 4;
+                            let wz = cz * 16 + bz as i32 * 4;
+                            let target = g.nether_gen().climate_target(wx, wy, wz);
+                            let name_of = |id: u32| {
+                                ferrite_world::BlockStateRegistry::biome_name(registry.as_ref(), id)
+                                    .unwrap_or("?")
+                                    .to_owned()
+                            };
+                            let q = target.map(ferrite_worldgen::biome::quantize);
+                            let mut best = i64::MAX;
+                            let mut ties = Vec::new();
+                            for (p, id) in &g.nether_gen().settings.biome_source.entries {
+                                let d = p.fitness(q);
+                                if d < best {
+                                    best = d;
+                                    ties.clear();
+                                }
+                                if d == best {
+                                    ties.push((name_of(*id), d));
+                                }
+                            }
+                            eprintln!(
+                                "DBGNET chunk ({cx},{cz}) sec {sy} cell {i} block ({wx},{wy},{wz}) van {} ours {} q {:?} best {best} ties {ties:?}",
+                                name_of(va),
+                                name_of(vb),
+                                (q[0], q[1]),
+                            );
+                        }
+                    }
+                }
+            }
+        }
+        eprintln!("DBGNET chunks {chunks} cells {cells} diff {diff}");
+    }
+
     /// Every block (not only fortress blocks) inside the piece boxes of every fortress that
     /// reaches a full oracle chunk, vanilla against ours. `FERRITE_NETHER_REGIONS=<r.x.z.mca,..>`;
     /// `FORTRESS_PER_CHUNK=1` lists the worst chunks, `FORTRESS_KIND=<name>` limits the report to

@@ -1,4 +1,10 @@
 //! Multi-noise biome source in 6D climate parameter space with R-tree acceleration.
+//!
+//! The tree is built exactly like vanilla's `Climate.RTree` (26.3): leaves of 19 or fewer
+//! entries are ordered by the sum of their absolute quantised midpoints, larger nodes are split
+//! along the cycling dimension with the smallest parameter-space cost, and the search keeps a
+//! thread-local `lastResult` as the first candidate. The build order is observable: an exact
+//! distance tie resolves to the first child in that order (or to the cached last result).
 
 use crate::density::{DensityFunction, EvalCache, FunctionContext, NoiseMap};
 
@@ -376,6 +382,8 @@ impl FlatRTree {
         }
     }
 
+    /// `Climate.RTree.Node.search`: a node descends only into children strictly closer than the
+    /// current best, so an equal-distance tie keeps the earlier leaf (or the seeded `lastResult`).
     #[inline]
     fn search(&self, target: [i64; 6], best: &mut (u32, i64, bool, Option<QLeaf>)) {
         if self.nodes.is_empty() || best.1 == 0 {
@@ -448,53 +456,131 @@ fn union_bounds(items: &[[Parameter; 7]]) -> [Parameter; 7] {
     acc
 }
 
-fn build_rtree(mut entries: Vec<(ParameterPoint, u32)>) -> Option<RTreeNode> {
+/// `Climate.ParameterList`'s default `maxChildren` (vanilla `Climate.RTree.create`).
+const RTREE_MAX_CHILDREN: usize = 19;
+/// `Climate.ParameterPoint.parameterSpace().size()`.
+const RTREE_DIMS: usize = 7;
+
+/// `Climate.Parameter`'s quantised midpoint, `(min + max) / 2L` (Java truncates toward zero).
+#[inline]
+fn midpoint(p: Parameter) -> i64 {
+    (quantize(p.min) + quantize(p.max)) / 2
+}
+
+/// `Climate.RTree.lambda$build$0`: the sort key when a node has `maxChildren` or fewer children.
+fn abs_midpoint_sum(node: &RTreeNode, dims: usize) -> i64 {
+    let bounds = node.bounds();
+    (0..dims).map(|d| midpoint(bounds[d]).abs()).sum()
+}
+
+/// `Climate.RTree.cost`: the total span of a node's parameter space.
+fn parameter_space_cost(bounds: &[Parameter; 7]) -> i64 {
+    bounds
+        .iter()
+        .map(|p| (quantize(p.max) - quantize(p.min)).abs())
+        .sum()
+}
+
+/// `Climate.RTree.sort`: order nodes by `dim`, then the remaining dimensions cyclically.
+/// `abs` selects the variant that compares `abs(midpoint)`, used for the final bucket order.
+fn sort_cyclic(nodes: &mut [RTreeNode], dims: usize, dim: usize, abs: bool) {
+    nodes.sort_by(|a, b| {
+        for i in 0..dims {
+            let d = (dim + i) % dims;
+            let ka = midpoint(a.bounds()[d]);
+            let kb = midpoint(b.bounds()[d]);
+            let (ka, kb) = if abs { (ka.abs(), kb.abs()) } else { (ka, kb) };
+            match ka.cmp(&kb) {
+                std::cmp::Ordering::Equal => {}
+                ord => return ord,
+            }
+        }
+        std::cmp::Ordering::Equal
+    });
+}
+
+/// `Climate.RTree.SubTree`: the union of the children's parameter spaces.
+fn subtree(children: Vec<RTreeNode>) -> RTreeNode {
+    let boxes: Vec<[Parameter; 7]> = children.iter().map(|child| *child.bounds()).collect();
+    RTreeNode::Branch {
+        bounds: union_bounds(&boxes),
+        children,
+    }
+}
+
+/// `Climate.RTree.bucketize`: split the sorted nodes into buckets of
+/// `maxChildren^floor(log_maxChildren(n - 0.01))` nodes.
+fn bucketize(nodes: &[RTreeNode], max_children: usize) -> Vec<RTreeNode> {
+    let max = max_children as f64;
+    let size = max.powf(((nodes.len() as f64 - 0.01).ln() / max.ln()).floor()) as usize;
+    let size = size.max(1);
+    let mut buckets = Vec::new();
+    let mut bucket = Vec::new();
+    for node in nodes {
+        bucket.push(node.clone());
+        if bucket.len() >= size {
+            buckets.push(subtree(std::mem::take(&mut bucket)));
+        }
+    }
+    if !bucket.is_empty() {
+        buckets.push(subtree(bucket));
+    }
+    buckets
+}
+
+/// `Climate.RTree.build`: the exact split that fixes the child order the nearest-neighbour search
+/// walks, and with it the biome an exact distance tie resolves to.
+fn build_node(dims: usize, mut nodes: Vec<RTreeNode>, max_children: usize) -> RTreeNode {
+    assert!(!nodes.is_empty(), "need at least one child to build a node");
+    if nodes.len() == 1 {
+        return nodes.pop().unwrap();
+    }
+    if nodes.len() <= max_children {
+        nodes.sort_by_key(|node| abs_midpoint_sum(node, dims));
+        return subtree(nodes);
+    }
+    let mut best_cost = i64::MAX;
+    let mut best_dim = 0usize;
+    let mut best_buckets: Vec<RTreeNode> = Vec::new();
+    for dim in 0..dims {
+        sort_cyclic(&mut nodes, dims, dim, false);
+        let buckets = bucketize(&nodes, max_children);
+        let cost: i64 = buckets
+            .iter()
+            .map(|bucket| parameter_space_cost(bucket.bounds()))
+            .sum();
+        if best_cost > cost {
+            best_cost = cost;
+            best_dim = dim;
+            best_buckets = buckets;
+        }
+    }
+    // Vanilla re-sorts the winning buckets with `abs(midpoint)` before rebuilding them.
+    sort_cyclic(&mut best_buckets, dims, best_dim, true);
+    let children: Vec<RTreeNode> = best_buckets
+        .into_iter()
+        .map(|bucket| {
+            let RTreeNode::Branch { children, .. } = bucket else {
+                unreachable!("bucketize only builds subtrees")
+            };
+            build_node(dims, children, max_children)
+        })
+        .collect();
+    subtree(children)
+}
+
+fn build_rtree(entries: Vec<(ParameterPoint, u32)>) -> Option<RTreeNode> {
     if entries.is_empty() {
         return None;
     }
-    const MAX_CHILDREN: usize = 8;
-    if entries.len() <= MAX_CHILDREN {
-        let boxes: Vec<[Parameter; 7]> = entries.iter().map(|(p, _)| p.as_array()).collect();
-        return Some(RTreeNode::Leaf {
-            bounds: union_bounds(&boxes),
-            entries,
-        });
-    }
-
-    // Split along the dimension with largest total span.
-    let boxes: Vec<[Parameter; 7]> = entries.iter().map(|(p, _)| p.as_array()).collect();
-    let total = union_bounds(&boxes);
-    let mut split_dim = 0usize;
-    let mut max_span = -1.0f32;
-    for (i, p) in total.iter().enumerate() {
-        let span = p.max - p.min;
-        if span > max_span {
-            max_span = span;
-            split_dim = i;
-        }
-    }
-    entries.sort_by(|(a, _), (b, _)| {
-        let pa = a.as_array()[split_dim];
-        let pb = b.as_array()[split_dim];
-        let ca = pa.min + pa.max;
-        let cb = pb.min + pb.max;
-        ca.total_cmp(&cb)
-    });
-
-    let chunk_size = entries.len().div_ceil(MAX_CHILDREN);
-    let mut children = Vec::new();
-    while !entries.is_empty() {
-        let take = chunk_size.min(entries.len());
-        let slice: Vec<_> = entries.drain(..take).collect();
-        if let Some(node) = build_rtree(slice) {
-            children.push(node);
-        }
-    }
-    let child_boxes: Vec<[Parameter; 7]> = children.iter().map(|c| *c.bounds()).collect();
-    Some(RTreeNode::Branch {
-        bounds: union_bounds(&child_boxes),
-        children,
-    })
+    let leaves: Vec<RTreeNode> = entries
+        .into_iter()
+        .map(|(point, id)| RTreeNode::Leaf {
+            bounds: point.as_array(),
+            entries: vec![(point, id)],
+        })
+        .collect();
+    Some(build_node(RTREE_DIMS, leaves, RTREE_MAX_CHILDREN))
 }
 
 /// Nearest-neighbor biome lookup in 6D climate space.
@@ -803,5 +889,56 @@ mod tests {
         ]);
         assert_eq!(source.find_biome([-0.5, 0.0, 0.0, 0.0, 0.0, 0.0]), 1);
         assert_eq!(source.find_biome([0.6, 0.0, 0.0, 0.0, 0.0, 0.0]), 2);
+    }
+
+    /// The five 26.3 nether parameter points in report order (`reports/biome_parameters/
+    /// minecraft/nether.json`); ids identify nether_wastes, soul_sand_valley, crimson_forest,
+    /// warped_forest and basalt_deltas.
+    fn nether_parameter_points() -> Vec<(ParameterPoint, u32)> {
+        fn point(temperature: f32, humidity: f32, offset: f32) -> ParameterPoint {
+            ParameterPoint {
+                temperature: Parameter::point(temperature),
+                humidity: Parameter::point(humidity),
+                continentalness: Parameter::point(0.0),
+                erosion: Parameter::point(0.0),
+                depth: Parameter::point(0.0),
+                weirdness: Parameter::point(0.0),
+                offset,
+            }
+        }
+        vec![
+            (point(0.0, 0.0, 0.0), 10),
+            (point(0.0, -0.5, 0.0), 11),
+            (point(0.4, 0.0, 0.0), 12),
+            (point(0.0, 0.5, 0.375), 13),
+            (point(-0.5, 0.0, 0.175), 14),
+        ]
+    }
+
+    /// Regression: vanilla `Climate.RTree` orders a node of at most 19 entries by the sum of its
+    /// absolute quantised midpoints, so a target exactly between two biomes resolves to the
+    /// earlier one: wastes (0), crimson (4000), soul (5000), basalt (6750), warped (8750). The
+    /// previous insertion-order tree returned `soul_sand_valley` on the crimson/soul tie.
+    #[test]
+    fn distance_ties_follow_vanillas_rtree_child_order() {
+        let source = MultiNoiseBiomeSource::new(nether_parameter_points());
+        // Quantised temperature exactly 2000: wastes and crimson_forest are equidistant.
+        assert_eq!(source.find_biome([0.2, 0.1, 0.0, 0.0, 0.0, 0.0]), 10);
+        // Quantised humidity exactly -2500: wastes and soul_sand_valley are equidistant.
+        assert_eq!(source.find_biome([0.1, -0.25, 0.0, 0.0, 0.0, 0.0]), 10);
+        // temperature 8000 and humidity -7300 put crimson_forest and soul_sand_valley at the
+        // same (smallest) distance; crimson sorts before soul.
+        assert_eq!(source.find_biome([0.8, -0.73, 0.0, 0.0, 0.0, 0.0]), 12);
+    }
+
+    /// Regression: vanilla `Climate.RTree.search` seeds every query with the thread-local
+    /// `lastResult`, so an exact tie keeps the biome the previous query returned.
+    #[test]
+    fn a_cached_last_result_wins_a_distance_tie() {
+        let source = MultiNoiseBiomeSource::new(nether_parameter_points());
+        // Deep in soul_sand_valley's humidity band.
+        assert_eq!(source.find_biome([0.0, -0.6, 0.0, 0.0, 0.0, 0.0]), 11);
+        // The crimson/soul tie now keeps the cached soul_sand_valley instead of crimson_forest.
+        assert_eq!(source.find_biome([0.8, -0.73, 0.0, 0.0, 0.0, 0.0]), 11);
     }
 }
