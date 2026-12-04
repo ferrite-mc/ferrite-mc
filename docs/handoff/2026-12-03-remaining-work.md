@@ -516,3 +516,10 @@ Zombie door breaking (2026-12-04): checked against CFR `Zombie.finalizeSpawn` / 
 never saved or loaded (a door-breaker lost the ability on restart); now both. Natural spawns roll it with
 `nextFloat() < specialMultiplier * 0.1` in `region.rs` (it was a flat 10%; `/summon` and other `new_mob` paths still
 use the flat 10%). `BreakDoorGoal` itself matches (240 ticks, Hard only, `mobGriefing`, closed door).
+
+Skeleton sun avoidance (2026-12-04): rewritten against CFR `FleeSunGoal` / `Monster.getWalkTargetValue` /
+`BlockAndLightGetter.canSeeSky`. Offsets are `nextInt(20)-10`, `nextInt(6)-3`, `nextInt(20)-10` (were 21 and 7, so
+the range was one block too wide); `canSeeSky` is sky light 15 at the block (`sun::can_see_sky`, with the column
+scan only as a fallback for worlds without light data); a hiding spot needs `0.5 - lightMagic < 0`, i.e. a lit
+spot (light about 13+), not just any shade; the goal needs the mob to be on fire (and helmetless, bright
+outside), so a skeleton no longer runs before it ignites. `RestrictSunGoal` stays the path-cost penalty.

@@ -51,6 +51,15 @@ pub fn sees_sky(blocks: &impl BlockGetter, x: i32, y: i32, z: i32) -> bool {
     (y + 1..=y + 320).all(|above| is_air(blocks.block_state(x, above, z)))
 }
 
+/// Vanilla `BlockAndLightGetter.canSeeSky`: sky light 15 at the block. Worlds without light data
+/// fall back to an open column above it.
+pub fn can_see_sky(blocks: &impl BlockGetter, x: i32, y: i32, z: i32) -> bool {
+    match blocks.sky_light_level(x, y, z) {
+        Some(level) => level >= 15,
+        None => sees_sky(blocks, x, y, z),
+    }
+}
+
 /// Whether a sun-sensitive monster burns this tick (`Mob.isSunBurnTick`). `wet` is
 /// `isInWaterOrRain`.
 pub fn sun_burn_tick(
@@ -115,11 +124,11 @@ pub fn tick_flee_sun(
     start: Vec3,
     rng: &mut Rng,
 ) -> Option<[i32; 3]> {
-    tick_flee_sun_restrict(store, key, blocks, start, false, rng)
+    tick_flee_sun_restrict(store, key, blocks, start, true, rng)
 }
 
-/// `RestrictSunGoal` + `FleeSunGoal`: an idle helmetless skeleton under open daylight (or a
-/// burning skeleton) picks a shaded spot within ±10 horizontal and ±3 vertical blocks.
+/// `FleeSunGoal`: an idle helmetless skeleton that is burning under open sky in daylight picks a
+/// lit spot out of the sky (x and z in -10..=9, y in -3..=2 from its block).
 pub fn tick_flee_sun_restrict(
     store: &mut EntityStore,
     key: EntityKey,
@@ -149,24 +158,28 @@ pub fn tick_flee_sun_restrict(
         }
     }
     let state = mob::state(store, key)?;
-    let bright = daylight
-        && blocks
-            .brightness(here[0], here[1] + 1, here[2])
-            .is_none_or(|l| light_magic_value(l) > 0.5);
-    let needs_shade = state.fire > 0 || (bright && state.equipment[5] == 0);
-    if !needs_shade || !sees_sky(blocks, here[0], here[1] + 1, here[2]) {
+    // `FleeSunGoal.canUse`: bright outside, on fire, under open sky and no helmet.
+    let needs_shade = daylight && state.fire > 0 && state.equipment[5] == 0;
+    if !needs_shade || !can_see_sky(blocks, here[0], here[1], here[2]) {
         if let Some(state) = mob::state_mut(store, key) {
             state.shade_pos = None;
         }
         return None;
     }
+    // `getHidePos`: ten tries at `nextInt(20) - 10`, `nextInt(6) - 3`, `nextInt(20) - 10`; the spot
+    // must be out of the sky and have a negative `Monster.getWalkTargetValue`, i.e. a light
+    // magic value above 0.5 (`0.5 - magic < 0`). A spot also has to be standable to path to.
     for _ in 0..10 {
         let spot = [
-            here[0] + rng.next_int(21) - 10,
-            here[1] + rng.next_int(7) - 3,
-            here[2] + rng.next_int(21) - 10,
+            here[0] + rng.next_int(20) - 10,
+            here[1] + rng.next_int(6) - 3,
+            here[2] + rng.next_int(20) - 10,
         ];
-        if !sees_sky(blocks, spot[0], spot[1] + 1, spot[2])
+        let lit = blocks
+            .brightness(spot[0], spot[1], spot[2])
+            .is_some_and(|light| light_magic_value(light) > 0.5);
+        if !can_see_sky(blocks, spot[0], spot[1], spot[2])
+            && lit
             && crate::path::start_node(blocks, spot) == Some(spot)
         {
             if let Some(state) = mob::state_mut(store, key) {
@@ -696,7 +709,11 @@ mod tests {
         let (mut store, key) = spawn(MobKind::Skeleton, 0.5);
         mob::ignite(&mut store, key, 100);
         let mut rng = Rng::new(5);
-        let rules = MobRules::default();
+        let rules = MobRules {
+            monsters_burn: true,
+            bright_outside: Some(true),
+            ..MobRules::default()
+        };
         let mut shade = None;
         for _ in 0..40 {
             ai::tick_full(
@@ -761,9 +778,10 @@ mod tests {
     }
 
     #[test]
-    fn idle_helmetless_skeleton_flees_daylight_while_helmeted_stays() {
+    fn a_burning_helmetless_skeleton_flees_daylight_while_helmeted_stays() {
         let world = shaded();
         let (mut store, key) = spawn(MobKind::Skeleton, 0.5);
+        mob::ignite(&mut store, key, 100);
         let start = store.pos(key).unwrap();
         let mut rng = Rng::new(1);
         let mut found = None;
@@ -782,6 +800,7 @@ mod tests {
 
         let (mut store2, key2) = spawn(MobKind::Skeleton, 0.5);
         mob::set_equipment(&mut store2, key2, 5, 1);
+        mob::ignite(&mut store2, key2, 100);
         let mut rng2 = Rng::new(1);
         for _ in 0..30 {
             assert_eq!(
@@ -810,6 +829,37 @@ mod tests {
             door_on_path(&world, Vec3::new(-1.0, 64.0, 0.5), &path, 1, 3),
             None
         );
+    }
+
+    #[test]
+    fn an_unlit_shaded_spot_is_not_a_hiding_place() {
+        // `Monster.getWalkTargetValue` is `0.5 - magic(light)`, so a dark spot is never chosen.
+        let mut world = shaded();
+        world.light = 4;
+        let (mut store, key) = spawn(MobKind::Skeleton, 0.5);
+        mob::ignite(&mut store, key, 100);
+        let start = store.pos(key).unwrap();
+        let mut rng = Rng::new(3);
+        for _ in 0..40 {
+            assert_eq!(
+                tick_flee_sun_restrict(&mut store, key, &world, start, true, &mut rng),
+                None
+            );
+        }
+    }
+
+    #[test]
+    fn a_skeleton_that_is_not_burning_does_not_flee_daylight() {
+        let world = shaded();
+        let (mut store, key) = spawn(MobKind::Skeleton, 0.5);
+        let start = store.pos(key).unwrap();
+        let mut rng = Rng::new(1);
+        for _ in 0..30 {
+            assert_eq!(
+                tick_flee_sun_restrict(&mut store, key, &world, start, true, &mut rng),
+                None
+            );
+        }
     }
 
     #[test]
