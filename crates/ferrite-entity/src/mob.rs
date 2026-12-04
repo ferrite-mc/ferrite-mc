@@ -2602,11 +2602,7 @@ pub fn retaliate_with(
         if mob.owner.is_some() || (kind == MobKind::Bee && mob.has_stung) {
             return false;
         }
-        let anger = if kind == MobKind::Piglin {
-            PIGLIN_ANGER_TICKS
-        } else {
-            WOLF_ANGER_TICKS
-        };
+        let anger = retaliation_anger_ticks(kind);
         let target = retaliation_target(store, key, player, universal_anger, players);
         if let Some(mob) = state_mut(store, key) {
             mob.target = Some(target);
@@ -2709,6 +2705,22 @@ fn retaliation_target(
     best
 }
 
+/// How long a mob that turned on its attacker stays angry. The `NeutralMob`s with
+/// `TimeUtil.rangeOfSeconds(20, 39)` (wolf, bee, iron golem, zombified piglin, polar bear) draw a
+/// fresh 400 to 780 ticks each time (`startPersistentAngerTimer`); a piglin keeps
+/// `PiglinAi.ANGER_DURATION`, and the rest (a llama has no anger timer) keep [`WOLF_ANGER_TICKS`].
+fn retaliation_anger_ticks(kind: MobKind) -> u16 {
+    match kind {
+        MobKind::Piglin => PIGLIN_ANGER_TICKS,
+        MobKind::Wolf
+        | MobKind::Bee
+        | MobKind::IronGolem
+        | MobKind::ZombifiedPiglin
+        | MobKind::PolarBear => 400 + Rng::default().next_int(381) as u16,
+        _ => WOLF_ANGER_TICKS,
+    }
+}
+
 /// Every other wild mob of `kind` near `key` turns on `player` as well.
 fn alert_pack(store: &mut EntityStore, key: EntityKey, player: uuid::Uuid, kind: MobKind) {
     let Some(center) = store.pos(key) else {
@@ -2728,12 +2740,8 @@ fn alert_pack(store: &mut EntityStore, key: EntityKey, player: uuid::Uuid, kind:
             })
         })
         .collect();
-    let anger = if kind == MobKind::Piglin {
-        PIGLIN_ANGER_TICKS
-    } else {
-        WOLF_ANGER_TICKS
-    };
     for other in near {
+        let anger = retaliation_anger_ticks(kind);
         if let Some(mob) = state_mut(store, other) {
             mob.target = Some(player);
             mob.anger = anger;
@@ -3395,7 +3403,42 @@ mod tests {
         assert!(retaliate(&mut store, p1, attacker));
         assert_eq!(state(&store, p1).unwrap().target, Some(attacker));
         assert_eq!(state(&store, p2).unwrap().target, Some(attacker));
-        assert_eq!(state(&store, p2).unwrap().anger, WOLF_ANGER_TICKS);
+        assert!((400..=780).contains(&state(&store, p2).unwrap().anger));
+    }
+
+    #[test]
+    fn retaliation_anger_follows_each_mobs_vanilla_duration() {
+        let mut rng = Rng::new(7);
+        let mut store = EntityStore::new(4);
+        let attacker = uuid::Uuid::from_u128(0xBEEF);
+        let mut spread = std::collections::HashSet::new();
+        for i in 0..40 {
+            let at = Vec3::new(f64::from(i) * 40.0, 64.0, 0.0);
+            for kind in [
+                MobKind::Wolf,
+                MobKind::Bee,
+                MobKind::IronGolem,
+                MobKind::ZombifiedPiglin,
+                MobKind::PolarBear,
+            ] {
+                let key = store.insert(new_mob(kind, at, &mut rng));
+                assert!(retaliate(&mut store, key, attacker), "{kind:?}");
+                let anger = state(&store, key).unwrap().anger;
+                assert!(
+                    (400..=780).contains(&anger),
+                    "{kind:?} anger lasts 400 to 780 ticks, got {anger}"
+                );
+                spread.insert(anger);
+            }
+        }
+        assert!(spread.len() > 20, "the anger time is drawn, not fixed");
+        let piglin = store.insert(new_mob(
+            MobKind::Piglin,
+            Vec3::new(0.0, 64.0, 9.0),
+            &mut rng,
+        ));
+        assert!(retaliate(&mut store, piglin, attacker));
+        assert_eq!(state(&store, piglin).unwrap().anger, PIGLIN_ANGER_TICKS);
     }
 
     #[test]
