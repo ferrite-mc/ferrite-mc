@@ -7,9 +7,13 @@
 //! (`setDecorationSeed` + `setFeatureSeed`), shared by all pieces of the mineshafts of one
 //! structure type in the chunk.
 //!
-//! Known gaps: the chest minecart of a corridor chest is not spawned (its rail and its random
-//! draws are), and whether a spider corridor already got its spawner in an earlier chunk depends
-//! on the order vanilla generated the chunks in, which a single chunk cannot know.
+//! The chest minecart of a corridor chest is not spawned (its rail and its random draws are).
+//!
+//! A spider corridor's `hasPlacedSpider` flag lives on the layout, which is cached per structure
+//! start, so it survives across the chunk passes of that start like vanilla's persisted `hps`
+//! field: the first pass that can place the spawner does, and every later pass skips the spider
+//! block and its random draws. As in vanilla, which pass is first follows the chunk generation
+//! order.
 
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
@@ -695,7 +699,7 @@ pub(super) fn place_chunk(
     around: &Surroundings<'_>,
 ) {
     let (x0, z0) = (chunk.chunk_x * 16, chunk.chunk_z * 16);
-    for piece in &layout.pieces {
+    for (index, piece) in layout.pieces.iter().enumerate() {
         let b = piece.bounds;
         if b[3] < x0 || b[0] > x0 + 15 || b[5] < z0 || b[2] > z0 + 15 {
             continue;
@@ -706,6 +710,12 @@ pub(super) fn place_chunk(
         } else {
             (Rotation::None, Mirror::None)
         };
+        let placed_spider = piece.spider
+            && layout
+                .spiders
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .contains(&index);
         let mut placer = Placer {
             chunk,
             random,
@@ -715,7 +725,7 @@ pub(super) fn place_chunk(
             oriented,
             rotation,
             mirror,
-            has_placed_spider: false,
+            has_placed_spider: placed_spider,
         };
         match piece.kind {
             Kind::Room => placer.room(&layout.entrances),
@@ -723,11 +733,20 @@ pub(super) fn place_chunk(
             Kind::Crossing => placer.crossing(),
             Kind::Stairs => placer.stairs(),
         }
+        if placer.has_placed_spider && !placed_spider {
+            layout
+                .spiders
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .insert(index);
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use std::collections::HashSet;
+
     use super::*;
 
     fn piece(kind: Kind, bounds: [i32; 6], direction: u8) -> Piece {
@@ -776,6 +795,7 @@ mod tests {
             pieces: vec![piece(Kind::Corridor, [4, 40, 2, 6, 42, 11], SOUTH)],
             entrances: Vec::new(),
             mesa: false,
+            spiders: Mutex::new(HashSet::new()),
         };
         let blocks = build(&layout, st("minecraft:stone"));
         let at = |x: usize, y: usize, z: usize| blocks[y * 256 + z * 16 + x];
@@ -783,6 +803,45 @@ mod tests {
         assert_eq!(at(5, 41, 5), st("minecraft:cave_air"));
         assert_eq!(at(5, 39, 5), st("minecraft:oak_planks"));
         assert_eq!(at(3, 40, 5), st("minecraft:stone"));
+    }
+
+    #[test]
+    fn a_spider_corridor_places_one_spawner_across_repeated_chunk_passes() {
+        // Vanilla keeps `hasPlacedSpider` on the structure start (`hps` in NBT), so the chunk that
+        // places the spawner also consumes the spider draws; every later pass skips the whole
+        // block. Resetting the flag per chunk added a spawner (and shifted the later pieces' random
+        // stream, losing a corridor chest rail the stronghold then treated as air).
+        let mut spider = piece(Kind::Corridor, [4, 40, 2, 6, 42, 11], SOUTH);
+        spider.spider = true;
+        let layout = Layout {
+            pieces: vec![spider],
+            entrances: Vec::new(),
+            mesa: false,
+            spiders: Mutex::new(HashSet::new()),
+        };
+        let mut blocks = vec![st("minecraft:stone"); 256 * 128];
+        let mut chunk = Chunk {
+            blocks: &mut blocks,
+            min_y: 0,
+            chunk_x: 0,
+            chunk_z: 0,
+            max_written_y: -1,
+            entities: Vec::new(),
+        };
+        let mut random = feature_random(777, 0, 0, INDEX_NORMAL);
+        let floors = [100; 256];
+        let around = Surroundings {
+            floors: &floors,
+            blocking_biome: &|_, _, _| false,
+        };
+        place_chunk(&layout, &mut chunk, &mut random, &around);
+        assert_eq!(chunk.entities.len(), 1, "the first pass places the spawner");
+        place_chunk(&layout, &mut chunk, &mut random, &around);
+        assert_eq!(
+            chunk.entities.len(),
+            1,
+            "a later pass must not place a second spawner"
+        );
     }
 
     #[test]
@@ -796,6 +855,7 @@ mod tests {
             pieces: vec![piece(Kind::Corridor, [4, 40, 2, 6, 42, 11], SOUTH)],
             entrances: Vec::new(),
             mesa: false,
+            spiders: Mutex::new(HashSet::new()),
         };
         let mut blocks = vec![st("minecraft:stone"); 256 * 128];
         for y in 30..=39 {
@@ -845,6 +905,7 @@ mod tests {
             pieces: vec![piece(Kind::Room, [2, 50, 2, 11, 55, 11], NORTH)],
             entrances: Vec::new(),
             mesa: false,
+            spiders: Mutex::new(HashSet::new()),
         };
         let blocks = build(&layout, st("minecraft:stone"));
         let at = |x: usize, y: usize, z: usize| blocks[y * 256 + z * 16 + x];
@@ -859,6 +920,7 @@ mod tests {
             pieces: vec![piece(Kind::Corridor, [4, 40, 2, 6, 42, 11], SOUTH)],
             entrances: Vec::new(),
             mesa: false,
+            spiders: Mutex::new(HashSet::new()),
         };
         let blocks = build(&layout, st("minecraft:water"));
         assert!(blocks.iter().all(|&s| s == st("minecraft:water")));
@@ -870,6 +932,7 @@ mod tests {
             pieces: vec![piece(Kind::Corridor, [4, 40, 2, 6, 42, 11], SOUTH)],
             entrances: Vec::new(),
             mesa: true,
+            spiders: Mutex::new(HashSet::new()),
         };
         let blocks = build(&layout, st("minecraft:stone"));
         assert_eq!(
