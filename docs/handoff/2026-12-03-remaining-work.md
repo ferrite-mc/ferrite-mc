@@ -552,3 +552,12 @@ and none of moss, azalea, kelp, sea pickle, mushrooms, cave vines, big dripleaf,
 - Deliberately left: creeper `setTarget(Goat)` ignore (no goat→creeper hurt path exists) and
   `getMaxFallDistance` (path.rs hard-codes `MAX_DROP = 3` for every mob; making it per-mob is a
   pathfinder refactor).
+
+## 12. Flaky tests, second look (2026-12-04)
+
+- `a_new_end_gateway_sends_the_block_entity_age_for_its_beam` failed deterministically when only
+  `game::integration` ran: `source.set_block` right after the bot joined hit "chunk not loaded".
+  The test now retries until the chunk is held (it passed in the full run only by timing).
+- `two_bots_move_stream_chat_and_disconnect` hit its 300 s timeout once in six full
+  `ferrite-server --lib` runs (1412 tests, ~310 s); alone it takes 0.56 s and passed five of five
+  repeats. Load-induced hang, not reproduced further. Ride tests did not fail in these six runs.
