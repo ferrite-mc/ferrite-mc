@@ -107,6 +107,19 @@ pub enum Action {
         changed: Vec<[i32; 3]>,
         tree: Option<[i32; 3]>,
     },
+    /// A boat or minecart entity placed by its dispense behaviour.
+    Vehicle {
+        name: String,
+        pos: [f64; 3],
+        yaw: f32,
+    },
+    /// A spawn egg's mob, placed at the facing block.
+    SpawnMob {
+        kind: ferrite_entity::mob::MobKind,
+        pos: [f64; 3],
+    },
+    /// A level event with no block change of its own (honeycomb's wax-on `3003`).
+    Event { event: i32, at: [i32; 3], data: i32 },
     /// The behaviour had nothing to act on (the failure click, `DispenserBlock` `1001`).
     Failed,
     /// The dispenser had no item to give (vanilla plays only the failure click).
@@ -711,6 +724,145 @@ fn special(
             store(source, pos, kind, data);
             Some(Action::PrimeTnt { pos: target })
         }
+        // `BoatDispenseItemBehavior`: onto water in front, or onto air above water.
+        _ if ferrite_entity::vehicle::is_boat_name(name) => {
+            let d = [target[0] - pos[0], target[1] - pos[1], target[2] - pos[2]];
+            let is_water = |s: u16| {
+                ferrite_data::block_props::get(s)
+                    .fluid
+                    .is_some_and(|(kind, _, _)| {
+                        matches!(
+                            kind,
+                            ferrite_data::block_props::FluidKind::Water
+                                | ferrite_data::block_props::FluidKind::FlowingWater
+                        )
+                    })
+            };
+            let lift = if is_water(state) {
+                1.0
+            } else {
+                let below = state_at(source, [target[0], target[1] - 1, target[2]])?;
+                if !block_flags.is_air || !is_water(below) {
+                    return None;
+                }
+                0.0
+            };
+            let width = ferrite_data::entity_props::by_name(name)?.width;
+            let reach = 1.125 + f64::from(width) / 2.0;
+            let at = [
+                f64::from(pos[0]) + 0.5 + f64::from(d[0]) * reach,
+                f64::from(pos[1]) + 0.5 + f64::from(d[1]) * 1.125 + lift,
+                f64::from(pos[2]) + 0.5 + f64::from(d[2]) * reach,
+            ];
+            let yaw = match d {
+                [0, _, -1] => 180.0,
+                [-1, _, 0] => 90.0,
+                [1, _, 0] => 270.0,
+                _ => 0.0,
+            };
+            data.items[slot].count -= 1;
+            if data.items[slot].count <= 0 {
+                data.items[slot] = ItemStack::empty();
+            }
+            store(source, pos, kind, data);
+            Some(Action::Vehicle {
+                name: name.to_owned(),
+                pos: at,
+                yaw,
+            })
+        }
+        // `MinecartDispenseItemBehavior`: onto a rail in front or the rail below an air cell.
+        _ if ferrite_entity::vehicle::is_minecart_name(name) => {
+            let d = [target[0] - pos[0], target[1] - pos[1], target[2] - pos[2]];
+            let is_rail = |b: &str| {
+                matches!(
+                    b,
+                    "minecraft:rail"
+                        | "minecraft:powered_rail"
+                        | "minecraft:detector_rail"
+                        | "minecraft:activator_rail"
+                )
+            };
+            let ascending = |props: &[(&str, &str)]| {
+                props
+                    .iter()
+                    .any(|(k, v)| *k == "shape" && v.starts_with("ascending"))
+            };
+            let lift = if is_rail(block) {
+                if ascending(props) { 0.6 } else { 0.1 }
+            } else if block_flags.is_air {
+                let (below, below_props) =
+                    blocks::state(state_at(source, [target[0], target[1] - 1, target[2]])?)?;
+                if !is_rail(below) {
+                    return None;
+                }
+                if d[1] != -1 && ascending(below_props) {
+                    -0.4
+                } else {
+                    -0.9
+                }
+            } else {
+                return None;
+            };
+            let at = [
+                f64::from(pos[0]) + 0.5 + f64::from(d[0]) * 1.125,
+                f64::from(pos[1]) + 0.5 + f64::from(d[1]) * 1.125 + lift,
+                f64::from(pos[2]) + 0.5 + f64::from(d[2]) * 1.125,
+            ];
+            data.items[slot].count -= 1;
+            if data.items[slot].count <= 0 {
+                data.items[slot] = ItemStack::empty();
+            }
+            store(source, pos, kind, data);
+            Some(Action::Vehicle {
+                name: name.to_owned(),
+                pos: at,
+                yaw: 0.0,
+            })
+        }
+        // `SpawnEggItem` dispense behaviour: the mob appears at the facing block.
+        _ if name.ends_with("_spawn_egg") => {
+            let mob = ferrite_entity::mob::MobKind::from_name(name.strip_suffix("_spawn_egg")?)?;
+            data.items[slot].count -= 1;
+            if data.items[slot].count <= 0 {
+                data.items[slot] = ItemStack::empty();
+            }
+            store(source, pos, kind, data);
+            Some(Action::SpawnMob {
+                kind: mob,
+                pos: [
+                    f64::from(target[0]) + 0.5,
+                    f64::from(target[1]),
+                    f64::from(target[2]) + 0.5,
+                ],
+            })
+        }
+        // `HoneycombItem` dispense: wax a copper block (wax-on event `3003`).
+        "honeycomb" => {
+            let short = block.strip_prefix("minecraft:")?;
+            if short.starts_with("waxed_")
+                || !(short.contains("copper") || short == "lightning_rod")
+            {
+                return None;
+            }
+            let waxed = blocks::state_id(&format!("waxed_{short}"), props)?;
+            data.items[slot].count -= 1;
+            if data.items[slot].count <= 0 {
+                data.items[slot] = ItemStack::empty();
+            }
+            store(source, pos, kind, data);
+            Some(Action::Many(vec![
+                Action::PlaceBlock {
+                    pos: target,
+                    state: waxed,
+                },
+                Action::Event {
+                    event: 3003,
+                    at: target,
+                    data: 0,
+                },
+            ]))
+        }
         // A respawn anchor takes the glowstone as a charge; anything else ejects it.
         "glowstone" => {
             if block != "minecraft:respawn_anchor" {
@@ -1116,6 +1268,61 @@ mod tests {
             dispense(&source, [7, 70, 7], Kind::Dispenser),
             Action::Empty
         );
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn boats_minecarts_spawn_eggs_and_honeycomb_use_their_dispense_behaviours() {
+        let source = loaded().await;
+        source
+            .set_block(7, 70, 7, state("dispenser", "east"))
+            .unwrap();
+        // A boat needs water (or air above water) in front: air over land ejects it instead.
+        put(&source, [7, 70, 7], Kind::Dispenser, "oak_boat");
+        assert!(matches!(
+            dispense(&source, [7, 70, 7], Kind::Dispenser),
+            Action::Drop { .. }
+        ));
+        put(&source, [7, 70, 7], Kind::Dispenser, "oak_boat");
+        let water = blocks::default_state("water").unwrap();
+        source.set_block(8, 70, 7, u32::from(water)).unwrap();
+        let action = dispense(&source, [7, 70, 7], Kind::Dispenser);
+        assert!(
+            matches!(&action, Action::Vehicle { name, pos, yaw } if name == "oak_boat" && pos[0] > 8.5 && pos[1] > 70.9 && *yaw == 270.0),
+            "{action:?}"
+        );
+
+        // A minecart goes on the rail in front.
+        source
+            .set_block(8, 70, 7, u32::from(blocks::state_id("rail", &[]).unwrap()))
+            .unwrap();
+        put(&source, [7, 70, 7], Kind::Dispenser, "minecart");
+        assert!(matches!(
+            dispense(&source, [7, 70, 7], Kind::Dispenser),
+            Action::Vehicle { name, .. } if name == "minecart"
+        ));
+
+        // A spawn egg places its mob at the facing block.
+        put(&source, [7, 70, 7], Kind::Dispenser, "cow_spawn_egg");
+        assert!(matches!(
+            dispense(&source, [7, 70, 7], Kind::Dispenser),
+            Action::SpawnMob { pos, .. } if pos == [8.5, 70.0, 7.5]
+        ));
+
+        // Honeycomb waxes copper and plays event 3003.
+        source
+            .set_block(
+                8,
+                70,
+                7,
+                u32::from(blocks::state_id("copper_block", &[]).unwrap()),
+            )
+            .unwrap();
+        put(&source, [7, 70, 7], Kind::Dispenser, "honeycomb");
+        let action = dispense(&source, [7, 70, 7], Kind::Dispenser);
+        let waxed = blocks::state_id("waxed_copper_block", &[]).unwrap();
+        assert!(matches!(&action, Action::Many(list)
+            if list.contains(&Action::PlaceBlock { pos: [8, 70, 7], state: waxed })
+                && list.iter().any(|a| matches!(a, Action::Event { event: 3003, .. }))));
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

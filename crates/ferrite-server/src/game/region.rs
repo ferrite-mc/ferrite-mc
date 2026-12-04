@@ -19246,6 +19246,34 @@ impl Region {
                     });
                 }
                 super::dispenser::Action::Failed | super::dispenser::Action::Empty => {}
+                super::dispenser::Action::Vehicle { name, pos, yaw } => {
+                    let at = ferrite_math::Vec3::new(pos[0], pos[1], pos[2]);
+                    let record = if ferrite_entity::vehicle::is_boat_name(&name) {
+                        ferrite_entity::vehicle::new_boat(&name, at, yaw)
+                    } else {
+                        ferrite_entity::vehicle::new_minecart(&name, at)
+                    };
+                    if let Some(record) = record {
+                        self.entities.insert(record);
+                    }
+                }
+                super::dispenser::Action::SpawnMob { kind, pos } => {
+                    let record = mob::new_mob(
+                        kind,
+                        ferrite_math::Vec3::new(pos[0], pos[1], pos[2]),
+                        &mut self.rng,
+                    );
+                    self.entities.insert(record);
+                }
+                super::dispenser::Action::Event { event, at, data } => {
+                    let _ = ctx.signals.send(Signal::LevelEvent {
+                        dimension: ctx.dimension,
+                        event,
+                        at,
+                        data,
+                        global: false,
+                    });
+                }
                 super::dispenser::Action::Arrow { pos, velocity } => {
                     let record = ferrite_entity::arrow::new_arrow(
                         ferrite_math::Vec3::new(pos[0], pos[1], pos[2]),
