@@ -190,6 +190,12 @@ struct Prebuilt {
     chunk: ferrite_world::Chunk,
     active: usize,
     blocks: Vec<u16>,
+    /// The mineshaft block entities of `blocks` when `mineshafts_placed` is set.
+    entities: Vec<((u8, i32, u8), decorate::DecoratedBlockEntity)>,
+    /// Whether the mineshafts are already written into `blocks`. `terrain_of` places them before
+    /// stashing; the ore host stashes bare terrain. A second `place_mineshafts` pass would read its
+    /// own first pass (pillars, support fences, cobweb sturdiness), so it must only run once.
+    mineshafts_placed: bool,
 }
 
 /// The chunk of the last terrain lookup of an [`OreHost`] and its terrain.
@@ -331,6 +337,8 @@ impl DimHost<'_> {
                     chunk: c,
                     active,
                     blocks: buf.clone(),
+                    entities: Vec::new(),
+                    mineshafts_placed: false,
                 },
             );
         }
@@ -2861,7 +2869,8 @@ impl RustGenerator {
             let biomes = chunk_biomes(&chunk);
             let terrain_only = buffer[..active * 4096].to_vec();
             let floors = self.ocean_floor_of(&terrain_only, min_y);
-            self.place_mineshafts(x, z, min_y, height, &mut buffer, &floors, &biomes);
+            let mineshaft_entities =
+                self.place_mineshafts(x, z, min_y, height, &mut buffer, &floors, &biomes);
             let structured = buffer[..active * 4096].to_vec();
             {
                 let mut stash = self.prebuilt.lock().unwrap();
@@ -2874,6 +2883,8 @@ impl RustGenerator {
                         chunk,
                         active,
                         blocks: buffer.clone(),
+                        entities: mineshaft_entities,
+                        mineshafts_placed: true,
                     },
                 );
             }
@@ -3379,8 +3390,11 @@ impl ChunkGenerator for RustGenerator {
             let _ = self.terrain_of(x, z);
             prebuilt = self.prebuilt.lock().unwrap().remove(&(dimension, x, z));
         }
+        let mut mineshaft_entities = Vec::new();
+        let mineshafts_placed = prebuilt.as_ref().is_some_and(|b| b.mineshafts_placed);
         let (mut chunk, active_sections) = if let Some(built) = prebuilt {
             raw_blocks = built.blocks;
+            mineshaft_entities = built.entities;
             (built.chunk, built.active)
         } else {
             let beardifier = self.beardifier_for_chunk(dimension, x, z);
@@ -3411,8 +3425,9 @@ impl ChunkGenerator for RustGenerator {
         let own_biomes = (dimension == Dimension::Overworld).then(|| chunk_biomes(&chunk));
         let terrain_floors =
             exact_ores.then(|| self.ocean_floor_of(&raw_blocks[..active_sections * 4096], min_y));
-        let mut mineshaft_entities = Vec::new();
-        if let (Some(biomes), true) = (&own_biomes, dimension == Dimension::Overworld) {
+        if !mineshafts_placed
+            && let (Some(biomes), true) = (&own_biomes, dimension == Dimension::Overworld)
+        {
             let floors = terrain_floors.unwrap_or_else(|| {
                 self.ocean_floor_of(&raw_blocks[..active_sections * 4096], min_y)
             });
@@ -5303,6 +5318,65 @@ mod tests {
             chunk.block(14, -52, 11),
             Some(u32::from(gravel)),
             "deep gravel vein"
+        );
+    }
+
+    /// The ore host stashes bare terrain for a neighbour; `terrain_of` stashes it with the
+    /// mineshafts already placed. A chunk must generate the same blocks from either stash: the
+    /// mineshaft pass reads what it has written (pillar supports, cobweb sturdiness), so a second
+    /// pass over its own output adds blocks the first pass did not, and the stronghold's brick
+    /// selector then draws for them.
+    #[test]
+    fn a_warm_terrain_stash_does_not_repeat_the_mineshaft_pass() {
+        let base = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../vanilla/26.3/generated");
+        if !base.exists() {
+            return;
+        }
+        let registry = Arc::new(RuntimeRegistry::load(&base).unwrap());
+        // A chunk with a mineshaft under the stronghold.
+        let (cx, cz) = (-30, -105);
+        let bare = RustGenerator::with_vanilla_data(777, Arc::clone(&registry), &base);
+        {
+            let beardifier = bare.beardifier_for_chunk(Dimension::Overworld, cx, cz);
+            let mut blocks = Vec::new();
+            let (chunk, active) = bare.overworld.generate_chunk_into_u16_with(
+                cx,
+                cz,
+                &mut blocks,
+                beardifier.as_ref(),
+                true,
+            );
+            bare.prebuilt.lock().unwrap().insert(
+                (Dimension::Overworld, cx, cz),
+                Prebuilt {
+                    chunk,
+                    active,
+                    blocks,
+                    entities: Vec::new(),
+                    mineshafts_placed: false,
+                },
+            );
+        }
+        let cold = bare.generate(Dimension::Overworld, cx, cz).unwrap().chunk;
+        let warm_generator = RustGenerator::with_vanilla_data(777, registry, &base);
+        let _ = warm_generator.terrain_of(cx, cz);
+        let warm = warm_generator
+            .generate(Dimension::Overworld, cx, cz)
+            .unwrap()
+            .chunk;
+        let mut differ = 0usize;
+        for z in 0..16u8 {
+            for x in 0..16u8 {
+                for y in -64..320 {
+                    if cold.block(x, y, z) != warm.block(x, y, z) {
+                        differ += 1;
+                    }
+                }
+            }
+        }
+        assert_eq!(
+            differ, 0,
+            "chunk {cx},{cz} depends on which terrain stash served it"
         );
     }
 
