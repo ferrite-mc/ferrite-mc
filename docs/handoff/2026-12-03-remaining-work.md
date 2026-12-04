@@ -157,24 +157,30 @@ Still approximate or open (from `docs/worldgen-parity-2026-11-29.md` and the aud
 - Nether fortress: piece/box tree matches (453 boxes, 147 chunks) but only the blaze-spawner balcony
   template is placed as blocks (191/195 oracle blocks in the checked area); trial chambers are
   placed per whole bounds by their own assembler.
-- Stronghold brick variants (96.8%, was 83%): oracle `vs_sh1` (seed 777, stronghold start chunk
-  -29,-105; 43,735 cells inside the piece boxes, 1,411 wrong; the world is in the 2026-11-30
-  session scratchpad, not in `vanilla/`). 351 of 361 chunks are exactly right, the wrong cells sit in
-  ten chunks around the start (-30..-29, -109..-103). The start piece (box 0) is exact. In chunk
-  -29,-105 the first wrong piece is box 7 (RoomCrossing `[-465,28,-1671,-455,34,-1661]`); its brick
-  rows are shifted by exactly one draw (vanilla[i] == ours[i + 1]). Cause: one cell,
-  `(-463,28,-1670)`, is `cave_air` in vanilla (so `generateBox(skipAir)` skips it and draws
-  nothing) while our terrain-only block is solid, so ours draws once more and the rest of the
-  chunk's stream is one behind. Every wrong chunk is this kind of single-cell terrain difference
-  inside a box, not a piece or selector bug; the water crosses in the same box are just flowing
-  fountain water. So the remaining blocker is cell-exact terrain (noise cave / carver / `bury` edge)
-  inside the boxes. Not tried: 26.3's `Beardifier.sampleVolume` samples on a `DensityVolume` grid
-  (`stepBlockX/Y/Z`) and the density engine may interpolate it; check how `ferrite-worldgen`
-  `beardifier.rs` is sampled against that (bury `dy` is `blockY - (box.minY + groundLevelDelta)`,
-  unclamped, divided by 2). Harness: `debug_stronghold_blocks` now also prints per-chunk and
-  per-box wrong counts (`DBGSB chunk`, `DBGBOX`) and takes `STRONGHOLD_BOX=n` (dump that box),
-  `STRONGHOLD_AT=x,y,z` (pieces around a cell), `STRONGHOLD_TERRAIN=x0,y,z0,x1,z1` (our terrain-only
-  layer), `STRONGHOLD_CELLS=1` (non-brick mismatches).
+- Stronghold brick variants (98.2%, was 96.8%): oracle `vs_sh1` (seed 777, stronghold start chunk
+  -29,-105; 43,735 cells inside the piece boxes, now 809 wrong, was 1,411; the world is in the
+  2026-11-30 session scratchpad, not in `vanilla/`). The cell `(-463,28,-1670)` that shifted the
+  random stream in chunk -29,-105 box 7 was never terrain or carver: our noise terrain, beardifier
+  (base 0.06 + bury 2.7, solid) and carver (nearest ellipsoid at n=4.9) all match vanilla there. The
+  cell held an `oak_log` from a mineshaft pillar (corridor piece 111 over corridor 89, both pieces
+  and their order identical to the oracle's saved `Children`), where vanilla has `cave_air`, so the
+  stronghold's `generateBox(skipAir)` drew once more in ours. The oracle shows no log at
+  `(-463,27..28,-1672)` either (outside the stronghold boxes), which pinned it:
+  `MineShaftCorridor.fillPillarDownOrChainUp` ends its "above" search with
+  `Block.canSupportCenter(DOWN)`, which a support fence satisfies (centre post), not only a full
+  face. The corridor's own support fence sits right above the floor plank, so vanilla stops at the
+  first step (a chain-up with nothing to place) and ours kept searching and stood a log column on
+  the ground. Fixed in `rust_mineshaft_blocks.rs` (`supports_center_below`), tests
+  `a_support_fence_above_a_pillar_hangs_it_instead_of_standing_it_on_the_ground` and
+  `centre_support_accepts_fences_and_full_faces_only`. Measured with `debug_stronghold_blocks`
+  (`STRONGHOLD_CHUNK=-29,-105`, `FERRITE_OVERWORLD_REGIONS` = the comma-joined `region/*.mca`):
+  wrong cells 1,411 -> 809 (chunk -29,-105 box 7: 107 -> 20). Remaining wrong cells sit in chunks
+  -30,-105 (369), -30,-106 (361), -30,-109 (45), -32,-103 (8) and box 7 (20); they are the next
+  candidates for the same kind of check: read the pre-stronghold block of the first wrong draw cell
+  (ours) against the oracle outside the boxes, instead of assuming terrain. Other lesson: the
+  `canSupportCenter` family (`canHangChainBelow`) also covers walls, bars and panes, which are
+  approximated by name there. Not tried: 26.3's `Beardifier.sampleVolume` grid step (the chunk
+  volume is 1x1x1 per block, so per-block sampling is right).
 - Ruined portal spread (97.2%, was 91.2%): fixed. Two bugs: (1) `BoundingBox.getCenter()` is
   `min + span / 2` (24 for x 17..30), not `(min + max) / 2` (23); (2)
   `StructureTemplate.placeInWorld` draws `random.nextLong()` (the `LootTableSeed`) for every placed
