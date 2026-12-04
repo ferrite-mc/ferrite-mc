@@ -1275,7 +1275,8 @@ fn sapling_tick(world: &mut dyn RandomWorld, p: Pos, state: u32, rng: &mut Rng) 
 }
 
 /// `BoneMealItem` on a stage-1 sapling: `SaplingBlock.advanceTree` grows the tree now, not on a
-/// roll. Positions that are no longer a stage-1 sapling (or a hanging propagule) are ignored.
+/// roll. Positions that are no longer a stage-1 sapling (or a hanging propagule) are ignored;
+/// a bone-mealed stem that reached age 7 gets its `randomTick`.
 fn grow_bone_mealed_saplings(world: &mut dyn RandomWorld, positions: Vec<[i32; 3]>, rng: &mut Rng) {
     for pos in positions {
         let p = (pos[0], pos[1], pos[2]);
@@ -1283,7 +1284,12 @@ fn grow_bone_mealed_saplings(world: &mut dyn RandomWorld, positions: Vec<[i32; 3
         let Some(name) = short_name(state) else {
             continue;
         };
-        if (name.ends_with("_sapling") || name == "mangrove_propagule")
+        if name == "melon_stem" || name == "pumpkin_stem" {
+            // `StemBlock.performBonemeal` runs `randomTick` once the stem reached age 7.
+            if age(state) >= 7 {
+                stem_tick(world, p, state, rng);
+            }
+        } else if (name.ends_with("_sapling") || name == "mangrove_propagule")
             && property(state, "stage", "1")
             && !(named(state, "mangrove_propagule") && property(state, "hanging", "true"))
             && let Some(request) = select_sapling_tree(world, p, state, rng)
@@ -2383,6 +2389,28 @@ mod tests {
         );
         assert_eq!(grid.requests.len(), 1, "only the stage-1 sapling grows");
         assert_eq!(grid.requests[0].origin, [0, 64, 0]);
+    }
+
+    #[test]
+    fn a_bone_mealed_stem_at_age_seven_gets_its_random_tick() {
+        let mut grid = growth_grid();
+        let p = (0, 0, 0);
+        grid.set_block(p, block_state("melon_stem", 7));
+        for (x, z) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+            grid.set_block((x, -1, z), state("farmland"));
+        }
+        let mut rng = Rng::new(9);
+        for _ in 0..20_000 {
+            if !named(grid.block(p), "melon_stem") {
+                break;
+            }
+            grow_bone_mealed_saplings(&mut grid, vec![[0, 0, 0]], &mut rng);
+        }
+        assert!(named(grid.block(p), "attached_melon_stem"));
+        // A young stem is left alone: its age was already set by the bone meal.
+        grid.set_block(p, block_state("pumpkin_stem", 3));
+        grow_bone_mealed_saplings(&mut grid, vec![[0, 0, 0]], &mut rng);
+        assert!(named(grid.block(p), "pumpkin_stem"));
     }
 
     #[test]

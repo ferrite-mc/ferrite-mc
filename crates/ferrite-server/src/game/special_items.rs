@@ -142,9 +142,15 @@ pub fn apply_bone_meal(
         }
         "minecraft:beetroots" => return set_age(3, crop_boost(rng) / 3),
         "minecraft:torchflower_crop" => return set_age(1, 1),
-        // `StemBlock.performBonemeal` (the fruit roll at age 7 is not run).
+        // `StemBlock.performBonemeal`: reaching age 7 also runs the stem's `randomTick` (queued
+        // through `grow_tree`, which the random-tick pass resolves per block).
         "minecraft:melon_stem" | "minecraft:pumpkin_stem" => {
-            return set_age(7, crop_boost(rng));
+            let boost = crop_boost(rng);
+            let mut outcome = set_age(7, boost)?;
+            if crop_age(state) + boost >= 7 {
+                outcome.grow_tree = Some(pos);
+            }
+            return Some(outcome);
         }
         "minecraft:sweet_berry_bush" => return set_age(3, 1),
         "minecraft:cocoa" => return set_age(2, 1),
