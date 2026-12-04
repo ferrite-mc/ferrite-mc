@@ -21760,9 +21760,9 @@ impl Region {
             .values_mut()
             .flat_map(|player| player.broken_hives.drain(..))
             .collect();
-        for (pos, state, player, data) in broken {
+        for (pos, state, _player, data) in broken {
             // Vanilla angers the bees already outside before the occupants join them.
-            self.anger_nearby_bees(pos, player);
+            self.anger_nearby_bees(pos);
             self.release_hive_data(ctx, pos, state, &data, false);
         }
 
@@ -21773,7 +21773,7 @@ impl Region {
             .values_mut()
             .flat_map(|player| player.hive_harvests.drain(..))
             .collect();
-        for (pos, player, shears) in harvests {
+        for (pos, _player, shears) in harvests {
             if shears {
                 self.play_sound_near(
                     ferrite_math::Vec3::new(
@@ -21797,7 +21797,7 @@ impl Region {
                 .block(pos[0], pos[1], pos[2])
                 .and_then(|state| u16::try_from(state).ok())
                 .unwrap_or(0);
-            self.anger_nearby_bees(pos, player);
+            self.anger_nearby_bees(pos);
             self.release_hive_data(ctx, pos, state, &data, true);
         }
 
@@ -22011,28 +22011,52 @@ impl Region {
         }
     }
 
-    /// `BeehiveBlock.angerNearbyBees`: bees in the box around a disturbed hive target the
-    /// nearest player, unless they already have a target. Stung bees are handled by the AI.
-    fn anger_nearby_bees(&mut self, hive: [i32; 3], player: Uuid) {
-        let cx = f64::from(hive[0]) + 0.5;
-        let cy = f64::from(hive[1]) + 0.5;
-        let cz = f64::from(hive[2]) + 0.5;
-        let keys: Vec<_> = self.entities.keys().to_vec();
-        for key in keys {
-            let Some(at) = self.entities.pos(key) else {
-                continue;
-            };
-            if (at.x - cx).abs() > 8.0 || (at.y - cy).abs() > 6.0 || (at.z - cz).abs() > 8.0 {
-                continue;
-            }
-            let Some(state) = mob::state(&self.entities, key) else {
-                continue;
-            };
-            if state.kind != MobKind::Bee || state.target.is_some() {
-                continue;
-            }
+    /// `BeehiveBlock.angerNearbyBees`: every bee in the 8 x 6 x 8 box around a disturbed hive
+    /// targets a random player in that box unless it already has a target. The player who
+    /// disturbed the hive is not special; vanilla only searches the box.
+    fn anger_nearby_bees(&mut self, hive: [i32; 3]) {
+        // `new AABB(pos).inflate(8.0, 6.0, 8.0)` is the hive's block box grown by eight, six and
+        // eight blocks, so the lower corner is inclusive and the upper one exclusive.
+        let min = [hive[0] - 8, hive[1] - 6, hive[2] - 8];
+        let max = [hive[0] + 9, hive[1] + 7, hive[2] + 9];
+        let inside = |at: [f64; 3]| {
+            at[0] >= f64::from(min[0])
+                && at[0] < f64::from(max[0])
+                && at[1] >= f64::from(min[1])
+                && at[1] < f64::from(max[1])
+                && at[2] >= f64::from(min[2])
+                && at[2] < f64::from(max[2])
+        };
+        let bees: Vec<_> = self
+            .entities
+            .keys()
+            .to_vec()
+            .into_iter()
+            .filter(|&key| {
+                self.entities
+                    .pos(key)
+                    .is_some_and(|at| inside([at.x, at.y, at.z]))
+                    && mob::state(&self.entities, key)
+                        .is_some_and(|state| state.kind == MobKind::Bee && state.target.is_none())
+            })
+            .collect();
+        if bees.is_empty() {
+            return;
+        }
+        let players: Vec<Uuid> = self
+            .players
+            .iter()
+            .filter(|(_, player)| inside(player.pos))
+            .map(|(&id, _)| id)
+            .collect();
+        if players.is_empty() {
+            return;
+        }
+        for key in bees {
+            // `Util.getRandom(players, level.getRandom())`: one draw per angered bee.
+            let pick = players[self.rng.next_int(players.len() as i32) as usize];
             if let Some(state) = mob::state_mut(&mut self.entities, key) {
-                state.target = Some(player);
+                state.target = Some(pick);
                 state.anger = 400 + self.rng.next_int(380) as u16;
             }
         }
@@ -30468,6 +30492,42 @@ mod tests {
 
     fn hive_bee(rng: &mut Rng, at: ferrite_math::Vec3) -> ferrite_entity::EntityRecord {
         mob::new_mob(MobKind::Bee, at, rng)
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_disturbed_hive_angers_its_bees_at_a_random_player_in_the_hive_box() {
+        let source = loaded_source().await;
+        let ctx = eat_context(&source, true);
+        let mut region = Region::default();
+        region.held_chunks.insert(ChunkPos(0, 0), 1);
+        let bee = region.entities.insert(hive_bee(
+            &mut region.rng,
+            ferrite_math::Vec3::new(4.5, 65.0, 4.5),
+        ));
+        let near = Uuid::from_u128(0xBEE1);
+        let far = Uuid::from_u128(0xBEE2);
+        region
+            .players
+            .insert(near, test_player(near, 2001, [4.5, 65.0, 4.5], 0, &ctx));
+        region
+            .players
+            .insert(far, test_player(far, 2002, [40.5, 65.0, 40.5], 0, &ctx));
+
+        region.anger_nearby_bees([4, 65, 4]);
+        let state = mob::state(&region.entities, bee).unwrap();
+        assert_eq!(
+            state.target,
+            Some(near),
+            "the player inside the hive box is targeted"
+        );
+        assert!(state.anger >= 400, "anger lasts 400 to 780 ticks");
+
+        // Vanilla only picks players inside the box: with only the far player left nothing is
+        // angered, however close the harvester was to the hive.
+        mob::state_mut(&mut region.entities, bee).unwrap().target = None;
+        region.players.remove(&near);
+        region.anger_nearby_bees([4, 65, 4]);
+        assert_eq!(mob::state(&region.entities, bee).unwrap().target, None);
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
