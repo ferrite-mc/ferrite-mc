@@ -858,6 +858,7 @@ mod tests {
 
     #[test]
     fn a_hard_final_wave_sends_riders_on_its_ravagers_and_every_captain_wears_the_banner() {
+        let _turn = super::super::ride::test_turn();
         let mut raid = Raid::new([0, 64, 0], Dimension::Overworld, 0, 3);
         let mut store = EntityStore::default();
         let mut rng = Rng::new(3);

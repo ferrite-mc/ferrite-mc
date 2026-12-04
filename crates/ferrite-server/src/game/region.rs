@@ -26474,6 +26474,7 @@ mod tests {
 
     #[test]
     fn a_horse_mounted_with_ride_is_steered_by_its_player_rider() {
+        let _turn = super::super::ride::test_turn();
         let mut region = Region::default();
         region.hold_chunk(ChunkPos(0, 0));
         let key = dead_equine(&mut region, MobKind::Horse);
@@ -26507,6 +26508,7 @@ mod tests {
 
     #[test]
     fn use_pig_equips_a_saddle_and_mounts_an_adult_saddled_pig() {
+        let _turn = super::super::ride::test_turn();
         let mut region = Region::default();
         region.hold_chunk(ChunkPos(0, 0));
         let key = region.entities.insert(mob::new_mob(
