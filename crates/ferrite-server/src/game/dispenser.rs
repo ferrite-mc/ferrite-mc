@@ -135,6 +135,9 @@ pub enum Action {
         flight: u8,
         explosions: u8,
     },
+    /// Shears used on whatever stands in the facing block (`ShearsDispenseItemBehavior`): the
+    /// region shears the first shearable entity and wears the shears, else plays the failure click.
+    Shear { at: [i32; 3] },
     /// A level event with no block change of its own (honeycomb's wax-on `3003`).
     Event { event: i32, at: [i32; 3], data: i32 },
     /// The behaviour had nothing to act on (the failure click, `DispenserBlock` `1001`).
@@ -558,6 +561,32 @@ fn block_is_air(source: &AnvilChunkSource, pos: [i32; 3]) -> bool {
     state_at(source, pos).is_some_and(|s| ferrite_data::block_props::get(s).is_air)
 }
 
+/// `ItemStack.hurtAndBreak(1)`: one point of damage, and the last point breaks the item.
+fn hurt_and_break(item: &mut ItemStack) {
+    let worn = item.damage() + 1;
+    if item.max_damage().is_some_and(|max| worn >= max) {
+        *item = ItemStack::empty();
+    } else {
+        item.components.insert(
+            ferrite_item::component_ids::DAMAGE,
+            ferrite_item::Component::Damage(worn),
+        );
+    }
+}
+
+/// Wears the dispenser's first pair of shears by one (a successful `ShearsDispenseItemBehavior`).
+pub fn wear_shears(source: &AnvilChunkSource, pos: [i32; 3]) {
+    let mut data = load(source, pos);
+    if let Some(slot) = data
+        .items
+        .iter()
+        .position(|stack| stack.name() == Some("minecraft:shears"))
+    {
+        hurt_and_break(&mut data.items[slot]);
+        store(source, pos, Kind::Dispenser, &data);
+    }
+}
+
 /// Reads the facing block's state.
 fn state_at(source: &AnvilChunkSource, pos: [i32; 3]) -> Option<u16> {
     source
@@ -729,17 +758,7 @@ fn special(
             } else {
                 return Some(Action::Failed);
             };
-            // `hurtAndBreak(1)`: the item takes one point of damage, and the last one breaks it.
-            let item = &mut data.items[slot];
-            let worn = item.damage() + 1;
-            if item.max_damage().is_some_and(|max| worn >= max) {
-                *item = ItemStack::empty();
-            } else {
-                item.components.insert(
-                    ferrite_item::component_ids::DAMAGE,
-                    ferrite_item::Component::Damage(worn),
-                );
-            }
+            hurt_and_break(&mut data.items[slot]);
             store(source, pos, kind, data);
             Some(action)
         }
@@ -1055,6 +1074,32 @@ fn special(
                 pos: target,
                 state: placed,
             }]))
+        }
+        // `ShearsDispenseItemBehavior`: a full beehive is harvested here; entities are the region's.
+        "shears" => {
+            let honey = props.iter().any(|(k, v)| *k == "honey_level" && *v == "5");
+            if (block == "minecraft:beehive" || block == "minecraft:bee_nest") && honey {
+                let emptied = super::blocks::with_props(state, &[("honey_level", "0")])?;
+                hurt_and_break(&mut data.items[slot]);
+                store(source, pos, kind, data);
+                let comb = ItemStack::from_name("minecraft:honeycomb")?.copy_with_count(3);
+                return Some(Action::Many(vec![
+                    Action::PlaceBlock {
+                        pos: target,
+                        state: emptied,
+                    },
+                    Action::Drop {
+                        pos: [
+                            f64::from(target[0]) + 0.5,
+                            f64::from(target[1]) + 0.5,
+                            f64::from(target[2]) + 0.5,
+                        ],
+                        velocity: [0.0, 0.1, 0.0],
+                        stack: comb,
+                    },
+                ]));
+            }
+            Some(Action::Shear { at: target })
         }
         // A respawn anchor takes the glowstone as a charge; anything else ejects it.
         "glowstone" => {
@@ -1624,6 +1669,35 @@ mod tests {
         let placed = block_container::load_slots(&source, [8, 70, 7], 27);
         assert_eq!(placed[0].count, 5);
         assert_eq!(placed[0].name(), Some("minecraft:stone"));
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn shears_harvest_a_full_beehive_and_otherwise_leave_the_shearing_to_the_region() {
+        let source = loaded().await;
+        source
+            .set_block(7, 70, 7, state("dispenser", "east"))
+            .unwrap();
+        put(&source, [7, 70, 7], Kind::Dispenser, "shears");
+        assert_eq!(
+            dispense(&source, [7, 70, 7], Kind::Dispenser),
+            Action::Shear { at: [8, 70, 7] }
+        );
+        assert_eq!(
+            load(&source, [7, 70, 7]).items[0].count,
+            1,
+            "kept until it shears"
+        );
+        let hive = blocks::state_id("beehive", &[("honey_level", "5")]).unwrap();
+        source.set_block(8, 70, 7, u32::from(hive)).unwrap();
+        let action = dispense(&source, [7, 70, 7], Kind::Dispenser);
+        assert!(
+            matches!(&action, Action::Many(list) if matches!(
+            &list[1], Action::Drop { stack, .. } if stack.count == 3)),
+            "{action:?}"
+        );
+        assert_eq!(load(&source, [7, 70, 7]).items[0].damage(), 1);
+        wear_shears(&source, [7, 70, 7]);
+        assert_eq!(load(&source, [7, 70, 7]).items[0].damage(), 2);
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

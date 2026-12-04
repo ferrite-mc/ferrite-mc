@@ -19180,7 +19180,7 @@ impl Region {
         };
         for (dispenser, action) in actions {
             self.dispense_effects(ctx, source, dispenser, &action);
-            self.apply_dispense(ctx, action);
+            self.apply_dispense(ctx, source, dispenser, action);
         }
     }
 
@@ -19203,6 +19203,9 @@ impl Region {
                 global: false,
             });
         };
+        if matches!(action, Action::Shear { .. }) {
+            return;
+        }
         if matches!(action, Action::Failed | Action::Empty) {
             event(1001, 0);
             return;
@@ -19294,12 +19297,18 @@ impl Region {
         false
     }
 
-    fn apply_dispense(&mut self, ctx: &TickContext, action: super::dispenser::Action) {
+    fn apply_dispense(
+        &mut self,
+        ctx: &TickContext,
+        source: &super::anvil::AnvilChunkSource,
+        dispenser: [i32; 3],
+        action: super::dispenser::Action,
+    ) {
         {
             match action {
                 super::dispenser::Action::Many(list) => {
                     for each in list {
-                        self.apply_dispense(ctx, each);
+                        self.apply_dispense(ctx, source, dispenser, each);
                     }
                 }
                 super::dispenser::Action::PrimeTnt { pos } => self.spawn_tnt(pos, 80),
@@ -19319,6 +19328,34 @@ impl Region {
                     });
                 }
                 super::dispenser::Action::Failed | super::dispenser::Action::Empty => {}
+                super::dispenser::Action::Shear { at } => {
+                    let cell = ferrite_math::AABB::new(
+                        f64::from(at[0]),
+                        f64::from(at[1]),
+                        f64::from(at[2]),
+                        f64::from(at[0]) + 1.0,
+                        f64::from(at[1]) + 1.0,
+                        f64::from(at[2]) + 1.0,
+                    );
+                    let mut sheared = false;
+                    for key in self.entities.query_vec(cell) {
+                        if self.shear_sheep(key) == Some(true) {
+                            sheared = true;
+                            break;
+                        }
+                    }
+                    let event = if sheared { 1000 } else { 1001 };
+                    let _ = ctx.signals.send(Signal::LevelEvent {
+                        dimension: ctx.dimension,
+                        event,
+                        at: dispenser,
+                        data: 0,
+                        global: false,
+                    });
+                    if sheared {
+                        super::dispenser::wear_shears(source, dispenser);
+                    }
+                }
                 super::dispenser::Action::Firework {
                     pos,
                     direction,
@@ -29180,6 +29217,19 @@ mod tests {
         // The slot is taken now, and nothing stands at another cell.
         assert!(!region.equip_from_dispenser([8, 70, 7], &helmet, head));
         assert!(!region.equip_from_dispenser([20, 70, 7], &helmet, head));
+    }
+
+    #[test]
+    fn a_dispenser_shears_the_sheep_in_front_once() {
+        let mut region = Region::default();
+        let sheep = mob::new_mob(
+            MobKind::Sheep,
+            ferrite_math::Vec3::new(8.5, 70.0, 7.5),
+            &mut region.rng,
+        );
+        let key = region.entities.insert(sheep);
+        assert_eq!(region.shear_sheep(key), Some(true));
+        assert_eq!(region.shear_sheep(key), Some(false));
     }
 
     #[test]
