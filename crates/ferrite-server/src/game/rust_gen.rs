@@ -2063,6 +2063,11 @@ impl RustGenerator {
                                 self.seed,
                                 x,
                                 z,
+                                tpl.raw_blocks()
+                                    .filter(|(_, st, nbt)| {
+                                        nbt.is_some() && pieces::is_randomizable_container(*st)
+                                    })
+                                    .count(),
                                 base_surface,
                                 |wx, wy, wz| {
                                     let terrain =
@@ -6603,6 +6608,41 @@ mod tests {
                     .unwrap_or(usize::MAX),
             )
             .collect();
+        if let Ok(cell) = std::env::var("STRONGHOLD_AT") {
+            let c: Vec<i32> = cell.split(',').map(|v| v.parse().unwrap()).collect();
+            for (index, p) in stronghold::layout(777, sx, sz, 63, -64).iter().enumerate() {
+                let b = p.bounds;
+                if c[0] >= b[0] - 1
+                    && c[0] <= b[3] + 1
+                    && c[1] >= b[1] - 1
+                    && c[1] <= b[4] + 1
+                    && c[2] >= b[2] - 1
+                    && c[2] <= b[5] + 1
+                {
+                    eprintln!("DBGAT piece {index} {:?} {b:?}", p.kind);
+                }
+            }
+        }
+        if let Ok(cell) = std::env::var("STRONGHOLD_TERRAIN") {
+            // `x0,y,z0,x1,z1`: our terrain-only blocks of one layer (a = air-like, s = solid).
+            let c: Vec<i32> = cell.split(',').map(|v| v.parse().unwrap()).collect();
+            for z in c[2]..=c[4] {
+                let mut row = String::new();
+                for x in c[0]..=c[3] {
+                    let t = g.terrain_of(x.div_euclid(16), z.div_euclid(16));
+                    let col = ((z & 15) * 16 + (x & 15)) as usize;
+                    let st = t.blocks[(c[1] - t.min_y) as usize * 256 + col];
+                    let name = ferrite_data::blocks::state(st).map_or("?", |(n, _)| n);
+                    row.push(match name {
+                        "minecraft:air" | "minecraft:cave_air" => '.',
+                        "minecraft:water" => 'w',
+                        "minecraft:lava" => 'l',
+                        _ => 's',
+                    });
+                }
+                eprintln!("DBGTERR {z} {row}");
+            }
+        }
         let mut regions = HashMap::new();
         for file in files.split(',') {
             let name = Path::new(file)
@@ -6627,6 +6667,8 @@ mod tests {
         };
         let (mut total, mut wrong, mut chunks) = (0usize, 0usize, 0usize);
         let mut kinds: HashMap<(String, String), usize> = HashMap::new();
+        let mut per_chunk: HashMap<(i32, i32), (usize, usize)> = HashMap::new();
+        let mut per_box: HashMap<(i32, i32, usize), usize> = HashMap::new();
         for cz in sz - 9..=sz + 9 {
             for cx in sx - 9..=sx + 9 {
                 let Some(region) = regions.get(&(cx.div_euclid(32), cz.div_euclid(32))) else {
@@ -6645,7 +6687,10 @@ mod tests {
                 let van = ferrite_world::chunk_from_nbt(&tag, -64, 384, registry.as_ref()).unwrap();
                 let ours = g.generate(Dimension::Overworld, cx, cz).unwrap().chunk;
                 if (cx, cz) == (sx, sz) && std::env::var("STRONGHOLD_DUMP").is_ok() {
-                    let b = boxes[0];
+                    let b = boxes[std::env::var("STRONGHOLD_BOX")
+                        .ok()
+                        .and_then(|v| v.parse().ok())
+                        .unwrap_or(0)];
                     let letter = |n: &str| match n {
                         "stone_bricks" => 'b',
                         "mossy_stone_bricks" => 'm',
@@ -6691,7 +6736,24 @@ mod tests {
                             }
                             total += 1;
                             let (a, b) = (name_of(&van, x, y, z), name_of(&ours, x, y, z));
+                            per_chunk.entry((cx, cz)).or_default().1 += 1;
                             if a != b {
+                                if let Some(first) = boxes.iter().position(|b| {
+                                    wx >= b[0]
+                                        && wx <= b[3]
+                                        && y >= b[1]
+                                        && y <= b[4]
+                                        && wz >= b[2]
+                                        && wz <= b[5]
+                                }) {
+                                    *per_box.entry((cx, cz, first)).or_default() += 1;
+                                }
+                                if std::env::var_os("STRONGHOLD_CELLS").is_some()
+                                    && !(a.ends_with("bricks") && b.ends_with("bricks"))
+                                {
+                                    eprintln!("DBGCELL {wx},{y},{wz} vanilla {a} ours {b}");
+                                }
+                                per_chunk.entry((cx, cz)).or_default().0 += 1;
                                 wrong += 1;
                                 *kinds.entry((a, b)).or_default() += 1;
                             }
@@ -6703,6 +6765,21 @@ mod tests {
         let mut top: Vec<_> = kinds.into_iter().collect();
         top.sort_by_key(|(_, n)| std::cmp::Reverse(*n));
         eprintln!("DBGSB chunks {chunks} total {total} wrong {wrong}");
+        let mut boxed: Vec<_> = per_box.into_iter().collect();
+        boxed.sort();
+        for ((cx, cz, index), n) in boxed {
+            if (cx, cz) == (-29, -105) || (cx, cz) == (-30, -105) {
+                eprintln!(
+                    "DBGBOX chunk {cx},{cz} box {index} {:?} wrong {n}",
+                    boxes[index]
+                );
+            }
+        }
+        let mut worst: Vec<_> = per_chunk.into_iter().collect();
+        worst.sort_by_key(|(at, (w, _))| (std::cmp::Reverse(*w), *at));
+        for ((cx, cz), (w, t)) in worst.iter().take(40) {
+            eprintln!("DBGSB chunk {cx},{cz} wrong {w} of {t}");
+        }
         for ((a, b), n) in top.iter().take(20) {
             eprintln!("DBGSB  vanilla {a} ours {b}: {n}");
         }

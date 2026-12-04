@@ -22,7 +22,8 @@ references used so far lived in `/tmp/xoro` and the session scratchpad and are n
   expects it to stay.
 - **Ruined portal spread** (`rust_pieces.rs::spread_ruined_portal`): cells outside the chunk read
   the neighbour's blocks (`terrain_of`), and `cave_air`/`void_air` are replaceable like vanilla
-  (`Blocks.AIR` only is excluded). The portal box match did not move (1,034 / 1,134 cells, 91.2%).
+  (`Blocks.AIR` only is excluded). The portal box match did not move then (1,034 / 1,134 cells, 91.2%);
+  it was closed afterwards, see section 1 (1,102 / 1,134, 97.2%).
 - **Plugin auto-convert** is on by default (`auto-convert-native = true`), skips the compiler when
   the library is newer than the jar (`native_is_fresh`), and says what to install when `rustc` is
   missing.
@@ -156,13 +157,39 @@ Still approximate or open (from `docs/worldgen-parity-2026-11-29.md` and the aud
 - Nether fortress: piece/box tree matches (453 boxes, 147 chunks) but only the blaze-spawner balcony
   template is placed as blocks (191/195 oracle blocks in the checked area); trial chambers are
   placed per whole bounds by their own assembler.
-- Stronghold brick variants (83%): `generateBox(skipAir)` draws a random number only for non-air
-  blocks, so the sequence needs vanilla's exact caves near the start piece. Terrain must match first.
-- Ruined portal spread (91.2%): first desync is the probability draw of column x=15, z=20 of the
-  `seed -540760265` fixture (`debug_ruined_portal_box`). Every earlier column's placement and
-  magma/netherrack choice matches, so a draw that leaves no visible block differs earlier. Centre
-  (23/25, 20) shifts were tried (+/-1, +/-2): all worse. Not yet tried: placements later overwritten
-  by vanilla features, `cold`, whether vanilla's heightmap includes the template blocks.
+- Stronghold brick variants (96.8%, was 83%): oracle `vs_sh1` (seed 777, stronghold start chunk
+  -29,-105; 43,735 cells inside the piece boxes, 1,411 wrong; the world is in the 2026-11-30
+  session scratchpad, not in `vanilla/`). 351 of 361 chunks are exactly right, the wrong cells sit in
+  ten chunks around the start (-30..-29, -109..-103). The start piece (box 0) is exact. In chunk
+  -29,-105 the first wrong piece is box 7 (RoomCrossing `[-465,28,-1671,-455,34,-1661]`); its brick
+  rows are shifted by exactly one draw (vanilla[i] == ours[i + 1]). Cause: one cell,
+  `(-463,28,-1670)`, is `cave_air` in vanilla (so `generateBox(skipAir)` skips it and draws
+  nothing) while our terrain-only block is solid, so ours draws once more and the rest of the
+  chunk's stream is one behind. Every wrong chunk is this kind of single-cell terrain difference
+  inside a box, not a piece or selector bug; the water crosses in the same box are just flowing
+  fountain water. So the remaining blocker is cell-exact terrain (noise cave / carver / `bury` edge)
+  inside the boxes. Not tried: 26.3's `Beardifier.sampleVolume` samples on a `DensityVolume` grid
+  (`stepBlockX/Y/Z`) and the density engine may interpolate it; check how `ferrite-worldgen`
+  `beardifier.rs` is sampled against that (bury `dy` is `blockY - (box.minY + groundLevelDelta)`,
+  unclamped, divided by 2). Harness: `debug_stronghold_blocks` now also prints per-chunk and
+  per-box wrong counts (`DBGSB chunk`, `DBGBOX`) and takes `STRONGHOLD_BOX=n` (dump that box),
+  `STRONGHOLD_AT=x,y,z` (pieces around a cell), `STRONGHOLD_TERRAIN=x0,y,z0,x1,z1` (our terrain-only
+  layer), `STRONGHOLD_CELLS=1` (non-brick mismatches).
+- Ruined portal spread (97.2%, was 91.2%): fixed. Two bugs: (1) `BoundingBox.getCenter()` is
+  `min + span / 2` (24 for x 17..30), not `(min + max) / 2` (23); (2)
+  `StructureTemplate.placeInWorld` draws `random.nextLong()` (the `LootTableSeed`) for every placed
+  `RandomizableContainer` block entity (the portal chest) on the same random before
+  `spreadNetherrack` runs, so the spread's first draw is the second value. Found by sweeping the
+  number of leading draws (0..4) and the centre (+0/+1): only (1 draw, centre 24) gives 1,102 of
+  1,134 cells (`debug_ruined_portal_box`); every other combination was 909-1,037. The 32 cells
+  left are kelp / seagrass / bubble columns (vegetal step, not ported) and two `water` cells at
+  `(22,39,19)` / `(28,39,19)` where we leave air. Tests:
+  `ruined_portal_spread_is_centred_like_bounding_box_get_center`,
+  `ruined_portal_spread_skips_one_draw_per_loot_container`. Still unmodelled (no effect on this
+  fixture): the `cold` property (no magma), `in_nether` may replace lava, `vines` and the
+  post-spread `overgrown` leaf pass. Dead end worth remembering: using the chunk's heightmap after
+  the template is placed (so the frame counts) is worse (947 cells), vanilla's `*_WG` surface for
+  the spread is the terrain-only one.
 - Nether biome ties (23): vanilla's thread-local RTree `lastResult`, not deterministic. Cannot match.
 - Buried treasure / shipwreck / ocean ruin / swamp hut `y`: vanilla corrects it from the chunk being
   written, so it depends on generation order. No fixed oracle.
