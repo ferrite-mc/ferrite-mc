@@ -2339,6 +2339,22 @@ impl RustGenerator {
             return Vec::new();
         }
         let index = 37;
+        if let Ok(v) = std::env::var("HACK_CELLS") {
+            for c in v.split(';').filter(|c| !c.is_empty()) {
+                let q: Vec<i32> = c.split(',').map(|n| n.parse().unwrap_or(-9999)).collect();
+                if q[0].div_euclid(16) == x && q[2].div_euclid(16) == z {
+                    chunk.blocks[(q[1] - min_y) as usize * 256
+                        + ((q[2] & 15) * 16 + (q[0] & 15)) as usize] = if q.len() > 3 {
+                        self.deco.stone as u16
+                    } else {
+                        self.cave_air
+                    };
+                }
+            }
+        }
+        if std::env::var_os("FERRITE_SKIP_STRONGHOLD").is_some() {
+            return Vec::new();
+        }
         for &(cx, cz) in self.stronghold_cells().values() {
             if (cx - x).abs() > 9 || (cz - z).abs() > 9 {
                 continue;
@@ -3558,6 +3574,33 @@ impl ChunkGenerator for RustGenerator {
             height_blocks,
             &mut raw_blocks,
         );
+        if let Ok(v) = std::env::var("DUMP_PRE") {
+            let q: Vec<i32> = v.split(',').map(|n| n.parse().unwrap()).collect();
+            if (x, z) == (q[0].div_euclid(16), q[2].div_euclid(16)) {
+                for y in q[1]..=q[4] {
+                    let mut row = String::new();
+                    for zz in q[2]..=q[5] {
+                        for xx in q[0]..=q[3] {
+                            let st = raw_blocks
+                                [(y - min_y) as usize * 256 + ((zz & 15) * 16 + (xx & 15)) as usize];
+                            let n = ferrite_data::blocks::state(st).map_or("?", |(n, _)| n);
+                            row.push(match n {
+                                "minecraft:air" | "minecraft:cave_air" => '.',
+                                "minecraft:stone" => 's',
+                                "minecraft:oak_planks" => 'p',
+                                "minecraft:oak_fence" => 'f',
+                                "minecraft:oak_log" => 'L',
+                                "minecraft:cobweb" => 'w',
+                                "minecraft:rail" => 'r',
+                                _ => '?',
+                            });
+                        }
+                        row.push('/');
+                    }
+                    eprintln!("DBGPREDUMP y{y} {row}");
+                }
+            }
+        }
         let stronghold_entities =
             self.place_strongholds(x, z, min_y, height_blocks, &mut raw_blocks);
         let built_floors = exact_ores.then(|| self.ocean_floor_of(&raw_blocks, min_y));
@@ -6583,6 +6626,90 @@ mod tests {
         }
     }
 
+    /// Mineshaft-material mismatches outside the stronghold boxes (run with
+    /// `FERRITE_SKIP_STRONGHOLD=1` to see our pre-stronghold blocks against the oracle).
+    #[test]
+    #[ignore = "needs an oracle world"]
+    fn debug_stronghold_prestate() {
+        let files = std::env::var("FERRITE_OVERWORLD_REGIONS").unwrap();
+        let at = std::env::var("STRONGHOLD_CHUNK").unwrap();
+        let (sx, sz): (i32, i32) = {
+            let mut it = at.split(',').map(|v| v.parse().unwrap());
+            (it.next().unwrap(), it.next().unwrap())
+        };
+        let base = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../vanilla/26.3/generated");
+        let registry = Arc::new(RuntimeRegistry::load(&base).unwrap());
+        let g = RustGenerator::with_vanilla_data(777, Arc::clone(&registry), &base);
+        let boxes: Vec<[i32; 6]> = stronghold::layout(777, sx, sz, 63, -64)
+            .iter()
+            .map(|p| p.bounds)
+            .collect();
+        let mut regions = HashMap::new();
+        for file in files.split(',') {
+            let name = Path::new(file)
+                .file_name()
+                .unwrap()
+                .to_string_lossy()
+                .into_owned();
+            let parts: Vec<&str> = name.trim_end_matches(".mca").split('.').collect();
+            let (rx, rz): (i32, i32) = (parts[1].parse().unwrap(), parts[2].parse().unwrap());
+            regions.insert(
+                (rx, rz),
+                ferrite_world::RegionFile::open(Path::new(file), rx, rz).unwrap(),
+            );
+        }
+        let name_of = |c: &ferrite_world::Chunk, x: u8, y: i32, z: u8| {
+            c.block(x, y, z)
+                .and_then(|s| ferrite_data::blocks::state(s as u16))
+                .map_or_else(
+                    || "?".to_owned(),
+                    |(n, _)| n.trim_start_matches("minecraft:").to_owned(),
+                )
+        };
+        let mine = |n: &str| {
+            n.starts_with("oak_")
+                || n.starts_with("dark_oak_")
+                || matches!(n, "rail" | "cobweb" | "iron_chain" | "wall_torch" | "cave_air")
+        };
+        let mut wrong = 0usize;
+        for cz in sz - 3..=sz + 3 {
+            for cx in sx - 3..=sx + 3 {
+                let Some(region) = regions.get(&(cx.div_euclid(32), cz.div_euclid(32))) else {
+                    continue;
+                };
+                let Ok(Some(bytes)) = region.read_chunk(cx, cz) else {
+                    continue;
+                };
+                let (_, tag) = ferrite_nbt::binary::read_named(&bytes).unwrap();
+                let van = ferrite_world::chunk_from_nbt(&tag, -64, 384, registry.as_ref()).unwrap();
+                let ours = g.generate(Dimension::Overworld, cx, cz).unwrap().chunk;
+                for z in 0..16u8 {
+                    for x in 0..16u8 {
+                        let (wx, wz) = (cx * 16 + i32::from(x), cz * 16 + i32::from(z));
+                        for y in -60..60 {
+                            if boxes.iter().any(|b| {
+                                wx >= b[0] - 1
+                                    && wx <= b[3] + 1
+                                    && y >= b[1] - 1
+                                    && y <= b[4] + 1
+                                    && wz >= b[2] - 1
+                                    && wz <= b[5] + 1
+                            }) {
+                                continue;
+                            }
+                            let (a, b) = (name_of(&van, x, y, z), name_of(&ours, x, y, z));
+                            if a != b && (mine(&a) || mine(&b)) {
+                                wrong += 1;
+                                eprintln!("DBGPRE {wx},{y},{wz} vanilla {a} ours {b}");
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        eprintln!("DBGPRE total {wrong}");
+    }
+
     /// Compares the stronghold blocks at `STRONGHOLD_CHUNK=cx,cz` with an oracle world, block by
     /// block inside the piece boxes. Regions in `FERRITE_OVERWORLD_REGIONS`.
     #[test]
@@ -6686,7 +6813,14 @@ mod tests {
                 chunks += 1;
                 let van = ferrite_world::chunk_from_nbt(&tag, -64, 384, registry.as_ref()).unwrap();
                 let ours = g.generate(Dimension::Overworld, cx, cz).unwrap().chunk;
-                if (cx, cz) == (sx, sz) && std::env::var("STRONGHOLD_DUMP").is_ok() {
+                let dump_at: (i32, i32) = std::env::var("STRONGHOLD_DUMP_CHUNK")
+                    .ok()
+                    .and_then(|v| {
+                        let (a, b) = v.split_once(',')?;
+                        Some((a.parse().ok()?, b.parse().ok()?))
+                    })
+                    .unwrap_or((sx, sz));
+                if (cx, cz) == dump_at && std::env::var("STRONGHOLD_DUMP").is_ok() {
                     let b = boxes[std::env::var("STRONGHOLD_BOX")
                         .ok()
                         .and_then(|v| v.parse().ok())
