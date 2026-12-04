@@ -18,7 +18,7 @@
 //!   the direct fallback, and can still be blocked by terrain.
 //! - Sleeping pose, profession-specific work goals (harvesting, fishing, bookshelf inspection)
 //!   and gossip decay are not modelled. Breeding (`tick_breeding`) is simplified: no walk to the
-//!   partner, and the vacant-bed check can count a parent's own bed.
+//!   partner and the 275 to 325 tick wait before the birth.
 //! - Offers with a `merchant_predicate` are skipped, and results whose data attaches item
 //!   modifiers keep their base item (see `ferrite_data::villager_trades`).
 //! - The villager type is always plains.
@@ -811,12 +811,21 @@ fn bed_claimed(store: &EntityStore, owner: EntityKey, position: [i32; 3]) -> boo
     })
 }
 
-/// The nearest unclaimed bed foot around `origin`.
-pub fn nearest_bed(
-    store: &EntityStore,
-    owner: EntityKey,
+/// Whether any villager in `store` has claimed the bed at `position`.
+fn bed_claimed_by_anyone(store: &EntityStore, position: [i32; 3]) -> bool {
+    store.keys().iter().copied().any(|key| {
+        store
+            .data(key)
+            .and_then(|data| data.villager.as_ref())
+            .is_some_and(|villager| villager.bed == Some(position))
+    })
+}
+
+/// The nearest bed foot around `origin` that `occupied` rejects none of.
+fn nearest_bed_where(
     blocks: &impl BlockGetter,
     origin: Vec3,
+    occupied: impl Fn([i32; 3]) -> bool,
 ) -> Option<[i32; 3]> {
     let ox = origin.x.floor() as i32;
     let oy = origin.y.floor() as i32;
@@ -828,7 +837,7 @@ pub fn nearest_bed(
                 let Some(foot) = bed_foot(blocks, [ox + dx, oy + dy, oz + dz]) else {
                     continue;
                 };
-                if bed_claimed(store, owner, foot) {
+                if occupied(foot) {
                     continue;
                 }
                 let distance =
@@ -840,6 +849,28 @@ pub fn nearest_bed(
         }
     }
     best.map(|(_, foot)| foot)
+}
+
+/// The nearest bed foot around `origin` that no other villager has claimed.
+pub fn nearest_bed(
+    store: &EntityStore,
+    owner: EntityKey,
+    blocks: &impl BlockGetter,
+    origin: Vec3,
+) -> Option<[i32; 3]> {
+    nearest_bed_where(blocks, origin, |foot| bed_claimed(store, owner, foot))
+}
+
+/// The nearest bed foot no villager at all has claimed, the parents included.
+///
+/// `VillagerMakeLove.takeVacantBed` takes a free home point of interest; a villager's own bed is
+/// already taken by the villager, so it cannot also be the child's bed.
+pub fn nearest_vacant_bed(
+    store: &EntityStore,
+    blocks: &impl BlockGetter,
+    origin: Vec3,
+) -> Option<[i32; 3]> {
+    nearest_bed_where(blocks, origin, |foot| bed_claimed_by_anyone(store, foot))
 }
 
 /// The nearest bell around `origin`.
@@ -1145,8 +1176,8 @@ pub fn take_compostable_seed(inventory: &mut crate::piglin::PiglinInventory) -> 
 
 /// `Villager.canBreed` threshold: food points (inventory plus `foodLevel`) needed to breed.
 pub const BREED_FOOD_POINTS: i32 = 12;
-/// How close two willing villagers must be to breed (`VillagerMakeLove` walks to within 5).
-const BREED_RANGE: f64 = 5.0;
+/// `VillagerMakeLove.tick` gives up when `distanceToSqr` exceeds 5.
+const BREED_RANGE_SQR: f64 = 5.0;
 
 /// The `minecraft:villager_food` nutrition of an item (`Items`: bread 4; carrot, potato and
 /// beetroot 1), or 0 for anything a villager does not eat.
@@ -1226,10 +1257,69 @@ fn can_breed(store: &EntityStore, key: EntityKey) -> bool {
         && villager.food_level + inventory_food_points(inventory) >= BREED_FOOD_POINTS
 }
 
-/// `TradeWithVillager`, simplified: a villager within `sqrt(5)` blocks of one that wants more
-/// food (under 12 food points) hands over half of each food stack it carries (at most 24, and
-/// never less than one item), moving the items directly instead of throwing them. Returns how
-/// many items changed hands.
+/// `Villager.hasExcessFood`: at least 24 food points in the inventory.
+const EXCESS_FOOD_POINTS: i32 = 24;
+/// The share floor of `TradeWithVillager.throwHalfStack`: a stack over 24 gives the excess.
+const SHARE_KEEP: i32 = 24;
+
+/// One `TradeWithVillager.throwHalfStack` share: the first non-empty stack passing `matches`
+/// gives half when it holds more than half a stack (32), the amount above 24 when it holds more
+/// than 24, and nothing otherwise. The items move directly instead of being thrown; returns how
+/// many arrived.
+fn share_one_stack(
+    store: &mut EntityStore,
+    giver: EntityKey,
+    receiver: EntityKey,
+    matches: impl Fn(&ferrite_item::ItemStack) -> bool,
+) -> i32 {
+    let Some((slot, stack)) = store
+        .data(giver)
+        .and_then(|d| d.piglin_inventory.as_ref())
+        .and_then(|inv| {
+            (0..crate::piglin::INVENTORY_SLOTS).find_map(|slot| {
+                let stack = inv.get(slot)?;
+                (!stack.is_empty() && matches(stack)).then(|| (slot, stack.clone()))
+            })
+        })
+    else {
+        return 0;
+    };
+    let count = stack.count;
+    let give = if count > 32 {
+        count / 2
+    } else if count > SHARE_KEEP {
+        count - SHARE_KEEP
+    } else {
+        0
+    };
+    if give <= 0 {
+        return 0;
+    }
+    let gift = stack.copy_with_count(give);
+    let Some(inv) = store
+        .data_mut(receiver)
+        .and_then(|d| d.piglin_inventory.as_mut())
+    else {
+        return 0;
+    };
+    let rest = inv.add_item(&gift);
+    let taken = give - rest.count.max(0);
+    if taken <= 0 {
+        return 0;
+    }
+    if let Some(inv) = store
+        .data_mut(giver)
+        .and_then(|d| d.piglin_inventory.as_mut())
+    {
+        inv.set(slot, stack.copy_with_count(count - taken));
+    }
+    taken
+}
+
+/// `TradeWithVillager`: a villager with excess food (24 points) within `sqrt(5)` blocks of one
+/// that wants more food (under 12 points) gives it one share per tick. A farmer also gives away
+/// wheat while it holds more than half a stack. The items move directly instead of being
+/// thrown as item entities. Returns how many items changed hands.
 pub fn share_food(store: &mut EntityStore) -> i32 {
     let keys: Vec<EntityKey> = store
         .keys()
@@ -1250,14 +1340,22 @@ pub fn share_food(store: &mut EntityStore) -> i32 {
         let Some(giver_pos) = store.pos(giver) else {
             continue;
         };
+        let has_excess_food = store
+            .data(giver)
+            .and_then(|d| d.piglin_inventory.as_ref())
+            .is_some_and(|inv| inventory_food_points(inv) >= EXCESS_FOOD_POINTS);
+        let farmer = store
+            .data(giver)
+            .and_then(|d| d.villager.as_ref())
+            .is_some_and(|v| v.profession == Profession::Farmer);
+        if !has_excess_food && !farmer {
+            continue;
+        }
         let receiver = keys.iter().copied().find(|&other| {
             other != giver
-                && store.pos(other).is_some_and(|p| {
-                    (p.x - giver_pos.x).powi(2)
-                        + (p.y - giver_pos.y).powi(2)
-                        + (p.z - giver_pos.z).powi(2)
-                        <= 5.0
-                })
+                && store
+                    .pos(other)
+                    .is_some_and(|p| p.distance_to_sqr(giver_pos) <= 5.0)
                 && store
                     .data(other)
                     .and_then(|d| d.piglin_inventory.as_ref())
@@ -1266,45 +1364,25 @@ pub fn share_food(store: &mut EntityStore) -> i32 {
         let Some(receiver) = receiver else {
             continue;
         };
-        for slot in 0..crate::piglin::INVENTORY_SLOTS {
-            let Some(stack) = store
-                .data(giver)
-                .and_then(|d| d.piglin_inventory.as_ref())
-                .and_then(|inv| inv.get(slot).cloned())
-            else {
-                continue;
-            };
-            if stack.is_empty() || stack.name().map_or(0, food_points) == 0 {
-                continue;
-            }
-            let give = ((stack.count + 1) / 2).clamp(1, 24).min(stack.count);
-            let gift = stack.copy_with_count(give);
-            let Some(inv) = store
-                .data_mut(receiver)
-                .and_then(|d| d.piglin_inventory.as_mut())
-            else {
-                continue;
-            };
-            let rest = inv.add_item(&gift);
-            let taken = give - rest.count.max(0);
-            if taken <= 0 {
-                continue;
-            }
-            if let Some(inv) = store
-                .data_mut(giver)
-                .and_then(|d| d.piglin_inventory.as_mut())
-            {
-                inv.set(slot, stack.copy_with_count(stack.count - taken));
-            }
-            moved += taken;
+        if has_excess_food {
+            moved += share_one_stack(store, giver, receiver, |stack| {
+                stack.name().map_or(0, food_points) > 0
+            });
+        }
+        if farmer {
+            moved += share_one_stack(store, giver, receiver, |stack| {
+                stack.name() == Some("minecraft:wheat")
+            });
         }
     }
     moved
 }
 
-/// `VillagerMakeLove`, simplified: two willing adults within five blocks of each other, with a
-/// vacant bed nearby, eat 12 food points each, take the 6000-tick breeding cooldown and produce
-/// a baby villager. Returns how many babies were born.
+/// `VillagerMakeLove`: two willing adults whose `distanceToSqr` is at most 5, with a bed no
+/// villager has claimed within 48 blocks, eat 12 food points each, take the 6000-tick breeding
+/// cooldown and produce a baby at the first parent's position. The walk to the partner, the gaze
+/// lock and the 275 to 325 tick wait before the birth are not modelled. Returns how many babies
+/// were born.
 pub fn tick_breeding(
     store: &mut EntityStore,
     blocks: &impl BlockGetter,
@@ -1324,14 +1402,12 @@ pub fn tick_breeding(
             continue;
         }
         let partner = willing[i + 1..].iter().find(|(b, pos_b)| {
-            !used.contains(b)
-                && (pos_a.x - pos_b.x).powi(2) + (pos_a.z - pos_b.z).powi(2)
-                    <= BREED_RANGE * BREED_RANGE
+            !used.contains(b) && pos_a.distance_to_sqr(*pos_b) <= BREED_RANGE_SQR
         });
-        let Some(&(b, pos_b)) = partner else {
+        let Some(&(b, _)) = partner else {
             continue;
         };
-        if nearest_bed(store, a, blocks, pos_a).is_none() {
+        if nearest_vacant_bed(store, blocks, pos_a).is_none() {
             continue;
         }
         for key in [a, b] {
@@ -1349,12 +1425,8 @@ pub fn tick_breeding(
                 }
             }
         }
-        let pos = Vec3::new(
-            (pos_a.x + pos_b.x) / 2.0,
-            pos_a.y,
-            (pos_a.z + pos_b.z) / 2.0,
-        );
-        let mut baby = crate::mob::new_mob(MobKind::Villager, pos, rng);
+        // `VillagerMakeLove.breed` spawns the child at the first parent.
+        let mut baby = crate::mob::new_mob(MobKind::Villager, pos_a, rng);
         if let Some(state) = baby.data.mob.as_mut() {
             state.age = crate::breed::BABY_AGE;
         }
@@ -1737,6 +1809,14 @@ mod tests {
             .filter(|&&k| crate::mob::state(&store, k).is_some_and(|m| m.age < 0))
             .count();
         assert_eq!(babies, 1);
+        // The child is born at the first parent, not between the two.
+        let baby = store
+            .keys()
+            .iter()
+            .copied()
+            .find(|&k| crate::mob::state(&store, k).is_some_and(|m| m.age < 0))
+            .unwrap();
+        assert_eq!(store.pos(baby), Some(Vec3::new(0.5, 64.0, 0.5)));
         // Without a vacant bed there is no baby.
         let (mut store2, a, _) = villager();
         let (b, _) = villager_at(&mut store2, 1.5, 0.5);
@@ -1747,6 +1827,44 @@ mod tests {
                 .add_item(&bread.copy_with_count(4));
         }
         assert_eq!(tick_breeding(&mut store2, &Flat::empty(), &mut rng), 0);
+    }
+
+    #[test]
+    fn a_parents_own_bed_is_not_vacant_for_its_child() {
+        let (mut store, first, _) = villager();
+        let (second, _) = villager_at(&mut store, 1.5, 0.5);
+        let bread = ferrite_item::ItemStack::from_name("minecraft:bread").unwrap();
+        for key in [first, second] {
+            let data = store.data_mut(key).unwrap();
+            data.piglin_inventory
+                .get_or_insert_with(Default::default)
+                .add_item(&bread.copy_with_count(4));
+        }
+        let world = Flat::with("red_bed", [3, 64, 0]);
+        // The bed's foot is the point of interest both parents have claimed.
+        let foot = bed_foot(&world, [3, 64, 0]).unwrap();
+        for key in [first, second] {
+            state_mut(&mut store, key).unwrap().bed = Some(foot);
+        }
+        let mut rng = crate::Rng::new(5);
+        assert_eq!(tick_breeding(&mut store, &world, &mut rng), 0);
+    }
+
+    #[test]
+    fn willing_villagers_farther_than_sqrt_5_apart_do_not_breed() {
+        let (mut store, first, _) = villager();
+        let (second, _) = villager_at(&mut store, 3.0, 0.5);
+        let bread = ferrite_item::ItemStack::from_name("minecraft:bread").unwrap();
+        for key in [first, second] {
+            let data = store.data_mut(key).unwrap();
+            data.piglin_inventory
+                .get_or_insert_with(Default::default)
+                .add_item(&bread.copy_with_count(4));
+        }
+        let world = Flat::with("red_bed", [3, 64, 0]);
+        let mut rng = crate::Rng::new(5);
+        // `distanceToSqr` 6.25 is over vanilla's 5.0 cap.
+        assert_eq!(tick_breeding(&mut store, &world, &mut rng), 0);
     }
 
     #[test]
@@ -1776,26 +1894,95 @@ mod tests {
     }
 
     #[test]
-    fn a_villager_hands_half_its_food_to_a_hungry_neighbour() {
+    fn a_villager_with_excess_food_shares_half_a_large_stack_with_a_hungry_neighbour() {
         let (mut store, giver, _) = villager();
         let (receiver, _) = villager_at(&mut store, 1.5, 0.5);
         let bread = ferrite_item::ItemStack::from_name("minecraft:bread").unwrap();
+        // 40 bread is 160 food points; the stack is over 32, so `throwHalfStack` splits it.
+        store
+            .data_mut(giver)
+            .unwrap()
+            .piglin_inventory
+            .get_or_insert_with(Default::default)
+            .add_item(&bread.copy_with_count(40));
+        store
+            .data_mut(receiver)
+            .unwrap()
+            .piglin_inventory
+            .get_or_insert_with(Default::default);
+        assert_eq!(share_food(&mut store), 20);
+        let points = |key| {
+            inventory_food_points(store.data(key).unwrap().piglin_inventory.as_ref().unwrap())
+        };
+        assert_eq!(points(giver), 80, "the giver keeps 20 bread");
+        assert_eq!(points(receiver), 80);
+
+        // 30 bread is excess food but only just over 24: vanilla shares the excess, 6 bread.
+        let (mut store, giver, _) = villager();
+        let (receiver, _) = villager_at(&mut store, 1.5, 0.5);
+        for key in [giver, receiver] {
+            store
+                .data_mut(key)
+                .unwrap()
+                .piglin_inventory
+                .get_or_insert_with(Default::default);
+        }
+        store
+            .data_mut(giver)
+            .unwrap()
+            .piglin_inventory
+            .as_mut()
+            .unwrap()
+            .add_item(&bread.copy_with_count(30));
+        assert_eq!(share_food(&mut store), 6);
+
+        // 10 bread is 40 points, so it is excess food, but the stack is not over 24 and
+        // `throwHalfStack` gives nothing.
+        let (mut store, giver, _) = villager();
+        let (_receiver, _) = villager_at(&mut store, 1.5, 0.5);
         store
             .data_mut(giver)
             .unwrap()
             .piglin_inventory
             .get_or_insert_with(Default::default)
             .add_item(&bread.copy_with_count(10));
+        assert_eq!(share_food(&mut store), 0);
+    }
+
+    #[test]
+    fn a_farmer_shares_wheat_over_half_a_stack_without_excess_food() {
+        let (mut store, giver, _) = villager();
+        state_mut(&mut store, giver).unwrap().profession = Profession::Farmer;
+        let (receiver, _) = villager_at(&mut store, 1.5, 0.5);
+        let wheat = ferrite_item::ItemStack::from_name("minecraft:wheat").unwrap();
+        for key in [giver, receiver] {
+            store
+                .data_mut(key)
+                .unwrap()
+                .piglin_inventory
+                .get_or_insert_with(Default::default);
+        }
         store
-            .data_mut(receiver)
+            .data_mut(giver)
             .unwrap()
             .piglin_inventory
-            .get_or_insert_with(Default::default);
-        assert_eq!(share_food(&mut store), 5);
-        let points = |key| {
-            inventory_food_points(store.data(key).unwrap().piglin_inventory.as_ref().unwrap())
-        };
-        assert_eq!(points(giver) + points(receiver), 40);
+            .as_mut()
+            .unwrap()
+            .add_item(&wheat.copy_with_count(40));
+        // Wheat is not villager food, so only the farmer's wheat share moves.
+        assert_eq!(share_food(&mut store), 20);
+        assert_eq!(
+            count_item(
+                store
+                    .data(giver)
+                    .unwrap()
+                    .piglin_inventory
+                    .as_ref()
+                    .unwrap(),
+                "minecraft:wheat"
+            ),
+            20
+        );
     }
 
     #[test]
