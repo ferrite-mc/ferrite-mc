@@ -261,8 +261,9 @@ pub fn java_string_hash(s: &str) -> i32 {
 /// Vanilla's `Mth.getSeed(int x, int y, int z)`.
 #[inline]
 pub fn get_seed(x: i32, y: i32, z: i32) -> u64 {
+    // `(long)(x * 3129871)`: the x product is an `int` multiplication that wraps at 32 bits.
     let i =
-        (x as i64).wrapping_mul(3_129_871) ^ ((z as i64).wrapping_mul(116_129_781)) ^ (y as i64);
+        i64::from(x.wrapping_mul(3_129_871)) ^ ((z as i64).wrapping_mul(116_129_781)) ^ (y as i64);
     let i = i
         .wrapping_mul(i)
         .wrapping_mul(42_317_861)
@@ -281,6 +282,14 @@ mod tests {
         assert_eq!(r.next_int_bounded(100), 63);
         // `new java.util.Random(0).nextLong()`.
         assert_eq!(LegacyRandom::new(0).next_long(), -4_962_768_465_676_381_896);
+    }
+
+    /// Regression: the x product wraps as a Java `int`, which matters beyond |x| = 686. The
+    /// expected values are `Mth.getSeed` evaluated with 32-bit `x * 3129871`.
+    #[test]
+    fn get_seed_wraps_the_x_product_like_java_int() {
+        assert_eq!(get_seed(1042, -16, 26), 18_446_723_418_621_156_675);
+        assert_eq!(get_seed(5, 6, 7), 18_446_634_971_866_268_712);
     }
 
     #[test]

@@ -1734,6 +1734,27 @@ impl RustGenerator {
                     let Some(start) = self.jigsaw_start(dimension, short, scx, scz) else {
                         continue;
                     };
+                    // `encapsulate` structures (trial chambers) start from an empty box: every
+                    // cell of every piece's bounds is air before the templates write their blocks.
+                    // The 26.3 oracle shows it (3,384 of 105,305 cells wrong without it, 48 with).
+                    if terrain_adaptation(spec.id)
+                        == ferrite_worldgen::beardifier::TerrainAdjustment::Encapsulate
+                    {
+                        let air = self.palette.air;
+                        for piece in &start.pieces {
+                            let b = piece.bounds;
+                            for wz in b[2].max(base_z)..=b[5].min(base_z + 15) {
+                                for wx in b[0].max(base_x)..=b[3].min(base_x + 15) {
+                                    for wy in b[1].max(min_y)..=b[4].min(max_y) {
+                                        let at = (wy - min_y) as usize * 256
+                                            + (wz - base_z) as usize * 16
+                                            + (wx - base_x) as usize;
+                                        raw_blocks[at] = air;
+                                    }
+                                }
+                            }
+                        }
+                    }
                     for piece in &start.pieces {
                         for feature in &piece.features {
                             feature_pieces.push((piece.position, feature.clone()));
@@ -5193,6 +5214,25 @@ mod tests {
         );
     }
 
+    /// Regression: a trial chamber piece's bounds are cleared before its template is placed, so the
+    /// cells the template does not list (the open ends of `corridor/atrium_1`) are air, not stone.
+    /// Start `(4, 2)` of seed 777, piece box `[106, -33, -16, 126, -14, 12]`.
+    #[test]
+    fn trial_chamber_bounds_are_cleared_before_templates_are_placed() {
+        let base = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../vanilla/26.3/generated");
+        if !base.exists() {
+            return;
+        }
+        let registry = Arc::new(RuntimeRegistry::load(&base).unwrap());
+        let g = RustGenerator::with_vanilla_data(777, Arc::clone(&registry), &base);
+        let chunk = g.generate(Dimension::Overworld, 6, -1).unwrap().chunk;
+        let air = ferrite_data::blocks::default_state("minecraft:air").unwrap();
+        // x 106..109 at z -16 is the open end strip of the atrium: no template block there.
+        for (lx, y) in [(10u8, -33), (10, -25), (13, -14)] {
+            assert_eq!(chunk.block(lx, y, 0), Some(u32::from(air) as _), "{lx},{y}");
+        }
+    }
+
     #[test]
     fn material_rules_load_for_the_overworld_and_the_nether() {
         let base = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../vanilla/26.3/generated");
@@ -6317,21 +6357,35 @@ mod tests {
                     for x in 0..16u8 {
                         let (wx, wz) = (cx * 16 + i32::from(x), cz * 16 + i32::from(z));
                         for y in -60..200 {
-                            if !start.pieces.iter().any(|p| {
-                                let b = p.bounds;
-                                wx >= b[0]
-                                    && wx <= b[3]
-                                    && y >= b[1]
-                                    && y <= b[4]
-                                    && wz >= b[2]
-                                    && wz <= b[5]
-                            }) {
+                            let Some((piece_index, piece)) =
+                                start.pieces.iter().enumerate().find(|(_, p)| {
+                                    let b = p.bounds;
+                                    wx >= b[0]
+                                        && wx <= b[3]
+                                        && y >= b[1]
+                                        && y <= b[4]
+                                        && wz >= b[2]
+                                        && wz <= b[5]
+                                })
+                            else {
                                 continue;
-                            }
+                            };
                             total += 1;
                             let (a, b) = (name_of(&van, x, y, z), name_of(&ours, x, y, z));
                             if a != b {
                                 wrong += 1;
+                                if let Ok(want) = std::env::var("STRUCTURE_CELLS")
+                                    && (want == "*" || want == format!("{a}>{b}"))
+                                {
+                                    let t = piece
+                                        .templates
+                                        .first()
+                                        .map_or("-", |t| t.location.as_str());
+                                    eprintln!(
+                                        "DBGSTRUCTCELL {wx},{y},{wz} piece {piece_index} {t} rot {} bounds {:?} {a}>{b}",
+                                        piece.rotation, piece.bounds
+                                    );
+                                }
                                 *kinds.entry((a, b)).or_default() += 1;
                             }
                         }
@@ -7316,6 +7370,208 @@ mod tests {
                     ferrite_data::blocks::state(*v as u16),
                     ferrite_data::blocks::state(b[k] as u16)
                 );
+            }
+        }
+    }
+
+    /// Every block (not only fortress blocks) inside the piece boxes of every fortress that
+    /// reaches a full oracle chunk, vanilla against ours. `FERRITE_NETHER_REGIONS=<r.x.z.mca,..>`;
+    /// `FORTRESS_PER_CHUNK=1` lists the worst chunks, `FORTRESS_KIND=<name>` limits the report to
+    /// one piece kind.
+    #[test]
+    #[ignore = "needs an oracle world"]
+    fn debug_fortress_boxes() {
+        let files = std::env::var("FERRITE_NETHER_REGIONS").unwrap();
+        let base = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../vanilla/26.3/generated");
+        let registry = Arc::new(RuntimeRegistry::load(&base).unwrap());
+        let g = RustGenerator::with_vanilla_data(777, Arc::clone(&registry), &base);
+        let name_of = |c: &ferrite_world::Chunk, x: u8, y: i32, z: u8| {
+            c.block(x, y, z)
+                .and_then(|s| ferrite_data::blocks::state(s as u16))
+                .map_or_else(
+                    || "?".to_owned(),
+                    |(n, p)| format!("{}{p:?}", n.trim_start_matches("minecraft:")),
+                )
+        };
+        let (mut total, mut wrong, mut chunks) = (0usize, 0usize, 0usize);
+        let mut by_kind: HashMap<String, (usize, usize)> = HashMap::new();
+        let mut kinds: HashMap<(String, String), usize> = HashMap::new();
+        let mut per_chunk: Vec<(usize, i32, i32)> = Vec::new();
+        let mut hist: std::collections::BTreeMap<String, (usize, usize)> = Default::default();
+        let (mut piece_cells, mut piece_wrong) = (0usize, 0usize);
+        for file in files.split(',') {
+            let name = Path::new(file)
+                .file_name()
+                .unwrap()
+                .to_string_lossy()
+                .into_owned();
+            let parts: Vec<&str> = name.trim_end_matches(".mca").split('.').collect();
+            let (rx, rz): (i32, i32) = (parts[1].parse().unwrap(), parts[2].parse().unwrap());
+            let region = ferrite_world::RegionFile::open(Path::new(file), rx, rz).unwrap();
+            for lz in 0..32 {
+                for lx in 0..32 {
+                    let (cx, cz) = (rx * 32 + lx, rz * 32 + lz);
+                    let Ok(Some(bytes)) = region.read_chunk(cx, cz) else {
+                        continue;
+                    };
+                    let (_, tag) = ferrite_nbt::binary::read_named(&bytes).unwrap();
+
+                    if !matches!(&tag, Tag::Compound(c)
+                        if matches!(c.get("Status"), Some(Tag::String(s)) if s.ends_with("full")
+                            || s.ends_with("features")
+                            || s.ends_with("light")
+                            || s.ends_with("spawn")))
+                    {
+                        continue;
+                    }
+                    let pieces = g.fortress_pieces_near(cx, cz);
+                    if !pieces.iter().any(|p| {
+                        p.bounds[0] <= cx * 16 + 15
+                            && p.bounds[3] >= cx * 16
+                            && p.bounds[2] <= cz * 16 + 15
+                            && p.bounds[5] >= cz * 16
+                    }) {
+                        continue;
+                    }
+                    let van =
+                        ferrite_world::chunk_from_nbt(&tag, 0, 256, registry.as_ref()).unwrap();
+                    let ours = g.generate(Dimension::Nether, cx, cz).unwrap().chunk;
+                    chunks += 1;
+                    if let Ok(at) = std::env::var("FORTRESS_COLUMNS") {
+                        // `FORTRESS_COLUMNS=wx0,wz0,wx1,wz1`: y 30..80 of every column in the box.
+                        let v: Vec<i32> = at.split(',').map(|v| v.parse().unwrap()).collect();
+                        let code = |c: &ferrite_world::Chunk, x: u8, y: i32, z: u8| -> char {
+                            match name_of(c, x, y, z).split('[').next().unwrap_or("") {
+                                "air" => '.',
+                                "lava" => 'L',
+                                "netherrack" => 'n',
+                                "nether_bricks" => 'B',
+                                "soul_sand" => 's',
+                                "basalt" => 'b',
+                                "blackstone" => 'k',
+                                "magma_block" => 'm',
+                                "nether_brick_fence" => 'F',
+                                "nether_brick_stairs" => 'S',
+                                _ => '?',
+                            }
+                        };
+                        for wz in v[1]..=v[3] {
+                            for wx in v[0]..=v[2] {
+                                if wx.div_euclid(16) == cx && wz.div_euclid(16) == cz {
+                                    let (x, z) = (wx.rem_euclid(16) as u8, wz.rem_euclid(16) as u8);
+                                    let a: String = (30..80).map(|y| code(&van, x, y, z)).collect();
+                                    let b: String =
+                                        (30..80).map(|y| code(&ours, x, y, z)).collect();
+                                    if a != b {
+                                        eprintln!(
+                                            "DBGCOL {wx},{wz}\nDBGCOL  van {a}\nDBGCOL  our {b}"
+                                        );
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if std::env::var("FORTRESS_HIST").is_ok() {
+                        for z in 0..16u8 {
+                            for x in 0..16u8 {
+                                for y in 0..256 {
+                                    let key = |c: &ferrite_world::Chunk| {
+                                        name_of(c, x, y, z).split('[').next().unwrap().to_owned()
+                                    };
+                                    hist.entry(key(&van)).or_default().0 += 1;
+                                    hist.entry(key(&ours)).or_default().1 += 1;
+                                }
+                            }
+                        }
+                    }
+                    let mut chunk_wrong = 0usize;
+                    for z in 0..16u8 {
+                        for x in 0..16u8 {
+                            let (wx, wz) = (cx * 16 + i32::from(x), cz * 16 + i32::from(z));
+                            for y in 0..256 {
+                                let Some(piece) = pieces.iter().find(|p| {
+                                    let b = p.bounds;
+                                    wx >= b[0]
+                                        && wx <= b[3]
+                                        && y >= b[1]
+                                        && y <= b[4]
+                                        && wz >= b[2]
+                                        && wz <= b[5]
+                                }) else {
+                                    continue;
+                                };
+                                let kind = format!("{:?}", piece.kind);
+                                if std::env::var("FORTRESS_KIND").is_ok_and(|k| k != kind) {
+                                    continue;
+                                }
+                                total += 1;
+                                let e = by_kind.entry(kind).or_default();
+                                e.0 += 1;
+                                let (a, b) = (name_of(&van, x, y, z), name_of(&ours, x, y, z));
+                                let own = |n: &str| {
+                                    matches!(
+                                        n.split('[').next().unwrap_or(""),
+                                        "nether_bricks"
+                                            | "nether_brick_fence"
+                                            | "nether_brick_stairs"
+                                            | "chest"
+                                            | "spawner"
+                                    )
+                                };
+                                if own(&a) || own(&b) {
+                                    piece_cells += 1;
+                                    piece_wrong += usize::from(a != b);
+                                }
+                                if a != b {
+                                    wrong += 1;
+                                    chunk_wrong += 1;
+                                    e.1 += 1;
+                                    if std::env::var("FORTRESS_CELLS").is_ok_and(|v| {
+                                        v.split('>').collect::<Vec<_>>().as_slice().eq(&[
+                                            a.split('[').next().unwrap(),
+                                            b.split('[').next().unwrap(),
+                                        ])
+                                    }) {
+                                        eprintln!(
+                                            "DBGFORTCELL {wx},{y},{wz} {:?} {a} -> {b}",
+                                            piece.kind
+                                        );
+                                    }
+                                    *kinds.entry((a, b)).or_default() += 1;
+                                }
+                            }
+                        }
+                    }
+                    per_chunk.push((chunk_wrong, cx, cz));
+                }
+            }
+        }
+        eprintln!(
+            "DBGFORT chunks {chunks} total {total} wrong {wrong} exact {:.2}%",
+            100.0 * (total - wrong) as f64 / total.max(1) as f64
+        );
+        eprintln!(
+            "DBGFORT piece blocks (bricks, fences, stairs, chests, spawners): {piece_wrong} wrong of {piece_cells} cells where either side has one"
+        );
+        let mut top: Vec<_> = kinds.into_iter().collect();
+        top.sort_by_key(|(_, n)| std::cmp::Reverse(*n));
+        for ((a, b), n) in top.iter().take(30) {
+            eprintln!("DBGFORT  vanilla {a} ours {b}: {n}");
+        }
+        let mut kinds: Vec<_> = by_kind.into_iter().collect();
+        kinds.sort_by_key(|(_, v)| std::cmp::Reverse(v.1));
+        for (k, (t, w)) in kinds {
+            eprintln!("DBGFORT kind {k}: {w} wrong of {t}");
+        }
+        for (name, (v, o)) in &hist {
+            if v.abs_diff(*o) * 50 > *v.max(o) {
+                eprintln!("DBGFORTHIST {name}: vanilla {v} ours {o}");
+            }
+        }
+        if std::env::var("FORTRESS_PER_CHUNK").is_ok() {
+            per_chunk.sort_by_key(|w| std::cmp::Reverse(w.0));
+            for (n, cx, cz) in per_chunk.iter().take(15) {
+                eprintln!("DBGFORT chunk {cx},{cz}: {n} wrong");
             }
         }
     }

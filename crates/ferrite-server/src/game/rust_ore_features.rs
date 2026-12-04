@@ -613,6 +613,26 @@ struct RandomNeighborSpread {
     y_offset: IntProvider,
 }
 
+/// The `(x, z)` offsets of `BlockPos.withinManhattan(origin, reach_x, 0, reach_z)`, in the order
+/// vanilla's iterator yields them (by depth, then x, each cell followed by its mirror in z).
+fn manhattan_offsets(reach_x: i32, reach_z: i32) -> Vec<[i32; 2]> {
+    let mut out = Vec::new();
+    let max_depth = reach_x + reach_z;
+    for depth in 0..=max_depth {
+        let max_x = reach_x.min(depth);
+        for x in -max_x..=max_x {
+            let z = depth - x.abs();
+            if z <= reach_z {
+                out.push([x, z]);
+                if z != 0 {
+                    out.push([x, -z]);
+                }
+            }
+        }
+    }
+    out
+}
+
 struct DeltaFeatureCfg {
     contents: u16,
     rim: u16,
@@ -5282,76 +5302,86 @@ impl World<'_> {
         }
     }
 
-    /// `DeltaFeature.place`: basalt deltas lava/magma pools.
+    /// `DeltaFeature.place` (26.3): walks `BlockPos.withinManhattan(origin, sizeX, 0, sizeZ)` in
+    /// vanilla's order and stops at the first cell beyond `max(sizeX, sizeZ)`. Every clear cell
+    /// gets the rim block, and the cell offset by the rim sizes gets the contents when clear.
     fn place_delta(
         &mut self,
         cfg: &DeltaFeatureCfg,
         random: &mut WorldgenRandom,
         origin: [i32; 3],
     ) {
-        let has_rim = random.next_f64() < 0.9;
-        let rim_x = if has_rim {
+        let spawn_rim = random.next_f64() < 0.9;
+        let rim_x = if spawn_rim {
             cfg.rim_size.sample(random)
         } else {
             0
         };
-        let rim_z = if has_rim {
+        let rim_z = if spawn_rim {
             cfg.rim_size.sample(random)
         } else {
             0
         };
-        let use_rim = has_rim && rim_x != 0 && rim_z != 0;
-        let size_x = cfg.size.sample(random);
-        let size_z = cfg.size.sample(random);
-        let max_s = size_x.max(size_z);
-        for dx in -size_x..=size_x {
-            for dz in -size_z..=size_z {
-                if dx.abs() + dz.abs() > max_s {
-                    continue;
-                }
-                let (wx, wy, wz) = (origin[0] + dx, origin[1], origin[2] + dz);
-                if !self.delta_clear(wx, wy, wz, cfg.contents) {
-                    continue;
-                }
-                if use_rim {
-                    for rx in -rim_x..=rim_x {
-                        for rz in -rim_z..=rim_z {
-                            if rx == 0 && rz == 0 {
-                                continue;
-                            }
-                            if let Some(at) = self.index(wx + rx, wy, wz + rz)
-                                && self.blocks[at] != cfg.contents
-                                && !ferrite_data::block_props::get(self.blocks[at]).is_air
-                            {
-                                self.blocks[at] = cfg.rim;
-                            }
-                        }
-                    }
-                }
-                if let Some(at) = self.index(wx, wy, wz) {
-                    self.blocks[at] = cfg.contents;
-                }
+        let has_rim = spawn_rim && rim_x != 0 && rim_z != 0;
+        let radius_x = cfg.size.sample(random);
+        let radius_z = cfg.size.sample(random);
+        let limit = radius_x.max(radius_z);
+        for [dx, dz] in manhattan_offsets(radius_x, radius_z) {
+            if dx.abs() + dz.abs() > limit {
+                break;
+            }
+            let (wx, wy, wz) = (origin[0] + dx, origin[1], origin[2] + dz);
+            if !self.delta_clear(wx, wy, wz, cfg.contents) {
+                continue;
+            }
+            if has_rim {
+                self.set_world_block(wx, wy, wz, cfg.rim);
+            }
+            let (ox, oz) = (wx + rim_x, wz + rim_z);
+            if self.delta_clear(ox, wy, oz, cfg.contents) {
+                self.set_world_block(ox, wy, oz, cfg.contents);
             }
         }
     }
 
+    /// `DeltaFeature.isClear`: not the contents block, not one of the structure blocks the delta
+    /// must keep, solid below and on its four sides, and air above.
     fn delta_clear(&self, x: i32, y: i32, z: i32, contents: u16) -> bool {
-        let cur = self.block_at(x, y, z).unwrap_or(0);
-        if cur == contents || ferrite_data::block_props::get(cur).is_air {
+        let Some(cur) = self.block_at(x, y, z) else {
+            return false;
+        };
+        let name = |s: u16| ferrite_data::blocks::state(s).map(|(n, _)| n);
+        if name(cur) == name(contents) {
             return false;
         }
-        const DIRS: [[i32; 3]; 5] = [[0, 1, 0], [-1, 0, 0], [1, 0, 0], [0, 0, -1], [0, 0, 1]];
-        for d in DIRS {
-            let ns = self.block_at(x + d[0], y + d[1], z + d[2]).unwrap_or(0);
-            let is_air = ferrite_data::block_props::get(ns).is_air;
-            if d[1] == 1 && !is_air {
-                return false;
-            }
-            if d[1] == 0 && is_air {
-                return false;
-            }
+        if matches!(
+            name(cur),
+            Some(
+                "minecraft:bedrock"
+                    | "minecraft:nether_bricks"
+                    | "minecraft:nether_brick_fence"
+                    | "minecraft:nether_brick_stairs"
+                    | "minecraft:nether_wart"
+                    | "minecraft:chest"
+                    | "minecraft:spawner"
+            )
+        ) {
+            return false;
         }
-        true
+        const DIRS: [[i32; 3]; 6] = [
+            [0, -1, 0],
+            [0, 1, 0],
+            [0, 0, -1],
+            [0, 0, 1],
+            [-1, 0, 0],
+            [1, 0, 0],
+        ];
+        DIRS.iter().all(|d| {
+            let air = self
+                .block_at(x + d[0], y + d[1], z + d[2])
+                .is_some_and(|s| ferrite_data::block_props::get(s).is_air);
+            air == (d[1] == 1)
+        })
     }
 
     /// `HugeFungusFeature.place`: `crimson_fungi` and `warped_fungi` in Nether forests.
@@ -7980,6 +8010,22 @@ mod tests {
     }
 
     use super::*;
+
+    /// `BlockPos.withinManhattan` yields each depth by x, a cell then its z mirror.
+    #[test]
+    fn manhattan_walk_matches_the_block_pos_iterator() {
+        let walk = manhattan_offsets(1, 1);
+        assert_eq!(walk[..5], [[0, 0], [-1, 0], [0, 1], [0, -1], [1, 0]]);
+        assert_eq!(walk.len(), 9);
+        // Every cell of the 5x3 box is visited exactly once.
+        let walk = manhattan_offsets(2, 1);
+        assert_eq!(walk.len(), 15);
+        assert!(walk.iter().all(|[x, z]| x.abs() <= 2 && z.abs() <= 1));
+        assert!(
+            walk.windows(2)
+                .all(|w| w[0][0].abs() + w[0][1].abs() <= w[1][0].abs() + w[1][1].abs())
+        );
+    }
 
     #[test]
     fn modifiers_and_ranges_parse_and_resolve() {

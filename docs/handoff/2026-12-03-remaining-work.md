@@ -154,9 +154,37 @@ Still approximate or open (from `docs/worldgen-parity-2026-11-29.md` and the aud
 - `rust_jigsaw_exact.rs` ~L463: `STRUCTURE_AND_AIR` is used where vanilla uses `STRUCTURE_BLOCK` for
   some pools; `rust_structure_blocks.rs`: `capped` processor not oracle-checked, template entities,
   non-waterlogged water handling.
-- Nether fortress: piece/box tree matches (453 boxes, 147 chunks) but only the blaze-spawner balcony
-  template is placed as blocks (191/195 oracle blocks in the checked area); trial chambers are
-  placed per whole bounds by their own assembler.
+- Nether fortress (closed as far as the pieces go): the old note was stale, `rust_fortress_blocks.rs`
+  places all 14 piece types. Oracle: `vs_nether` of the 2026-11-30 scratchpad (seed 777, not in
+  `vanilla/`; `oracle-world-full` only has 10x10 full nether chunks and no fortress), harness
+  `debug_fortress_boxes` (`FERRITE_NETHER_REGIONS=<list>`; `FORTRESS_PER_CHUNK`, `FORTRESS_KIND`,
+  `FORTRESS_CELLS=a>b`, `FORTRESS_COLUMNS=x0,z0,x1,z1`, `FORTRESS_HIST`). Every block inside any
+  piece box over 269 chunks (261,618 cells): 97.72% before, 97.95% after (5,964 to 5,370 wrong).
+  Piece blocks (bricks, fences, stairs, chests, spawners): 130 wrong of 105,991 cells (99.88%); the
+  fixture test `fortress_blocks_match_the_26_3_server` is 192/195 chunks. The fix was
+  `DeltaFeature` (`place_delta`): it wrote lava/magma over bricks (315 + 252 cells) because the
+  port did not match 26.3 (rim and contents offset by the rim size, `withinManhattan` walk order,
+  `CANNOT_REPLACE`, six-neighbour `isClear`). What is left in the boxes is nether decoration, not
+  pieces: basalt 505,227 vs 455,933 in the scanned chunks (deltas/pillars/blobs and blackstone vs
+  basalt surface), huge fungus counts (`nether_wart_block` 26.5k vs 38.9k, warped 10.4k vs 13.7k),
+  and features not ported at all (`crimson_roots`, `warped_roots`, `nether_sprouts`, fungi,
+  `fire`, `soul_fire`, most `weeping_vines`), plus flowing lava (levels 1..8, 400 cells) that vanilla
+  settles with fluid ticks.
+- Trial chambers (closed): vanilla clears the bounds of every piece of an `encapsulate` structure to
+  air before the templates write (templates such as `corridor/atrium_1` and `chamber/eruption` do not
+  list their open ends). `place_structure_blocks` now does that for `encapsulate` only (trial
+  chambers are the only one). Harness `debug_structure_blocks` with `STRUCTURE_ID=trial_chambers`
+  and `FERRITE_OVERWORLD_REGIONS` from `vs_trials`, wrong cells inside the piece boxes, before to
+  after the clear: start (4,2) 3,384 to 48 of 105,305; (17,53) 3,118 to 27 of 100,231; (46,16) 4,237
+  to 325 of 133,846; (47,36) 4,338 to 342 of 99,536; (69,4) 28 to 28 of 6,270. Then a second bug:
+  `Mth.getSeed` multiplied x as `i64`, Java does it as `int` (`(long)(x * 3129871)`), so every
+  `RuleProcessor` draw beyond |x| = 686 differed (copper bulb degradation). Fixed in
+  `ferrite_worldgen::random::get_seed` (it also feeds `rust_pieces.rs` ruined portals; those tests
+  still pass): 48 / 27 / 40 / 106 / 1 wrong, i.e. 15,105 to 222 cells of 445,188 (96.6% to 99.95%).
+  Left: `glow_lichen` on cleared air next to the walls (about 40 per structure), `bubble_column`
+  over water and `sulfur_spike`/`magma_block` in the sulfur biome (feature streams). Tests:
+  `trial_chamber_bounds_are_cleared_before_templates_are_placed`,
+  `get_seed_wraps_the_x_product_like_java_int`, `manhattan_walk_matches_the_block_pos_iterator`.
 - Stronghold brick variants (98.2%, was 96.8%): oracle `vs_sh1` (seed 777, stronghold start chunk
   -29,-105; 43,735 cells inside the piece boxes, now 809 wrong, was 1,411; the world is in the
   2026-11-30 session scratchpad, not in `vanilla/`). The cell `(-463,28,-1670)` that shifted the
