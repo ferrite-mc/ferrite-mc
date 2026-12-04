@@ -544,6 +544,7 @@ mod tests {
             return;
         }
         let piece = Piece {
+            features: Vec::new(),
             templates: vec![super::super::assembly::PieceTemplate {
                 location: "minecraft:village/common/animals/cat_black".into(),
                 processors: Value::Null,

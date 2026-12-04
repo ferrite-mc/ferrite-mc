@@ -11,7 +11,7 @@
 
 use ferrite_data::block_props::FluidKind;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use ferrite_worldgen::random::XoroshiroRandom;
@@ -276,6 +276,12 @@ enum StateProvider {
         slow_scale: f32,
         variety: (i32, i32),
         states: Vec<u16>,
+    },
+    /// `RotatedBlockProvider`: the source state with `axis` (and `facing`) set from a direction,
+    /// drawn with `Direction.getRandom` unless one is configured.
+    Rotated {
+        source: Box<StateProvider>,
+        direction: Option<usize>,
     },
     /// `RandomizedIntStateProvider`: a source state with one integer property replaced.
     RandomizedInt {
@@ -748,6 +754,8 @@ enum Kind {
     ChorusPlant,
     EndPlatform,
     SimpleBlock(Box<StateProvider>),
+    /// `BlockPileFeature`.
+    BlockPile(Box<StateProvider>),
     SimpleRandomSelector(Vec<SubPlaced>),
     RandomSelector {
         features: Vec<(f32, SubPlaced)>,
@@ -1090,6 +1098,16 @@ fn state_provider(data_root: Option<&Path>, value: &Value) -> Option<StateProvid
                     high_states,
                 },
             )
+        }
+        "rotated" | "rotated_block_provider" => {
+            let direction = match value["direction"].as_str() {
+                None => None,
+                Some(name) => Some(DIRECTION_NAMES.iter().position(|d| *d == name)?),
+            };
+            Some(StateProvider::Rotated {
+                source: Box::new(state_provider(data_root, &value["state"])?),
+                direction,
+            })
         }
         "randomized_int" => Some(StateProvider::RandomizedInt {
             source: Box::new(state_provider(data_root, &value["source"])?),
@@ -1624,6 +1642,57 @@ fn speleothem_blocks(value: &Value) -> Option<SpeleothemBlocks> {
     })
 }
 
+/// A placed feature file (`worldgen/placed_feature/<short>.json`): its modifiers and feature.
+fn parse_placed(data_root: &Path, short: &str) -> Option<(Vec<Modifier>, Kind)> {
+    let placed = read_json(&data_root.join(format!("worldgen/placed_feature/{short}.json")))?;
+    let configured = match &placed["feature"] {
+        Value::String(id) => read_json(&data_root.join(format!(
+            "worldgen/feature/{}.json",
+            id.strip_prefix("minecraft:").unwrap_or(id)
+        ))),
+        inline => Some(inline.clone()),
+    };
+    let kind = parse_kind(data_root, configured.as_ref()?)?;
+    let modifiers = placed["placement"]
+        .as_array()
+        .and_then(|list| list.iter().map(modifier).collect::<Option<Vec<_>>>())?;
+    Some((modifiers, kind))
+}
+
+/// One placed feature that is not part of a biome's decoration step: what a
+/// `feature_pool_element` of a jigsaw structure runs (`PlacedFeature.place`).
+pub(super) struct StandaloneFeature {
+    modifiers: Vec<Modifier>,
+    kind: Kind,
+}
+
+impl StandaloneFeature {
+    /// Whether this is a `BlockPileFeature` (`pile_hay`, `pile_melon`, ...).
+    pub(super) fn is_block_pile(&self) -> bool {
+        matches!(self.kind, Kind::BlockPile(_))
+    }
+
+    /// Loads `id` (a placed feature name such as `minecraft:pile_hay`), memoised per data root.
+    /// `None` when the file is missing or a config or modifier is not ported.
+    pub(super) fn load(data_root: &Path, id: &str) -> Option<Arc<Self>> {
+        type Cache = std::sync::Mutex<HashMap<(PathBuf, String), Option<Arc<StandaloneFeature>>>>;
+        static CACHE: std::sync::OnceLock<Cache> = std::sync::OnceLock::new();
+        let short = id.strip_prefix("minecraft:").unwrap_or(id).to_owned();
+        let key = (data_root.to_path_buf(), short);
+        let cache = CACHE.get_or_init(Default::default);
+        if let Some(hit) = cache.lock().unwrap_or_else(|e| e.into_inner()).get(&key) {
+            return hit.clone();
+        }
+        let loaded = parse_placed(data_root, &key.1)
+            .map(|(modifiers, kind)| Arc::new(Self { modifiers, kind }));
+        cache
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(key, loaded.clone());
+        loaded
+    }
+}
+
 fn parse_kind(data_root: &Path, value: &Value) -> Option<Kind> {
     let ty = value["type"].as_str()?.trim_start_matches("minecraft:");
     match ty {
@@ -1636,6 +1705,10 @@ fn parse_kind(data_root: &Path, value: &Value) -> Option<Kind> {
         "simple_block" => Some(Kind::SimpleBlock(Box::new(state_provider(
             Some(data_root),
             &value["to_place"],
+        )?))),
+        "block_pile" => Some(Kind::BlockPile(Box::new(state_provider(
+            Some(data_root),
+            &value["state_provider"],
         )?))),
         "simple_random_selector" => {
             let list = value["features"]
@@ -2187,6 +2260,9 @@ fn random_direction_step(random: &mut WorldgenRandom, pos: [i32; 3]) -> [i32; 3]
     [pos[0] + step[0], pos[1] + step[1], pos[2] + step[2]]
 }
 
+/// `Direction.values()` names in order: down, up, north, south, west, east.
+const DIRECTION_NAMES: [&str; 6] = ["down", "up", "north", "south", "west", "east"];
+
 fn set_property(state: u16, key: &str, value: &str) -> u16 {
     let Some((name, props)) = ferrite_data::blocks::state(state) else {
         return state;
@@ -2327,25 +2403,7 @@ impl Features {
         let mut entries = Vec::new();
         for (index, name) in order.iter().enumerate() {
             let short = name.strip_prefix("minecraft:").unwrap_or(name);
-            let Some(placed) =
-                read_json(&data_root.join(format!("worldgen/placed_feature/{short}.json")))
-            else {
-                continue;
-            };
-            let configured = match &placed["feature"] {
-                Value::String(id) => read_json(&data_root.join(format!(
-                    "worldgen/feature/{}.json",
-                    id.strip_prefix("minecraft:").unwrap_or(id)
-                ))),
-                inline => Some(inline.clone()),
-            };
-            let Some(kind) = configured.as_ref().and_then(|c| parse_kind(data_root, c)) else {
-                continue;
-            };
-            let Some(modifiers) = placed["placement"]
-                .as_array()
-                .and_then(|list| list.iter().map(modifier).collect::<Option<Vec<_>>>())
-            else {
+            let Some((modifiers, kind)) = parse_placed(data_root, short) else {
                 continue;
             };
             let have = membership.get(name).cloned().unwrap_or_default();
@@ -2364,6 +2422,41 @@ impl Features {
             entries,
             climates,
         })
+    }
+
+    /// `PlacedFeature.place` of a structure's feature element at `pos`, drawing from the caller's
+    /// `random` (the structure's per-chunk random, shared by its pieces). `chunk` is the chunk
+    /// being written, `origin` the chunk the structure placement runs for; writes outside `chunk`
+    /// go to `overlay`.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn place_standalone(
+        &self,
+        feature: &StandaloneFeature,
+        seed: u64,
+        chunk: (i32, i32),
+        origin: (i32, i32),
+        min_y: i32,
+        depth: i32,
+        blocks: &mut [u16],
+        host: &dyn Host,
+        overlay: &mut HashMap<[i32; 3], u16>,
+        random: &mut WorldgenRandom,
+        pos: [i32; 3],
+    ) {
+        let mut scratch = Scratch::default();
+        let mut world = World {
+            seed,
+            chunk,
+            origin,
+            min_y,
+            depth,
+            blocks,
+            host,
+            scratch: &mut scratch,
+            climates: &self.climates,
+            overlay,
+        };
+        world.run_modifiers(&feature.modifiers, &feature.kind, None, random, 0, pos);
     }
 
     /// Places the features of the 3x3 chunks around `chunk` into its `blocks` (`min_y` is the
@@ -2579,6 +2672,7 @@ impl World<'_> {
                 Kind::Lake(lake) => self.place_lake(lake, random, pos),
                 Kind::Iceberg(state) => self.place_iceberg(*state, random, pos),
                 Kind::SimpleBlock(provider) => self.place_simple_block(provider, random, pos),
+                Kind::BlockPile(provider) => self.place_block_pile(provider, random, pos),
                 Kind::SimpleRandomSelector(list) => {
                     let pick = random.next_i32_bound(list.len() as i32) as usize;
                     let sub = &list[pick];
@@ -3335,6 +3429,25 @@ impl World<'_> {
                 ) as f32;
                 pick_by_noise(&pool, v)
             }
+            StateProvider::Rotated { source, direction } => {
+                let base = self.sample_provider(source, random, pos);
+                let direction = direction.unwrap_or_else(|| {
+                    random.next_i32_bound(DIRECTION_NAMES.len() as i32) as usize
+                });
+                let name = DIRECTION_NAMES[direction];
+                let axis = match direction {
+                    0 | 1 => "y",
+                    2 | 3 => "z",
+                    _ => "x",
+                };
+                let state = set_property(base, "axis", axis);
+                let state = set_property(state, "facing", name);
+                if direction >= 2 {
+                    set_property(state, "horizontal_facing", name)
+                } else {
+                    state
+                }
+            }
             StateProvider::RandomizedInt {
                 source,
                 property,
@@ -3344,6 +3457,58 @@ impl World<'_> {
                 let n = values.sample(random);
                 set_property(base, property, &n.to_string())
             }
+        }
+    }
+
+    /// `BlockPileFeature.place`: a flattened blob of `provider`'s block over a 5x5 to 7x7 square,
+    /// one block thick on the ground and one above, each cell placed only on air above a sturdy
+    /// top face (`dirt_path` is a coin flip).
+    fn place_block_pile(
+        &mut self,
+        provider: &StateProvider,
+        random: &mut WorldgenRandom,
+        origin: [i32; 3],
+    ) {
+        if origin[1] < self.min_y + 5 {
+            return;
+        }
+        let x_radius = 2 + random.next_i32_bound(2);
+        let z_radius = 2 + random.next_i32_bound(2);
+        // `BlockPos.betweenClosed` iterates x fastest, then y, then z.
+        for z in origin[2] - z_radius..=origin[2] + z_radius {
+            for y in origin[1]..=origin[1] + 1 {
+                for x in origin[0] - x_radius..=origin[0] + x_radius {
+                    let (dx, dz) = (origin[0] - x, origin[2] - z);
+                    let roll = random.next_f32() * 10.0 - random.next_f32() * 6.0;
+                    if (dx * dx + dz * dz) as f32 <= roll || f64::from(random.next_f32()) < 0.031 {
+                        self.try_place_pile_block(provider, random, [x, y, z]);
+                    }
+                }
+            }
+        }
+    }
+
+    fn try_place_pile_block(
+        &mut self,
+        provider: &StateProvider,
+        random: &mut WorldgenRandom,
+        pos: [i32; 3],
+    ) {
+        if !self.is_air(pos[0], pos[1], pos[2]) {
+            return;
+        }
+        let below = self.block_at(pos[0], pos[1] - 1, pos[2]);
+        let on_path = below.is_some_and(|s| {
+            ferrite_data::blocks::state(s).is_some_and(|(name, _)| name == "minecraft:dirt_path")
+        });
+        let may_place = if on_path {
+            random.next_bool()
+        } else {
+            below.is_some_and(|s| ferrite_data::block_props::get(s).full_collision)
+        };
+        if may_place {
+            let state = self.sample_provider(provider, random, pos);
+            self.set_world_block(pos[0], pos[1], pos[2], state);
         }
     }
 
@@ -8640,5 +8805,153 @@ mod tests {
             assert!(logs >= 4, "{name}: expected >=4 logs, got {logs}");
             assert!(leaves >= 10, "{name}: expected >=10 leaves, got {leaves}");
         }
+    }
+
+    /// A `pile_hay` placed at a flat ground makes a hay mound: only on air above a sturdy top
+    /// face, one or two blocks thick, deterministic for a given random.
+    #[test]
+    fn pile_hay_is_a_block_pile_of_hay_on_sturdy_ground() {
+        let data = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../vanilla/26.3/generated");
+        let root = data.join("data/minecraft");
+        if !root.exists() {
+            return;
+        }
+        let Some(feature) = StandaloneFeature::load(&root, "minecraft:pile_hay") else {
+            panic!("pile_hay must parse");
+        };
+        assert!(matches!(feature.kind, Kind::BlockPile(_)));
+        assert!(feature.modifiers.is_empty());
+
+        let air = ferrite_data::blocks::default_state("minecraft:air").unwrap();
+        let grass = ferrite_data::blocks::default_state("minecraft:grass_block").unwrap();
+        struct FlatHost(u16, u16);
+        impl Host for FlatHost {
+            fn ocean_floor(&self, _: (i32, i32), _: i32, _: i32) -> i32 {
+                10
+            }
+            fn block(&self, _: i32, y: i32, _: i32) -> Option<u16> {
+                Some(if y < 10 { self.0 } else { self.1 })
+            }
+            fn biome(&self, _: i32, _: i32, _: i32) -> String {
+                "minecraft:plains".to_owned()
+            }
+        }
+        let host = FlatHost(grass, air);
+        let features = Features {
+            step: 4,
+            entries: Vec::new(),
+            climates: Arc::new(HashMap::new()),
+        };
+        let run = |seed: u64| {
+            let mut blocks = vec![air; 32 * 256];
+            for col in 0..256usize {
+                blocks[9 * 256 + col] = grass;
+            }
+            let mut overlay = HashMap::new();
+            let mut random = WorldgenRandom::new(seed);
+            features.place_standalone(
+                &feature,
+                777,
+                (0, 0),
+                (0, 0),
+                0,
+                32,
+                &mut blocks,
+                &host,
+                &mut overlay,
+                &mut random,
+                [8, 10, 8],
+            );
+            blocks
+        };
+        let hay_name = |b: u16| {
+            ferrite_data::blocks::state(b).is_some_and(|(n, _)| n == "minecraft:hay_block")
+        };
+        let blocks = run(5);
+        let hay: Vec<usize> = (0..blocks.len()).filter(|&i| hay_name(blocks[i])).collect();
+        assert!(hay.len() >= 4, "a pile has hay, got {}", hay.len());
+        for &i in &hay {
+            let (y, col) = (i / 256, i % 256);
+            let (x, z) = (col % 16, col / 16);
+            assert!((10..=11).contains(&y), "hay at y {y}");
+            assert!(x.abs_diff(8) <= 3 && z.abs_diff(8) <= 3, "hay at {x},{z}");
+            // Never floating: the block below is the ground or hay.
+            let below = blocks[i - 256];
+            assert!(below == grass || hay_name(below), "hay without support");
+        }
+        assert_eq!(run(5), blocks, "the same random gives the same pile");
+        assert_ne!(run(6), blocks, "another random gives another pile");
+
+        // `origin.getY() < minY + 5` places nothing.
+        let mut blocks = vec![air; 32 * 256];
+        let mut overlay = HashMap::new();
+        features.place_standalone(
+            &feature,
+            777,
+            (0, 0),
+            (0, 0),
+            0,
+            32,
+            &mut blocks,
+            &host,
+            &mut overlay,
+            &mut WorldgenRandom::new(5),
+            [8, 4, 8],
+        );
+        assert!(blocks.iter().all(|&b| b == air));
+    }
+
+    /// `RotatedBlockProvider` draws `Direction.getRandom` (six values) and sets the axis from it.
+    #[test]
+    fn rotated_provider_sets_the_axis_from_a_random_direction() {
+        let json = serde_json::json!({
+            "type": "minecraft:rotated",
+            "state": {"id": "minecraft:hay_block", "properties": {"axis": "y"}}
+        });
+        let provider = state_provider(None, &json).expect("rotated parses");
+        let air = ferrite_data::blocks::default_state("minecraft:air").unwrap();
+        struct Nothing;
+        impl Host for Nothing {
+            fn ocean_floor(&self, _: (i32, i32), _: i32, _: i32) -> i32 {
+                0
+            }
+            fn block(&self, _: i32, _: i32, _: i32) -> Option<u16> {
+                None
+            }
+            fn biome(&self, _: i32, _: i32, _: i32) -> String {
+                String::new()
+            }
+        }
+        let mut blocks = vec![air; 16 * 256];
+        let mut scratch = Scratch::default();
+        let world = World {
+            seed: 1,
+            chunk: (0, 0),
+            origin: (0, 0),
+            min_y: 0,
+            depth: 16,
+            blocks: &mut blocks,
+            host: &Nothing,
+            scratch: &mut scratch,
+            climates: &HashMap::new(),
+            overlay: &mut HashMap::new(),
+        };
+        let mut random = WorldgenRandom::new(3);
+        let mut mirror = WorldgenRandom::new(3);
+        let mut axes = HashSet::new();
+        for _ in 0..60 {
+            let state = world.sample_provider(&provider, &mut random, [0, 0, 0]);
+            let direction = mirror.next_i32_bound(6);
+            let want = match direction {
+                0 | 1 => "y",
+                2 | 3 => "z",
+                _ => "x",
+            };
+            let (name, props) = ferrite_data::blocks::state(state).unwrap();
+            assert_eq!(name, "minecraft:hay_block");
+            assert!(props.contains(&("axis", want)), "{props:?} want {want}");
+            axes.insert(want);
+        }
+        assert_eq!(axes.len(), 3);
     }
 }

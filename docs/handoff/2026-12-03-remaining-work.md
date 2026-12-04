@@ -129,12 +129,19 @@ sources for `Speleothem*`, `LakeFeature`, `Column`, `MultifaceGrowthFeature`, `M
 | `sulfur_spike` | 2,587 | 7,105 | 7,174 | 240 | still 2.8x; speleothem/sulfur_pool stream differs |
 | `potent_sulfur` | 32 | 0 | 0 | 0 | `sulfur_pool` second sequence entry (wet potent_sulfur on pool water) not placed |
 | `bubble_column` | 673 | 0 | 1,496 | 395 | `apply_bubble_columns` (rust_gen.rs) matches the oracle rule on every shared magma cell; the excess is `underwater_magma` placement (ours 190 magma, 61 same, oracle 238) |
-| `hay_block` | 24 | 0 | 0 | 0 | `feature_pool_element` (`pile_hay`, `BlockPileFeature`) is laid out by `rust_jigsaw_exact.rs` (`Element::Feature`) but never placed as blocks; not done |
+| `hay_block` | 24 | 0 | 24 | 24 | exact: `feature_pool_element` pieces now run their placed feature (`rust_jigsaw_exact.rs` `Piece.features`, `rust_gen.rs` `place_feature_pieces`, `BlockPileFeature` + `rotated` provider in `rust_ore_features.rs`). Each piece draws from its chunk's structure random `decoration_random(seed, chunk, index, step)`; the index is the structure's alphabetical rank among its step (village_plains 40, ruined_portal 28 matches the oracle-checked constant). Chunk X replays the 3x3 chunks' sequences and keeps its own cells |
 | `seagrass` | 45 | 182 | 182 | 31 | |
 | `glow_lichen` | 341 | 158 | 159 | 58 | |
 | `dead_bush` | 0 | 77 | gone from the top list | | was the badlands bug |
 
 `debug_block_histogram` ignores `air`; set nothing else, same command as above.
+
+Open after the hay change: only `block_pile` feature elements are enabled. Running all of them
+(village `oak`/`spruce`/`acacia` trees, `flower_plain`, patches) improved `oak_leaves` 8,773 to 9,072
+(oracle 9,018), `oak_log` 881 to 909 (894) and `dandelion` 13 to 32 (36), but moved stone/deepslate/
+gravel/coal cells away from the oracle (stone same-cell 912,400 to 912,124, coal_ore same 9,734 to 9,648;
+not the cross-chunk overlay, tested). Find that terrain side effect, then drop the `is_block_pile` filter in
+`place_feature_pieces`. Pieces are placed after all templates of the structure, not interleaved per piece.
 
 Still approximate or open (from `docs/worldgen-parity-2026-11-29.md` and the audit):
 
