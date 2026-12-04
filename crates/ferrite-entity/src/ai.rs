@@ -3000,7 +3000,7 @@ pub fn tick_full_with_scratch(
                                         | MobKind::ZombieVillager
                                 ) {
                                     match crate::sun::tick_break_door(
-                                        store, key, blocks, target.pos, *hard, *griefing,
+                                        store, key, blocks, *hard, *griefing,
                                     ) {
                                         crate::sun::DoorStep::Idle
                                         | crate::sun::DoorStep::Chewing => {}

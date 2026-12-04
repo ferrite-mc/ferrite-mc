@@ -8,12 +8,17 @@
 //! mobs have no equipment, so a helmet is never worn. `BreakDoorGoal` needs `mobGriefing`, the
 //! Hard difficulty and a closed wooden door, and breaks the door on its 240th tick.
 //!
-//! Approximations (see `docs/mob-ai-parity.md`): the door is found by looking one to two blocks
-//! toward the target instead of along a path that may open doors, so a zombie that merely stands
-//! near a door it does not need is left alone, and one whose route needs a door that the
-//! pathfinder cannot cross still stands in front of it; `can_break_doors` is rolled at one in
-//! ten at spawn instead of `difficulty special multiplier * 0.1`; the monsters-burn attribute
-//! is "the overworld".
+//! `BreakDoorGoal` finds its door exactly where vanilla does: `DoorInteractGoal.canUse` scans the
+//! path nodes up to the next node plus two, and takes the first wooden door in the block above a
+//! node whose horizontal `distanceToSqr` is at most 2.25; with no such node it falls back to the
+//! block above the mob. It needs Hard difficulty, `mobGriefing` and a closed door, and breaks the
+//! door on the 240th tick.
+//!
+//! Remaining approximations (see `docs/mob-ai-parity.md`): `DoorInteractGoal.canUse` also needs
+//! the mob's `horizontalCollision`, which Ferrite does not track when the goal runs, so a door on
+//! the path/above the mob is acted on even when the mob is not currently pushing against it;
+//! `can_break_doors` is rolled at one in ten at spawn instead of
+//! `difficulty special multiplier * 0.1`; the monsters-burn attribute is "the overworld".
 
 use crate::mob::{self, MobKind};
 use crate::physics::BlockGetter;
@@ -26,8 +31,6 @@ pub const BURN_TICKS: u16 = 160;
 pub const DOOR_BREAK_TICKS: u16 = 240;
 /// Chance that a spawned zombie can break doors, standing in for `special multiplier * 0.1`.
 pub const CAN_BREAK_DOORS_CHANCE: i32 = 10;
-/// How far ahead of itself a zombie looks for the door in its way.
-const DOOR_REACH: [f64; 2] = [0.8, 1.6];
 
 /// `LevelReader.getLightLevelDependentMagicValue` from a raw light level 0..=15.
 pub fn light_magic_value(level: u8) -> f32 {
@@ -211,49 +214,39 @@ fn lower_closed_wooden_door(blocks: &impl BlockGetter, x: i32, y: i32, z: i32) -
     None
 }
 
-/// The closed wooden door a zombie heading toward `target` runs into, as its lower half.
-pub fn door_ahead(blocks: &impl BlockGetter, pos: Vec3, target: Vec3) -> Option<[i32; 3]> {
-    let (dx, dz) = (target.x - pos.x, target.z - pos.z);
-    let length = dx.hypot(dz);
-    if length < 1e-3 {
-        return None;
-    }
-    let (ux, uz) = (dx / length, dz / length);
-    for reach in DOOR_REACH {
-        let x = (pos.x + ux * reach).floor() as i32;
-        let z = (pos.z + uz * reach).floor() as i32;
-        let y = pos.y.floor() as i32;
-        for door_y in [y, y + 1, y - 1] {
-            if let Some(door) = lower_closed_wooden_door(blocks, x, door_y, z) {
-                return Some(door);
-            }
-        }
-    }
-    None
+/// `DoorInteractGoal.canUse`'s fallback: the closed wooden door in the block above the mob.
+pub fn door_above(blocks: &impl BlockGetter, pos: Vec3) -> Option<[i32; 3]> {
+    lower_closed_wooden_door(
+        blocks,
+        pos.x.floor() as i32,
+        pos.y.floor() as i32 + 1,
+        pos.z.floor() as i32,
+    )
 }
 
-/// Closed wooden door along the zombie's active path within vanilla's 2-block `BreakDoorGoal`
-/// reach (`DoorInteractGoal.canUse`), as its lower half.
+/// The closed wooden door a zombie walks into, as its lower half.
+///
+/// `DoorInteractGoal.canUse` walks the path from its first node to `nextIndex + 2`, takes the
+/// block above each node and accepts the first wooden door whose horizontal distance to the mob
+/// is at most 1.5 blocks (`distanceToSqr` 2.25), using the mob's own y.
 pub fn door_on_path(
     blocks: &impl BlockGetter,
     pos: Vec3,
     path: &[[i32; 3]],
-    path_index: usize,
+    next_index: usize,
     path_len: usize,
 ) -> Option<[i32; 3]> {
-    let end = path_len.min(path.len()).min(path_index.saturating_add(2));
-    for waypoint in path.get(path_index..end).into_iter().flatten() {
-        let cx = f64::from(waypoint[0]) + 0.5 - pos.x;
-        let cy = f64::from(waypoint[1]) + 0.5 - pos.y;
-        let cz = f64::from(waypoint[2]) + 0.5 - pos.z;
-        if cx * cx + cy * cy + cz * cz <= 4.0 {
-            for door_y in [waypoint[1], waypoint[1] + 1] {
-                if let Some(door) =
-                    lower_closed_wooden_door(blocks, waypoint[0], door_y, waypoint[2])
-                {
-                    return Some(door);
-                }
-            }
+    let end = path_len.min(path.len()).min(next_index.saturating_add(2));
+    for waypoint in path.get(..end).into_iter().flatten() {
+        let dx = f64::from(waypoint[0]) - pos.x;
+        let dz = f64::from(waypoint[2]) - pos.z;
+        if dx * dx + dz * dz > 2.25 {
+            continue;
+        }
+        if let Some(door) =
+            lower_closed_wooden_door(blocks, waypoint[0], waypoint[1] + 1, waypoint[2])
+        {
+            return Some(door);
         }
     }
     None
@@ -272,13 +265,12 @@ pub enum DoorStep {
     Broken { at: [i32; 3] },
 }
 
-/// One tick of `BreakDoorGoal` for a zombie chasing `target`. `hard` and `griefing` are the
-/// Hard difficulty and `mobGriefing`.
+/// One tick of `BreakDoorGoal` for a zombie. `hard` and `griefing` are the Hard difficulty and
+/// `mobGriefing`; every `Zombie` subclass can break doors.
 pub fn tick_break_door(
     store: &mut EntityStore,
     key: EntityKey,
     blocks: &impl BlockGetter,
-    target: Vec3,
     hard: bool,
     griefing: bool,
 ) -> DoorStep {
@@ -288,7 +280,11 @@ pub fn tick_break_door(
     let Some(pos) = store.pos(key) else {
         return DoorStep::Idle;
     };
-    let door = (state.kind == MobKind::Zombie && state.can_break_doors && hard && griefing)
+    let is_zombie = matches!(
+        state.kind,
+        MobKind::Zombie | MobKind::Husk | MobKind::Drowned | MobKind::ZombieVillager
+    );
+    let door = (is_zombie && state.can_break_doors && hard && griefing)
         .then(|| {
             state
                 .door_pos
@@ -308,7 +304,7 @@ pub fn tick_break_door(
                         usize::from(state.path_len),
                     )
                 })
-                .or_else(|| door_ahead(blocks, pos, target))
+                .or_else(|| door_above(blocks, pos))
         })
         .flatten();
     let Some(state) = mob::state_mut(store, key) else {
@@ -558,8 +554,9 @@ mod tests {
     fn door_zombie(open: bool) -> (EntityStore, EntityKey, World) {
         let (mut store, key) = spawn(MobKind::Zombie, 0.5);
         mob::state_mut(&mut store, key).unwrap().can_break_doors = true;
+        // The mob stands in the lower half, so `door_above` sees the upper half.
         let world = World {
-            door: Some((1, open)),
+            door: Some((0, open)),
             ..World::day()
         };
         (store, key, world)
@@ -568,29 +565,78 @@ mod tests {
     const TARGET: Vec3 = Vec3::new(5.5, 64.0, 0.5);
 
     #[test]
-    fn a_closed_wooden_door_ahead_is_found_and_an_open_or_distant_one_is_not() {
+    fn a_closed_door_in_the_block_above_is_the_fallback_but_an_open_one_is_not() {
         let pos = Vec3::new(0.5, 64.0, 0.5);
-        let (_, _, closed) = door_zombie(false);
-        assert_eq!(door_ahead(&closed, pos, TARGET), Some([1, 64, 0]));
-        let (_, _, open) = door_zombie(true);
-        assert_eq!(door_ahead(&open, pos, TARGET), None);
-        let far = Vec3::new(-5.0, 64.0, 0.5);
-        assert_eq!(door_ahead(&closed, far, TARGET), None);
-        // Facing away from the door.
-        assert_eq!(door_ahead(&closed, pos, Vec3::new(-5.5, 64.0, 0.5)), None);
+        let closed = World {
+            door: Some((0, false)),
+            ..World::day()
+        };
+        assert_eq!(door_above(&closed, pos), Some([0, 64, 0]));
+        let open = World {
+            door: Some((0, true)),
+            ..World::day()
+        };
+        assert_eq!(door_above(&open, pos), None);
+        // The old approximation looked toward the target; a door two blocks ahead is not the
+        // mob's door and without a path node above it the goal must stay idle.
+        let (mut store, key) = spawn(MobKind::Zombie, 0.5);
+        mob::state_mut(&mut store, key).unwrap().can_break_doors = true;
+        let ahead = World {
+            door: Some((2, false)),
+            ..World::day()
+        };
+        for _ in 0..DOOR_BREAK_TICKS {
+            assert_eq!(
+                tick_break_door(&mut store, key, &ahead, true, true),
+                DoorStep::Idle
+            );
+        }
+    }
+
+    #[test]
+    fn every_zombie_kind_can_break_its_door_not_only_plain_zombies() {
+        for kind in [
+            MobKind::Husk,
+            MobKind::Drowned,
+            MobKind::ZombieVillager,
+            MobKind::Zombie,
+        ] {
+            let mut store = EntityStore::default();
+            let key = store.insert(mob::new_mob(
+                kind,
+                Vec3::new(0.5, 64.0, 0.5),
+                &mut Rng::new(2),
+            ));
+            mob::state_mut(&mut store, key).unwrap().can_break_doors = true;
+            let world = World {
+                door: Some((0, false)),
+                ..World::day()
+            };
+            let mut broke = None;
+            for tick in 1..=DOOR_BREAK_TICKS {
+                if matches!(
+                    tick_break_door(&mut store, key, &world, true, true),
+                    DoorStep::Broken { .. }
+                ) {
+                    broke = Some(tick);
+                    break;
+                }
+            }
+            assert_eq!(broke, Some(DOOR_BREAK_TICKS), "{kind:?}");
+        }
     }
 
     #[test]
     fn the_door_breaks_on_the_240th_tick_on_hard_with_griefing() {
         let (mut store, key, world) = door_zombie(false);
         for tick in 1..DOOR_BREAK_TICKS {
-            let step = tick_break_door(&mut store, key, &world, TARGET, true, true);
+            let step = tick_break_door(&mut store, key, &world, true, true);
             assert_ne!(step, DoorStep::Idle, "tick {tick}");
             assert!(!matches!(step, DoorStep::Broken { .. }), "tick {tick}");
         }
         assert_eq!(
-            tick_break_door(&mut store, key, &world, TARGET, true, true),
-            DoorStep::Broken { at: [1, 64, 0] }
+            tick_break_door(&mut store, key, &world, true, true),
+            DoorStep::Broken { at: [0, 64, 0] }
         );
         assert_eq!(mob::state(&store, key).unwrap().door_ticks, 0);
     }
@@ -601,7 +647,7 @@ mod tests {
         let mut stages = Vec::new();
         for _ in 1..DOOR_BREAK_TICKS {
             if let DoorStep::Breaking { progress, .. } =
-                tick_break_door(&mut store, key, &world, TARGET, true, true)
+                tick_break_door(&mut store, key, &world, true, true)
             {
                 stages.push(progress);
             }
@@ -620,7 +666,7 @@ mod tests {
             mob::state_mut(&mut store, key).unwrap().can_break_doors = skill;
             for _ in 0..300 {
                 assert_eq!(
-                    tick_break_door(&mut store, key, &world, TARGET, hard, griefing),
+                    tick_break_door(&mut store, key, &world, hard, griefing),
                     DoorStep::Idle
                 );
             }
@@ -631,12 +677,12 @@ mod tests {
     fn the_progress_resets_when_the_door_opens() {
         let (mut store, key, closed) = door_zombie(false);
         for _ in 0..100 {
-            tick_break_door(&mut store, key, &closed, TARGET, true, true);
+            tick_break_door(&mut store, key, &closed, true, true);
         }
         assert_eq!(mob::state(&store, key).unwrap().door_ticks, 100);
         let (_, _, open) = door_zombie(true);
         assert_eq!(
-            tick_break_door(&mut store, key, &open, TARGET, true, true),
+            tick_break_door(&mut store, key, &open, true, true),
             DoorStep::Idle
         );
         assert_eq!(mob::state(&store, key).unwrap().door_ticks, 0);
@@ -651,7 +697,7 @@ mod tests {
             ..World::day()
         };
         assert_eq!(
-            tick_break_door(&mut store, key, &world, TARGET, true, true),
+            tick_break_door(&mut store, key, &world, true, true),
             DoorStep::Idle
         );
         let mut rng = Rng::new(99);
@@ -666,7 +712,13 @@ mod tests {
 
     #[test]
     fn a_chasing_zombie_emits_the_break_event_through_the_ai() {
-        let (mut store, key, world) = door_zombie(false);
+        // A door one block in front, so only the path can find it (`door_above` sees no door).
+        let (mut store, key) = spawn(MobKind::Zombie, 0.5);
+        mob::state_mut(&mut store, key).unwrap().can_break_doors = true;
+        let world = World {
+            door: Some((1, false)),
+            ..World::day()
+        };
         let rules = MobRules {
             hard: true,
             griefing: true,
@@ -693,7 +745,12 @@ mod tests {
                 break;
             }
         }
-        assert_eq!(broke, Some((DOOR_BREAK_TICKS as i32, [1, 64, 0])));
+        // The path takes a tick to appear; once it does the door breaks after 240 ticks more.
+        assert_eq!(broke.map(|(_, at)| at), Some([1, 64, 0]));
+        assert!(
+            (DOOR_BREAK_TICKS as i32..=DOOR_BREAK_TICKS as i32 + 8).contains(&broke.unwrap().0),
+            "{broke:?}"
+        );
     }
 
     fn shaded() -> World {
