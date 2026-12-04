@@ -29448,7 +29448,7 @@ mod tests {
         let scutes = region
             .entities
             .keys()
-            .into_iter()
+            .iter()
             .filter(|&k| {
                 region
                     .entities
