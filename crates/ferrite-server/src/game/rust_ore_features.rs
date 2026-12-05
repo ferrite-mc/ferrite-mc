@@ -8292,9 +8292,8 @@ impl World<'_> {
 
     fn try_block(&mut self, ore: &Ore, random: &mut WorldgenRandom, pos: [i32; 3]) {
         let [x, y, z] = pos;
-        let at = self.index(x, y, z);
         // Outside the chunk being written the vein is replayed on the neighbours' terrain so the
-        // random draws stay in step; only the write is dropped.
+        // random draws stay in step; its blocks go to the overlay, so a later vein sees them.
         let Some(state) = self.block_at(x, y, z) else {
             return;
         };
@@ -8323,9 +8322,7 @@ impl World<'_> {
             {
                 continue;
             }
-            if let Some(at) = at {
-                self.blocks[at] = target.state;
-            }
+            self.set_world_block(x, y, z, target.state);
             return;
         }
     }
@@ -8925,6 +8922,62 @@ mod tests {
             with_chests += usize::from(!own.is_empty());
         }
         assert!(with_chests > 0, "no seed produced a room with chests");
+    }
+
+    /// A vein that reaches into the neighbouring chunk leaves its blocks in the overlay, so a
+    /// later vein replayed there does not draw for cells that are already ore (vanilla's
+    /// `OreFeature` only draws for cells that still match a target).
+    #[test]
+    fn a_vein_across_a_chunk_border_is_visible_to_later_veins() {
+        let stone = ferrite_data::blocks::default_state("minecraft:stone").unwrap();
+        let gravel = ferrite_data::blocks::default_state("minecraft:gravel").unwrap();
+        struct StoneHost(u16);
+        impl Host for StoneHost {
+            fn ocean_floor(&self, _: (i32, i32), _: i32, _: i32) -> i32 {
+                64
+            }
+            fn block(&self, _: i32, _: i32, _: i32) -> Option<u16> {
+                Some(self.0)
+            }
+            fn biome(&self, _: i32, _: i32, _: i32) -> String {
+                "minecraft:plains".to_owned()
+            }
+        }
+        let ore = Ore {
+            size: 33,
+            discard: 0.0,
+            targets: vec![Target {
+                state: gravel,
+                rule: Rule::Block("minecraft:stone".to_owned()),
+            }],
+        };
+        let host = StoneHost(stone);
+        let mut blocks = vec![stone; 16 * 256];
+        let mut overlay = HashMap::new();
+        let mut scratch = Scratch::default();
+        let mut world = World {
+            seed: 777,
+            chunk: (0, 0),
+            origin: (-1, 0),
+            min_y: 0,
+            depth: 16,
+            blocks: &mut blocks,
+            host: &host,
+            frozen: None,
+            scratch: &mut scratch,
+            climates: &HashMap::new(),
+            overlay: &mut overlay,
+        };
+        // The vein starts on the western edge of this chunk, so part of it lies in chunk (-1, 0).
+        world.place_ore(&ore, &mut WorldgenRandom::new(5), [1, 8, 8]);
+        assert!(
+            overlay.iter().any(|(p, &b)| p[0] < 0 && b == gravel),
+            "the part of the vein beyond the chunk border was dropped"
+        );
+        assert!(
+            blocks.contains(&gravel),
+            "the part inside the chunk is written"
+        );
     }
 
     struct VoidHost;

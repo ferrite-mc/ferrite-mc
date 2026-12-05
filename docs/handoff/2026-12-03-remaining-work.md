@@ -719,3 +719,14 @@ remaining trial cells are 6 `deepslate_gold_ore` (693..694,-16..-15,277..278, no
 and the neighbour-structure snapshot are fixed above; both had been filed as oracle non-determinism before being
 measured, so the other "non-determinism" items (stronghold/trial lichen, portal) deserve the same toggle experiment
 before being trusted as such.
+
+### Gold ore (43,17) solved: ore veins dropped their blocks beyond the chunk border
+
+Scanning the stream shift after attempt 1 (`EXP_SKIP`, now removed) gave the oracle's vein and its 21 gold cells at
+exactly **-2 floats**. Vein 1 at (692,-18,272) draws one `nextFloat` per block that still matches a target; two of its
+cells, (692,-21..-20,271), are already `gravel` in the oracle (an `ore_gravel` vein of chunk (43,16), placed earlier in
+the step). `try_block` dropped every write beyond the chunk being generated, so the replay saw deepslate there and drew
+two floats too many, which moved every later attempt. The blocks now go through `set_world_block` (overlay).
+Trial chambers 11 -> **5** (only the lichen cells, all on a chunk-edge column); stronghold 27 (unchanged);
+regression test `a_vein_across_a_chunk_border_is_visible_to_later_veins`. The earlier note that attempts 3 and 4
+"matched" was wrong: they only looked equal because most of their cells are plain stone.
