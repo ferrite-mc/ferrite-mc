@@ -752,3 +752,14 @@ blocks), so a coal vein is missing on a chunk edge, the same family as the gold 
 cell upstream of the vein). The `ruined_portal` cell (22,39,19) may therefore be one more edge/stream effect and not a
 terrain-density difference; scan with the `EXP_SKIP` method (shift the stream after an earlier attempt of the same
 feature, look for the vein) on `ore_coal_lower` of chunks (1,0) and (2,1).
+
+### Portal fixture chunk: coal vein diagnosis so far (nothing kept in code)
+
+Matching the 12 oracle `coal_ore` clusters around (32,16) to our logged coal attempts: 11 map to an attempt within 1-3 blocks;
+the 21-cell cluster at (30..34,22..25,15..17) has none. Comparing chunk (2,1) too shows the same pattern: the oracle has a
+vein at (42..44,1..2,27..30) where ours has (43..45,15..17,25..27) (our attempt (45,18,27)), i.e. the same x/z and a
+different y (the gold ore case was the same shape, and was a stream shift of 2 floats). Ruled out: biome filter
+(`ore_coal_*` are in every biome; the rejected attempts there are `lush_caves`-only features), `reachable`
+(borderline attempts flipped on purpose changed nothing), replay order. Not ruled out: a one-draw difference in an
+earlier attempt of the same feature stream. A scan of stream offsets 0..1200 in `ore_coal_lower` of chunk (2,1) finds
+(43,1,28) at offset 845, which is not a multiple of our 24-draw attempt stride, so the shift is not a whole attempt.
