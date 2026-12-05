@@ -779,3 +779,17 @@ earlier attempt of the same feature stream. A scan of stream offsets 0..1200 in 
 
 남은 (1,1) 56칸: seagrass/kelp/tall_seagrass 약 46칸(위치가 다름), 모서리 stone 변종 6칸(andesite/diorite),
 amethyst 3칸, 포탈 셀 (22,39,19) 1칸. 해초류는 다음에 해저 높이/바이옴 기준을 디컴파일로 확인할 것.
+
+### 해초/켈프 (청크 (1,1) 약 46칸) — 가설 3개 기각
+
+모두 diff 56 그대로라서 되돌렸다.
+
+1. 포탈 네더랙이 올린 해저 높이가 원인 — `terrain_for_features` 의 `built_floors` 를 재계산해도 변화 없음
+   (심기는 `OCEAN_FLOOR_WG` 를 읽고, 이것은 FEATURES 중 갱신되지 않는다).
+2. 이웃에서 번진 네더랙을 `worldgen_heights.ocean_floor` 에 반영 — 변화 없음.
+3. 셀 (22,39,19) 한 칸이 스트림을 어긋나게 한다 — 그 칸을 물로 바꿔도 diff 56 그대로
+   (실험 편집이 실제로 적용됐는지는 그 칸 diff 가 1 줄지 않아 불확실하다).
+
+관찰: 켈프는 같은 열에서 높이만 1 다른 경우(kelp vs kelp_plant 5곳)와 열 전체가 없는 경우
+((24,40..48,28))가 섞여 있다. 높이는 `BlockColumnFeature` 의 `height` 표본이므로 시작 위치가 아니라 열 단위의
+난수 소비가 어긋난다. 다음 단서는 `NoiseBasedCount` 의 count 와 시도별 위치 스트림을 오라클 열과 대조하는 것.
