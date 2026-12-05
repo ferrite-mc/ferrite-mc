@@ -564,10 +564,11 @@ torchflower one), berries and cocoa one, a hanging propagule one, a sapling roll
 tree (the player queues it in `menus.tree_growth`, the region hands it to `RandomTicks::bone_meal`, which asks the
 worldgen host like a random tick does); a valid target always uses the meal, and level event 1505 reaches everyone
 nearby. Before, stage-1 saplings never grew from bone meal, crops always gained exactly two stages and a failed
-roll could not use the meal. Still approximate: grass blocks only get one short-grass tuft (vanilla runs the
-`grass_bonemeal` placed feature), stems at age 7 skip the fruit roll, pitcher crops are not the two-block `grow`,
-and none of moss, azalea, kelp, sea pickle, mushrooms, cave vines, big dripleaf, bamboo, cactus flower, seagrass
-(`growWaterPlant`) or dispenser bone meal are bonemealable yet.
+roll could not use the meal. Still approximate: moss, azalea, kelp, sea pickle, mushrooms, cave vines, big
+dripleaf, bamboo, cactus flower and seagrass (`growWaterPlant`) are not bonemealable yet. Netherrack and
+crimson/warped nylium bone meal are not implemented: 26.3's `NetherrackBlock` copies a nylium block from the
+3x3x3 `minecraft:nylium` tag into the clicked netherrack, and `NyliumBlock` places the
+`minecraft:nylium_bonemeal` overlay feature above it.
 
 ## 11. Dispenser, bone meal and summon follow-ups (2026-12-04)
 
@@ -578,9 +579,11 @@ and none of moss, azalea, kelp, sea pickle, mushrooms, cave vines, big dripleaf,
   place rotated and trigger the wither pattern check. Shulker boxes keep their contents; shears harvest a
   full beehive (bees are not angered) or shear a sheep in front. Not yet ported: armor stand,
   brush, chest-on-horse, shearing other mobs (snow golem, mooshroom), glass bottle on honey.
-- Bone meal: grass block spread (flower 1-in-8 roll plants nothing, needs biome flower lists),
-  stems at age 7 run their random tick, pitcher crop grows one stage with its upper half
-  (light check of `canGrow` not applied).
+- Bone meal: grass block spread now runs the biome's `getBoneMealFeatures` configured feature on the 12.5%
+  roll (the `can_spawn_from_bone_meal` tag, placed through the worldgen host against live blocks; an empty
+  list places nothing, as `GrassBlock` returns instead of falling back to short grass). A grass block with no
+  air above is no valid target. Stems at age 7 run their random tick, pitcher crop grows one stage with its
+  upper half (the `canGrow` light check applies).
 - `/summon` zombie door roll now uses `special_multiplier * 0.1` via `Region::roll_summoned_doors`
   (needs one region tick first, otherwise the old flat Hard roll remains).
 - Deliberately left: creeper `setTarget(Goat)` ignore (no goat→creeper hurt path exists) and
