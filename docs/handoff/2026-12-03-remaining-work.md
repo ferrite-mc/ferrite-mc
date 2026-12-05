@@ -685,3 +685,19 @@ the same stream as the placement positions (depth-first `flatMap`), so a vein th
 differs (attempt 1 at (692,-18,272) sits on the chunk's first z row) changes the draw count and moves every later
 attempt. That is order dependent and cannot be reproduced from a saved world, like the stronghold lichen and trial
 edge-column cells. Not reproduced in vanilla; the draw order itself (`try_block`) matches `OreFeature.doPlace`.
+
+### Neighbour structures visible to features (measured, `terrain_of`)
+
+The neighbour terrain that features read (`terrain_of`) used to be the snapshot before the neighbour's
+strongholds/structures. Taking it after them (the neighbour already ran its own `FEATURES`, which the oracle worlds
+evidently did for most edges) is the new default:
+
+| world | before | after |
+|---|---|---|
+| trial chambers (chunk 46,16) | 63 | **14** (6 gold ore, 5 lichen, 3 chests) |
+| stronghold (seed 777) | 34 | **27** (21 water, 1 torch, 5 lichen) |
+| ruined portal box | 21 | 21 |
+
+Stronghold lichen went 12 -> 5 (10 extra ones in ours vanished, 3 vanilla ones that ours lacks appeared), so a
+few edges in the oracle did generate in the other order: the remaining edge cells are the true order dependence.
+Workspace tests: 3028 passed.

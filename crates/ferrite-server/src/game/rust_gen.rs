@@ -2900,7 +2900,6 @@ impl RustGenerator {
             let floors = self.ocean_floor_of(&terrain_only, min_y);
             let mineshaft_entities =
                 self.place_mineshafts(x, z, min_y, height, &mut buffer, &floors, &biomes);
-            let structured = buffer[..active * 4096].to_vec();
             {
                 let mut stash = self.prebuilt.lock().unwrap();
                 if stash.len() >= 512 {
@@ -2937,6 +2936,11 @@ impl RustGenerator {
             );
             self.place_strongholds(x, z, min_y, height, &mut buffer);
             let built_floors = self.ocean_floor_of(&buffer, min_y);
+            // `FEATURES` only needs its neighbours at `TERRAIN`, but a neighbour that already ran its
+            // own `FEATURES` has its structure pieces in place, and the oracle worlds read it that
+            // way: lichen, ores and dungeons at a chunk edge see the neighbour's pieces (trial
+            // chambers 63 -> 14 differing cells, stronghold 34 -> 27).
+            let structured = buffer[..active * 4096].to_vec();
             self.terrain_from(structured, floors, built_floors, min_y, biomes)
         }))
     }
