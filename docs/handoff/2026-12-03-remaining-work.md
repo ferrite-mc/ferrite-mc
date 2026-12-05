@@ -649,11 +649,14 @@ crimson/warped nylium bone meal are not implemented: 26.3's `NetherrackBlock` co
   `underground_structures` is placed before its features; 25 glow_lichen, 6 deepslate_gold_ore, 32 dungeon
   cells left; `STRUCTURE_CELLS=*` lists them: 56 of the 63 sit on a chunk-edge column, which is 23% of all columns, and
   that covers every lichen and dungeon cell, so they follow the same neighbour-order dependence as the stronghold
-  lichen; the 6 gold ore cells and 1 chest are interior: a 2x2x2 `deepslate_gold_ore` vein at
-  (693..694,-16..-15,277..278) inside `corridor/atrium_1` (ours deepslate, so the vein is missing or discarded; gold has
-  `discard_chance_on_air_exposure`, so the air the chamber leaves next to it at ore time is the first thing to check), and
-  two chests at (656..657,-1,281) in `corridor/entrance_3` that ours places and vanilla leaves as cave_air (a different
-  pool pick or a processor, not checked)), ruined portal (21 cells after the heightmap freeze, see `2026-12-04-ruined-portal-vegetation.md`: 20 seagrass/kelp
+  lichen; the 6 gold ore cells and 1 chest are interior: the two chests at (656..657,-1,281) are not
+  template blocks (`corridor/entrance_3` only has chests at relative y 2 and 7, and it is the only piece covering the
+  cell), so they come from a `monster_room` dungeon that ours places and vanilla does not, i.e. the same dungeon family as
+  the edge-column cells; the 2x2x2 `deepslate_gold_ore` vein at (693..694,-16..-15,277..278) inside `corridor/atrium_1`
+  is missing in ours: in chunk (43,17) `deepslate_gold_ore` is 21 in the oracle, 19 in ours, 15 in common, so ours also
+  has 4 cells the oracle lacks, i.e. one vein with different cells kept. Ores do run on the live blocks after the
+  structures (`rust_gen.rs`, the `ores.apply_with_overlay` call), so own-chunk air exposure sees the atrium; the
+  suspects left are the neighbour replay (which reads the neighbours' pre-structure terrain) and the discard draws), ruined portal (21 cells after the heightmap freeze, see `2026-12-04-ruined-portal-vegetation.md`: 20 seagrass/kelp
   stream desync rooted in a carver floor difference at (22,39,19), 1 water/air cell),
   nether biome `lastResult` ties (79 cells, not reproducible), GPU worldgen exactness, real-client
   verification. Closed as non-issues: creeper `setTarget(Goat)` (no goat attack path), armadillo peek
