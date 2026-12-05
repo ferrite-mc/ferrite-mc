@@ -994,3 +994,23 @@ so those numbers are for reference only. The `paired_equipment` scratch in `trac
 5's open item) is already a reused `Vec` with a capacity comment, and
 `AnvilSource::ensure_chunk_loaded` (the 2 ms sleep poll) is only reached by command reads and
 explosions, not by worldgen, so neither was changed.
+
+### 16.1 Fixture chunk (1,1) today (2026-12-05)
+
+`PORTAL_FULL_CHUNK=1 debug_ruined_portal_box` on the fixture world: **48 of 98,304 cells differ**
+(unchanged by the geode fix, the `volume_match`/`void_start_platform` parses and this session's
+docs). The harness now prints every differing pair; grouped:
+
+| Cells | Vanilla | Ours | Where |
+|---:|---|---|---|
+| 22 | `kelp` / `kelp_plant` | `water`, `kelp`, `tall_seagrass` | tips one cell off, one whole column missing at `x=24, z=28` |
+| 11 | `seagrass` / `tall_seagrass` | `water` | plants a neighbour's `OCEAN_FLOOR_WG` put here |
+| 13 | `water` | `seagrass` / `tall_seagrass` | we plant where vanilla does not |
+| 1 | `small_amethyst_bud` | `air` | fixture random-tick bud, vanilla nondeterminism (section 15) |
+| 1 | `water` | `air` | `(22,39,19)`, gravel from an underwater disk |
+
+The 46 vegetation cells are the same limit sections 1 and 2 name: the 3x3 replay reads a
+neighbour's own terrain instead of its decorated/frozen `OCEAN_FLOOR_WG`, so `seagrass_*` and
+`kelp_*` place at different heights and one column is not written at all. A fix needs a 5x5
+replay for the vegetation step (more work per chunk, so measure it against
+[`2026-12-05`](../../perf/2026-12-05/README.md) first) or a cached per-chunk frozen heightmap.
