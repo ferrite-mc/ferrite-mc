@@ -634,7 +634,11 @@ crimson/warped nylium bone meal are not implemented: 26.3's `NetherrackBlock` co
   oracle server dropped the torch on a neighbour update after generation); none are brick draws any more. The 21 water
   cells at (-462..-459,28..32,-1667..-1664) are flowing water in the oracle (`level` 8 falling and 1, no
   source blocks), i.e. fluid ticks that ran after generation in the oracle server, not a generation
-  difference; the glow_lichen cells are the feature step), trial chambers (180 -> 63 of 133,846 after
+  difference; the 12 glow_lichen cells are clusters that grew on the opposite face: the supports are identical in both worlds
+  (checked with `STRONGHOLD_NEIGH=x,y,z;...` in `debug_stronghold_blocks`), e.g. vanilla lichen on the floor at
+  (-497,25..26,-1635) where ours grew on the ceiling at (-497,27,-1635). `place_multiface_growth` was compared
+  with `MultifaceGrowthFeature`/`MultifaceSpreader` line by line (direction order, shuffles, spread candidates)
+  and matches, so the difference is the feature random stream reaching that origin, not the algorithm), trial chambers (180 -> 63 of 133,846 after
   `underground_structures` is placed before its features; 25 glow_lichen, 6 deepslate_gold_ore, 32 dungeon
   cells left), ruined portal (21 cells after the heightmap freeze, see `2026-12-04-ruined-portal-vegetation.md`: 20 seagrass/kelp
   stream desync rooted in a carver floor difference at (22,39,19), 1 water/air cell),

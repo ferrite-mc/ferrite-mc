@@ -7213,6 +7213,36 @@ mod tests {
                 chunks += 1;
                 let van = ferrite_world::chunk_from_nbt(&tag, -64, 384, registry.as_ref()).unwrap();
                 let ours = g.generate(Dimension::Overworld, cx, cz).unwrap().chunk;
+                if let Ok(list) = std::env::var("STRONGHOLD_NEIGH") {
+                    // `x,y,z;x,y,z`: both worlds' blocks at each cell and its six neighbours
+                    // that lie inside this chunk (`V` oracle, `O` ours).
+                    for cell in list.split(';') {
+                        let c: Vec<i32> = cell.split(',').map(|v| v.parse().unwrap()).collect();
+                        if c[0].div_euclid(16) != cx || c[2].div_euclid(16) != cz {
+                            continue;
+                        }
+                        for (dx, dy, dz) in [
+                            (0, 0, 0),
+                            (1, 0, 0),
+                            (-1, 0, 0),
+                            (0, 1, 0),
+                            (0, -1, 0),
+                            (0, 0, 1),
+                            (0, 0, -1),
+                        ] {
+                            let (x, z) = (c[0] + dx, c[2] + dz);
+                            if x.div_euclid(16) != cx || z.div_euclid(16) != cz {
+                                continue;
+                            }
+                            let (lx, lz) = (x.rem_euclid(16) as u8, z.rem_euclid(16) as u8);
+                            eprintln!(
+                                "DBGNEIGH {cell} d({dx},{dy},{dz}) V {} O {}",
+                                name_of(&van, lx, c[1] + dy, lz),
+                                name_of(&ours, lx, c[1] + dy, lz)
+                            );
+                        }
+                    }
+                }
                 if (cx, cz) == (sx, sz) && std::env::var("STRONGHOLD_DUMP").is_ok() {
                     let b = boxes[std::env::var("STRONGHOLD_BOX")
                         .ok()
