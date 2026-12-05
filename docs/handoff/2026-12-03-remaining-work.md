@@ -1035,5 +1035,24 @@ Ported from the 26.3 class files and the generated data:
 results), which coral trees need to stop a branch. `every_biome_feature_parses` passes with no
 known exceptions; `the_last_unported_biome_features_parse` and
 `huge_mushrooms_grow_a_stem_and_cap_on_grass` pin the configs and the mushroom geometry. The
-fixture chunk (1,1) is unchanged at 48 cells. `cargo fmt --check`, `clippy -D warnings` and
-`cargo test --workspace` pass.
+fixture chunk (1,1) is 48 cells, but that is not a stable target (section 18).
+`cargo fmt --check`, `clippy -D warnings` and `cargo test --workspace` pass.
+
+## 18. The 48-cell fixture diff is vanilla run-to-run nondeterminism (2026-12-05)
+
+The same 26.3 jar, the same seed `-540760265` and the same chunk `(1,1)` give a different
+world per fresh run. `debug_ruined_portal_box` against our deterministic generator:
+
+| oracle world | diff |
+|---|---:|
+| `fixture-world` (the stored oracle) | 48 |
+| `oracle-trace-run3` (same seed, fresh) | 43 |
+| `oracle-trace-run4` (same seed, fresh) | 41 |
+| `oracle-trace-run5` (same seed, fresh) | 127 |
+
+So the 48-cell lower bound is not a Ferrite gap: vanilla does not reproduce itself at this
+chunk (the inter-chunk decoration order, and hence the vegetation stream, changes with the
+server's chunk generation order). A single stored oracle is one sample; matching it exactly
+would require replaying vanilla's generation order, which a live server cannot know. The debug
+test stays a diagnostic, not an acceptance target. This also explains the amethyst and
+kelp/seagrass cells in section 16 and the nether `lastResult` ties.

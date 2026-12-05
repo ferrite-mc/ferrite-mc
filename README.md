@@ -118,6 +118,11 @@ red/brown mushrooms of dark forests and mushroom fields, the waterlogged lush-ca
 and the warm-ocean coral trees and claws (including the `cuboid`/`random_chance` placements and
 `random_block` providers they use).
 
+A stored oracle is not a stable worldgen target: fresh 26.3 runs of the same seed differ from
+each other at the fixture chunk ((1,1) gives 48 / 43 / 41 / 127 cells against Ferrite), because
+vanilla's inter-chunk decoration order is not reproducible. The oracle comparison is therefore a
+diagnostic, not a deterministic pass/fail bound.
+
 ---
 
 ## ✨ Core Architecture & Features
