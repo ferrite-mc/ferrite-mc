@@ -675,3 +675,13 @@ crimson/warped nylium bone meal are not implemented: 26.3's `NetherrackBlock` co
 are parsed by `rule()` in `rust_ore_features.rs` (`tag_match`, `not`, `all_of`, `any_of`, `height_match`
 all supported, inclusive range at `rust_ore_features.rs:3180`). No discrepancy found there; the 6 cells
 stay unexplained (origin of the attempt, not the target rule).
+
+### Gold ore (43,17): likely the same neighbour-order dependence (inferred)
+
+Vanilla 26.3 `ChunkPyramid`: `FEATURES` has `blockStateWriteRadius(1)` and only requires neighbours at `TERRAIN`,
+so `ensureCanWrite` accepts the 3x3 chunks (same as ours), but the neighbours may or may not have run their own
+`FEATURES` (structure blocks, air) yet. `OreFeature` draws one `nextFloat` per target block *before* the air check, from
+the same stream as the placement positions (depth-first `flatMap`), so a vein that reaches a neighbour whose terrain
+differs (attempt 1 at (692,-18,272) sits on the chunk's first z row) changes the draw count and moves every later
+attempt. That is order dependent and cannot be reproduced from a saved world, like the stronghold lichen and trial
+edge-column cells. Not reproduced in vanilla; the draw order itself (`try_block`) matches `OreFeature.doPlace`.
