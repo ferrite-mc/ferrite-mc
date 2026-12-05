@@ -271,6 +271,9 @@ enum Predicate {
     Not(Box<Predicate>),
     AnyOf(Vec<Predicate>),
     AllOf(Vec<Predicate>),
+    /// `VolumeMatchTest`: every cell of the inclusive `min..=max` box around the tested block
+    /// must satisfy the inner predicate. `desert_well` requires its 5x2x5 pit to be filled.
+    VolumeMatch(Box<Predicate>, [i32; 3], [i32; 3]),
 }
 
 enum StateProvider {
@@ -983,6 +986,15 @@ fn name_set(value: &Value) -> Option<HashSet<String>> {
     }
 }
 
+fn offset_array(value: &Value) -> Option<[i32; 3]> {
+    let list = value.as_array()?;
+    let mut out = [0; 3];
+    for (slot, v) in out.iter_mut().zip(list) {
+        *slot = v.as_i64()? as i32;
+    }
+    Some(out)
+}
+
 fn offset_of(value: &Value) -> [i32; 3] {
     let mut out = [0; 3];
     if let Some(list) = value["offset"].as_array() {
@@ -1026,6 +1038,11 @@ fn predicate(value: &Value) -> Option<Predicate> {
         "not" => Some(Predicate::Not(Box::new(predicate(&value["predicate"])?))),
         "any_of" => Some(Predicate::AnyOf(list("predicates")?)),
         "all_of" => Some(Predicate::AllOf(list("predicates")?)),
+        "volume_match" => Some(Predicate::VolumeMatch(
+            Box::new(predicate(&value["match"])?),
+            offset_array(&value["min"])?,
+            offset_array(&value["max"])?,
+        )),
         _ => None,
     }
 }
@@ -2187,7 +2204,7 @@ fn parse_kind(data_root: &Path, value: &Value) -> Option<Kind> {
         "end_spike" => Some(Kind::EndSpike),
         "end_gateway" => Some(Kind::EndGateway),
         "chorus_plant" => Some(Kind::ChorusPlant),
-        "end_platform" => Some(Kind::EndPlatform),
+        "end_platform" | "void_start_platform" => Some(Kind::EndPlatform),
         _ => None,
     }
 }
@@ -3578,6 +3595,12 @@ impl World<'_> {
             Predicate::Not(inner) => !self.test(inner, pos),
             Predicate::AnyOf(list) => list.iter().any(|p| self.test(p, pos)),
             Predicate::AllOf(list) => list.iter().all(|p| self.test(p, pos)),
+            Predicate::VolumeMatch(inner, min, max) => (min[0]..=max[0]).all(|x| {
+                (min[1]..=max[1]).all(|y| {
+                    (min[2]..=max[2])
+                        .all(|z| self.test(inner, [pos[0] + x, pos[1] + y, pos[2] + z]))
+                })
+            }),
         }
     }
 
@@ -8520,6 +8543,55 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// Every placed feature of every biome (all three dimensions) parses. `Features::load_biomes`
+    /// drops a feature whose config or modifier is not ported without a trace, so an unported type
+    /// only shows up later as a histogram diff or a missing block. This pins the whole data set.
+    #[test]
+    fn every_biome_feature_parses() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../vanilla/26.3/generated/data/minecraft");
+        if !root.exists() {
+            return;
+        }
+        let biomes = root.join("worldgen/biome");
+        let mut checked = 0usize;
+        let mut missing = Vec::new();
+        for entry in std::fs::read_dir(&biomes).unwrap() {
+            let path = entry.unwrap().path();
+            if path.extension().and_then(|e| e.to_str()) != Some("json") {
+                continue;
+            }
+            let name = path.file_stem().unwrap().to_str().unwrap().to_owned();
+            let json = read_json(&path).unwrap();
+            for step in json["features"].as_array().unwrap() {
+                for id in step.as_array().unwrap() {
+                    let short = id.as_str().unwrap().trim_start_matches("minecraft:");
+                    if parse_placed(&root, short).is_none() {
+                        missing.push(format!("{name}: {short}"));
+                    }
+                    checked += 1;
+                }
+            }
+        }
+        assert!(checked > 1_000, "only {checked} placed features checked");
+        // Feature types that are still unported. `load_biomes` drops them silently, so the
+        // approximate `rust_decorate.rs` path keeps placing these; port them one by one and
+        // remove the entry here.
+        const KNOWN_UNIMPLEMENTED: [&str; 4] = [
+            // `HugeMushroomFeature` (`huge_red_mushroom` / `huge_brown_mushroom`).
+            "dark_forest: dark_forest_vegetation",
+            "mushroom_fields: mushroom_island_vegetation",
+            // `waterlogged_vegetation_patch` (the non-waterlogged sibling parses).
+            "lush_caves: lush_caves_clay",
+            // `CoralTreeFeature` / `CoralClawFeature`.
+            "warm_ocean: warm_ocean_vegetation",
+        ];
+        let mut known = KNOWN_UNIMPLEMENTED.map(str::to_owned).to_vec();
+        known.sort();
+        missing.sort();
+        assert_eq!(missing, known, "unparsed placed features changed");
     }
 
     #[test]

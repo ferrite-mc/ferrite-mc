@@ -952,3 +952,45 @@ random-tick growth (`BuddingAmethystBlock.randomTick`) from the fixture's repeat
 passes; each fresh run's crystals move by a cell or a state. A deterministic replay cannot pick one
 of the three runs. Closed as a model limit: do not suppress cross-chunk crystal writes, which would
 also drop the fixture-matching layer cells.
+
+## 16. All-biome feature parse guard (2026-12-05)
+
+`every_biome_feature_parses` (`rust_ore_features.rs`) loads every placed feature of every
+biome file through `parse_placed` (67 biomes, 1,000+ entries). `Features::load_biomes` drops a
+feature whose config or modifier does not parse without a trace, so this is the direct guard the
+Nether-only test was missing. It found five:
+
+- `desert_well` (`minecraft:overlay` over a `template`): its `block_predicate_filter` uses
+  `minecraft:volume_match`, which was not ported. Added `Predicate::VolumeMatch` and the
+  `volume_match` parser: every cell of the inclusive `min..=max` box must satisfy the inner
+  predicate (`VolumeMatchTest`). Closed.
+- `void_start_platform`: `minecraft:void_start_platform` is a second name for
+  `EndPlatformFeature`; it now shares `Kind::EndPlatform` (5x5 obsidian, three air layers
+  above, `setBlockAndUpdate` overwrites). Closed.
+- `mushroom_island_vegetation`, `dark_forest_vegetation`: `huge_red_mushroom` and
+  `huge_brown_mushroom` (`HugeRedMushroomFeature` / `HugeBrownMushroomFeature`) are not
+  ported.
+- `lush_caves_clay`: `clay_pool_with_dripleaves` is a
+  `minecraft:waterlogged_vegetation_patch` (the non-waterlogged `vegetation_patch` parses).
+- `warm_ocean_vegetation`: `coral_tree` and `coral_claw` (`CoralTreeFeature` /
+  `CoralClawFeature`) are not ported.
+
+The test lists those four places in `KNOWN_UNIMPLEMENTED` (sorted) and asserts the unparsed set
+equals it, so porting one fails the test until its name is removed there; a new unported type
+fails it too. Exact bytecode for the four is in the 26.3 class files (`/tmp/kw/full`, never
+committed), read with `javap -p -c`; `AbstractHugeMushroomFeature` documents `getTreeHeight`
+(`3 + nextInt(3)`, doubled on `nextInt(12) == 0`), `placeTrunk` (stem from the provider
+sampled at the origin, written only over air or `REPLACEABLE_BY_MUSHROOMS`), the red cap
+(`height-3..=height`, edge-only cells below the top, `foliage_radius - 1` on the top layer,
+`HugeMushroomBlock` `up/west/east/north/south` from the distances) and the brown cap
+(three radius bands `foliage_radius..=foliage_radius-2`). `isValidPosition` requires
+`minY + 1 <= y` and `y + height + 1 <= maxY`, `canPlaceOn` under the origin, and air or
+`LEAVES` in the checked column.
+
+The test takes about 95 s in debug (every entry re-reads its JSON and tags), so it stays a
+normal test rather than an ignored harness. Benchmark re-run the same day:
+[`docs/perf/2026-12-05`](../../perf/2026-12-05/README.md); the host load average was 10.0,
+so those numbers are for reference only. The `paired_equipment` scratch in `tracker.rs` (section
+5's open item) is already a reused `Vec` with a capacity comment, and
+`AnvilSource::ensure_chunk_loaded` (the 2 ms sleep poll) is only reached by command reads and
+explosions, not by worldgen, so neither was changed.
