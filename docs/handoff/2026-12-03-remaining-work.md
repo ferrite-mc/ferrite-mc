@@ -740,3 +740,15 @@ hallway that ours leaves bare. Next step if someone continues: log the glow_lich
 (origin, search result) the way the gold ore attempts were logged, then look for a cell whose state differs between the
 replay and the oracle (a feature of a chunk two away that wrote into the neighbour is the known blind spot: only the
 3x3 around the chunk is replayed).
+
+### Portal fixture chunk: the whole chunk differs by 77 cells, not only the portal box (new lead)
+
+`PORTAL_FULL_CHUNK=1 cargo test -p ferrite-server --lib debug_ruined_portal_box -- --ignored --nocapture` on the
+fixture world (chunk (1,1), seed -540760265) lists 77 differing cells, 21 of them in the portal box. The rest are not
+vegetation: 20 `coal_ore` cells on the east edge (x=30..31: y 22..24 at z 16..17 and y 32..33 at z 22..24; ours stone or
+diorite), 7 `andesite`/`diorite`/`granite` cells at the (16,16) corner, 2 amethyst cluster/bud cells and a bud. Ours
+has no coal attempt near (32,23,17) at all (coal attempts of chunks (1,0), (2,0), (2,1) were logged: none within 5
+blocks), so a coal vein is missing on a chunk edge, the same family as the gold ore case (a stream shift or a dropped
+cell upstream of the vein). The `ruined_portal` cell (22,39,19) may therefore be one more edge/stream effect and not a
+terrain-density difference; scan with the `EXP_SKIP` method (shift the stream after an earlier attempt of the same
+feature, look for the vein) on `ore_coal_lower` of chunks (1,0) and (2,1).
