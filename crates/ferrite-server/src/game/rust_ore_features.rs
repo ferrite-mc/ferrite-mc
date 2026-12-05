@@ -8161,17 +8161,22 @@ impl World<'_> {
         }
     }
 
-    /// `GeodeFeature.safeSetBlock`: only into the chunk being written, and not over
-    /// `#features_cannot_replace`.
+    /// `GeodeFeature.safeSetBlock`: not over `#features_cannot_replace`.
     fn geode_set(&mut self, g: &Geode, pos: [i32; 3], state: u16) {
-        if let Some(at) = self.index(pos[0], pos[1], pos[2])
-            && !g
-                .cannot_replace
-                .get(usize::from(self.blocks[at]))
-                .copied()
-                .unwrap_or(false)
+        // Vanilla writes through `WorldGenLevel.setBlock`, which also reaches the chunks of the
+        // write radius. Cells outside the chunk being written therefore go to the overlay, so the
+        // crystal pass of the same geode (and later features) read the layers a neighbour's geode
+        // placed there.
+        let Some(current) = self.block_at(pos[0], pos[1], pos[2]) else {
+            return;
+        };
+        if !g
+            .cannot_replace
+            .get(usize::from(current))
+            .copied()
+            .unwrap_or(false)
         {
-            self.blocks[at] = state;
+            self.set_world_block(pos[0], pos[1], pos[2], state);
         }
     }
 
@@ -8752,6 +8757,97 @@ mod tests {
             .filter(|e| matches!(e.kind, Kind::Iceberg(_)))
             .count();
         assert_eq!(icebergs, 2, "iceberg_packed and iceberg_blue");
+    }
+
+    #[test]
+    fn a_geode_writes_across_a_chunk_border_and_respects_cannot_replace() {
+        let stone = ferrite_data::blocks::default_state("minecraft:stone").unwrap();
+        let bedrock = ferrite_data::blocks::default_state("minecraft:bedrock").unwrap();
+        let amethyst = ferrite_data::blocks::default_state("minecraft:amethyst_block").unwrap();
+
+        struct BorderHost(u16);
+        impl Host for BorderHost {
+            fn ocean_floor(&self, _: (i32, i32), _: i32, _: i32) -> i32 {
+                64
+            }
+            fn block(&self, _: i32, _: i32, _: i32) -> Option<u16> {
+                Some(self.0)
+            }
+            fn biome(&self, _: i32, _: i32, _: i32) -> String {
+                "minecraft:plains".to_owned()
+            }
+        }
+
+        let geode = |cannot_replace: Vec<bool>| Geode {
+            filling: stone,
+            inner: amethyst,
+            alternate_inner: amethyst,
+            middle: stone,
+            outer: stone,
+            inner_placements: Vec::new(),
+            invalid_blocks: Arc::new(Vec::new()),
+            cannot_replace: Arc::new(cannot_replace),
+            layers: [1.7, 2.2, 3.2, 4.2],
+            crack_chance: 1.0,
+            base_crack_size: 2.0,
+            crack_point_offset: 2,
+            use_alternate_layer0_chance: 0.0,
+            use_potential_placements_chance: 0.35,
+            placements_require_layer0_alternate: true,
+            outer_wall_distance: (4, 5),
+            distribution_points: (3, 4),
+            point_offset: (1, 2),
+            min_gen_offset: -16,
+            max_gen_offset: 16,
+            noise_multiplier: 0.05,
+            invalid_blocks_threshold: 1,
+        };
+
+        // A layer cell of a neighbour's geode lies outside this chunk; vanilla writes it through
+        // `WorldGenLevel.setBlock`, so later steps of the same feature pass observe it.
+        let mut blocks = vec![stone; 16 * 32];
+        let host = BorderHost(stone);
+        let mut scratch = Scratch::default();
+        let mut overlay = HashMap::new();
+        let mut world = World {
+            seed: 1,
+            chunk: (0, 0),
+            origin: (0, 0),
+            min_y: 0,
+            depth: 32,
+            blocks: &mut blocks,
+            host: &host,
+            frozen: None,
+            scratch: &mut scratch,
+            climates: &HashMap::new(),
+            overlay: &mut overlay,
+        };
+        let g = geode(Vec::new());
+        world.geode_set(&g, [16, 5, 5], amethyst);
+        assert_eq!(world.block_at(16, 5, 5), Some(amethyst));
+        assert_eq!(overlay.get(&[16, 5, 5]), Some(&amethyst));
+        assert!(blocks.iter().all(|&b| b == stone), "own chunk untouched");
+
+        // A block in `#features_cannot_replace` keeps its state across the border too.
+        let mut cannot = vec![false; usize::from(bedrock) + 1];
+        cannot[usize::from(bedrock)] = true;
+        let host = BorderHost(bedrock);
+        let mut overlay = HashMap::new();
+        let mut world = World {
+            seed: 1,
+            chunk: (0, 0),
+            origin: (0, 0),
+            min_y: 0,
+            depth: 32,
+            blocks: &mut blocks,
+            host: &host,
+            frozen: None,
+            scratch: &mut scratch,
+            climates: &HashMap::new(),
+            overlay: &mut overlay,
+        };
+        world.geode_set(&geode(cannot), [16, 5, 5], amethyst);
+        assert!(overlay.is_empty());
     }
 
     #[test]

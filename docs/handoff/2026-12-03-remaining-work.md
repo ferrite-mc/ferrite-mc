@@ -174,7 +174,8 @@ feature steps pass no frozen heights, so their `_WG` reads are still live. Regre
 `village_tree_features_do_not_move_ores` (chunk 38,23, tree at 618,97,368 and gravel at
 622,-52,379) and `worldgen_heightmaps_stay_frozen_while_live_heightmaps_follow_feature_blocks`.
 
-Still approximate or open (from `docs/worldgen-parity-2026-11-29.md` and the audit):
+Still approximate or open (from `docs/worldgen-parity-2026-11-29.md` and the audit; amethyst
+geodes are closed below, section 15):
 
 - Every feature step except `underground_ores`/disks/geodes is the approximate
   `rust_decorate.rs`; the exact engine in `rust_ore_features.rs` already has tree trunk/foliage
@@ -922,3 +923,32 @@ trial 은 `entrance_3` 구조물 칸이 (오라클 cave_air 자리에) 늘었다
   후보: 후보 위치 목록 순서(`BlockPos.betweenClosed` 의 x→y→z 중첩 순서)가 경계 근처에서 다른지, `Direction` 순회 도중
   `canClusterGrowAtState` 판정 시점. 다음 단계는 에이전트에 `Util.getRandom` 호출과 `placePos` 를 찍는 훅 추가.
 - 자갈 (22,39,19) 1칸, (2,1) 의 granite/diorite 23칸(청크 열 안 z 순서가 어긋난 실행), 네더 바이옴 동점 79칸은 변동 없음.
+
+## 15. Amethyst crystals (2026-12-05)
+
+`GeodeFeature.safeSetBlock` writes through `WorldGenLevel.setBlock`, which also reaches the
+chunks of the write radius, so a geode's layer and crystal writes cross the chunk border.
+`geode_set` now writes through `set_world_block` (the cross-step overlay) instead of
+`self.blocks`; regression test `a_geode_writes_across_a_chunk_border_and_respects_cannot_replace`.
+
+Fixture chunk (1,1) whole-chunk diff: 56 -> 48 cells (`debug_ruined_portal_box` with
+`PORTAL_FULL_CHUNK=1`). The six (16,33,16) corner andesite/diorite cells and two of the three
+amethyst cells are gone. Of the 48, 46 are kelp/seagrass (section 2) and one is the `water` /
+`gravel` cell at (22,39,19), so **one** amethyst cell is left.
+
+That cell is vanilla nondeterminism, not a model bug: three fresh vanilla generations of the same
+seed disagree in chunk (1,1)'s crystals. `"ferrite-fixture".hashCode()` is -540760265, so all three
+worlds share the seed.
+
+| world | crystals in chunk (1,1) |
+|---|---|
+| fixture (two force-load/save passes) | 5: (16,-4,25) cluster, (18,-4,21) small, (18,-3,23) small, (19,-7,27) small, (20,-7,28) small |
+| run4 (`forceload -32 -32 63 63`) | 5: the same minus (20,-7,28), plus (16,-7,22) small |
+| run5 (`forceload` -3..18 in four 121-chunk commands, like `make_fixture_world.py`) | 5: (18,-4,21) is **medium**, and (20,-6,21) replaces (20,-7,28) |
+
+Our generated (1,1) has the fixture's four crystals and no crystal at (20,-7,28): closer to the
+fixture than run4 or run5. The fixture's extra bud on the budding block at (19,-7,28) is a
+random-tick growth (`BuddingAmethystBlock.randomTick`) from the fixture's repeated force-load/save
+passes; each fresh run's crystals move by a cell or a state. A deterministic replay cannot pick one
+of the three runs. Closed as a model limit: do not suppress cross-chunk crystal writes, which would
+also drop the fixture-matching layer cells.
