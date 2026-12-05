@@ -2687,8 +2687,8 @@ impl Features {
         if active_entries.is_empty() {
             return Vec::new();
         }
-        for oz in chunk.1 - 1..=chunk.1 + 1 {
-            for ox in chunk.0 - 1..=chunk.0 + 1 {
+        for (ox, oz) in replay_order(chunk) {
+            {
                 for &entry in &active_entries {
                     if entry.local_only && (ox, oz) != chunk {
                         continue;
@@ -2714,6 +2714,17 @@ impl Features {
         }
         scratch.block_entities
     }
+}
+
+/// The 3×3 chunks whose decorations touch `chunk`, in the order vanilla ran them.
+///
+/// The decoration tasks of a forceloaded area run column by column — ascending x, and ascending z
+/// inside a column (traced on the vanilla 26.3 server: `(0,0) (0,1) (0,2) (1,0) (1,1) …` in two
+/// separate runs). A vein of an earlier chunk is therefore overwritten by a later one when both
+/// may replace it (`andesite`/`diorite`/`granite` are all in `stone_ore_replaceables`).
+fn replay_order(chunk: (i32, i32)) -> impl Iterator<Item = (i32, i32)> {
+    (chunk.0 - 1..=chunk.0 + 1)
+        .flat_map(move |ox| (chunk.1 - 1..=chunk.1 + 1).map(move |oz| (ox, oz)))
 }
 
 #[derive(Default)]
@@ -9192,6 +9203,25 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn neighbour_decorations_replay_column_by_column_like_vanilla() {
+        let order: Vec<_> = replay_order((1, 1)).collect();
+        assert_eq!(
+            order,
+            [
+                (0, 0),
+                (0, 1),
+                (0, 2),
+                (1, 0),
+                (1, 1),
+                (1, 2),
+                (2, 0),
+                (2, 1),
+                (2, 2)
+            ]
+        );
     }
 
     #[test]
