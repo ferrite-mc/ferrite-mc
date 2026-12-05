@@ -638,7 +638,12 @@ crimson/warped nylium bone meal are not implemented: 26.3's `NetherrackBlock` co
   (checked with `STRONGHOLD_NEIGH=x,y,z;...` in `debug_stronghold_blocks`), e.g. vanilla lichen on the floor at
   (-497,25..26,-1635) where ours grew on the ceiling at (-497,27,-1635). `place_multiface_growth` was compared
   with `MultifaceGrowthFeature`/`MultifaceSpreader` line by line (direction order, shuffles, spread candidates)
-  and matches, so the difference is the feature random stream reaching that origin, not the algorithm), trial chambers (180 -> 63 of 133,846 after
+  and matches (re-checked against the 26.3 CFR decompile of `MultifaceGrowthFeature.place`, `placeGrowthIfPossible`,
+  `MultifaceSpreader` and `MultifaceBlock.getStateForPlacement`, including the `setWithOffset(origin, ...)` search quirk and
+  `feature/glow_lichen.json`: ceiling and wall only, search_range 20, 10 `can_be_placed_on` blocks), so the difference is
+  upstream of the algorithm: which origins are attempted (`surface_relative_threshold_filter` on the frozen
+  `OCEAN_FLOOR_WG` at -13, `height_range`) or the random stream reaching them. Closing it needs a per-chunk trace of the
+  vanilla server's placement attempts), trial chambers (180 -> 63 of 133,846 after
   `underground_structures` is placed before its features; 25 glow_lichen, 6 deepslate_gold_ore, 32 dungeon
   cells left), ruined portal (21 cells after the heightmap freeze, see `2026-12-04-ruined-portal-vegetation.md`: 20 seagrass/kelp
   stream desync rooted in a carver floor difference at (22,39,19), 1 water/air cell),
