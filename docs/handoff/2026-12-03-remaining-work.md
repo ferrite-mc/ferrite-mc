@@ -653,10 +653,14 @@ crimson/warped nylium bone meal are not implemented: 26.3's `NetherrackBlock` co
   template blocks (`corridor/entrance_3` only has chests at relative y 2 and 7, and it is the only piece covering the
   cell), so they come from a `monster_room` dungeon that ours places and vanilla does not, i.e. the same dungeon family as
   the edge-column cells; the 2x2x2 `deepslate_gold_ore` vein at (693..694,-16..-15,277..278) inside `corridor/atrium_1`
-  is missing in ours: in chunk (43,17) `deepslate_gold_ore` is 21 in the oracle, 19 in ours, 15 in common, so ours also
-  has 4 cells the oracle lacks, i.e. one vein with different cells kept. Ores do run on the live blocks after the
-  structures (`rust_gen.rs`, the `ores.apply_with_overlay` call), so own-chunk air exposure sees the atrium; the
-  suspects left are the neighbour replay (which reads the neighbours' pre-structure terrain) and the discard draws), ruined portal (21 cells after the heightmap freeze, see `2026-12-04-ruined-portal-vegetation.md`: 20 seagrass/kelp
+  is missing in ours: in chunk (43,17) `deepslate_gold_ore` is 21 in the oracle, 19 in ours, 15 in common. Logging every
+  gold attempt of ours there (a temporary `try_block` print) shows four veins at y -51..-50, -21..-20, -38 and 1..2
+  against the oracle's -51..-50, -21..-20, -16..-15 and 1..2: three veins match and one differs in x, z and y at once
+  (ours (691..692,-38,275..276), oracle (693..694,-16..-15,277..278), plain deepslate where ours has ore), so it is one
+  placement attempt with a different origin, not air exposure. Over 81 chunks around it the oracle has 1274 cells, ours
+  1269, 1241 in common. Ores do run on the live blocks after the structures (`rust_gen.rs`, the
+  `ores.apply_with_overlay` call). Next step would be logging the origins of every `ore_gold` attempt in chunk (43,17)
+  against the veins the oracle shows), ruined portal (21 cells after the heightmap freeze, see `2026-12-04-ruined-portal-vegetation.md`: 20 seagrass/kelp
   stream desync rooted in a carver floor difference at (22,39,19), 1 water/air cell),
   nether biome `lastResult` ties (79 cells, not reproducible), GPU worldgen exactness, real-client
   verification. Closed as non-issues: creeper `setTarget(Goat)` (no goat attack path), armadillo peek
