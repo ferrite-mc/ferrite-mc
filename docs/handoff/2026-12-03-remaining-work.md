@@ -668,3 +668,10 @@ crimson/warped nylium bone meal are not implemented: 26.3's `NetherrackBlock` co
   nether biome `lastResult` ties (79 cells, not reproducible), GPU worldgen exactness, real-client
   verification. Closed as non-issues: creeper `setTarget(Goat)` (no goat attack path), armadillo peek
   event 64 (client-visual only). The earlier "trial chambers (closed)" note above was a superflat artifact.
+
+## Gold ore (43,17): height_specific rule checked
+
+`ore_gold_buried` targets (`height_specific_ore_replaceables` = tuff + `height_match`, else stone/deepslate tags)
+are parsed by `rule()` in `rust_ore_features.rs` (`tag_match`, `not`, `all_of`, `any_of`, `height_match`
+all supported, inclusive range at `rust_ore_features.rs:3180`). No discrepancy found there; the 6 cells
+stay unexplained (origin of the attempt, not the target rule).
