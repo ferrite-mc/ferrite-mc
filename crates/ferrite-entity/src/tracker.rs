@@ -1584,7 +1584,12 @@ mod tests {
         assert!(
             initial
                 .iter()
-                .all(|p| p.1 != SetEquipment::<ferrite_item::ItemStack>::ID)
+                .all(|p| p.1 != SetEquipment::<ferrite_item::ItemStack>::ID),
+            "{:?}",
+            initial
+                .iter()
+                .map(|p| (p.1, p.2.clone()))
+                .collect::<Vec<_>>()
         );
 
         // Equipping a helmet broadcasts SetEquipment to existing viewer `a`.
