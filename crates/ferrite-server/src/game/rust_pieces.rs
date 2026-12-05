@@ -873,11 +873,22 @@ pub(super) fn apply_rules(state: u16, ocean_floor: bool, x: i32, y: i32, z: i32)
     }
 }
 
+/// The chunk that holds `BoundingBox.getCenter()` of a ruined portal piece: the only chunk whose
+/// `postProcess` runs the piece (and its netherrack spread).
+pub(super) fn portal_centre_chunk(piece: &TemplatePiece) -> (i32, i32) {
+    let [x0, _, z0, x1, _, z1] = piece.bounds;
+    (
+        (x0 + (x1 - x0 + 1) / 2).div_euclid(16),
+        (z0 + (z1 - z0 + 1) / 2).div_euclid(16),
+    )
+}
+
 /// `RuinedPortalPiece.postProcess`: `spreadNetherrack` and
 /// `addNetherrackDripColumnsBelowPortal`, run after the template placement with the chunk's
 /// feature-seeded `WorldgenRandom` (surface-structures step, registry index). Cells outside the
-/// chunk being generated still consume their draws so the stream stays aligned, but are not
-/// written; vanilla only places the piece in the chunk that contains its bounding-box center.
+/// chunk being generated still consume their draws so the stream stays aligned. Vanilla's
+/// `WorldGenRegion` writes them into the neighbouring chunk (the write radius of `FEATURES` is
+/// one), so they are returned in `spill` for the neighbour to apply.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn spread_ruined_portal<F, G>(
     piece: &TemplatePiece,
@@ -893,6 +904,7 @@ pub(super) fn spread_ruined_portal<F, G>(
     loot_containers: usize,
     base_surface: F,
     neighbour_block: G,
+    spill: &mut Vec<([i32; 3], u16)>,
 ) where
     F: Fn(i32, i32) -> i32,
     G: Fn(i32, i32, i32) -> Option<u16>,
@@ -931,12 +943,25 @@ pub(super) fn spread_ruined_portal<F, G>(
         }
         Some(((y - min_y) as usize) * 256 + ((z & 15) as usize) * 16 + ((x & 15) as usize))
     };
+    // Cells written beyond the chunk: later cells of the same spread read them back.
+    let outside: std::cell::RefCell<HashMap<[i32; 3], u16>> =
+        std::cell::RefCell::new(HashMap::new());
     let get = |blocks: &[u16], x: i32, y: i32, z: i32| -> u16 {
-        index_of(x, y, z).map_or(air, |i| blocks[i])
+        match index_of(x, y, z) {
+            Some(i) => blocks[i],
+            None => outside
+                .borrow()
+                .get(&[x, y, z])
+                .copied()
+                .or_else(|| neighbour_block(x, y, z))
+                .unwrap_or(air),
+        }
     };
     let set = |blocks: &mut [u16], x: i32, y: i32, z: i32, state: u16| {
         if let Some(i) = index_of(x, y, z) {
             blocks[i] = state;
+        } else if y >= min_y && y < min_y + height_blocks as i32 {
+            outside.borrow_mut().insert([x, y, z], state);
         }
     };
     let can_replace = |state: u16| -> bool {
@@ -964,7 +989,12 @@ pub(super) fn spread_ruined_portal<F, G>(
         if index_of(x, y, z).is_some() {
             can_replace(get(blocks, x, y, z))
         } else if y >= min_y && y < min_y + height_blocks as i32 {
-            neighbour_block(x, y, z).is_none_or(can_replace)
+            outside
+                .borrow()
+                .get(&[x, y, z])
+                .copied()
+                .or_else(|| neighbour_block(x, y, z))
+                .is_none_or(can_replace)
         } else {
             false
         }
@@ -1041,6 +1071,8 @@ pub(super) fn spread_ruined_portal<F, G>(
             }
         }
     }
+
+    spill.extend(outside.borrow().iter().map(|(&pos, &state)| (pos, state)));
 
     // Vanilla's `setBlockAndUpdate` on a magma block runs `BubbleColumnBlock.updateColumn`,
     // which turns the water above it into bubble columns up to the surface.
@@ -1163,8 +1195,62 @@ mod tests {
             loot_containers,
             |_, _| 37,
             |_, _, _| None,
+            &mut Vec::new(),
         );
         blocks
+    }
+
+    /// The spread writes beyond the chunk the piece is placed in (vanilla's `WorldGenRegion`
+    /// accepts writes one chunk out), and hands those cells back for the neighbour.
+    #[test]
+    fn the_spread_reaches_into_the_neighbouring_chunks() {
+        let stone = state("minecraft:stone");
+        let mut blocks = vec![state("minecraft:air"); LAYERS * 256];
+        for layer in 0..38 {
+            blocks[layer * 256..(layer + 1) * 256].fill(stone);
+        }
+        let mut spill = Vec::new();
+        super::spread_ruined_portal(
+            &portal(),
+            &mut blocks,
+            &[38i32; 256],
+            MIN_Y,
+            LAYERS,
+            BASE_X,
+            BASE_X,
+            7,
+            1,
+            1,
+            0,
+            |_, _| 37,
+            |_, _, _| Some(stone),
+            &mut spill,
+        );
+        assert!(!spill.is_empty(), "nothing was spread beyond the chunk");
+        for ([x, _, z], block) in &spill {
+            assert!(
+                *x < BASE_X || *x >= BASE_X + 16 || *z < BASE_X || *z >= BASE_X + 16,
+                "({x},{z}) is inside the chunk"
+            );
+            assert!(matches!(
+                name(*block),
+                "minecraft:netherrack" | "minecraft:magma_block"
+            ));
+        }
+    }
+
+    /// `BoundingBox.getCenter()` decides the one chunk that runs the piece.
+    #[test]
+    fn the_centre_chunk_is_the_one_holding_the_box_centre() {
+        let mut piece = portal();
+        // x 17..30: centre 24, chunk 1.
+        assert_eq!(super::portal_centre_chunk(&piece), (1, 1));
+        // x 19..32 spans two chunks, but its centre (26) is still in chunk 1.
+        piece.bounds = [19, 38, 16, 32, 46, 24];
+        assert_eq!(super::portal_centre_chunk(&piece), (1, 1));
+        // x 30..45: centre 38, chunk 2.
+        piece.bounds = [30, 38, 16, 45, 46, 24];
+        assert_eq!(super::portal_centre_chunk(&piece), (2, 1));
     }
 
     fn placed(blocks: &[u16], x: i32, z: i32) -> bool {

@@ -1129,11 +1129,17 @@ pub struct RustGenerator {
     /// Each entry is wrapped in `OnceLock` so concurrent chunk workers share a single
     /// terrain computation per `(x, z)` instead of duplicating 3×3 neighbour terrain work.
     floors: std::sync::Mutex<HashMap<(i32, i32), TerrainSlot>>,
+    /// The netherrack/magma a ruined portal's spread wrote beyond its own chunk, by the chunk that
+    /// placed the portal (vanilla's `WorldGenRegion` writes them into the neighbour).
+    portal_spills: std::sync::Mutex<HashMap<(i32, i32), Arc<PortalSpill>>>,
     /// Terrain built for a neighbour's ore step, kept for the chunk's own `generate`.
     prebuilt: std::sync::Mutex<HashMap<(Dimension, i32, i32), Prebuilt>>,
     /// Raw Nether terrain cache for 3×3 neighbour feature lookups (bounded to 2048 chunks).
     nether_terrain: std::sync::Mutex<ChunkBlocksCache>,
 }
+
+/// The blocks a ruined portal's spread wrote beyond its own chunk.
+type PortalSpill = Vec<([i32; 3], u16)>;
 
 /// What a jigsaw structure's feature pieces run on: the decoration engine, the host it reads the
 /// neighbouring terrain from, and the overlay for writes beyond the chunk.
@@ -2078,7 +2084,7 @@ impl RustGenerator {
                             }
                             raw_blocks[idx] = transform_state(placed, rot, mirror);
                         }
-                        if piece.ruined_portal {
+                        if piece.ruined_portal && pieces::portal_centre_chunk(piece) == (x, z) {
                             // Neighbour columns read that chunk's terrain-only `OCEAN_FLOOR_WG`
                             // heightmap, not the noise-only `generate_base_heights` estimate.
                             let base_surface = |wx: i32, wz: i32| {
@@ -2086,6 +2092,7 @@ impl RustGenerator {
                                 let col = ((wz & 15) * 16 + (wx & 15)) as usize;
                                 terrain.floors[col] - 1
                             };
+                            let mut spill = Vec::new();
                             pieces::spread_ruined_portal(
                                 piece,
                                 raw_blocks,
@@ -2110,7 +2117,15 @@ impl RustGenerator {
                                     let col = ((wz & 15) * 16 + (wx & 15)) as usize;
                                     terrain.blocks.get(layer * 256 + col).copied()
                                 },
+                                &mut spill,
                             );
+                            {
+                                let mut spills = self.portal_spills.lock().unwrap();
+                                if spills.len() >= 256 {
+                                    spills.clear();
+                                }
+                                spills.insert((x, z), Arc::new(spill));
+                            }
                             if let Some(water) = water_state {
                                 for idx in restore_water {
                                     raw_blocks[idx] = water;
@@ -2121,6 +2136,85 @@ impl RustGenerator {
                 }
             }
         }
+    }
+
+    /// The netherrack and magma that ruined portals in the neighbouring chunks spread into chunk
+    /// `(x, z)`: vanilla's `WorldGenRegion` lets the portal's `spreadNetherrack` write one chunk
+    /// beyond the chunk that places the piece. Each neighbour that holds a portal piece is run on
+    /// its terrain snapshot (the spread only depends on its own stream and the blocks it reads).
+    fn portal_spills_into(
+        &self,
+        dimension: Dimension,
+        x: i32,
+        z: i32,
+        min_y: i32,
+        height_blocks: u32,
+    ) -> Vec<([i32; 3], u16)> {
+        if dimension != Dimension::Overworld {
+            return Vec::new();
+        }
+        let mut neighbours: Vec<(i32, i32)> = Vec::new();
+        for spec in STRUCTURE_SPECS
+            .iter()
+            .filter(|s| s.dimension == dimension && s.id.starts_with("minecraft:ruined_portal"))
+        {
+            let short = spec.id.strip_prefix("minecraft:").unwrap_or(spec.id);
+            let (rx, rz) = (x.div_euclid(spec.spacing), z.div_euclid(spec.spacing));
+            let reach = 160 / (spec.spacing * 16) + 1;
+            for dz in -reach..=reach {
+                for dx in -reach..=reach {
+                    let Some((scx, scz)) = self.spec_start_chunk(spec, rx + dx, rz + dz) else {
+                        continue;
+                    };
+                    if (scx - x).abs() > 3 || (scz - z).abs() > 3 {
+                        continue;
+                    }
+                    let Ok(starts) = self.structure_starts(dimension, scx, scz) else {
+                        continue;
+                    };
+                    if !starts.iter().any(|(id, _)| id == spec.id) {
+                        continue;
+                    }
+                    let Some(pieces) = self.template_pieces(dimension, short, scx, scz) else {
+                        continue;
+                    };
+                    // `RuinedPortalPiece.postProcess` only runs in the chunk that holds the centre of
+                    // the piece's box, and its spread reaches at most one chunk further.
+                    for piece in pieces.iter().filter(|p| p.ruined_portal) {
+                        let centre = pieces::portal_centre_chunk(piece);
+                        if centre != (x, z)
+                            && (centre.0 - x).abs() <= 1
+                            && (centre.1 - z).abs() <= 1
+                            && !neighbours.contains(&centre)
+                        {
+                            neighbours.push(centre);
+                        }
+                    }
+                }
+            }
+        }
+        let mut out = Vec::new();
+        for (nx, nz) in neighbours {
+            let terrain = self.terrain_of(nx, nz);
+            let mut blocks = terrain.blocks.clone();
+            blocks.resize(height_blocks as usize * 256, self.deco.air as u16);
+            self.place_template_structures(
+                dimension,
+                nx,
+                nz,
+                min_y,
+                height_blocks,
+                &mut blocks,
+                Some(&terrain.floors),
+            );
+            let spill = self.portal_spills.lock().unwrap().get(&(nx, nz)).cloned();
+            for (pos, state) in spill.iter().flat_map(|s| s.iter()) {
+                if pos[0].div_euclid(16) == x && pos[2].div_euclid(16) == z {
+                    out.push((*pos, *state));
+                }
+            }
+        }
+        out
     }
 
     /// Places the 5 procedural overworld structures (`buried_treasure`, `swamp_hut`,
@@ -2817,6 +2911,7 @@ impl RustGenerator {
             nether_features: std::sync::OnceLock::new(),
             end_features: std::sync::OnceLock::new(),
             floors: std::sync::Mutex::new(HashMap::new()),
+            portal_spills: std::sync::Mutex::new(HashMap::new()),
             prebuilt: std::sync::Mutex::new(HashMap::new()),
             nether_terrain: std::sync::Mutex::new(HashMap::new()),
             zoom_seed: zoom_seed_of(seed),
@@ -3710,6 +3805,13 @@ impl ChunkGenerator for RustGenerator {
             &mut raw_blocks,
             terrain_floors.as_ref(),
         );
+        for (pos, state) in self.portal_spills_into(dimension, x, z, min_y, height_blocks) {
+            let layer = (pos[1] - min_y) as usize;
+            let idx = layer * 256 + (pos[2].rem_euclid(16) * 16 + pos[0].rem_euclid(16)) as usize;
+            if let Some(slot) = raw_blocks.get_mut(idx) {
+                *slot = state;
+            }
+        }
         let procedural_entities = self.place_procedural_structures(
             dimension,
             x,
