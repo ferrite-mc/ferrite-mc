@@ -709,3 +709,13 @@ chunk border read the other half of the room as uncarved terrain: the chest wall
 room got different chests from the two chunks (trial chambers at (656,-1,282): ours 4 chests, vanilla 2). Its writes
 now go through `set_world_block` (overlay), like the other features. Trial chambers 14 -> **11** (6 gold ore, 5 lichen).
 Regression test `monster_room_chests_agree_across_a_chunk_border` (fails on the old behaviour from seed 0).
+
+### Replay order experiment (no change kept)
+
+Running the chunk's own features first or last in `apply_with_overlay` (instead of the `oz`, `ox` loop order) leaves the
+trial residue at 11-12 cells and the 6 gold ore cells unchanged, so the gold vein is not a replay-order effect. The
+remaining trial cells are 6 `deepslate_gold_ore` (693..694,-16..-15,277..278, not on a chunk edge) and 5 `glow_lichen`
+(all on an edge column: x=703 or z=223). The one cause found on the way (dungeon writes dropped at the chunk border)
+and the neighbour-structure snapshot are fixed above; both had been filed as oracle non-determinism before being
+measured, so the other "non-determinism" items (stronghold/trial lichen, portal) deserve the same toggle experiment
+before being trusted as such.
