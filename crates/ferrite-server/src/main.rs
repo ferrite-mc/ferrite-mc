@@ -40,8 +40,6 @@ struct Config {
     threads: Option<usize>,
     /// Enable batched parallel chunk relighting via `ferrite-light`'s `LightPool`.
     lighting_pool: bool,
-    /// Enable GPU-accelerated worldgen & explosion offload when `ferrite-gpu-worldgen` is loaded.
-    gpu_accel: bool,
     gamemode: GameMode,
     /// Log output language (`"auto"`, `"en"`, `"ko"`, `"ja"`, `"zh"`, `"es"`).
     log_language: String,
@@ -312,7 +310,6 @@ pub(crate) struct LaunchOptions {
     pub compression: Option<CompressionMode>,
     pub threads: Option<usize>,
     pub lighting_pool: Option<bool>,
-    pub gpu_accel: Option<bool>,
     pub compression_threshold: Option<i32>,
     pub compression_level: Option<u32>,
     pub skip_incompressible: Option<bool>,
@@ -363,7 +360,6 @@ impl Default for Config {
             compression: CompressionMode::Auto,
             threads: None,
             lighting_pool: false,
-            gpu_accel: true,
             gamemode: GameMode::Survival,
             log_language: "auto".into(),
             ops: Vec::new(),
@@ -412,8 +408,6 @@ compression = "auto"
 threads = 0
 # Enable batched parallel chunk relighting via ferrite-light (default: false).
 lighting-pool = false
-# Enable GPU-accelerated worldgen & explosion offload when ferrite-gpu-worldgen is loaded (default: true).
-gpu-accel = true
 # Automatic rolling .fworld backup interval in minutes (0 = off) and retained snapshot count.
 backup-interval-mins = 0
 backup-keep = 6
@@ -509,7 +503,6 @@ struct GuiDefaults {
     compression: CompressionMode,
     threads: Option<usize>,
     lighting_pool: bool,
-    gpu_accel: bool,
     compression_threshold: i32,
     compression_level: u32,
     skip_incompressible: bool,
@@ -532,7 +525,6 @@ fn configured_gui_defaults() -> GuiDefaults {
         compression: config.compression,
         threads: config.threads.filter(|&n| n > 0),
         lighting_pool: config.lighting_pool,
-        gpu_accel: config.gpu_accel,
         compression_threshold: config.compression_threshold,
         compression_level: config.network.compression_level,
         skip_incompressible: config.network.skip_incompressible,
@@ -572,8 +564,6 @@ OPTIONS:
   --max-connections <N>               Maximum concurrent TCP connections (0 = unlimited)
   --threads <N>                       Worker threads for Tokio & region schedulers (0 = auto)
   --lighting-pool                     Enable batched parallel chunk relighting (ferrite-light)
-  --gpu-accel[=<true|false>]          Enable or disable GPU acceleration (default: true)
-  --no-gpu-accel                      Disable GPU acceleration (CPU / AVX2 fallback)
   --world <PATH>                      World directory or .fworld blob path
   --generator <rust|superflat>        Terrain generator
   --lang <auto|en|ko|ja|zh|es>        Console log language (default: auto)
@@ -643,13 +633,6 @@ where
             "--anvil" => opts.storage = Some(StorageMode::Anvil),
             "--fworld" => opts.storage = Some(StorageMode::Fworld),
             "--lighting-pool" => opts.lighting_pool = Some(true),
-            "--gpu-accel" => {
-                opts.gpu_accel = match inline {
-                    Some(v) => Some(parse_bool_flag(flag, v)?),
-                    None => Some(true),
-                };
-            }
-            "--no-gpu-accel" => opts.gpu_accel = Some(false),
             "--storage" => opts.storage = Some(parse_storage_mode(&next_val(flag)?)?),
             "--compression" => opts.compression = Some(parse_compression_mode(&next_val(flag)?)?),
             "--compression-threshold" => {
@@ -1315,10 +1298,7 @@ async fn run_server(
         dimensions: Some(dimensions),
         state_provider: None,
         threads: effective_threads,
-        lighting_pool: {
-            game::gpu_worldgen::set_enabled(launch.gpu_accel.unwrap_or(config.gpu_accel));
-            launch.lighting_pool.unwrap_or(config.lighting_pool)
-        },
+        lighting_pool: launch.lighting_pool.unwrap_or(config.lighting_pool),
         shared_compression: Some((
             shared_threshold,
             network.compression_level,
@@ -1585,6 +1565,13 @@ mod tests {
 
     fn parse(toml_text: &str) -> Config {
         toml::from_str(toml_text).expect("config parses")
+    }
+
+    /// The GPU worldgen setting is gone; configs written while it existed must keep loading.
+    #[test]
+    fn a_config_with_the_removed_gpu_accel_key_still_loads() {
+        let config = parse("gpu-accel = true\nthreads = 3\n");
+        assert_eq!(config.threads, Some(3));
     }
 
     #[test]

@@ -54,8 +54,6 @@
     batchLinger: $('#batchLingerInput'),
     maxConnections: $('#maxConnectionsInput'),
     lightingPool: $('#lightingPoolInput'),
-    gpuAccel: $('#gpuAccelInput'),
-    gpuAccelHint: $('#gpuAccelHint'),
     saveSettings: $('#saveSettingsButton'),
     snapshot: $('#snapshotButton'),
     footerHint: $('#footerHint'),
@@ -306,7 +304,6 @@
       batchLingerMs: Math.max(0, p(el.batchLinger, 2)),
       maxConnections: Math.max(0, p(el.maxConnections, 4096)),
       lightingPool: Boolean(el.lightingPool?.checked),
-      gpuAccel: el.gpuAccel ? Boolean(el.gpuAccel.checked) : true,
     };
     try { await invoke('start_server', { options }); }
     catch (err) { setPhase('stopped'); toast(errorText(err)); }
@@ -456,25 +453,11 @@
     if (el.batchLinger && info.batchLingerMs !== undefined) el.batchLinger.value = String(info.batchLingerMs);
     if (el.maxConnections && info.maxConnections !== undefined) el.maxConnections.value = String(info.maxConnections);
     if (el.lightingPool) el.lightingPool.checked = Boolean(info.lightingPool);
-    if (el.gpuAccel && info.gpuAccel !== undefined) el.gpuAccel.checked = Boolean(info.gpuAccel);
-    if (el.gpuAccelHint && info.gpuPluginLoaded === false) {
-      el.gpuAccelHint.textContent = 'plugins/native/ferrite_gpu_worldgen.dll 미감지 · CPU/AVX2 자동 폴백';
-    }
     if (el.footerHint) el.footerHint.textContent = `Minecraft Java 26.3 · protocol ${info.protocol}`;
     if (info.logLanguage && !window.FerriteI18n?.saved?.()) {
       window.FerriteI18n?.applyLang(info.logLanguage, false);
     }
   }).catch(() => {});
-
-  if (el.gpuAccel) {
-    el.gpuAccel.addEventListener('change', async () => {
-      const enabled = Boolean(el.gpuAccel.checked);
-      try {
-        await invoke('set_gpu_accel', { enabled });
-        toast(enabled ? 'GPU 가속이 활성화되었습니다.' : 'GPU 가속이 비활성화되었습니다 (CPU/AVX2 폴백).');
-      } catch (_) {}
-    });
-  }
 
   if (el.saveSettings) {
     el.saveSettings.addEventListener('click', async () => {
@@ -494,7 +477,6 @@
         batchLingerMs: Math.max(0, p(el.batchLinger, 2)),
         maxConnections: Math.max(0, p(el.maxConnections, 4096)),
         lightingPool: Boolean(el.lightingPool?.checked),
-        gpuAccel: el.gpuAccel ? Boolean(el.gpuAccel.checked) : true,
       };
       try {
         await invoke('save_settings', { options });

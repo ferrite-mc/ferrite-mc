@@ -21,7 +21,6 @@
       lblCompression: '청크 압축 방식', subCompression: '저장소 압축 코덱 선택',
       lblThreads: '워커 스레드 수',
       lblLight: '병렬 라이팅 풀', subLight: 'ScalableLux 스타일 멀티스레드 조명 계산',
-      lblGpu: 'GPU 가속 (월드젠 · 폭발)', subGpu: 'wgpu 컴퓨트 셰이더 사용 · 끄면 CPU/AVX2 폴백 (실시간 전환)',
       lblThreshold: '압축 임계값 (Bytes)', subThreshold: '-1 = 끔, 0 = 모든 패킷 압축',
       lblLevel: 'libdeflate 압축 레벨', subLevel: '1 (최고 속도) ~ 12 (최대 압축)',
       lblSkip: '비압축 패킷 폴백', subSkip: '압축 시 오히려 커지는 패킷은 원본 전송',
@@ -55,7 +54,6 @@
       lblCompression: 'Chunk compression', subCompression: 'Storage compression codec',
       lblThreads: 'Worker threads',
       lblLight: 'Parallel lighting pool', subLight: 'ScalableLux-style multithreaded chunk relighting',
-      lblGpu: 'GPU Acceleration (Worldgen · TNT)', subGpu: 'Uses wgpu compute shaders · off = CPU/AVX2 fallback (live)',
       lblThreshold: 'Compression threshold (bytes)', subThreshold: '-1 = off, 0 = compress every packet',
       lblLevel: 'libdeflate level', subLevel: '1 (fastest) to 12 (max compression)',
       lblSkip: 'Incompressible fallback', subSkip: 'Send the packet uncompressed when compression would grow it',
@@ -89,7 +87,6 @@
       lblCompression: 'チャンク圧縮方式', subCompression: 'ストレージ圧縮コーデック',
       lblThreads: 'ワーカースレッド数',
       lblLight: '並列ライティングプール', subLight: 'ScalableLux 方式のマルチスレッド照明計算',
-      lblGpu: 'GPU アクセラレーション (生成・爆発)', subGpu: 'wgpu コンピュートシェーダー · オフ時は CPU/AVX2 フォールバック (リアルタイム)',
       lblThreshold: '圧縮しきい値 (バイト)', subThreshold: '-1 = オフ、0 = 全パケットを圧縮',
       lblLevel: 'libdeflate 圧縮レベル', subLevel: '1 (最速) ～ 12 (最大圧縮)',
       lblSkip: '非圧縮フォールバック', subSkip: '圧縮でサイズが増えるパケットは元のまま送信',
@@ -123,7 +120,6 @@
       lblCompression: '区块压缩方式', subCompression: '存储压缩编解码器',
       lblThreads: '工作线程数',
       lblLight: '并行光照池', subLight: 'ScalableLux 风格多线程光照计算',
-      lblGpu: 'GPU 加速 (世界生成 · 爆炸)', subGpu: '使用 wgpu 计算着色器 · 关闭回退 CPU/AVX2 (实时切换)',
       lblThreshold: '压缩阈值 (字节)', subThreshold: '-1 = 关闭，0 = 压缩所有数据包',
       lblLevel: 'libdeflate 压缩级别', subLevel: '1 (最快) ～ 12 (最大压缩)',
       lblSkip: '不可压缩回退', subSkip: '压缩后反而变大的数据包按原样发送',
@@ -157,7 +153,6 @@
       lblCompression: 'Compresión de chunks', subCompression: 'Códec de compresión de almacenamiento',
       lblThreads: 'Hilos de trabajo',
       lblLight: 'Pool de iluminación paralela', subLight: 'Cálculo de luz multihilo estilo ScalableLux',
-      lblGpu: 'Aceleración GPU (mundo · TNT)', subGpu: 'Shaders wgpu · apagado = CPU/AVX2 (en vivo)',
       lblThreshold: 'Umbral de compresión (bytes)', subThreshold: '-1 = apagado, 0 = comprimir todos los paquetes',
       lblLevel: 'Nivel libdeflate', subLevel: '1 (más rápido) a 12 (máxima compresión)',
       lblSkip: 'Fallback incompresible', subSkip: 'Envía el paquete sin comprimir si la compresión lo agranda',
@@ -260,8 +255,6 @@
     text('label[for="threadsInput"]', t.lblThreads);
     text('label[for="lightingPoolInput"]', t.lblLight);
     text('label[for="lightingPoolInput"] + span', t.subLight);
-    text('label[for="gpuAccelInput"]', t.lblGpu);
-    text('label[for="gpuAccelInput"] + span', t.subGpu);
 
     text('label[for="compressionThresholdInput"]', t.lblThreshold);
     text('label[for="compressionThresholdInput"] + span', t.subThreshold);

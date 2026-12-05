@@ -28,58 +28,6 @@ pub const ENTRY_SYMBOL: &[u8] = b"ferrite_plugin_entry\0";
 /// Optional symbol exported by C-ABI v2 dynamic plugins for extended hooks and host callbacks.
 pub const ENTRY_SYMBOL_V2: &[u8] = b"ferrite_plugin_entry_v2\0";
 
-/// Optional C-ABI GPU worldgen batch symbol exported by `ferrite-gpu-worldgen`.
-pub const GPU_WORLDGEN_BATCH_SYMBOL: &[u8] = b"ferrite_gpu_generate_density_batch\0";
-/// Optional C-ABI Mega-TNT batch raycast symbol exported by `ferrite-gpu-worldgen` v0.4.0+.
-pub const GPU_EXPLODE_BATCH_SYMBOL: &[u8] = b"ferrite_gpu_explode_batch\0";
-
-/// Chunk coordinate pair passed across the GPU worldgen C-ABI boundary.
-#[repr(C)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct GpuChunkCoord {
-    /// Chunk X.
-    pub cx: i32,
-    /// Chunk Z.
-    pub cz: i32,
-}
-
-/// Explosion descriptor passed across the GPU Mega-TNT C-ABI boundary.
-#[repr(C)]
-#[derive(Clone, Copy, Debug)]
-pub struct GpuExplosionSpec {
-    /// Origin X.
-    pub ox: f32,
-    /// Origin Y.
-    pub oy: f32,
-    /// Origin Z.
-    pub oz: f32,
-    /// Explosion power.
-    pub power: f32,
-}
-
-/// Function pointer signature for `ferrite_gpu_generate_density_batch`.
-pub type GpuWorldgenBatchFn = unsafe extern "C" fn(
-    seed: u64,
-    dimension: u32,
-    coords_ptr: *const GpuChunkCoord,
-    chunk_count: usize,
-    min_y: i32,
-    cell_w: u32,
-    cell_h: u32,
-    cells_y: u32,
-    sea_level: i32,
-    out_densities: *mut f32,
-    out_classes: *mut u32,
-) -> i32;
-
-/// Function pointer signature for `ferrite_gpu_explode_batch` (`1,352` rays per explosion).
-pub type GpuExplodeBatchFn = unsafe extern "C" fn(
-    seed: u64,
-    specs_ptr: *const GpuExplosionSpec,
-    explosion_count: usize,
-    out_reaches: *mut f32,
-) -> i32;
-
 /// Maximum command reply buffer allocated per C-ABI `on_command` call.
 const COMMAND_REPLY_CAP: usize = 4096;
 
@@ -930,8 +878,6 @@ struct DynamicPluginInstance {
     meta: LoadedDynamicPlugin,
     vtable: FerritePluginVTable,
     vtable_v2: Option<FerritePluginVTableV2>,
-    gpu_worldgen: Option<GpuWorldgenBatchFn>,
-    gpu_explode: Option<GpuExplodeBatchFn>,
     source_mtime: Option<SystemTime>,
     staged_path: Option<PathBuf>,
     disabled: bool,
@@ -1085,18 +1031,6 @@ impl DynamicPluginManager {
         // If a plugin with the same name is already loaded, disable and replace it atomically.
         self.unload_by_name(&name);
 
-        let gpu_worldgen: Option<GpuWorldgenBatchFn> = unsafe {
-            library
-                .get::<GpuWorldgenBatchFn>(GPU_WORLDGEN_BATCH_SYMBOL)
-                .ok()
-                .map(|sym| *sym)
-        };
-        let gpu_explode: Option<GpuExplodeBatchFn> = unsafe {
-            library
-                .get::<GpuExplodeBatchFn>(GPU_EXPLODE_BATCH_SYMBOL)
-                .ok()
-                .map(|sym| *sym)
-        };
         if let Some(v2) = &vtable_v2
             && let Some(on_host_ready) = v2.on_host_ready
         {
@@ -1126,8 +1060,6 @@ impl DynamicPluginManager {
                 meta: meta.clone(),
                 vtable,
                 vtable_v2,
-                gpu_worldgen,
-                gpu_explode,
                 source_mtime,
                 staged_path: staged_guard.0.take(),
                 disabled: false,
@@ -1329,85 +1261,12 @@ impl DynamicPluginManager {
                 meta: meta.clone(),
                 vtable,
                 vtable_v2,
-                gpu_worldgen: None,
-                gpu_explode: None,
                 source_mtime: None,
                 staged_path: None,
                 disabled: false,
                 library: None,
             });
         Ok(meta)
-    }
-
-    /// Returns whether a loaded plugin exports the GPU worldgen batch symbol.
-    pub fn has_gpu_worldgen(&self) -> bool {
-        let guard = self.plugins.lock().unwrap_or_else(|p| p.into_inner());
-        guard
-            .iter()
-            .any(|p| !p.disabled && p.gpu_worldgen.is_some())
-    }
-
-    /// Runs the plugin's GPU density batch. Returns `(densities, block_classes)` or `None` when no
-    /// GPU plugin is loaded or the dispatch failed (the caller then uses the CPU generator).
-    #[allow(clippy::too_many_arguments)]
-    pub fn gpu_generate_density_batch(
-        &self,
-        seed: u64,
-        dimension: u32,
-        coords: &[GpuChunkCoord],
-        min_y: i32,
-        cell_w: u32,
-        cell_h: u32,
-        cells_y: u32,
-        sea_level: i32,
-    ) -> Option<(Vec<f32>, Vec<u32>)> {
-        if coords.is_empty() || cell_w == 0 {
-            return None;
-        }
-        let guard = self.plugins.lock().unwrap_or_else(|p| p.into_inner());
-        let func = guard
-            .iter()
-            .find_map(|p| if p.disabled { None } else { p.gpu_worldgen })?;
-        let cells_x = (16 / cell_w + 1) as usize;
-        let total = coords
-            .len()
-            .checked_mul(cells_x * cells_x * cells_y as usize)?;
-        let mut densities = vec![0.0f32; total];
-        let mut classes = vec![0u32; total];
-        // SAFETY: the symbol was resolved from a library kept alive by this manager, and the
-        // buffers hold `chunk_count * cells` elements as the C ABI requires.
-        let rc = unsafe {
-            func(
-                seed,
-                dimension,
-                coords.as_ptr(),
-                coords.len(),
-                min_y,
-                cell_w,
-                cell_h,
-                cells_y,
-                sea_level,
-                densities.as_mut_ptr(),
-                classes.as_mut_ptr(),
-            )
-        };
-        (rc == 0).then_some((densities, classes))
-    }
-
-    /// Dispatches a Mega-TNT batch (>= 16 simultaneous explosions) to `ferrite-gpu-worldgen` v0.4.0+.
-    /// Returns `None` if unavailable so the caller runs the CPU explosion path.
-    pub fn gpu_explode_batch(&self, seed: u64, specs: &[GpuExplosionSpec]) -> Option<Vec<f32>> {
-        if specs.len() < 16 {
-            return None;
-        }
-        let guard = self.plugins.lock().unwrap_or_else(|p| p.into_inner());
-        let func = guard
-            .iter()
-            .find_map(|p| if p.disabled { None } else { p.gpu_explode })?;
-        let mut out = vec![0.0f32; specs.len().checked_mul(1352)?];
-        // SAFETY: as above; `out` holds 1,352 rays per explosion.
-        let rc = unsafe { func(seed, specs.as_ptr(), specs.len(), out.as_mut_ptr()) };
-        (rc == 0).then_some(out)
     }
 
     /// Returns whether zero dynamic plugins are loaded.

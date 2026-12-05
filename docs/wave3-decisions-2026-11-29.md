@@ -17,3 +17,7 @@ Not applied, with reasons:
   benefit in the existing benches (`docs/bench-2026-11-29.md`); not applied without a profile.
 - **METRICS-GPU-AVX2**, **GPU-WORLDGEN-***: telemetry for a GUI and the optional GPU plugin ABI;
   the GPU plugin crate is not part of this repository.
+
+> 2026-12-05: the GPU worldgen plugin, its host bridge (`game::gpu_worldgen`), the `gpu-accel` setting and
+> `--gpu-accel` flags, the GUI switch and the C-ABI symbols in `ferrite-dynamic-plugins` were removed. Old
+> config files that still carry `gpu-accel` keep loading (the top-level table ignores unknown keys).

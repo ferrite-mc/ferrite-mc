@@ -61,8 +61,6 @@ struct ServerInfo {
     compression: CompressionMode,
     threads: usize,
     lighting_pool: bool,
-    gpu_accel: bool,
-    gpu_plugin_loaded: bool,
     compression_threshold: i32,
     compression_level: u32,
     skip_incompressible: bool,
@@ -96,8 +94,6 @@ fn server_info(state: State<'_, GuiState>) -> ServerInfo {
         compression: defaults.compression,
         threads: defaults.threads.unwrap_or(0),
         lighting_pool: defaults.lighting_pool,
-        gpu_accel: defaults.gpu_accel,
-        gpu_plugin_loaded: ferrite_server::game::gpu_worldgen::is_plugin_loaded(),
         compression_threshold: defaults.compression_threshold,
         compression_level: defaults.compression_level,
         skip_incompressible: defaults.skip_incompressible,
@@ -163,12 +159,6 @@ fn send_command(command: String, state: State<'_, GuiState>) -> Result<(), Strin
         .map_err(|_| "서버에 명령을 전달하지 못했습니다.".to_owned())
 }
 
-#[tauri::command]
-fn set_gpu_accel(enabled: bool) -> bool {
-    ferrite_server::game::gpu_worldgen::set_enabled(enabled);
-    ferrite_server::game::gpu_worldgen::is_enabled()
-}
-
 /// Switches the live GUI and server log language without restarting the server.
 #[tauri::command]
 fn set_log_language(lang: String, state: State<'_, GuiState>) -> Result<String, String> {
@@ -215,9 +205,6 @@ fn save_settings(options: LaunchOptions, state: State<'_, GuiState>) -> Result<(
     }
     if let Some(lp) = options.lighting_pool {
         table.insert("lighting-pool".into(), toml::Value::Boolean(lp));
-    }
-    if let Some(gpu) = options.gpu_accel {
-        table.insert("gpu-accel".into(), toml::Value::Boolean(gpu));
     }
     if let Some(thr) = options.compression_threshold {
         table.insert(
@@ -577,7 +564,6 @@ pub(super) fn run() -> anyhow::Result<()> {
             start_server,
             stop_server,
             send_command,
-            set_gpu_accel,
             set_log_language,
             save_settings,
             create_snapshot,
