@@ -20,7 +20,7 @@ import matplotlib.pyplot as plt
 from matplotlib import ticker
 
 ROOT = Path(__file__).resolve().parent.parent
-OUT = ROOT / "docs" / "perf" / "2026-12-02"
+OUT = ROOT / "docs" / "perf" / "2026-12-05"
 HISTORICAL = ROOT / "docs" / "perf" / "2026-12-01"
 
 INK = "#0f172a"
@@ -118,22 +118,22 @@ def bots():
     fig.subplots_adjust(left=0.17, right=0.985, top=0.82, bottom=0.12, wspace=0.62)
 
     mspt = [
-        ("100 · superflat", 0.524),
-        ("100 · fixture", 1.927),
-        ("400 · superflat", 1.974),
-        ("400 · fixture", 4.424),
+        ("100 · superflat", 0.574),
+        ("100 · fixture", 1.988),
+        ("400 · superflat", 1.871),
+        ("400 · fixture", 4.911),
     ]
     join = [
-        ("100 · superflat", 3.540),
-        ("100 · fixture", 3.654),
-        ("400 · superflat", 3.853),
-        ("400 · fixture", 3.905),
+        ("100 · superflat", 3.507),
+        ("100 · fixture", 3.626),
+        ("400 · superflat", 3.872),
+        ("400 · fixture", 3.951),
     ]
     rss = [
-        ("100 · superflat", 146.6),
-        ("100 · fixture", 230.3),
-        ("400 · superflat", 265.2),
-        ("400 · fixture", 432.4),
+        ("100 · superflat", 142.9),
+        ("100 · fixture", 222.6),
+        ("400 · superflat", 312.8),
+        ("400 · fixture", 443.3),
     ]
 
     hbars(axes[0], [n for n, _ in mspt], [v for _, v in mspt], FER, lambda v: f"{v:.3f} ms")
@@ -148,8 +148,9 @@ def bots():
     fig.text(
         0.01,
         0.005,
-        "Ferrite v1.0.0 @ 076d766b · `bots` 30 s walk, 2026-12-02 rerun · 100/100 and 400/400 joined "
-        "and walked to the deadline · cache hit 98.0–99.9% · shared host, 1-min load 6.9–10.0",
+        "Ferrite v0.5.0 pre-release @ 15d4f950 · `bots` 30 s walk, 2026-12-05 rerun · 100/100 "
+        "and 400/400 joined and walked to the deadline · cache hit 98.0–99.9% · shared host, "
+        "1-min load 7.7–15.4",
         fontsize=7.5,
         color=MUTED,
     )
@@ -161,9 +162,9 @@ def worldgen():
     fig.subplots_adjust(left=0.09, right=0.96, top=0.82, bottom=0.16, wspace=0.3)
 
     series = [
-        ("Overworld", [1, 2, 4, 8, 12], [24.8, 47.9, 82.6, 114.1, 126.5], ORANGE, "o"),
-        ("Nether", [1, 4, 12], [51.8, 156.4, 241.4], BLUE, "s"),
-        ("The End", [1, 4, 12], [373.6, 885.7, 1_751.2], TEAL, "D"),
+        ("Overworld", [1, 2, 4, 8, 12], [17.1, 32.7, 56.9, 80.3, 87.4], ORANGE, "o"),
+        ("Nether", [1, 4, 12], [42.8, 132.9, 202.6], BLUE, "s"),
+        ("The End", [1, 4, 12], [348.3, 999.6, 1_657.1], TEAL, "D"),
     ]
     all_values = [v for _, _, vs, _, _ in series for v in vs]
     for label, xs, ys, color, marker in series:
@@ -185,15 +186,15 @@ def worldgen():
     axes[0].legend(frameon=False, loc="lower right", fontsize=8)
 
     labels = ["Overworld", "Nether", "The End"]
-    values = [126.5, 241.4, 1_751.2]
+    values = [82.6, 202.6, 1_657.1]
     hbars(axes[1], labels, values, [ORANGE, BLUE, TEAL], lambda v: f"{v:,.1f} chunks/s", log=True)
     frame(axes[1], "At 12 threads — chunks/s (log)")
 
     fig.text(
         0.01,
         0.005,
-        "Ferrite v1.0.0 @ 076d766b · `worldgen_bench`, full 26.3 features + 20 structures, seed 12345, "
-        "2026-12-02 rerun · 256 chunks × 5 reps · shared host (load rising)",
+        "Ferrite v0.5.0 pre-release @ 15d4f950 · `worldgen_bench`, full 26.3 features + 20 structures, "
+        "seed 12345, 2026-12-05 rerun · 256 chunks × 5 reps · shared host (1-min load 4.7–15.4)",
         fontsize=7.5,
         color=MUTED,
     )
@@ -236,19 +237,19 @@ def hotpaths():
     fig.subplots_adjust(left=0.17, right=0.985, top=0.8, bottom=0.18, wspace=0.85)
 
     fworld = [
-        ("Full flush · 64 chunks", 54.19),
-        ("Incremental · 4/64", 1.17),
-        ("Full decode", 1.11),
+        ("Full flush · 64 chunks", 54.01),
+        ("Incremental · 4/64", 1.26),
+        ("Full decode", 1.06),
         ("Cold load", 0.19),
     ]
     hbars(axes[0], [n for n, _ in fworld], [v for _, v in fworld], FER, lambda v: f"{v:.2f} ms", log=True)
     frame(axes[0], ".fworld latency (ms, log)")
 
-    fanout = [("Before · per socket", 62.55), ("After · SharedFrame", 0.33)]
+    fanout = [("Before · per socket", 70.40), ("After · SharedFrame", 0.30)]
     hbars(axes[1], [n for n, _ in fanout], [v for _, v in fanout], [GRAY, FER], lambda v: f"{v:.2f} ms", log=True)
     frame(axes[1], "Chunk fan-out (ms, log)")
 
-    units = [("Heightmap", 16.7), ("Lazy DDA ray", 0.0404)]
+    units = [("Heightmap", 16.4), ("Lazy DDA ray", 0.0406)]
     hbars(
         axes[2],
         [n for n, _ in units],
@@ -262,8 +263,8 @@ def hotpaths():
     fig.text(
         0.01,
         0.005,
-        "Ferrite v1.0.0 @ 076d766b · `flush_bench`, `SharedFrame` 200-player broadcast (62.55 ms → "
-        "0.33 ms, 189.1×) and chunk heightmap / raycast, 2026-12-02 rerun",
+        "Ferrite v0.5.0 pre-release @ 15d4f950 · `flush_bench`, `SharedFrame` 200-player broadcast "
+        "(70.40 ms → 0.30 ms, 234.4×) and chunk heightmap / raycast, 2026-12-05 rerun",
         fontsize=7.5,
         color=MUTED,
     )

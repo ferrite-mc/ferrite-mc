@@ -1,0 +1,11 @@
+2026-12-05T19:08:43Z start: 12 cpus, load 4.74 5.22 4.89
+2026-12-05T19:09:29Z flush_bench exit=0 load=6.11 5.48 4.99
+2026-12-05T19:15:25Z worldgen_bench exit=0 load=10.31 8.46 6.36
+2026-12-05T19:15:58Z bots 100 SUPERFLAT exit=0 load=7.72 8.01 6.28
+2026-12-05T19:16:32Z bots 100 FIXTURE exit=0 load=8.41 8.14 6.39
+2026-12-05T19:17:07Z bots 400 SUPERFLAT exit=0 load=11.51 8.92 6.72
+2026-12-05T19:17:42Z bots 400 FIXTURE exit=0 load=15.42 10.22 7.23
+2026-12-05T19:17:43Z status_load seq exit=0 load=15.42 10.22 7.23
+2026-12-05T19:17:43Z status_load pipe exit=0 load=15.42 10.22 7.23
+2026-12-05T19:24:10Z criterion exit=0 load=5.46 7.62 7.16
+2026-12-05T19:24:10Z done

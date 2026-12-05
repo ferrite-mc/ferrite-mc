@@ -1,7 +1,7 @@
 # Next-Wave Algorithmic & Structural Optimization Blueprint (Agent Handoff)
 
 This document captures the remaining large architectural & algorithmic optimizations identified
-across `ferrite-mc` 2.0.0 after landing the v3 hotpath, `survival_tick`, `shared_moves`,
+across `ferrite-mc` 0.5.0 after landing the v3 hotpath, `survival_tick`, `shared_moves`,
 `Outbound::SharedBatch`, `explosion.rs` direct-mapped cache, `redstone.rs` `FxMap`, and
 `FworldStore` `RwLock` patches.
 

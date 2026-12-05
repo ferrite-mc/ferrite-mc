@@ -631,14 +631,20 @@ async fn end_portal_moves_player_to_obsidian_platform() {
         },
     ));
     let mut bot = Bot::join(addr, "EndTraveler").await;
-    source
-        .set_block(
-            0,
-            65,
-            0,
-            u32::from(ferrite_data::blocks::default_state("minecraft:end_portal").unwrap()),
-        )
-        .unwrap();
+    // The chunk can be between loads right after the join; retry until the source holds it.
+    let portal = u32::from(ferrite_data::blocks::default_state("minecraft:end_portal").unwrap());
+    let mut placed = false;
+    for _ in 0..400 {
+        if source.set_block(0, 65, 0, portal).is_ok() {
+            placed = true;
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    }
+    assert!(
+        placed,
+        "the portal block is placed once the chunk is loaded"
+    );
     let packet = tokio::time::timeout(std::time::Duration::from_secs(60), bot.until(Respawn::ID))
         .await
         .expect("end portal travel");
@@ -686,14 +692,21 @@ async fn four_crystals_respawn_the_dragon_through_the_full_sequence() {
     let mut stages = Stages::new("four_crystals_respawn", &world);
     let mut bot = Bot::join(addr, "Respawner").await;
     stages.mark("joined");
-    source
-        .set_block(
-            0,
-            65,
-            0,
-            u32::from(ferrite_data::blocks::default_state("minecraft:end_portal").unwrap()),
-        )
-        .unwrap();
+    // The chunk can be between loads right after the join; retry until the source holds it.
+    let portal =
+        u32::from(ferrite_data::blocks::default_state("minecraft:end_portal").expect("end portal"));
+    let mut placed = false;
+    for _ in 0..400 {
+        if source.set_block(0, 65, 0, portal).is_ok() {
+            placed = true;
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    }
+    assert!(
+        placed,
+        "the portal block is placed once the chunk is loaded"
+    );
     let packet = tokio::time::timeout(std::time::Duration::from_secs(60), bot.until(Respawn::ID))
         .await
         .expect("end portal travel");

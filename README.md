@@ -1,12 +1,12 @@
 <div align="center">
 
-# Ferrite `v2.0.0`
+# Ferrite `v0.5.0` (pre-release)
 
 **A Pure-Rust Minecraft Java 26.3 Server with Folia-Style Regionized Multithreading**  
 <sub>Eliminating the single-threaded tick bottleneck with a parallel native Rust core, worldgen, lighting pool, `.fworld` storage, and plugin host.</sub>
 
 <p>
-  <img src="https://img.shields.io/badge/Release-v2.0.0-ef4444?style=flat-square" alt="Release v2.0.0">
+  <img src="https://img.shields.io/badge/Release-v0.5.0%20pre--release-ef4444?style=flat-square" alt="Release v0.5.0 pre-release">
   <img src="https://img.shields.io/badge/Rust-Edition%202024-f97316?style=flat-square&logo=rust" alt="Rust Edition 2024">
   <img src="https://img.shields.io/badge/Minecraft-26.3%20(Protocol%20777)-22c55e?style=flat-square" alt="Minecraft 26.3">
   <img src="https://img.shields.io/badge/Worldgen-Pure%20Rust-ea580c?style=flat-square" alt="Pure Rust Worldgen">
@@ -15,7 +15,7 @@
 </p>
 
 <p>
-  <a href="#-v100-benchmarks-2026-12-02-rerun">Benchmarks</a> ·
+  <a href="#-v050-pre-release-benchmarks-2026-12-05-rerun">Benchmarks</a> ·
   <a href="#-vanilla-263-worldgen-oracle-parity">Worldgen Parity</a> ·
   <a href="#-core-architecture--features">Features</a> ·
   <a href="#-quick-start">Quick Start</a> ·
@@ -29,26 +29,21 @@
 
 ---
 
-## ⚡ v1.0.0 Benchmarks (`2026-12-02` rerun)
+## ⚡ v0.5.0 (pre-release) Benchmarks (`2026-12-05` rerun)
 
 > Host: shared 12-vCPU Intel Xeon Platinum 8358 (`2.60 GHz`), 62 GiB RAM, Linux, OpenJDK
-> `25.0.5.1`, `rustc` Edition 2024 (`release`, `lto = "fat"`, `mimalloc`). Every number below was
-> measured on `076d766b` with the harnesses in this repository; the 1-minute load average moved
-> between 4.6 and 11.0 during the run, so compare columns inside a run, not across reports.
-> Full report: [2026-12-02 benchmark report](docs/perf/2026-12-02/README.md) ·
-> raw logs: [`docs/perf/2026-12-02/raw/`](docs/perf/2026-12-02/raw/).
->
-> **2.0.0 (`2026-12-05`):** these runtime numbers were not rerun for 2.0.0; they still describe
-> the same engine and carry the 1.0.0 commit that produced them. The only 2.0.0 performance change
-> with a measured number is the worldgen data parse (**96.6 s → 5.4 s, 17.9×**, debug):
-> `parse_placed` and `read_json` are memoised per data root, so the server's 2,726 biome-feature
-> entries are parsed once (211 distinct features) instead of once per biome entry. See the
-> [2.0.0 release notes](docs/release-notes-v2.0.0.md).
+> `25.0.5.1`, `rustc` Edition 2024 (`release`, `lto = "fat"`, `codegen-units = 1`, `mimalloc`).
+> Every harness in this repository was rerun on `15d4f950` for this pre-release. The host was
+> **not quiet**: the 1-minute load average was `4.74` at the start, peaked at `15.42` during the
+> 400-bot runs, and was `5.46` when `criterion` finished, so absolute values move between
+> reports. Compare rows inside this run, or read them as indicative only.
+> Full report: [2026-12-05 benchmark report](docs/perf/2026-12-05/README.md) ·
+> raw logs: [`docs/perf/2026-12-05/raw/`](docs/perf/2026-12-05/raw/).
 
-### 1) Bot concurrency (`bots`, 30 s walk)
+### 1) Bot concurrency (`bots`, 30 s walk, `view=10`)
 
 <p align="center">
-  <img src="docs/perf/2026-12-02/bench-bots.png" alt="Ferrite bot concurrency: join p50, average MSPT and peak RSS" width="100%">
+  <img src="docs/perf/2026-12-05/bench-bots.png" alt="Ferrite bot concurrency: join p50, average MSPT and peak RSS" width="100%">
 </p>
 
 All runs joined and walked to the deadline (100/100, 400/400) with a **98.0–99.9%** cache hit
@@ -56,50 +51,65 @@ rate.
 
 | Bots | World | Join `p50` / `p99` | Avg MSPT | MSPT `p99` | Peak RSS |
 |---:|---|---:|---:|---:|---:|
-| 100 | superflat | 3.540 / 9.923 ms | **0.524 ms** | 0.834 ms | 146.6 MiB |
-| 100 | fixture | 3.654 / 7.873 ms | **1.927 ms** | 11.778 ms | 230.3 MiB |
-| 400 | superflat | 3.853 / 12.176 ms | **1.974 ms** | 10.464 ms | 265.2 MiB |
-| 400 | fixture | 3.905 / 12.689 ms | **4.424 ms** | 14.592 ms | 432.4 MiB |
+| 100 | superflat | 3.507 / 5.077 ms | **0.574 ms** | 0.917 ms | 142.9 MiB |
+| 100 | fixture | 3.626 / 5.568 ms | **1.988 ms** | 9.709 ms | 222.6 MiB |
+| 400 | superflat | 3.872 / 14.721 ms | **1.871 ms** | 8.270 ms | 312.8 MiB |
+| 400 | fixture | 3.951 / 15.516 ms | **4.911 ms** | 15.650 ms | 443.3 MiB |
 
-Join `p50` stays at 3.5–3.9 ms from 100 to 400 bots. The 800-bot run was not repeated; its latest
-figures (`4.848 / 4.893 ms`) remain in [the backlog](docs/BACKLOG.md).
+Join `p50` stays at 3.5–4.0 ms from 100 to 400 bots, inside the 2026-12-02 spread
+(3.5–3.9 ms). The fixture row at 400 bots is 11% above that run (4.911 vs 4.424 ms) while
+superflat at 400 bots is 5% below it (1.871 vs 1.974 ms); the host load rose from 7.7 to 15.4
+across these four runs, so **no tick-time change is claimed**. The 800-bot run was not repeated;
+its latest figures (`4.848 / 4.893 ms`) remain in [the backlog](docs/BACKLOG.md).
 
 ### 2) Worldgen (`worldgen_bench`, 256 chunks × 5 reps)
 
 <p align="center">
-  <img src="docs/perf/2026-12-02/bench-worldgen.png" alt="Ferrite worldgen thread scaling and 12-thread throughput" width="100%">
+  <img src="docs/perf/2026-12-05/bench-worldgen.png" alt="Ferrite worldgen thread scaling and 12-thread throughput" width="100%">
 </p>
 
 Pure-Rust generation with the full 26.3 feature set and 20 structures: the Overworld goes from
-**24.8 to 126.5 chunks/s** between 1 and 12 threads (5.10×), with **241.4 chunks/s** in the
-Nether and **1,751.2 chunks/s** in the End at 12 threads. Throughput plateaus at 9–12 threads
-(123–127 chunks/s) on this 12-vCPU host.
+**17.1 to 87.4 chunks/s** between 1 and 12 threads (5.10×) at 42.5% efficiency, with
+**202.6 chunks/s** in the Nether and **1,657.1 chunks/s** in the End at 12 threads. 11 threads
+is the fastest point (`89.0 chunks/s`), so this run saturates from 9 threads on. The host was
+loaded, so the absolute values sit below the quiet 2026-12-02 run (24.8 → 126.5 chunks/s); the
+scaling shape, not the level, is the comparable part.
 
 ### 3) Storage and hot paths (`flush_bench`)
 
 | Benchmark | Measured result |
 |---|---|
-| Anvil serial Zlib / LZ4 (64 chunks) | 62.88 ms / 54.15 ms |
-| Anvil 4-region parallel Zlib / LZ4 | 61.44 ms / 58.07 ms |
-| `.fworld` v3 LZ4 full / incremental (4/64) / cold load / decode | **54.19 ms** / **1.17 ms** / **0.19 ms** / 1.11 ms |
-| 200-player chunk fan-out (`SharedFrame`) | 62.55 ms → **0.33 ms** (**189.1×**) |
-| 1,000× chunk heightmaps | **16.7 µs/chunk** |
-| 50,000× lazy DDA raycast | **40.4 ns/ray** |
+| Anvil serial Zlib / LZ4 (64 chunks) | 60.38 ms / 51.86 ms |
+| Anvil 4-region parallel Zlib / LZ4 | 59.60 ms / 53.90 ms |
+| `.fworld` v3 LZ4 full / incremental (4/64) / cold load / decode | **54.01 ms** / **1.26 ms** / **0.19 ms** / 1.06 ms |
+| `.fworld` v3 Zlib full / incremental / cold load / decode | 48.14 ms / 1.91 ms / 0.18 ms / 2.32 ms |
+| 200-player chunk fan-out (`SharedFrame`) | 70.40 ms → **0.30 ms** (**234.4×**) |
+| 1,000× chunk heightmaps | **16.4 µs/chunk** |
+| 50,000× lazy DDA raycast | **40.6 ns/ray** |
 
-The parallel Anvil LZ4 row is slower than serial in this run (58.07 vs 54.15 ms) while the
-2026-12-01 run measured 34.08 ms; the shared host was loaded, so it is reported as measured and
-not as a regression.
+Parallel Anvil LZ4 (53.90 ms) is again slower than serial (51.86 ms) in this run, as in
+2026-12-02 (58.07 vs 54.15 ms); with a loaded host it is reported as measured and not as a
+regression. The 48-chunk worldgen row in the same harness measured `99.0 chunks/s` at 12 threads
+(18.0 → 99.0, 5.49×); its Nether row (`34.2 chunks/s`) is starved against the 128-chunk run
+(`202.6 chunks/s`) and is not used.
 
 ### 4) Status listener (`status_load`, 2,000 connections)
 
 | Mode | Throughput | Mean |
 |---|---:|---:|
-| Sequential | 8,435.6 req/s | 118.5 µs |
-| Pipelined | **11,668.1 req/s** | **85.7 µs** |
+| Sequential | 8,547.2 req/s | 117.0 µs |
+| Pipelined | **11,575.7 req/s** | **86.4 µs** |
 
-The external five-way comparison (Folia, Pumpkin, Paper, Vanilla) was **not rerun**: its harness
-is not in this repository. Those columns stay in the historical
-[2026-12-01 report](docs/perf/2026-12-01/README.md), together with the 1.0.0 join/SLP before/after.
+Pipelining is +35.4% over sequential in this run (2026-12-02: +38.3%). The external five-way
+comparison (Folia, Pumpkin, Paper, Vanilla) was **not rerun**: its harness is not in this
+repository. Those columns stay in the historical
+[2026-12-01 report](docs/perf/2026-12-01/README.md), together with the 1.0.0 join/SLP
+before/after.
+
+The only worldgen data change in this pre-release is the parse memo: `every_biome_feature_parses`
+went from **96.6 s to 5.4 s (17.9×, debug)** because `parse_placed` and `read_json` are memoised
+per data root, so the 2,726 biome-feature entries are parsed once (211 distinct features)
+instead of once per biome entry.
 
 ---
 

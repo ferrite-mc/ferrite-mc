@@ -1,12 +1,13 @@
-# Ferrite 2.0.0
+# Ferrite 0.5.0 (pre-release)
 
-> Minecraft Java **26.3 (protocol 777)** server release: the second official release, closing
-> the worldgen oracle gaps, matching vanilla dispenser and bone-meal behaviour, ticking only
-> the simulation distance, reloading plugins live, and parsing worldgen data **17.9×** faster.
+> Minecraft Java **26.3 (protocol 777)** server pre-release: closing the worldgen oracle
+> gaps, matching vanilla dispenser and bone-meal behaviour, ticking only the simulation
+> distance, reloading plugins live, and parsing worldgen data **17.9×** faster.
 
-Released **2026-12-05**, 194 commits after `v1.0.0`. The wire protocol, the `.fworld`
-format (`FWRD` v3) and the configuration keys are unchanged, so a 1.0.0 world upgrades in
-place. Vanilla-generated data is still prepared locally from the official 26.3 jar.
+Released **2026-12-05** as a **pre-release**, 194 commits after the 1.0.0 line. The wire
+protocol, the `.fworld` format (`FWRD` v3) and the configuration keys are unchanged, so a
+world from the 1.0.0/2.0.0 line upgrades in place. Vanilla-generated data is still prepared
+locally from the official 26.3 jar.
 
 ## Highlights
 
@@ -95,20 +96,27 @@ bound.
 
 ## Performance
 
-- **Worldgen data parse (`2026-12-05`).** `parse_placed` and `read_json` are memoised per data
-  root, so the 2,726 biome-feature entries are parsed once (211 distinct features) instead of
-  once per biome entry. `every_biome_feature_parses` went from **96.6 s to 5.4 s (17.9×,
-  debug)**; the server loads the same 2,726 entries per decoration step, so its startup pays
-  that parse once too.
-- **Engine hot paths** measured for 1.0.0 remain unchanged: `.fworld` LZ4 full save 54.19 ms,
-  incremental 1.17 ms, cold load 0.19 ms; 200-player chunk fan-out 62.55 → 0.33 ms
-  (`SharedFrame`); 50,000 lazy DDA rays at 40.4 ns/ray.
-- **Worldgen on the loaded 12-vCPU host (`2026-12-05`)**: Overworld 1T 17.7 ch/s, 12T
-  92.7 ch/s (5.24×, 43.7% efficiency), Nether 12T 206.2 ch/s, End 12T 1,615.2 ch/s. The host
-  was loaded (1-minute load average 10.02 on 12 logical CPUs), so these are indicative only
-  and are not comparable with the quiet 2026-12-02 run (24.8 → 126.5 ch/s Overworld, 5.10×;
-  241.4 Nether; 1,751.2 End at 12 threads). The 2026-12-02 bots, storage, status and join
-  numbers were not rerun for 2.0.0.
+- **Every repository harness was rerun (`2026-12-05`)**, on a loaded shared host (1-minute
+  load average 4.74 → 15.42 during the 400-bot runs → 5.46 at the end). Full report and raw
+  logs: [`docs/perf/2026-12-05/`](perf/2026-12-05/README.md).
+- **Bot concurrency**: 100/400 bots joined and walked all four runs. Average MSPT `0.574 /
+  1.988 / 1.871 / 4.911 ms` (superflat 100/400, fixture 100/400), join `p50` `3.507–3.951 ms`,
+  peak RSS `142.9–443.3 MiB`. Against 2026-12-02 the direction is mixed (+9.5% / -5.2% /
+  +3.2% / +11.0%) while the load rose, so no tick-time change is claimed.
+- **Worldgen**: Overworld `17.1 → 87.4 chunks/s` at 1→12 threads (5.10×, 42.5% efficiency),
+  Nether `202.6 chunks/s`, End `1,657.1 chunks/s` at 12 threads. The absolute values sit below
+  the quiet 2026-12-02 run (24.8 → 126.5 chunks/s) because of the host load; the scaling
+  shape is the comparable part.
+- **Storage**: `.fworld` LZ4 full save `54.01 ms`, incremental `1.26 ms`, cold load
+  `0.19 ms`, full decode `1.06 ms`; Anvil serial Zlib/LZ4 `60.38 / 51.86 ms`, 4-region
+  parallel `59.60 / 53.90 ms` (parallel LZ4 again slower than serial, reported as measured).
+- **Hot paths**: 200-player chunk fan-out `70.40 → 0.30 ms` (`SharedFrame`, 234.4×),
+  1,000 chunk heightmaps at `16.4 µs/chunk`, 50,000 lazy DDA rays at `40.6 ns/ray`.
+- **Status listener**: sequential `8,547.2 req/s`, pipelined `11,575.7 req/s` (+35.4%).
+- **Worldgen data parse**: `parse_placed` and `read_json` are memoised per data root, so the
+  2,726 biome-feature entries are parsed once (211 distinct features) instead of once per biome
+  entry. `every_biome_feature_parses` went from **96.6 s to 5.4 s (17.9×, debug)**; the server
+  loads the same 2,726 entries per decoration step, so its startup pays that parse once too.
 
 ## Known limitations
 
@@ -121,27 +129,27 @@ bound.
   not enforced.
 - **The worldgen oracle is diagnostic, not pass/fail** (see above); the residual at a fixture
   chunk is vanilla run-order noise, not a stable target.
-- **The 2026-12-05 worldgen figures come from a loaded host**; a quiet re-run is needed
-  before reading them as a regression or an improvement against 2026-12-02.
+- **The 2026-12-05 figures come from a loaded host** (load average 4.74–15.42); a quiet
+  re-run is needed before reading them as a regression or an improvement against 2026-12-02.
 - `glib 0.18.5` is pulled transitively by Tauri 2.12.5 (gtk 0.18); the fixed 0.20 release
   cannot be selected until that desktop stack moves.
 - Portable archives do not bundle Mojang data. Generate `vanilla/26.3/generated/` locally with
   Java 25 and `tools/fetch_vanilla.py`.
 
-## Upgrade from 1.0.0
+## Upgrade from earlier releases
 
-- Same protocol 777, `.fworld` (`FWRD` v3) layout and configuration keys; existing worlds
-  load as-is.
+- Same protocol 777, `.fworld` (`FWRD` v3) layout and configuration keys as the 1.0.0/2.0.0
+  line; existing worlds load as-is.
 - Regenerate the vanilla data with `python tools/fetch_vanilla.py` if `vanilla/26.3/generated/`
   was produced by an older extractor.
 - The workspace version, the GUI version indicator and the release workflow default tag are now
-  **2.0.0**.
+  **0.5.0**, published as a **pre-release**.
 
 ## Release packages
 
-- `Ferrite-v2.0.0-ubuntu-x86_64.tar.gz`
-- `Ferrite-v2.0.0-windows-x86_64.zip`
-- `ferrite-convert-v2.0.0-ubuntu-x86_64` / `ferrite-convert-v2.0.0-windows-x86_64.exe`
+- `Ferrite-v0.5.0-ubuntu-x86_64.tar.gz`
+- `Ferrite-v0.5.0-windows-x86_64.zip`
+- `ferrite-convert-v0.5.0-ubuntu-x86_64` / `ferrite-convert-v0.5.0-windows-x86_64.exe`
 
 The portable packages contain the server and converter binaries, `LICENSE`, `NOTICE.md`, and
 `START-HERE.txt`. Vanilla-generated data is prepared locally from the official server jar.

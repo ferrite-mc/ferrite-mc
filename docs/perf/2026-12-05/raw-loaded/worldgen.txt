@@ -1,0 +1,31 @@
+Ferrite pure-Rust worldgen — detailed measurement
+logical CPUs: 12, seed: 12345, data: vanilla/26.3/generated
+work: full RustGenerator::generate (terrain + structures + decoration), no lighting/serialization
+host: 1-minute load average 10.02 (not quiet; see README)
+
+=== Overworld thread scaling (256 chunks x 5 reps) ===
+threads   median cps           min–max   speedup    effic.    p50 ms    p99 ms
+      1         17.7     12.2–18.3         1.00x    100.0%     54.39     90.55
+      2         32.6     32.3–33.2         1.84x     92.0%     58.69     99.92
+      3         46.2     46.1–47.5         2.61x     87.0%     62.51    104.39
+      4         58.9     56.3–62.3         3.33x     83.3%     64.68    116.94
+      5         63.7     55.9–73.5         3.60x     72.0%     76.31    124.38
+      6         69.6     68.9–76.0         3.93x     65.5%     82.49    133.76
+      7         78.4     75.2–80.2         4.43x     63.3%     87.59    136.98
+      8         83.6     82.6–85.0         4.72x     59.0%     91.20    148.42
+      9         88.4     88.0–89.7         5.00x     55.5%     95.67    162.11
+     10         90.2     89.4–91.1         5.10x     51.0%     99.14    227.86
+     11        100.9     95.6–103.3        5.70x     51.8%     99.16    228.85
+     12         92.7     90.9–94.2         5.24x     43.7%    111.89    280.98
+
+=== Dimension throughput (128 chunks x 3 reps) ===
+ dimension threads   median cps           min–max     ms/chunk     p99 ms
+ Overworld       1         17.0     16.8–17.2           58.724      85.06
+ Overworld       4         55.4     54.3–55.6           18.035     120.07
+ Overworld      12         88.1     87.0–89.0           11.348     310.51
+    Nether       1         41.3     24.3–43.2           24.233      40.20
+    Nether       4        124.9    122.9–133.3           8.008      55.88
+    Nether      12        206.2    202.5–207.3           4.849     148.06
+       End       1        348.0    310.4–355.8           2.873       5.11
+       End       4        974.7    897.4–1074.6          1.026       7.18
+       End      12       1615.2   1615.0–1616.6          0.619      18.61
