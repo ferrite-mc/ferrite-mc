@@ -1,0 +1,1 @@
+SLP c=1: n=2000, elapsed=0.171 s, throughput=11668.1/s, mean=85.7 us

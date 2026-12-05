@@ -15,8 +15,9 @@ Current as of **2026-12-02 (`v1.0.0`)**.
 
 | Document | What it covers |
 |---|---|
-| [`perf/2026-12-01/README.md`](perf/2026-12-01/README.md) | Comprehensive benchmark report: five-way comparison, bot E2E, worldgen scaling, storage and hot-path measurements. |
+| [`perf/2026-12-02/README.md`](perf/2026-12-02/README.md) | Current benchmark rerun: bots, worldgen scaling, storage, hot paths, status and criterion (commit `076d766b`). |
 | [`perf/2026-11-28/800-bots.md`](perf/2026-11-28/800-bots.md) | 800-bot regression repair and per-stage breakdown. |
+| [`handoff/2026-12-03-remaining-work.md`](handoff/2026-12-03-remaining-work.md) | Everything still open after 2026-12-03: worldgen oracle gaps, mob/villager approximations, protocol, plugins, perf candidates. |
 | [`handoff/2026-12-01-worldgen-complete.md`](handoff/2026-12-01-worldgen-complete.md) | Worldgen oracle parity: Overworld, Nether, End and 52 structures. |
 | [`handoff/2026-11-29-current-state.md`](handoff/2026-11-29-current-state.md) | 800-bot baseline, mimalloc and PGO measurements. |
 | [`perf/README.md`](perf/README.md) | Performance baseline and measurement history. |
@@ -46,6 +47,7 @@ Check the source and `BACKLOG.md` before acting on them.
 | Document | What it covers |
 |---|---|
 | [`claude-lanes-2026-11-14.md`](claude-lanes-2026-11-14.md) | Historical two-lane ownership split; its plugin API lane was removed on 2026-11-18. |
+| [`perf/2026-12-01/README.md`](perf/2026-12-01/README.md) | Five-way comparison and 1.0.0 join/SLP measurements that the 2026-12-02 rerun did not repeat. |
 | [`coordinator/remaining-2026-11-11.md`](coordinator/remaining-2026-11-11.md) | Coordinator remaining-work snapshot. |
 | [`coordinator/cleanup-2026-11-11.md`](coordinator/cleanup-2026-11-11.md) | Coordinator cleanup snapshot. |
 | [`coordinator/orca-4lane.md`](coordinator/orca-4lane.md) | Four-lane Orca split. |

@@ -15,7 +15,7 @@
 </p>
 
 <p>
-  <a href="#-v100-final-benchmarks">Benchmarks</a> ·
+  <a href="#-v100-benchmarks-2026-12-02-rerun">Benchmarks</a> ·
   <a href="#-vanilla-263-worldgen-oracle-parity">Worldgen Parity</a> ·
   <a href="#-core-architecture--features">Features</a> ·
   <a href="#-quick-start">Quick Start</a> ·
@@ -29,69 +29,70 @@
 
 ---
 
-## ⚡ v1.0.0 Final Benchmarks
+## ⚡ v1.0.0 Benchmarks (`2026-12-02` rerun)
 
-> Host: 12-vCPU Intel Xeon Platinum 8358 (`2.60 GHz`), 62 GiB RAM, Linux, OpenJDK `25.0.5.1`,
-> `rustc` Edition 2024 (`release`, `lto = "fat"`, `mimalloc`). Every number below is measured.
-> Full reports: [comprehensive benchmark](docs/perf/2026-12-01/README.md) ·
-> [800-bot analysis](docs/perf/2026-11-28/800-bots.md).
+> Host: shared 12-vCPU Intel Xeon Platinum 8358 (`2.60 GHz`), 62 GiB RAM, Linux, OpenJDK
+> `25.0.5.1`, `rustc` Edition 2024 (`release`, `lto = "fat"`, `mimalloc`). Every number below was
+> measured on `076d766b` with the harnesses in this repository; the 1-minute load average moved
+> between 4.6 and 11.0 during the run, so compare columns inside a run, not across reports.
+> Full report: [2026-12-02 benchmark report](docs/perf/2026-12-02/README.md) ·
+> raw logs: [`docs/perf/2026-12-02/raw/`](docs/perf/2026-12-02/raw/).
 
-### 1) Bot concurrency (`bots`, 30 s walk, `2026-12-02`)
+### 1) Bot concurrency (`bots`, 30 s walk)
 
 <p align="center">
-  <img src="docs/perf/2026-12-01/bench-bots.png" alt="Ferrite bot concurrency: join p50, average MSPT and peak RSS" width="100%">
+  <img src="docs/perf/2026-12-02/bench-bots.png" alt="Ferrite bot concurrency: join p50, average MSPT and peak RSS" width="100%">
 </p>
 
-All runs joined and walked to the deadline (100/100, 400/400, 800/800) with a **97.4–99.9%**
-cache hit rate.
+All runs joined and walked to the deadline (100/100, 400/400) with a **98.0–99.9%** cache hit
+rate.
 
-| Bots | World | Join `p50` | Avg MSPT | Peak RSS |
-|---:|---|---:|---:|---:|
-| 100 | superflat | 56.3 ms | **0.551 ms** | 154.0 MiB |
-| 100 | fixture | 48.8 ms | **1.828 ms** | 270.6 MiB |
-| 400 | superflat | 65.1 ms | **1.460 ms** | 307.6 MiB |
-| 400 | fixture | 59.3 ms | **3.882 ms** | 571.2 MiB |
-| 800 | superflat | — | **4.848 ms** | — |
-| 800 | fixture | — | **4.893 ms** | — |
+| Bots | World | Join `p50` / `p99` | Avg MSPT | MSPT `p99` | Peak RSS |
+|---:|---|---:|---:|---:|---:|
+| 100 | superflat | 3.540 / 9.923 ms | **0.524 ms** | 0.834 ms | 146.6 MiB |
+| 100 | fixture | 3.654 / 7.873 ms | **1.927 ms** | 11.778 ms | 230.3 MiB |
+| 400 | superflat | 3.853 / 12.176 ms | **1.974 ms** | 10.464 ms | 265.2 MiB |
+| 400 | fixture | 3.905 / 12.689 ms | **4.424 ms** | 14.592 ms | 432.4 MiB |
 
-### 2) Worldgen (`2026-12-02`)
+Join `p50` stays at 3.5–3.9 ms from 100 to 400 bots. The 800-bot run was not repeated; its latest
+figures (`4.848 / 4.893 ms`) remain in [the backlog](docs/BACKLOG.md).
+
+### 2) Worldgen (`worldgen_bench`, 256 chunks × 5 reps)
 
 <p align="center">
-  <img src="docs/perf/2026-12-01/bench-worldgen.png" alt="Ferrite worldgen thread scaling and 12-thread throughput" width="100%">
+  <img src="docs/perf/2026-12-02/bench-worldgen.png" alt="Ferrite worldgen thread scaling and 12-thread throughput" width="100%">
 </p>
 
 Pure-Rust generation with the full 26.3 feature set and 20 structures: the Overworld goes from
-**23.7 to 123.3 chunks/s** between 1 and 12 threads (5.21×), with **234.3 chunks/s** in the
-Nether and **1,695.6 chunks/s** in the End at 12 threads.
+**24.8 to 126.5 chunks/s** between 1 and 12 threads (5.10×), with **241.4 chunks/s** in the
+Nether and **1,751.2 chunks/s** in the End at 12 threads. Throughput plateaus at 9–12 threads
+(123–127 chunks/s) on this 12-vCPU host.
 
-### 3) Five-way server comparison (`seed=0` Wild world, `view=8`, `2026-12-02`)
+### 3) Storage and hot paths (`flush_bench`)
 
-<p align="center">
-  <img src="docs/perf/2026-12-01/bench-servers.png" alt="Ferrite vs Folia, Pumpkin, Paper and Vanilla 26.3: boot, memory, join and SLP throughput" width="100%">
-</p>
+| Benchmark | Measured result |
+|---|---|
+| Anvil serial Zlib / LZ4 (64 chunks) | 62.88 ms / 54.15 ms |
+| Anvil 4-region parallel Zlib / LZ4 | 61.44 ms / 58.07 ms |
+| `.fworld` v3 LZ4 full / incremental (4/64) / cold load / decode | **54.19 ms** / **1.17 ms** / **0.19 ms** / 1.11 ms |
+| 200-player chunk fan-out (`SharedFrame`) | 62.55 ms → **0.33 ms** (**189.1×**) |
+| 1,000× chunk heightmaps | **16.7 µs/chunk** |
+| 50,000× lazy DDA raycast | **40.4 ns/ray** |
 
-Ferrite is the red bar in every panel: cold boot **69.0 ms**, idle **44.0 MB**, 100-bot join
-`p50` **45.59 ms**, SLP `c=64` **16,069.5 req/s**, and 100-bot peak RSS **142.8 MB**.
+The parallel Anvil LZ4 row is slower than serial in this run (58.07 vs 54.15 ms) while the
+2026-12-01 run measured 34.08 ms; the shared host was loaded, so it is reported as measured and
+not as a regression.
 
-<sub>Measured on the v1.0.0 release tree; the detailed 2026-12-02 report keeps its original
-v1.2.0 label. Storage and hot-path measurements live in the
-[release notes](docs/release-notes-v1.0.md). Detailed reports:
-[2026-12-02 comprehensive benchmark](docs/perf/2026-12-01/README.md) ·
-[2026-11-28 800-bot analysis](docs/perf/2026-11-28/800-bots.md) ·
-[2026-11-25 baseline](docs/perf/2026-11-25/README.md) ·
-[2026-11-21 lighting pool](docs/perf/2026-11-21/lighting-bench.md)</sub>
+### 4) Status listener (`status_load`, 2,000 connections)
 
-### 4) 1.0.0 join & status pipeline fixes (`2026-12-02`)
+| Mode | Throughput | Mean |
+|---|---:|---:|
+| Sequential | 8,435.6 req/s | 118.5 µs |
+| Pipelined | **11,668.1 req/s** | **85.7 µs** |
 
-<p align="center">
-  <img src="docs/perf/2026-12-01/bench-fixes.png" alt="Ferrite 20-bot join p50 before and after, and pipelined SLP throughput" width="100%">
-</p>
-
-The repo harness measures 20-bot join `p50` at **4.27 ms**, down from **44.26 ms**, with
-`p99` at 21.13 ms (from 45.11 ms). Pipelined SLP `c=1` reaches **11,857.7 req/s**, up from
-**9,887.1** (**+19.9%**). Pumpkin's 20-bot join `p50` is 28.62 ms in the five-way table;
-the harnesses differ, so treat it as a reference point rather than a controlled A/B.
-Methodology and optimization notes are in the [release notes](docs/release-notes-v1.0.md).
+The external five-way comparison (Folia, Pumpkin, Paper, Vanilla) was **not rerun**: its harness
+is not in this repository. Those columns stay in the historical
+[2026-12-01 report](docs/perf/2026-12-01/README.md), together with the 1.0.0 join/SLP before/after.
 
 ---
 
@@ -108,6 +109,13 @@ oracle ([full report](docs/handoff/2026-12-01-worldgen-complete.md)).
 | **Frozen Ocean (81 chunks)** | `snow`, `snow_block`, `ice`, `blue_ice`, `packed_ice` | 18,392 | 18,360 | **99.67% – 100.00%** |
 | **Overworld Surface (15 chunks)** | 3,840 non-village columns | 3,840 | 3,840 | **99.974% (1 col diff)** |
 | **Structures** | Jigsaw + all **20 non-Jigsaw** (15 NBT + 5 procedural) | — | **52/52** | **Complete** |
+
+Geodes and the desert well are exact since: a geode's layers and crystals write through the
+world's write radius (chunk borders included), and the well's `volume_match` predicate is ported.
+`every_biome_feature_parses` now loads every placed feature of every biome, so a type that
+`Features::load_biomes` would silently drop fails the suite; the four still unported ones are
+listed there (huge mushrooms in mushroom fields and dark forest, the lush-caves waterlogged clay
+pool, and the warm-ocean corals).
 
 ---
 

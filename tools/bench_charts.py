@@ -1,12 +1,15 @@
 #!/usr/bin/env python3
-"""Render the v1.0.0 benchmark charts from the values recorded in docs/.
+"""Render the benchmark charts from the values recorded in docs/.
 
-Every number here is copied from `docs/perf/2026-12-01/README.md`,
-`docs/perf/2026-11-25/README.md`, `docs/perf/2026-11-28/800-bots.md` and
-`docs/release-notes-v1.0.md`. Re-run after updating a report:
+Every number here is copied from `docs/perf/2026-12-02/README.md`. The five-way
+comparison and the 1.0.0 join/SLP charts are historical and stay in
+`docs/perf/2026-12-01/`; they are only regenerated with `--all`. Re-run after
+updating the report:
 
     python tools/bench_charts.py
 """
+
+import sys
 
 from pathlib import Path
 
@@ -17,7 +20,8 @@ import matplotlib.pyplot as plt
 from matplotlib import ticker
 
 ROOT = Path(__file__).resolve().parent.parent
-OUT = ROOT / "docs" / "perf" / "2026-12-01"
+OUT = ROOT / "docs" / "perf" / "2026-12-02"
+HISTORICAL = ROOT / "docs" / "perf" / "2026-12-01"
 
 INK = "#0f172a"
 MUTED = "#64748b"
@@ -102,8 +106,8 @@ def hbars(ax, names, values, colors, fmt, log=False, show_names=True):
         )
 
 
-def save(fig, name):
-    path = OUT / name
+def save(fig, name, out=OUT):
+    path = out / name
     fig.savefig(path, dpi=DPI, bbox_inches="tight")
     plt.close(fig)
     print(f"wrote {path.relative_to(ROOT)}")
@@ -114,24 +118,22 @@ def bots():
     fig.subplots_adjust(left=0.17, right=0.985, top=0.82, bottom=0.12, wspace=0.62)
 
     mspt = [
-        ("100 · superflat", 0.551),
-        ("100 · fixture", 1.828),
-        ("400 · superflat", 1.460),
-        ("400 · fixture", 3.882),
-        ("800 · superflat", 4.848),
-        ("800 · fixture", 4.893),
+        ("100 · superflat", 0.524),
+        ("100 · fixture", 1.927),
+        ("400 · superflat", 1.974),
+        ("400 · fixture", 4.424),
     ]
     join = [
-        ("100 · superflat", 56.3),
-        ("100 · fixture", 48.8),
-        ("400 · superflat", 65.1),
-        ("400 · fixture", 59.3),
+        ("100 · superflat", 3.540),
+        ("100 · fixture", 3.654),
+        ("400 · superflat", 3.853),
+        ("400 · fixture", 3.905),
     ]
     rss = [
-        ("100 · superflat", 154.0),
-        ("100 · fixture", 270.6),
-        ("400 · superflat", 307.6),
-        ("400 · fixture", 571.2),
+        ("100 · superflat", 146.6),
+        ("100 · fixture", 230.3),
+        ("400 · superflat", 265.2),
+        ("400 · fixture", 432.4),
     ]
 
     hbars(axes[0], [n for n, _ in mspt], [v for _, v in mspt], FER, lambda v: f"{v:.3f} ms")
@@ -146,8 +148,8 @@ def bots():
     fig.text(
         0.01,
         0.005,
-        "Ferrite v1.0.0 · `bots` 30 s walk, 2026-12-02 · 100/100, 400/400 and 800/800 joined and walked "
-        "to the deadline · cache hit 97.4–99.9%",
+        "Ferrite v1.0.0 @ 076d766b · `bots` 30 s walk, 2026-12-02 rerun · 100/100 and 400/400 joined "
+        "and walked to the deadline · cache hit 98.0–99.9% · shared host, 1-min load 6.9–10.0",
         fontsize=7.5,
         color=MUTED,
     )
@@ -159,9 +161,9 @@ def worldgen():
     fig.subplots_adjust(left=0.09, right=0.96, top=0.82, bottom=0.16, wspace=0.3)
 
     series = [
-        ("Overworld", [1, 2, 4, 8, 12], [23.7, 45.9, 81.7, 111.9, 123.3], ORANGE, "o"),
-        ("Nether", [1, 4, 12], [51.0, 143.9, 234.3], BLUE, "s"),
-        ("The End", [1, 4, 12], [301.3, 1_070.4, 1_695.6], TEAL, "D"),
+        ("Overworld", [1, 2, 4, 8, 12], [24.8, 47.9, 82.6, 114.1, 126.5], ORANGE, "o"),
+        ("Nether", [1, 4, 12], [51.8, 156.4, 241.4], BLUE, "s"),
+        ("The End", [1, 4, 12], [373.6, 885.7, 1_751.2], TEAL, "D"),
     ]
     all_values = [v for _, _, vs, _, _ in series for v in vs]
     for label, xs, ys, color, marker in series:
@@ -183,14 +185,15 @@ def worldgen():
     axes[0].legend(frameon=False, loc="lower right", fontsize=8)
 
     labels = ["Overworld", "Nether", "The End"]
-    values = [123.3, 234.3, 1_695.6]
+    values = [126.5, 241.4, 1_751.2]
     hbars(axes[1], labels, values, [ORANGE, BLUE, TEAL], lambda v: f"{v:,.1f} chunks/s", log=True)
     frame(axes[1], "At 12 threads — chunks/s (log)")
 
     fig.text(
         0.01,
         0.005,
-        "Ferrite v1.0.0 · `worldgen_bench`, full 26.3 features + 20 structures, seed 777, 2026-12-02",
+        "Ferrite v1.0.0 @ 076d766b · `worldgen_bench`, full 26.3 features + 20 structures, seed 12345, "
+        "2026-12-02 rerun · 256 chunks × 5 reps · shared host (load rising)",
         fontsize=7.5,
         color=MUTED,
     )
@@ -225,7 +228,7 @@ def servers():
         fontsize=7.5,
         color=MUTED,
     )
-    save(fig, "bench-servers.png")
+    save(fig, "bench-servers.png", HISTORICAL)
 
 
 def hotpaths():
@@ -233,7 +236,7 @@ def hotpaths():
     fig.subplots_adjust(left=0.17, right=0.985, top=0.8, bottom=0.18, wspace=0.85)
 
     fworld = [
-        ("Full flush · 64 chunks", 51.72),
+        ("Full flush · 64 chunks", 54.19),
         ("Incremental · 4/64", 1.17),
         ("Full decode", 1.11),
         ("Cold load", 0.19),
@@ -241,11 +244,11 @@ def hotpaths():
     hbars(axes[0], [n for n, _ in fworld], [v for _, v in fworld], FER, lambda v: f"{v:.2f} ms", log=True)
     frame(axes[0], ".fworld latency (ms, log)")
 
-    fanout = [("Before · per socket", 62.21), ("After · SharedFrame", 0.32)]
+    fanout = [("Before · per socket", 62.55), ("After · SharedFrame", 0.33)]
     hbars(axes[1], [n for n, _ in fanout], [v for _, v in fanout], [GRAY, FER], lambda v: f"{v:.2f} ms", log=True)
     frame(axes[1], "Chunk fan-out (ms, log)")
 
-    units = [("Heightmap", 17.6), ("Lazy DDA ray", 0.0372)]
+    units = [("Heightmap", 16.7), ("Lazy DDA ray", 0.0404)]
     hbars(
         axes[2],
         [n for n, _ in units],
@@ -259,8 +262,8 @@ def hotpaths():
     fig.text(
         0.01,
         0.005,
-        "Ferrite v1.0.0 · `flush_bench`, `SharedFrame` 200-player broadcast (62.21 ms → 0.32 ms, 192.5×) "
-        "and chunk heightmap / raycast, 2026-12-02",
+        "Ferrite v1.0.0 @ 076d766b · `flush_bench`, `SharedFrame` 200-player broadcast (62.55 ms → "
+        "0.33 ms, 189.1×) and chunk heightmap / raycast, 2026-12-02 rerun",
         fontsize=7.5,
         color=MUTED,
     )
@@ -320,13 +323,15 @@ def fixes():
         fontsize=7.2,
         color=MUTED,
     )
-    save(fig, "bench-fixes.png")
+    save(fig, "bench-fixes.png", HISTORICAL)
 
 
 if __name__ == "__main__":
     OUT.mkdir(parents=True, exist_ok=True)
     bots()
     worldgen()
-    servers()
     hotpaths()
-    fixes()
+    if "--all" in sys.argv:
+        HISTORICAL.mkdir(parents=True, exist_ok=True)
+        servers()
+        fixes()

@@ -1,6 +1,11 @@
 # Performance baseline (2026-11-11, base `6aca3fc`)
 
-> Latest cross-server results: [Ferrite vs Folia · Leaf · Paper · Purpur — full 100/200/400-bot
+> **Latest repository-harness rerun: [`2026-12-02/README.md`](2026-12-02/README.md).** Bots,
+> worldgen, storage, hot paths, status and criterion were re-measured on commit `076d766b`; the raw
+> logs are committed next to it. The external five-way comparison was not rerun and stays in the
+> [2026-12-01 report](2026-12-01/README.md).
+>
+> Historical cross-server results: [Ferrite vs Folia · Leaf · Paper · Purpur — full 100/200/400-bot
 > run](2026-11-23/server-comparison.md) and the [2026-11-25 comprehensive five-way
 > report](2026-11-25/README.md). The historical baseline below is unchanged.
 >
