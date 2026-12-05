@@ -659,8 +659,11 @@ crimson/warped nylium bone meal are not implemented: 26.3's `NetherrackBlock` co
   (ours (691..692,-38,275..276), oracle (693..694,-16..-15,277..278), plain deepslate where ours has ore), so it is one
   placement attempt with a different origin, not air exposure. Over 81 chunks around it the oracle has 1274 cells, ours
   1269, 1241 in common. Ores do run on the live blocks after the structures (`rust_gen.rs`, the
-  `ores.apply_with_overlay` call). Next step would be logging the origins of every `ore_gold` attempt in chunk (43,17)
-  against the veins the oracle shows), ruined portal (21 cells after the heightmap freeze, see `2026-12-04-ruined-portal-vegetation.md`: 20 seagrass/kelp
+  `ores.apply_with_overlay` call). Logging the `ore_gold` attempt origins of chunk (43,17) (temporary print in `place_ore`) gives
+  (692,-18,272), (692,-37,276), (702,-7,286), (702,4,281) plus the `ore_gold_lower` one at (692,-50,278): attempts 1, 3 and
+  4 match the oracle's veins (-21..-20, none, 1..2), attempt 2 does not, so the stream is not shifted (a shift would move
+  attempts 3 and 4 too). `sample_height` (trapezoid, two inclusive draws) and `next_i32_bound` match vanilla; what is left
+  is whether the oracle's vein at y -16 comes from some other entry or from a modifier on that one attempt), ruined portal (21 cells after the heightmap freeze, see `2026-12-04-ruined-portal-vegetation.md`: 20 seagrass/kelp
   stream desync rooted in a carver floor difference at (22,39,19), 1 water/air cell),
   nether biome `lastResult` ties (79 cells, not reproducible), GPU worldgen exactness, real-client
   verification. Closed as non-issues: creeper `setTarget(Goat)` (no goat attack path), armadillo peek
