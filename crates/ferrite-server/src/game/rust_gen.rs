@@ -220,7 +220,7 @@ impl OreHost<'_> {
             .seen
             .borrow_mut()
             .entry(chunk)
-            .or_insert_with(|| self.generator.terrain_of(chunk.0, chunk.1))
+            .or_insert_with(|| self.generator.terrain_for_features(chunk.0, chunk.1))
             .clone();
         *self.last.borrow_mut() = Some((chunk, terrain.clone()));
         terrain
@@ -1132,6 +1132,8 @@ pub struct RustGenerator {
     /// The netherrack/magma a ruined portal's spread wrote beyond its own chunk, by the chunk that
     /// placed the portal (vanilla's `WorldGenRegion` writes them into the neighbour).
     portal_spills: std::sync::Mutex<HashMap<(i32, i32), Arc<PortalSpill>>>,
+    /// The overworld terrain with the ruined portals around it standing (see `terrain_for_features`).
+    portal_terrain: std::sync::Mutex<HashMap<(i32, i32), Arc<Terrain>>>,
     /// Terrain built for a neighbour's ore step, kept for the chunk's own `generate`.
     prebuilt: std::sync::Mutex<HashMap<(Dimension, i32, i32), Prebuilt>>,
     /// Raw Nether terrain cache for 3×3 neighbour feature lookups (bounded to 2048 chunks).
@@ -2138,22 +2140,13 @@ impl RustGenerator {
         }
     }
 
-    /// The netherrack and magma that ruined portals in the neighbouring chunks spread into chunk
-    /// `(x, z)`: vanilla's `WorldGenRegion` lets the portal's `spreadNetherrack` write one chunk
-    /// beyond the chunk that places the piece. Each neighbour that holds a portal piece is run on
-    /// its terrain snapshot (the spread only depends on its own stream and the blocks it reads).
-    fn portal_spills_into(
-        &self,
-        dimension: Dimension,
-        x: i32,
-        z: i32,
-        min_y: i32,
-        height_blocks: u32,
-    ) -> Vec<([i32; 3], u16)> {
+    /// The centre chunks of the ruined portal pieces in the 3x3 chunks around `(x, z)`, itself
+    /// included.
+    fn portal_centres_near(&self, dimension: Dimension, x: i32, z: i32) -> Vec<(i32, i32)> {
         if dimension != Dimension::Overworld {
             return Vec::new();
         }
-        let mut neighbours: Vec<(i32, i32)> = Vec::new();
+        let mut centres: Vec<(i32, i32)> = Vec::new();
         for spec in STRUCTURE_SPECS
             .iter()
             .filter(|s| s.dimension == dimension && s.id.starts_with("minecraft:ruined_portal"))
@@ -2182,17 +2175,40 @@ impl RustGenerator {
                     // the piece's box, and its spread reaches at most one chunk further.
                     for piece in pieces.iter().filter(|p| p.ruined_portal) {
                         let centre = pieces::portal_centre_chunk(piece);
-                        if centre != (x, z)
-                            && (centre.0 - x).abs() <= 1
+                        if (centre.0 - x).abs() <= 1
                             && (centre.1 - z).abs() <= 1
-                            && !neighbours.contains(&centre)
+                            && !centres.contains(&centre)
                         {
-                            neighbours.push(centre);
+                            centres.push(centre);
                         }
                     }
                 }
             }
         }
+        centres
+    }
+
+    fn has_portal_centre(&self, dimension: Dimension, x: i32, z: i32) -> bool {
+        self.portal_centres_near(dimension, x, z).contains(&(x, z))
+    }
+
+    /// The netherrack and magma that ruined portals in the neighbouring chunks spread into chunk
+    /// `(x, z)`: vanilla's `WorldGenRegion` lets the portal's `spreadNetherrack` write one chunk
+    /// beyond the chunk that places the piece. Each neighbour that holds a portal piece is run on
+    /// its terrain snapshot (the spread only depends on its own stream and the blocks it reads).
+    fn portal_spills_into(
+        &self,
+        dimension: Dimension,
+        x: i32,
+        z: i32,
+        min_y: i32,
+        height_blocks: u32,
+    ) -> Vec<([i32; 3], u16)> {
+        let neighbours: Vec<(i32, i32)> = self
+            .portal_centres_near(dimension, x, z)
+            .into_iter()
+            .filter(|c| *c != (x, z))
+            .collect();
         let mut out = Vec::new();
         for (nx, nz) in neighbours {
             let terrain = self.terrain_of(nx, nz);
@@ -2215,6 +2231,58 @@ impl RustGenerator {
             }
         }
         out
+    }
+
+    /// The terrain of chunk `(x, z)` as a neighbour's features see it: `terrain_of` plus the ruined
+    /// portal whose centre is in the chunk and the netherrack that portals next door spread into
+    /// it. Vanilla's neighbour already ran its `FEATURES` step, so the portal stands there; the raw
+    /// snapshot (which the spread itself reads, so there is no recursion) lacks it.
+    fn terrain_for_features(&self, x: i32, z: i32) -> Arc<Terrain> {
+        let raw = self.terrain_of(x, z);
+        if let Some(done) = self.portal_terrain.lock().unwrap().get(&(x, z)) {
+            return done.clone();
+        }
+        const HEIGHT_BLOCKS: u32 = 384;
+        let min_y = raw.min_y;
+        let spills = self.portal_spills_into(Dimension::Overworld, x, z, min_y, HEIGHT_BLOCKS);
+        let own = self.has_portal_centre(Dimension::Overworld, x, z);
+        let result = if spills.is_empty() && !own {
+            raw
+        } else {
+            let mut blocks = raw.blocks.clone();
+            blocks.resize(HEIGHT_BLOCKS as usize * 256, self.deco.air as u16);
+            if own {
+                self.place_template_structures(
+                    Dimension::Overworld,
+                    x,
+                    z,
+                    min_y,
+                    HEIGHT_BLOCKS,
+                    &mut blocks,
+                    Some(&raw.floors),
+                );
+            }
+            for (pos, state) in spills {
+                let idx = (pos[1] - min_y) as usize * 256
+                    + (pos[2].rem_euclid(16) * 16 + pos[0].rem_euclid(16)) as usize;
+                if let Some(slot) = blocks.get_mut(idx) {
+                    *slot = state;
+                }
+            }
+            self.terrain_from(
+                blocks,
+                raw.floors,
+                raw.built_floors,
+                min_y,
+                raw.biomes.clone(),
+            )
+        };
+        let mut cache = self.portal_terrain.lock().unwrap();
+        if cache.len() > 256 {
+            cache.clear();
+        }
+        cache.insert((x, z), result.clone());
+        result
     }
 
     /// Places the 5 procedural overworld structures (`buried_treasure`, `swamp_hut`,
@@ -2912,6 +2980,7 @@ impl RustGenerator {
             end_features: std::sync::OnceLock::new(),
             floors: std::sync::Mutex::new(HashMap::new()),
             portal_spills: std::sync::Mutex::new(HashMap::new()),
+            portal_terrain: std::sync::Mutex::new(HashMap::new()),
             prebuilt: std::sync::Mutex::new(HashMap::new()),
             nether_terrain: std::sync::Mutex::new(HashMap::new()),
             zoom_seed: zoom_seed_of(seed),
@@ -8588,6 +8657,31 @@ mod tests {
             found_loot_chest,
             "expected a dungeon chest with simple_dungeon LootTable"
         );
+    }
+
+    /// The features of a chunk replay the neighbours' features on the neighbours' terrain, and a
+    /// neighbour that holds a ruined portal has its netherrack in place (fixture world, seed
+    /// -540760265: the portal of chunk (2, 1) and the spread into chunk (1, 1)).
+    #[test]
+    fn feature_terrain_holds_the_neighbouring_ruined_portal() {
+        let base = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../vanilla/26.3/generated");
+        let Ok(registry) = RuntimeRegistry::load(&base) else {
+            return;
+        };
+        let g = RustGenerator::with_vanilla_data(-540_760_265i64 as u64, Arc::new(registry), &base);
+        let netherrack =
+            ferrite_data::blocks::default_state("minecraft:netherrack").unwrap() as u16;
+        let count = |t: &Terrain| t.blocks.iter().filter(|&&b| b == netherrack).count();
+        for chunk in [(2, 1), (1, 1)] {
+            let raw = g.terrain_of(chunk.0, chunk.1);
+            let seen = g.terrain_for_features(chunk.0, chunk.1);
+            assert!(
+                count(&seen) > count(&raw),
+                "chunk {chunk:?} lacks the portal netherrack"
+            );
+        }
+        let far = g.terrain_of(40, 40);
+        assert!(Arc::ptr_eq(&far, &g.terrain_for_features(40, 40)));
     }
 
     #[test]

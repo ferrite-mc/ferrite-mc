@@ -763,3 +763,19 @@ different y (the gold ore case was the same shape, and was a stream shift of 2 f
 (borderline attempts flipped on purpose changed nothing), replay order. Not ruled out: a one-draw difference in an
 earlier attempt of the same feature stream. A scan of stream offsets 0..1200 in `ore_coal_lower` of chunk (2,1) finds
 (43,1,28) at offset 845, which is not a multiple of our 24-draw attempt stride, so the shift is not a whole attempt.
+
+## 포탈 인지 이웃 지형 (`terrain_for_features`)
+
+`OreHost::terrain` 이 `terrain_of` 대신 `terrain_for_features` 를 쓴다. 이웃 청크의 포탈 박스(중심 청크일 때)와
+다른 포탈이 번져 들어온 네더랙을 얹은 지형이다. 포탈 spread 자신은 원본 `terrain_of` 를 읽으므로 순환이 없다.
+포탈이 없는 청크는 원본 `Arc` 를 그대로 돌려준다.
+
+| 대상 | 전 | 후 |
+|---|---|---|
+| 포탈 fixture 청크 (1,1) | 77 | 56 (coal 20칸 해소) |
+| 포탈 fixture 청크 (2,1) | 31 | 14 |
+| trial chambers | 5 | 5 |
+| stronghold | 27 | 27 |
+
+남은 (1,1) 56칸: seagrass/kelp/tall_seagrass 약 46칸(위치가 다름), 모서리 stone 변종 6칸(andesite/diorite),
+amethyst 3칸, 포탈 셀 (22,39,19) 1칸. 해초류는 다음에 해저 높이/바이옴 기준을 디컴파일로 확인할 것.
