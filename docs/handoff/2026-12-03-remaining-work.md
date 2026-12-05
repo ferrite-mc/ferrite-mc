@@ -641,10 +641,11 @@ crimson/warped nylium bone meal are not implemented: 26.3's `NetherrackBlock` co
   and matches (re-checked against the 26.3 CFR decompile of `MultifaceGrowthFeature.place`, `placeGrowthIfPossible`,
   `MultifaceSpreader` and `MultifaceBlock.getStateForPlacement`, including the `setWithOffset(origin, ...)` search quirk and
   `feature/glow_lichen.json`: ceiling and wall only, search_range 20, 10 `can_be_placed_on` blocks), so the difference is
-  not the algorithm. All 12 cells sit on a chunk-edge column (local x or z 0 or 15: x=-464, x=-497, z=-1680, z=-1648),
-  where lichen spreading reads the neighbour chunk. Vanilla's neighbour may or may not have run its own features yet
-  (`FEATURES` only needs neighbours at `CARVERS`), so the result depends on chunk generation order, like the nether
-  `lastResult` ties, and cannot be reproduced from a saved world), trial chambers (180 -> 63 of 133,846 after
+  not the algorithm. All 12 cells (4 clusters) sit on a chunk-edge column (local x or z 0 or 15: x=-464, x=-497,
+  z=-1680, z=-1648), where lichen spreading reads the neighbour chunk; edge columns are 60 of 256, so chance alone
+  is about 0.23^4 = 0.3%. Likely cause (inferred, not reproduced in vanilla): the neighbour may or may not have run its
+  own features yet (`FEATURES` only needs neighbours at `CARVERS`), so the result depends on chunk generation order,
+  like the nether `lastResult` ties, and cannot be reproduced from a saved world), trial chambers (180 -> 63 of 133,846 after
   `underground_structures` is placed before its features; 25 glow_lichen, 6 deepslate_gold_ore, 32 dungeon
   cells left), ruined portal (21 cells after the heightmap freeze, see `2026-12-04-ruined-portal-vegetation.md`: 20 seagrass/kelp
   stream desync rooted in a carver floor difference at (22,39,19), 1 water/air cell),
