@@ -647,7 +647,9 @@ crimson/warped nylium bone meal are not implemented: 26.3's `NetherrackBlock` co
   own features yet (`FEATURES` only needs neighbours at `CARVERS`), so the result depends on chunk generation order,
   like the nether `lastResult` ties, and cannot be reproduced from a saved world), trial chambers (180 -> 63 of 133,846 after
   `underground_structures` is placed before its features; 25 glow_lichen, 6 deepslate_gold_ore, 32 dungeon
-  cells left), ruined portal (21 cells after the heightmap freeze, see `2026-12-04-ruined-portal-vegetation.md`: 20 seagrass/kelp
+  cells left; `STRUCTURE_CELLS=*` lists them: 56 of the 63 sit on a chunk-edge column, which is 23% of all columns, and
+  that covers every lichen and dungeon cell, so they follow the same neighbour-order dependence as the stronghold
+  lichen; the 6 gold ore cells and 1 chest are interior), ruined portal (21 cells after the heightmap freeze, see `2026-12-04-ruined-portal-vegetation.md`: 20 seagrass/kelp
   stream desync rooted in a carver floor difference at (22,39,19), 1 water/air cell),
   nether biome `lastResult` ties (79 cells, not reproducible), GPU worldgen exactness, real-client
   verification. Closed as non-issues: creeper `setTarget(Goat)` (no goat attack path), armadillo peek
