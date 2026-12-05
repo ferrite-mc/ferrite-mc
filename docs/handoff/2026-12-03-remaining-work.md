@@ -730,3 +730,13 @@ two floats too many, which moved every later attempt. The blocks now go through 
 Trial chambers 11 -> **5** (only the lichen cells, all on a chunk-edge column); stronghold 27 (unchanged);
 regression test `a_vein_across_a_chunk_border_is_visible_to_later_veins`. The earlier note that attempts 3 and 4
 "matched" was wrong: they only looked equal because most of their cells are plain stone.
+
+### Lichen after the overlay fixes (checked, not solved)
+
+`place_multiface_growth` already writes through `set_world_block` and reads through `block_at` (overlay first), so it is not
+the dropped-write class. The remaining trial cells are five `glow_lichen` in `hallway/*` and `chamber/slanted` pieces on
+chunk-edge columns (x=703 and z=223); e.g. (703,-23,273) is a lichen on the east wall (x=704, chunk 44) of a tuff-brick
+hallway that ours leaves bare. Next step if someone continues: log the glow_lichen attempts of chunks (43,17) and (44,17)
+(origin, search result) the way the gold ore attempts were logged, then look for a cell whose state differs between the
+replay and the oracle (a feature of a chunk two away that wrote into the neighbour is the known blind spot: only the
+3x3 around the chunk is replayed).
