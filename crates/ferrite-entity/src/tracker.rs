@@ -1569,11 +1569,18 @@ mod tests {
     fn equipment_change_broadcasts_set_equipment_and_late_viewers_receive_current_slots() {
         let mut store = EntityStore::default();
         let mut rng = crate::Rng::default();
-        let zombie = crate::mob::new_mob(
+        let mut zombie = crate::mob::new_mob(
             crate::mob::MobKind::Zombie,
             Vec3::new(8.0, 64.0, 8.0),
             &mut rng,
         );
+        // `Zombie.populateDefaultEquipmentSlots` hands 5% of Hard spawns a weapon; start empty.
+        crate::mob::set_equipment_stack_on_data(
+            &mut zombie.data,
+            crate::EquipmentSlot::MainHand,
+            None,
+        );
+        zombie.data.equipment.clear_dirty();
         let key = store.insert(zombie);
         let chunks = HashSet::from([(0, 0)]);
         let a = (Uuid::from_u128(1), 0);
@@ -1586,10 +1593,7 @@ mod tests {
                 .iter()
                 .all(|p| p.1 != SetEquipment::<ferrite_item::ItemStack>::ID),
             "{:?}",
-            initial
-                .iter()
-                .map(|p| (p.1, p.2.clone()))
-                .collect::<Vec<_>>()
+            initial.iter().map(|p| (p.1, p.2.len())).collect::<Vec<_>>()
         );
 
         // Equipping a helmet broadcasts SetEquipment to existing viewer `a`.
