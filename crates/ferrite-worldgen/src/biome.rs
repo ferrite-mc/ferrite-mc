@@ -941,4 +941,16 @@ mod tests {
         // The crimson/soul tie now keeps the cached soul_sand_valley instead of crimson_forest.
         assert_eq!(source.find_biome([0.8, -0.73, 0.0, 0.0, 0.0, 0.0]), 11);
     }
+
+    /// Regression: `lastResult` is a field of the RTree instance (26.3 `Climate.RTree`), so the
+    /// cached tie winner of one source never leaks into another source built from the same points.
+    /// This is why a fresh thread/tree resolves the tie by build order.
+    #[test]
+    fn a_last_result_hint_is_per_tree_not_global() {
+        let warmed = MultiNoiseBiomeSource::new(nether_parameter_points());
+        assert_eq!(warmed.find_biome([0.0, -0.6, 0.0, 0.0, 0.0, 0.0]), 11);
+        assert_eq!(warmed.find_biome([0.8, -0.73, 0.0, 0.0, 0.0, 0.0]), 11);
+        let fresh = MultiNoiseBiomeSource::new(nether_parameter_points());
+        assert_eq!(fresh.find_biome([0.8, -0.73, 0.0, 0.0, 0.0, 0.0]), 12);
+    }
 }

@@ -87,6 +87,12 @@ pub trait ChunkGenerator: Send + Sync {
         anyhow::bail!("this generator has no biome source")
     }
 
+    /// The worldgen host's `data/minecraft` directory, when it can run data-driven features
+    /// (bone-meal flowers and their biome feature lists).
+    fn worldgen_data(&self) -> Option<std::path::PathBuf> {
+        None
+    }
+
     /// The nearest structure of `target` (`id` or `#tag`) around block `(x, z)`.
     fn locate_structure(
         &self,

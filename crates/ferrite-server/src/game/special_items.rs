@@ -177,6 +177,16 @@ pub fn apply_bone_meal(
         return Some(outcome);
     }
     if name == "minecraft:grass_block" {
+        // `GrassBlock.isValidBonemealTarget`: the cell above the clicked block must be air and
+        // inside the build height.
+        let above = source
+            .block(pos[0], pos[1] + 1, pos[2])
+            .and_then(|s| u16::try_from(s).ok());
+        if !room_above(source, pos)
+            || !above.is_some_and(|s| ferrite_data::block_props::get(s).is_air)
+        {
+            return None;
+        }
         return Some(grass_spread(source, pos, rng));
     }
     None
@@ -262,9 +272,36 @@ fn room_above(source: &AnvilChunkSource, pos: [i32; 3]) -> bool {
     pos[1] + 1 < dimension.min_y() + dimension.height()
 }
 
-/// `GrassBlock.performBonemeal`: 128 random walks over the surrounding grass blocks, each
-/// planting short grass in an air cell (the 1-in-8 flower roll needs the biome's flower list,
-/// so it plants nothing) and turning short grass into tall grass one time in ten.
+/// `GrassBlock.placeBonemealEffect` for an air cell. The 12.5% roll places one of the biome's
+/// `getBoneMealFeatures` configured features directly, without its placed feature's modifiers;
+/// a biome with an empty list places nothing at all (`GrassBlock` returns instead of falling
+/// back to the short-grass branch). The other 87.5% runs the `grass_bonemeal` placed feature,
+/// whose air predicate and lone `simple_block` amount to setting `short` in the air cell.
+fn place_on_air(
+    source: &AnvilChunkSource,
+    p: [i32; 3],
+    rng: &mut ferrite_entity::Rng,
+    short: u16,
+) -> Vec<([i32; 3], u16)> {
+    if rng.next_f32() >= 0.125 {
+        return vec![(p, short)];
+    }
+    let flowers = source
+        .biome_name(p[0], p[1], p[2])
+        .map_or_else(Vec::new, |biome| source.bone_meal_features(&biome));
+    if flowers.is_empty() {
+        return Vec::new();
+    }
+    let pick = &flowers[rng.next_int(flowers.len() as i32) as usize];
+    let seed = rng.next_u64();
+    source
+        .place_bone_meal_flower(pick, p, seed)
+        .unwrap_or_default()
+}
+
+/// `GrassBlock.performBonemeal`: 128 random walks over the surrounding grass blocks. An air cell
+/// takes a bone-meal flower or `GRASS_BONEMEAL`'s short grass, and short grass turns into tall
+/// grass one time in ten.
 fn grass_spread(
     source: &AnvilChunkSource,
     pos: [i32; 3],
@@ -308,11 +345,10 @@ fn grass_spread(
                 set(&mut outcome, up, tall_upper);
             }
         }
-        if ferrite_data::block_props::get(current).is_air
-            && read(p).is_some_and(|s| ferrite_data::block_props::get(s).is_air)
-            && rng.next_int(8) != 0
-        {
-            set(&mut outcome, p, short);
+        if ferrite_data::block_props::get(current).is_air {
+            for (at, state) in place_on_air(source, p, rng, short) {
+                set(&mut outcome, at, state);
+            }
         }
     }
     outcome
@@ -561,8 +597,130 @@ mod tests {
         let stone = ferrite_data::blocks::default_state("stone").unwrap();
         let _ = source.set_block(6, 64, 6, u32::from(stone));
         let before = source.block(6, 64, 6);
-        apply_bone_meal(&source, [6, 63, 6], grass, &mut rng).unwrap();
+        // `GrassBlock.isValidBonemealTarget` refuses a covered grass block, so the meal is not used.
+        assert!(apply_bone_meal(&source, [6, 63, 6], grass, &mut rng).is_none());
         assert_eq!(source.block(6, 64, 6), before);
+    }
+
+    /// Regression: `GrassBlock.placeBonemealEffect` returns when the biome has no
+    /// `can_spawn_from_bone_meal` feature, so the 12.5% roll places nothing instead of short grass.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_grass_flower_roll_without_a_biome_feature_places_nothing() {
+        let source = world().await;
+        let short = ferrite_data::blocks::default_state("short_grass").unwrap();
+        let seed = (0u64..)
+            .find(|seed| ferrite_entity::Rng::new(*seed).next_f32() < 0.125)
+            .unwrap();
+        let mut rng = ferrite_entity::Rng::new(seed);
+        assert!(place_on_air(&source, [0, 64, 0], &mut rng, short).is_empty());
+        let seed = (0u64..)
+            .find(|seed| ferrite_entity::Rng::new(*seed).next_f32() >= 0.125)
+            .unwrap();
+        let mut rng = ferrite_entity::Rng::new(seed);
+        assert_eq!(
+            place_on_air(&source, [0, 64, 0], &mut rng, short),
+            [([0, 64, 0], short)]
+        );
+    }
+
+    /// A worldgen host whose data is the real vanilla `data/minecraft`, so bone meal can ask for
+    /// the biome's `getBoneMealFeatures` list and place the chosen feature through it.
+    struct FlowerHost {
+        registry: std::sync::Arc<ferrite_world::RuntimeRegistry>,
+        data: std::path::PathBuf,
+    }
+
+    impl crate::game::ChunkGenerator for FlowerHost {
+        fn generate(
+            &self,
+            dimension: Dimension,
+            _x: i32,
+            _z: i32,
+        ) -> anyhow::Result<crate::game::Generated> {
+            let chunk = super::super::anvil::flat_chunk(&self.registry, 0, dimension)?;
+            let light = ferrite_world::LightData {
+                sky: vec![ferrite_world::LightSection::Empty; dimension.light_sections()],
+                block: vec![ferrite_world::LightSection::Empty; dimension.light_sections()],
+            };
+            Ok(crate::game::Generated { chunk, light })
+        }
+
+        fn spawn_height(&self, _dimension: Dimension, _x: i32, _z: i32) -> anyhow::Result<i32> {
+            Ok(65)
+        }
+
+        fn locate_biome(
+            &self,
+            _dimension: Dimension,
+            _target: &str,
+            _x: i32,
+            _z: i32,
+            _radius: i32,
+        ) -> anyhow::Result<Option<(i32, i32, i32)>> {
+            Ok(None)
+        }
+
+        fn worldgen_data(&self) -> Option<std::path::PathBuf> {
+            Some(self.data.clone())
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn bone_meal_on_grass_plants_the_biomes_flower_through_the_worldgen_host() {
+        let generated =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../vanilla/26.3/generated");
+        let data = generated.join("data/minecraft");
+        if !data.exists() {
+            return;
+        }
+        let registry =
+            std::sync::Arc::new(ferrite_world::RuntimeRegistry::load(&generated).unwrap());
+        let host = FlowerHost {
+            registry: std::sync::Arc::clone(&registry),
+            data,
+        };
+        let source = AnvilChunkSource::new_memory_with_terrain(Some(std::sync::Arc::new(host)));
+        while source.get(0, 0, 0).is_none() {
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+        let grass = ferrite_data::blocks::default_state("grass_block").unwrap();
+        let air = ferrite_data::blocks::default_state("air").unwrap();
+        for x in 0..12 {
+            for z in 0..12 {
+                let _ = source.set_block(x, 64, z, u32::from(grass));
+                for y in 65..67 {
+                    let _ = source.set_block(x, y, z, u32::from(air));
+                }
+            }
+        }
+        let mut rng = ferrite_entity::Rng::new(3);
+        let outcome = apply_bone_meal(&source, [6, 64, 6], grass, &mut rng).unwrap();
+        let plains = [
+            "dandelion",
+            "poppy",
+            "azure_bluet",
+            "oxeye_daisy",
+            "cornflower",
+            "orange_tulip",
+            "red_tulip",
+            "pink_tulip",
+            "white_tulip",
+        ];
+        let planted: Vec<_> = outcome
+            .changes
+            .iter()
+            .filter_map(|(at, state)| {
+                let (name, _) = ferrite_data::blocks::state(*state)?;
+                let short = name.strip_prefix("minecraft:")?;
+                plains.contains(&short).then_some((*at, short))
+            })
+            .collect();
+        assert!(
+            !planted.is_empty(),
+            "no flower among {} changes",
+            outcome.changes.len()
+        );
+        assert!(planted.iter().all(|([_, y, _], _)| *y == 65));
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

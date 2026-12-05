@@ -3409,6 +3409,55 @@ fn context_blocked(ctx: &TreeContext, pos: [i32; 3], air: u32) -> bool {
     ctx.blocks.get(idx).is_some_and(|&b| b != air)
 }
 
+/// The biome's `BiomeGenerationSettings.getBoneMealFeatures` list from the worldgen data under
+/// `data` (`.../data/minecraft`), in vanilla order.
+pub(super) fn bone_meal_features(data: &std::path::Path, biome: &str) -> Vec<String> {
+    ore_features::bone_meal_features(data, biome)
+}
+
+/// `Feature.place` of one bone-meal flower against `source`'s live blocks, seeded by `seed`.
+pub(super) fn place_bone_meal_feature(
+    data: &std::path::Path,
+    feature: &str,
+    source: &super::anvil::AnvilChunkSource,
+    pos: [i32; 3],
+    seed: u64,
+) -> Vec<([i32; 3], u16)> {
+    ore_features::place_bone_meal_feature(
+        data,
+        feature,
+        source,
+        pos,
+        source.dimension().min_y(),
+        source.dimension().height(),
+        seed,
+    )
+}
+
+impl ore_features::Host for super::anvil::AnvilChunkSource {
+    fn ocean_floor(&self, _origin: (i32, i32), x: i32, z: i32) -> i32 {
+        let min_y = self.dimension().min_y();
+        for y in (min_y..min_y + self.dimension().height()).rev() {
+            let solid = super::anvil::AnvilChunkSource::block(self, x, y, z).is_some_and(|state| {
+                !ferrite_data::block_props::get(u16::try_from(state).unwrap_or(0)).is_air
+            });
+            if solid {
+                return y + 1;
+            }
+        }
+        min_y
+    }
+
+    fn block(&self, x: i32, y: i32, z: i32) -> Option<u16> {
+        super::anvil::AnvilChunkSource::block(self, x, y, z)
+            .and_then(|state| u16::try_from(state).ok())
+    }
+
+    fn biome(&self, x: i32, y: i32, z: i32) -> String {
+        self.biome_name(x, y, z).unwrap_or_default()
+    }
+}
+
 impl ChunkGenerator for RustGenerator {
     fn generate(&self, dimension: Dimension, x: i32, z: i32) -> anyhow::Result<Generated> {
         thread_local! {
@@ -3972,6 +4021,10 @@ impl ChunkGenerator for RustGenerator {
     fn biome_at(&self, dimension: Dimension, x: i32, y: i32, z: i32) -> anyhow::Result<String> {
         let id = self.generator_for(dimension).biome_id_at(x, y, z);
         Ok(self.biome_name_of(id))
+    }
+
+    fn worldgen_data(&self) -> Option<std::path::PathBuf> {
+        Some(self.vanilla_data.join("data/minecraft"))
     }
 
     fn locate_structure(

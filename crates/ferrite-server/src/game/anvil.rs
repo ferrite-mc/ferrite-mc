@@ -984,6 +984,32 @@ impl AnvilChunkSource {
         }
         self.is_flat().then(|| "minecraft:plains".to_owned())
     }
+
+    /// The configured features a bone meal on grass may place in `biome`, in vanilla order
+    /// (`BiomeGenerationSettings.getBoneMealFeatures`). Empty without a worldgen host.
+    pub fn bone_meal_features(&self, biome: &str) -> Vec<String> {
+        let Some(data) = self
+            .terrain
+            .as_ref()
+            .and_then(|terrain| terrain.worldgen_data())
+        else {
+            return Vec::new();
+        };
+        super::rust_gen::bone_meal_features(&data, biome)
+    }
+
+    /// `Feature.place` for one bone-meal flower against this world's live blocks.
+    pub fn place_bone_meal_flower(
+        &self,
+        feature: &str,
+        pos: [i32; 3],
+        seed: u64,
+    ) -> Option<Vec<([i32; 3], u16)>> {
+        let data = self.terrain.as_ref()?.worldgen_data()?;
+        Some(super::rust_gen::place_bone_meal_feature(
+            &data, feature, self, pos, seed,
+        ))
+    }
     /// Loads the chunk through this world's own loader when it is not resident, waiting up to
     /// `timeout`. `true` once the chunk can be read. This is how command reads reach chunks no
     /// player holds; it adds no scheduler hold, so the chunk may be evicted again later.

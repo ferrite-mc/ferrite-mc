@@ -1752,6 +1752,100 @@ impl StandaloneFeature {
     }
 }
 
+/// The biome's `BiomeGenerationSettings.getBoneMealFeatures`: every placed feature of the biome in
+/// the order its JSON lists them (all steps, not the decoration's sorted order), mapped to the
+/// configured feature it places, keeping only the features in
+/// `FeatureTags.CAN_SPAWN_FROM_BONE_MEAL`. `data_root` is `.../data/minecraft`. Memoised per
+/// data root and biome.
+pub(super) fn bone_meal_features(data_root: &Path, biome: &str) -> Vec<String> {
+    type Cache = std::sync::Mutex<HashMap<(PathBuf, String), Arc<[String]>>>;
+    static CACHE: std::sync::OnceLock<Cache> = std::sync::OnceLock::new();
+    let short = biome.strip_prefix("minecraft:").unwrap_or(biome).to_owned();
+    let key = (data_root.to_path_buf(), short.clone());
+    let cache = CACHE.get_or_init(Default::default);
+    if let Some(hit) = cache.lock().unwrap_or_else(|e| e.into_inner()).get(&key) {
+        return hit.to_vec();
+    }
+    let loaded: Arc<[String]> = load_bone_meal_features(data_root, &short)
+        .unwrap_or_default()
+        .into();
+    cache
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .insert(key, Arc::clone(&loaded));
+    loaded.to_vec()
+}
+
+fn load_bone_meal_features(data_root: &Path, short: &str) -> Option<Vec<String>> {
+    let tag = read_json(&data_root.join("tags/worldgen/feature/can_spawn_from_bone_meal.json"))?;
+    let tag: HashSet<&str> = tag["values"]
+        .as_array()?
+        .iter()
+        .filter_map(Value::as_str)
+        .collect();
+    let biome = read_json(&data_root.join(format!("worldgen/biome/{short}.json")))?;
+    let mut features = Vec::new();
+    for step in biome["features"].as_array()? {
+        for placed in step.as_array()? {
+            let id = placed.as_str()?;
+            let placed = id.strip_prefix("minecraft:").unwrap_or(id);
+            let Some(json) =
+                read_json(&data_root.join(format!("worldgen/placed_feature/{placed}.json")))
+            else {
+                continue;
+            };
+            if let Some(feature) = json["feature"].as_str()
+                && tag.contains(feature)
+            {
+                features.push(feature.to_owned());
+            }
+        }
+    }
+    Some(features)
+}
+
+/// `Feature.place` for one bone-meal feature against a live world. Vanilla calls the configured
+/// feature directly, without placement modifiers. Every feature in the tag is a `simple_block`
+/// flower, so this runs the shared `SimpleBlockFeature` port against a far-away chunk buffer: all
+/// reads and writes go through the live `host` and the returned overlay.
+pub(super) fn place_bone_meal_feature(
+    data_root: &Path,
+    feature: &str,
+    host: &dyn Host,
+    pos: [i32; 3],
+    min_y: i32,
+    depth: i32,
+    seed: u64,
+) -> Vec<([i32; 3], u16)> {
+    let short = feature.strip_prefix("minecraft:").unwrap_or(feature);
+    let Some(json) = read_json(&data_root.join(format!("worldgen/feature/{short}.json"))) else {
+        return Vec::new();
+    };
+    let Some(Kind::SimpleBlock(provider)) = parse_kind(data_root, &json) else {
+        return Vec::new();
+    };
+    let mut blocks = vec![0u16; 256];
+    let mut scratch = Scratch::default();
+    let mut overlay = HashMap::new();
+    let mut world = World {
+        seed,
+        // Off the target chunk: the whole placement goes through `host` and `overlay`.
+        chunk: (i32::MAX / 32, i32::MAX / 32),
+        origin: (0, 0),
+        min_y,
+        depth,
+        blocks: &mut blocks,
+        host,
+        frozen: None,
+        scratch: &mut scratch,
+        climates: &HashMap::new(),
+        overlay: &mut overlay,
+    };
+    let mut random = WorldgenRandom::new(seed);
+    world.place_simple_block(&provider, &mut random, pos);
+    overlay.into_iter().collect()
+}
+
 fn parse_kind(data_root: &Path, value: &Value) -> Option<Kind> {
     let ty = value["type"].as_str()?.trim_start_matches("minecraft:");
     match ty {
@@ -9564,5 +9658,115 @@ mod tests {
             axes.insert(want);
         }
         assert_eq!(axes.len(), 3);
+    }
+
+    /// The bone-meal list is the biome's placed features in JSON order, mapped to the configured
+    /// features in `can_spawn_from_bone_meal`; nether biomes have none.
+    #[test]
+    fn bone_meal_features_keep_vanilla_biome_order_and_tag() {
+        let data = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../vanilla/26.3/generated");
+        let root = data.join("data/minecraft");
+        if !root.exists() {
+            return;
+        }
+        assert_eq!(
+            bone_meal_features(&root, "minecraft:plains"),
+            ["minecraft:flower_plain"]
+        );
+        // Meadow lists `flower_meadow` before `wildflower`; the list keeps that order.
+        assert_eq!(
+            bone_meal_features(&root, "minecraft:meadow"),
+            ["minecraft:flower_meadow", "minecraft:wildflower"]
+        );
+        assert_eq!(
+            bone_meal_features(&root, "minecraft:forest"),
+            ["minecraft:flower_default"]
+        );
+        assert!(bone_meal_features(&root, "minecraft:soul_sand_valley").is_empty());
+    }
+
+    /// Bone meal places the configured feature directly: a plains flower survives on grass and
+    /// not on a block outside `supports_vegetation`.
+    #[test]
+    fn bone_meal_flower_placement_uses_the_simple_block_provider() {
+        let data = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../vanilla/26.3/generated");
+        let root = data.join("data/minecraft");
+        if !root.exists() {
+            return;
+        }
+        struct Ground {
+            air: u16,
+            soil: u16,
+            other: u16,
+        }
+        impl Host for Ground {
+            fn ocean_floor(&self, _: (i32, i32), _: i32, _: i32) -> i32 {
+                0
+            }
+            fn block(&self, _: i32, y: i32, _: i32) -> Option<u16> {
+                Some(match y {
+                    64 => self.soil,
+                    65 => self.air,
+                    _ => self.other,
+                })
+            }
+            fn biome(&self, _: i32, _: i32, _: i32) -> String {
+                "minecraft:plains".to_owned()
+            }
+        }
+        let state = |name: &str| ferrite_data::blocks::default_state(name).unwrap();
+        let air = state("minecraft:air");
+        let grass = state("minecraft:grass_block");
+        let stone = state("minecraft:stone");
+        let host = Ground {
+            air,
+            soil: grass,
+            other: stone,
+        };
+        let placed = place_bone_meal_feature(
+            &root,
+            "minecraft:flower_plain",
+            &host,
+            [3, 65, 3],
+            -64,
+            384,
+            7,
+        );
+        assert_eq!(placed.len(), 1, "{placed:?}");
+        let (at, flower) = placed[0];
+        assert_eq!(at, [3, 65, 3]);
+        let (name, _) = ferrite_data::blocks::state(flower).unwrap();
+        assert!(
+            matches!(
+                name,
+                "minecraft:dandelion"
+                    | "minecraft:poppy"
+                    | "minecraft:azure_bluet"
+                    | "minecraft:oxeye_daisy"
+                    | "minecraft:cornflower"
+                    | "minecraft:orange_tulip"
+                    | "minecraft:red_tulip"
+                    | "minecraft:pink_tulip"
+                    | "minecraft:white_tulip"
+            ),
+            "{name}"
+        );
+        let host = Ground {
+            air,
+            soil: stone,
+            other: stone,
+        };
+        assert!(
+            place_bone_meal_feature(
+                &root,
+                "minecraft:flower_plain",
+                &host,
+                [3, 65, 3],
+                -64,
+                384,
+                7,
+            )
+            .is_empty()
+        );
     }
 }
