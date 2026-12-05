@@ -253,6 +253,15 @@ enum Modifier {
     CountOnEveryLayer(IntProvider),
     FixedPlacement(Vec<[i32; 3]>),
     RandomlySelected(Vec<Modifier>),
+    /// `CuboidPlacement`: a box from the origin, optionally only its shell faces.
+    Cuboid {
+        xz_size: IntProvider,
+        y_size: IntProvider,
+        include_edges: bool,
+        include_interior: bool,
+    },
+    /// `RandomChancePlacement.filter`.
+    RandomChance(f32),
 }
 
 /// A `BlockPredicate`, evaluated at a position plus its offset.
@@ -278,6 +287,8 @@ enum Predicate {
 
 enum StateProvider {
     Simple(u16),
+    /// `RandomBlockStateProvider`: one of a block set's default states, drawn uniformly.
+    RandomBlock(Arc<Vec<u16>>),
     Rules(Vec<(Predicate, u16)>, Option<u16>),
     Weighted(Vec<(i32, u16)>),
     Noise {
@@ -323,6 +334,10 @@ struct SubPlaced {
 
 struct VegetationPatch {
     replaceable: Arc<Vec<bool>>,
+    /// `waterlogged_vegetation_patch`: enclosed ground columns become water and only they grow
+    /// vegetation (the plant feature then runs on the water cell and its block above is
+    /// waterlogged when the state supports it).
+    waterlogged: bool,
     ground_state: StateProvider,
     vegetation_feature: SubPlaced,
     /// `floor` = -1 (down), `ceiling` = +1 (up).
@@ -333,6 +348,16 @@ struct VegetationPatch {
     vegetation_chance: f32,
     xz_radius: IntProvider,
     extra_edge_column_chance: f32,
+}
+
+/// `AbstractHugeMushroomFeature`: a stem plus a red or brown cap.
+struct HugeMushroom {
+    cap: StateProvider,
+    stem: StateProvider,
+    foliage_radius: i32,
+    can_place_on: Predicate,
+    /// Red caps are ringed and skip their border below the top layer; brown caps are a flat disc.
+    red: bool,
 }
 
 struct BlockColumnLayer {
@@ -825,6 +850,10 @@ enum Kind {
         on_false: Box<SubPlaced>,
     },
     VegetationPatch(Box<VegetationPatch>),
+    HugeMushroom(Box<HugeMushroom>),
+    CoralTree(Box<SubPlaced>),
+    CoralClaw(Box<SubPlaced>),
+    NoOp,
     BlockColumn(Box<BlockColumn>),
     Tree(Box<Tree>),
     FallenTree(Box<FallenTree>),
@@ -1082,6 +1111,53 @@ fn build_normal_noise(
     )))
 }
 
+fn tag_entry_id(value: &Value) -> Option<&str> {
+    match value {
+        Value::String(id) => Some(id),
+        other => other["id"].as_str(),
+    }
+}
+
+/// The default states of a block set, in the order the tag JSON lists them.
+fn expand_block_tag(root: &Path, tag: &str, out: &mut Vec<u16>, depth: usize) -> Option<()> {
+    if depth > 16 {
+        return None;
+    }
+    let short = tag.strip_prefix("minecraft:").unwrap_or(tag);
+    let json = read_json(&root.join(format!("tags/block/{short}.json")))?;
+    for entry in json["values"].as_array()? {
+        let id = tag_entry_id(entry)?;
+        if let Some(nested) = id.strip_prefix('#') {
+            expand_block_tag(root, nested, out, depth + 1)?;
+        } else {
+            out.push(ferrite_data::blocks::default_state(id)?);
+        }
+    }
+    Some(())
+}
+
+fn block_set(root: &Path, value: &Value) -> Option<Vec<u16>> {
+    let mut out = Vec::new();
+    let mut add = |id: &str| -> Option<()> {
+        if let Some(tag) = id.strip_prefix('#') {
+            expand_block_tag(root, tag, &mut out, 0)
+        } else {
+            out.push(ferrite_data::blocks::default_state(id)?);
+            Some(())
+        }
+    };
+    match value {
+        Value::String(id) => add(id)?,
+        Value::Array(list) => {
+            for entry in list {
+                add(tag_entry_id(entry)?)?;
+            }
+        }
+        _ => return None,
+    }
+    (!out.is_empty()).then_some(out)
+}
+
 fn state_provider(data_root: Option<&Path>, value: &Value) -> Option<StateProvider> {
     if let Some(id) = value.as_str() {
         if let Some(state) = crate::game::structure_template::parse_state(id) {
@@ -1188,6 +1264,9 @@ fn state_provider(data_root: Option<&Path>, value: &Value) -> Option<StateProvid
                 direction,
             })
         }
+        "random_block" | "random_block_state_provider" => Some(StateProvider::RandomBlock(
+            Arc::new(block_set(data_root?, &value["blocks"])?),
+        )),
         "randomized_int" => Some(StateProvider::RandomizedInt {
             source: Box::new(state_provider(data_root, &value["source"])?),
             property: value["property"].as_str()?.to_owned(),
@@ -1285,6 +1364,13 @@ fn modifier(value: &Value) -> Option<Modifier> {
             value["max_water_depth"].as_i64()? as i32,
         )),
         "count_on_every_layer" => Some(Modifier::CountOnEveryLayer(int_provider(&value["count"])?)),
+        "cuboid" => Some(Modifier::Cuboid {
+            xz_size: int_provider(&value["xz_size"])?,
+            y_size: int_provider(&value["y_size"])?,
+            include_edges: value["include_edges"].as_bool().unwrap_or(false),
+            include_interior: value["include_interior"].as_bool().unwrap_or(false),
+        }),
+        "random_chance" => Some(Modifier::RandomChance(value["chance"].as_f64()? as f32)),
         "fixed_placement" => {
             let positions = value["positions"]
                 .as_array()?
@@ -1919,7 +2005,7 @@ fn parse_kind(data_root: &Path, value: &Value) -> Option<Kind> {
             on_true: Box::new(parse_sub_placed(data_root, &value["feature_true"])?),
             on_false: Box::new(parse_sub_placed(data_root, &value["feature_false"])?),
         }),
-        "vegetation_patch" => {
+        "vegetation_patch" | "waterlogged_vegetation_patch" => {
             let replaceable = tag_bitmap(value["replaceable"].as_str()?)?;
             let ground_state = state_provider(Some(data_root), &value["ground_state"])?;
             let vegetation_feature = parse_sub_placed(data_root, &value["vegetation_feature"])?;
@@ -1930,6 +2016,7 @@ fn parse_kind(data_root: &Path, value: &Value) -> Option<Kind> {
             };
             Some(Kind::VegetationPatch(Box::new(VegetationPatch {
                 replaceable,
+                waterlogged: ty == "waterlogged_vegetation_patch",
                 ground_state,
                 vegetation_feature,
                 surface_dir,
@@ -2205,6 +2292,24 @@ fn parse_kind(data_root: &Path, value: &Value) -> Option<Kind> {
         "end_gateway" => Some(Kind::EndGateway),
         "chorus_plant" => Some(Kind::ChorusPlant),
         "end_platform" | "void_start_platform" => Some(Kind::EndPlatform),
+        "huge_red_mushroom" | "huge_brown_mushroom" => {
+            Some(Kind::HugeMushroom(Box::new(HugeMushroom {
+                cap: state_provider(Some(data_root), &value["cap_provider"])?,
+                stem: state_provider(Some(data_root), &value["stem_provider"])?,
+                foliage_radius: value["foliage_radius"].as_i64().unwrap_or(2) as i32,
+                can_place_on: predicate(&value["can_place_on"])?,
+                red: ty == "huge_red_mushroom",
+            })))
+        }
+        "coral_tree" => Some(Kind::CoralTree(Box::new(parse_sub_placed(
+            data_root,
+            &value["feature"],
+        )?))),
+        "coral_claw" => Some(Kind::CoralClaw(Box::new(parse_sub_placed(
+            data_root,
+            &value["feature"],
+        )?))),
+        "no_op" => Some(Kind::NoOp),
         _ => None,
     }
 }
@@ -2485,6 +2590,20 @@ fn is_full_water(state: u16) -> bool {
 
 fn between(random: &mut WorldgenRandom, min: i32, max: i32) -> i32 {
     random.next_i32_bound(max - min + 1) + min
+}
+
+/// `Util.shuffle`: Fisher-Yates from the end, `nextInt(i)` for `i = size..=2`.
+fn shuffle_pick<const N: usize>(random: &mut WorldgenRandom, mut values: [usize; N]) -> [usize; N] {
+    for i in (2..=N).rev() {
+        let j = random.next_i32_bound(i as i32) as usize;
+        values.swap(i - 1, j);
+    }
+    values
+}
+
+/// `Direction.Plane.HORIZONTAL.shuffledCopy`: north, east, south, west.
+fn shuffle_horizontal(random: &mut WorldgenRandom) -> [usize; 4] {
+    shuffle_pick(random, [0, 1, 2, 3])
 }
 
 /// `HeightProvider.sample` for the providers the decoration steps use.
@@ -2862,7 +2981,7 @@ impl World<'_> {
         random: &mut WorldgenRandom,
         at: usize,
         pos: [i32; 3],
-    ) {
+    ) -> bool {
         let Some(modifier) = modifiers.get(at) else {
             match kind {
                 Kind::Ore(ore) => self.place_ore(ore, random, pos),
@@ -2871,33 +2990,60 @@ impl World<'_> {
                 Kind::Spring(spring) => self.place_spring(spring, pos),
                 Kind::Lake(lake) => self.place_lake(lake, random, pos),
                 Kind::Iceberg(state) => self.place_iceberg(*state, random, pos),
-                Kind::SimpleBlock(provider) => self.place_simple_block(provider, random, pos),
+                Kind::SimpleBlock(provider) => {
+                    return self.place_simple_block(provider, random, pos);
+                }
+                Kind::NoOp => return true,
+                Kind::HugeMushroom(cfg) => {
+                    return self.place_huge_mushroom(cfg, random, pos);
+                }
+                Kind::CoralTree(sub) => return self.place_coral_tree(sub, random, pos),
+                Kind::CoralClaw(sub) => return self.place_coral_claw(sub, random, pos),
                 Kind::BlockPile(provider) => self.place_block_pile(provider, random, pos),
                 Kind::SimpleRandomSelector(list) => {
                     let pick = random.next_i32_bound(list.len() as i32) as usize;
                     let sub = &list[pick];
-                    self.run_modifiers(&sub.modifiers, &sub.kind, biomes, random, 0, pos);
+                    return self.run_modifiers(&sub.modifiers, &sub.kind, biomes, random, 0, pos);
                 }
                 Kind::RandomSelector { features, default } => {
                     for (chance, sub) in features {
                         if random.next_f32() < *chance {
-                            self.run_modifiers(&sub.modifiers, &sub.kind, biomes, random, 0, pos);
-                            return;
+                            return self.run_modifiers(
+                                &sub.modifiers,
+                                &sub.kind,
+                                biomes,
+                                random,
+                                0,
+                                pos,
+                            );
                         }
                     }
-                    self.run_modifiers(&default.modifiers, &default.kind, biomes, random, 0, pos);
+                    return self.run_modifiers(
+                        &default.modifiers,
+                        &default.kind,
+                        biomes,
+                        random,
+                        0,
+                        pos,
+                    );
                 }
                 Kind::WeightedRandomSelector(entries) => {
                     let total: i32 = entries.iter().map(|(w, _)| *w).sum();
                     if total <= 0 {
-                        return;
+                        return false;
                     }
                     let mut pick = random.next_i32_bound(total);
                     for (w, sub) in entries {
                         pick -= *w;
                         if pick < 0 {
-                            self.run_modifiers(&sub.modifiers, &sub.kind, biomes, random, 0, pos);
-                            return;
+                            return self.run_modifiers(
+                                &sub.modifiers,
+                                &sub.kind,
+                                biomes,
+                                random,
+                                0,
+                                pos,
+                            );
                         }
                     }
                 }
@@ -2907,9 +3053,11 @@ impl World<'_> {
                     } else {
                         on_false
                     };
-                    self.run_modifiers(&sub.modifiers, &sub.kind, biomes, random, 0, pos);
+                    return self.run_modifiers(&sub.modifiers, &sub.kind, biomes, random, 0, pos);
                 }
-                Kind::VegetationPatch(patch) => self.place_vegetation_patch(patch, random, pos),
+                Kind::VegetationPatch(patch) => {
+                    return self.place_vegetation_patch(patch, random, pos);
+                }
                 Kind::BlockColumn(col) => self.place_block_column(col, random, pos),
                 Kind::Tree(tree) => self.place_tree(tree, random, pos),
                 Kind::FallenTree(fallen) => self.place_fallen_tree(fallen, random, pos),
@@ -2927,9 +3075,12 @@ impl World<'_> {
                 Kind::Vines => self.place_vines(pos),
                 Kind::MultifaceGrowth(cfg) => self.place_multiface_growth(cfg, random, pos),
                 Kind::Sequence(subs) | Kind::Overlay(subs) => {
+                    let mut placed = false;
                     for sub in subs {
-                        self.run_modifiers(&sub.modifiers, &sub.kind, biomes, random, 0, pos);
+                        placed |=
+                            self.run_modifiers(&sub.modifiers, &sub.kind, biomes, random, 0, pos);
                     }
+                    return placed;
                 }
                 Kind::SculkPatch {
                     charge_count,
@@ -2966,62 +3117,59 @@ impl World<'_> {
                 Kind::ChorusPlant => self.place_chorus_plant(random, pos),
                 Kind::EndPlatform => self.place_end_platform(pos),
             }
-            return;
+            return true;
         };
         match modifier {
             Modifier::Count(count) => {
                 let n = count.sample(random);
+                let mut placed = false;
                 for _ in 0..n.max(0) {
-                    self.run_modifiers(modifiers, kind, biomes, random, at + 1, pos);
+                    placed |= self.run_modifiers(modifiers, kind, biomes, random, at + 1, pos);
                 }
+                placed
             }
             Modifier::InSquare => {
                 let x = random.next_i32_bound(16) + pos[0];
                 let z = random.next_i32_bound(16) + pos[2];
-                self.run_modifiers(modifiers, kind, biomes, random, at + 1, [x, pos[1], z]);
+                self.run_modifiers(modifiers, kind, biomes, random, at + 1, [x, pos[1], z])
             }
             Modifier::HeightRange(height) => {
                 let y = sample_height(height, random, self.min_y, self.depth);
-                self.run_modifiers(modifiers, kind, biomes, random, at + 1, [pos[0], y, pos[2]]);
+                self.run_modifiers(modifiers, kind, biomes, random, at + 1, [pos[0], y, pos[2]])
             }
             Modifier::Biome => {
                 let keep = match biomes {
                     None => true,
                     Some(set) => set.contains(&self.host.biome(pos[0], pos[1], pos[2])),
                 };
-                if keep {
-                    self.run_modifiers(modifiers, kind, biomes, random, at + 1, pos);
-                }
+                keep && self.run_modifiers(modifiers, kind, biomes, random, at + 1, pos)
             }
             Modifier::Heightmap(hm) => {
                 let height = self.heightmap_at(*hm, pos[0], pos[2]);
-                if height > self.min_y {
-                    self.run_modifiers(
+                height > self.min_y
+                    && self.run_modifiers(
                         modifiers,
                         kind,
                         biomes,
                         random,
                         at + 1,
                         [pos[0], height, pos[2]],
-                    );
-                }
+                    )
             }
             Modifier::Offset(by) => {
                 let dx = by[0].sample(random);
                 let dy = by[1].sample(random);
                 let dz = by[2].sample(random);
                 let moved = [pos[0] + dx, pos[1] + dy, pos[2] + dz];
-                self.run_modifiers(modifiers, kind, biomes, random, at + 1, moved);
+                self.run_modifiers(modifiers, kind, biomes, random, at + 1, moved)
             }
             Modifier::Filter(filter) => {
-                if self.test(filter, pos) {
-                    self.run_modifiers(modifiers, kind, biomes, random, at + 1, pos);
-                }
+                self.test(filter, pos)
+                    && self.run_modifiers(modifiers, kind, biomes, random, at + 1, pos)
             }
             Modifier::Rarity(chance) => {
-                if random.next_f32() < 1.0 / *chance as f32 {
-                    self.run_modifiers(modifiers, kind, biomes, random, at + 1, pos);
-                }
+                random.next_f32() < 1.0 / *chance as f32
+                    && self.run_modifiers(modifiers, kind, biomes, random, at + 1, pos)
             }
             Modifier::EnvironmentScan {
                 direction,
@@ -3033,17 +3181,16 @@ impl World<'_> {
                 if let Some(allow) = allowed
                     && !self.test(allow, cursor)
                 {
-                    return;
+                    return false;
                 }
                 let max_y = self.min_y + self.depth;
                 for _ in 0..*max_steps {
                     if self.test(target, cursor) {
-                        self.run_modifiers(modifiers, kind, biomes, random, at + 1, cursor);
-                        return;
+                        return self.run_modifiers(modifiers, kind, biomes, random, at + 1, cursor);
                     }
                     cursor[1] += *direction;
                     if cursor[1] < self.min_y || cursor[1] >= max_y {
-                        return;
+                        return false;
                     }
                     if let Some(allow) = allowed
                         && !self.test(allow, cursor)
@@ -3051,9 +3198,8 @@ impl World<'_> {
                         break;
                     }
                 }
-                if self.test(target, cursor) {
-                    self.run_modifiers(modifiers, kind, biomes, random, at + 1, cursor);
-                }
+                self.test(target, cursor)
+                    && self.run_modifiers(modifiers, kind, biomes, random, at + 1, cursor)
             }
             Modifier::SurfaceRelativeThreshold {
                 heightmap,
@@ -3062,9 +3208,9 @@ impl World<'_> {
             } => {
                 let h = i64::from(self.heightmap_at(*heightmap, pos[0], pos[2]));
                 let y = i64::from(pos[1]);
-                if h + i64::from(*min_inclusive) <= y && y <= h + i64::from(*max_inclusive) {
-                    self.run_modifiers(modifiers, kind, biomes, random, at + 1, pos);
-                }
+                h + i64::from(*min_inclusive) <= y
+                    && y <= h + i64::from(*max_inclusive)
+                    && self.run_modifiers(modifiers, kind, biomes, random, at + 1, pos)
             }
             Modifier::NoiseThresholdCount {
                 noise_level,
@@ -3079,9 +3225,11 @@ impl World<'_> {
                 } else {
                     *above_noise
                 };
+                let mut placed = false;
                 for _ in 0..n.max(0) {
-                    self.run_modifiers(modifiers, kind, biomes, random, at + 1, pos);
+                    placed |= self.run_modifiers(modifiers, kind, biomes, random, at + 1, pos);
                 }
+                placed
             }
             Modifier::NoiseBasedCount {
                 ratio,
@@ -3092,16 +3240,17 @@ impl World<'_> {
                     .sample_2d(f64::from(pos[0]) / *factor, f64::from(pos[2]) / *factor)
                     as f32 as f64;
                 let n = ((v + *offset) * f64::from(*ratio)).ceil() as i32;
+                let mut placed = false;
                 for _ in 0..n.max(0) {
-                    self.run_modifiers(modifiers, kind, biomes, random, at + 1, pos);
+                    placed |= self.run_modifiers(modifiers, kind, biomes, random, at + 1, pos);
                 }
+                placed
             }
             Modifier::SurfaceWaterDepth(max_depth) => {
                 let floor = self.heightmap_at(HeightmapKind::OceanFloorWg, pos[0], pos[2]);
                 let surface = self.heightmap_at(HeightmapKind::WorldSurfaceWg, pos[0], pos[2]);
-                if surface - floor <= *max_depth {
-                    self.run_modifiers(modifiers, kind, biomes, random, at + 1, pos);
-                }
+                surface - floor <= *max_depth
+                    && self.run_modifiers(modifiers, kind, biomes, random, at + 1, pos)
             }
             Modifier::CountOnEveryLayer(count) => {
                 // `PlacementModifier.getPositions` collects every position of the scan into a
@@ -3128,22 +3277,26 @@ impl World<'_> {
                         break;
                     }
                 }
+                let mut placed = false;
                 for p in found {
-                    self.run_modifiers(modifiers, kind, biomes, random, at + 1, p);
+                    placed |= self.run_modifiers(modifiers, kind, biomes, random, at + 1, p);
                 }
+                placed
             }
             Modifier::FixedPlacement(positions) => {
+                let mut placed = false;
                 for &p in positions {
                     if (p[0].div_euclid(16), p[2].div_euclid(16)) == self.origin {
-                        self.run_modifiers(modifiers, kind, biomes, random, at + 1, p);
+                        placed |= self.run_modifiers(modifiers, kind, biomes, random, at + 1, p);
                     }
                 }
+                placed
             }
             Modifier::RandomlySelected(list) => {
+                let mut placed = false;
                 if !list.is_empty() {
                     let pick = random.next_i32_bound(list.len() as i32) as usize;
                     let chosen = &list[pick];
-                    let mut combined = Vec::with_capacity(1 + modifiers.len() - at - 1);
                     // Run chosen modifier followed by remaining modifiers
                     match chosen {
                         Modifier::Offset([ox, oy, oz]) => {
@@ -3151,15 +3304,57 @@ impl World<'_> {
                             let dy = oy.sample(random);
                             let dz = oz.sample(random);
                             let next = [pos[0] + dx, pos[1] + dy, pos[2] + dz];
-                            self.run_modifiers(modifiers, kind, biomes, random, at + 1, next);
+                            placed |=
+                                self.run_modifiers(modifiers, kind, biomes, random, at + 1, next);
                         }
                         _ => {
-                            combined.push(chosen);
-                            let _ = combined;
-                            self.run_modifiers(modifiers, kind, biomes, random, at + 1, pos);
+                            placed |=
+                                self.run_modifiers(modifiers, kind, biomes, random, at + 1, pos);
                         }
                     }
                 }
+                placed
+            }
+            Modifier::Cuboid {
+                xz_size,
+                y_size,
+                include_edges,
+                include_interior,
+            } => {
+                // `CuboidPlacement.modify` samples y, then the two horizontal sizes.
+                let ys = y_size.sample(random);
+                let xs = xz_size.sample(random);
+                let zs = xz_size.sample(random);
+                let mut placed = false;
+                for dx in 0..=xs {
+                    for dy in 0..=ys {
+                        for dz in 0..=zs {
+                            let xe = dx == 0 || dx == xs;
+                            let ye = dy == 0 || dy == ys;
+                            let ze = dz == 0 || dz == zs;
+                            let edge = (xe && ye) || (ye && ze) || (xe && ze);
+                            if !include_edges && edge {
+                                continue;
+                            }
+                            if !include_interior && !xe && !ye && !ze {
+                                continue;
+                            }
+                            placed |= self.run_modifiers(
+                                modifiers,
+                                kind,
+                                biomes,
+                                random,
+                                at + 1,
+                                [pos[0] + dx, pos[1] + dy, pos[2] + dz],
+                            );
+                        }
+                    }
+                }
+                placed
+            }
+            Modifier::RandomChance(chance) => {
+                random.next_f32() < *chance
+                    && self.run_modifiers(modifiers, kind, biomes, random, at + 1, pos)
             }
         }
     }
@@ -3545,6 +3740,33 @@ impl World<'_> {
                     sturdy
                 }
             }
+            // `SeaPickleBlock.mayPlaceOn`: a collision face (full blocks qualify).
+            "minecraft:sea_pickle" => {
+                below.is_some_and(|s| ferrite_data::block_props::get(s).full_collision)
+            }
+            // `BaseCoralWallFanBlock.canSurvive`: the block behind the facing direction is
+            // sturdy (`pos.relative(facing.getOpposite())`).
+            _ if Self::tag_has("minecraft:wall_corals", state) => {
+                let facing = ferrite_data::blocks::state(state).and_then(|(_, props)| {
+                    props
+                        .iter()
+                        .find(|(key, _)| *key == "facing")
+                        .map(|(_, value)| *value)
+                });
+                let (dx, dz) = match facing {
+                    Some("north") => (0, 1),
+                    Some("south") => (0, -1),
+                    Some("west") => (1, 0),
+                    Some("east") => (-1, 0),
+                    _ => (0, 0),
+                };
+                self.block_at(pos[0] + dx, pos[1], pos[2] + dz)
+                    .is_some_and(|s| ferrite_data::block_props::get(s).full_collision)
+            }
+            // `BaseCoralPlantTypeBlock.canSurvive`: a sturdy top face below (plants and fans).
+            _ if Self::tag_has("minecraft:coral_plants", state) => {
+                below.is_some_and(|s| ferrite_data::block_props::get(s).full_collision)
+            }
             _ => below.is_some_and(|s| Self::tag_has("minecraft:supports_vegetation", s)),
         }
     }
@@ -3632,6 +3854,13 @@ impl World<'_> {
         };
         match provider {
             StateProvider::Simple(state) => *state,
+            StateProvider::RandomBlock(states) => {
+                if states.is_empty() {
+                    0
+                } else {
+                    states[random.next_i32_bound(states.len() as i32) as usize]
+                }
+            }
             StateProvider::Rules(rules, fallback) => rules
                 .iter()
                 .find(|(p, _)| self.test(p, pos))
@@ -3811,10 +4040,10 @@ impl World<'_> {
         provider: &StateProvider,
         random: &mut WorldgenRandom,
         pos: [i32; 3],
-    ) {
+    ) -> bool {
         let state = self.sample_provider(provider, random, pos);
         if !self.can_survive(state, pos) {
-            return;
+            return false;
         }
         let is_double = ferrite_data::blocks::state(state).is_some_and(|(name, props)| {
             props.iter().any(|(k, _)| *k == "half")
@@ -3832,12 +4061,12 @@ impl World<'_> {
         });
         if is_double {
             let Some(above) = self.block_at(pos[0], pos[1] + 1, pos[2]) else {
-                return;
+                return false;
             };
             let above_props = ferrite_data::block_props::get(above);
             let same_fluid = ferrite_data::block_props::get(state).fluid == above_props.fluid;
             if !above_props.is_air && !(same_fluid && above_props.replaceable) {
-                return;
+                return false;
             }
             let lower = set_property(state, "half", "lower");
             let upper = set_property(state, "half", "upper");
@@ -3846,6 +4075,7 @@ impl World<'_> {
         } else {
             self.set_world_block(pos[0], pos[1], pos[2], state);
         }
+        true
     }
 
     /// `VegetationPatchFeature.place`.
@@ -3854,7 +4084,7 @@ impl World<'_> {
         patch: &VegetationPatch,
         random: &mut WorldgenRandom,
         origin: [i32; 3],
-    ) {
+    ) -> bool {
         let rx = patch.xz_radius.sample(random) + 1;
         let rz = patch.xz_radius.sample(random) + 1;
         let dir = patch.surface_dir;
@@ -3897,14 +4127,15 @@ impl World<'_> {
                 if !sturdy {
                     continue;
                 }
-                let extra = if patch.extra_bottom_block_chance > 0.0
-                    && random.next_f32() < patch.extra_bottom_block_chance
-                {
-                    1
-                } else {
-                    0
-                };
-                let depth = patch.depth.sample(random) + extra;
+                // `placeGroundPatch` samples the depth first, then rolls the extra block.
+                let depth = patch.depth.sample(random)
+                    + if patch.extra_bottom_block_chance > 0.0
+                        && random.next_f32() < patch.extra_bottom_block_chance
+                    {
+                        1
+                    } else {
+                        0
+                    };
                 let mut gpos = below;
                 let mut placed_any = false;
                 for i in 0..depth {
@@ -3940,10 +4171,41 @@ impl World<'_> {
                 }
             }
         }
-        for pos in ground_positions {
+        // `WaterloggedVegetationPatchFeature.placeGroundPatch`: ground cells with no open face
+        // become water, and only those cells grow vegetation (the returned set).
+        let vegetation_positions = if patch.waterlogged {
+            let mut enclosed = Vec::new();
+            for pos in ground_positions {
+                let exposed = [(-1, 0, 0), (1, 0, 0), (0, 0, -1), (0, 0, 1), (0, -1, 0)]
+                    .iter()
+                    .any(|&(dx, dy, dz)| {
+                        self.block_at(pos[0] + dx, pos[1] + dy, pos[2] + dz)
+                            .is_none_or(|s| !ferrite_data::block_props::get(s).full_collision)
+                    });
+                if !exposed {
+                    enclosed.push(pos);
+                }
+            }
+            let water = ferrite_data::blocks::default_state("minecraft:water").unwrap_or(0);
+            for &pos in &enclosed {
+                if let Some(at) = self.index(pos[0], pos[1], pos[2]) {
+                    self.blocks[at] = water;
+                }
+            }
+            enclosed
+        } else {
+            ground_positions
+        };
+        for pos in &vegetation_positions {
             if patch.vegetation_chance > 0.0 && random.next_f32() < patch.vegetation_chance {
-                let veg_pos = [pos[0], pos[1] + opp, pos[2]];
-                self.run_modifiers(
+                // The waterlogged override runs the plant one cell below the usual spot and then
+                // waterlogs the cell above the new plant when it supports the property.
+                let veg_pos = if patch.waterlogged {
+                    *pos
+                } else {
+                    [pos[0], pos[1] + opp, pos[2]]
+                };
+                let placed = self.run_modifiers(
                     &patch.vegetation_feature.modifiers,
                     &patch.vegetation_feature.kind,
                     None,
@@ -3951,8 +4213,300 @@ impl World<'_> {
                     0,
                     veg_pos,
                 );
+                if patch.waterlogged && placed {
+                    let above = [pos[0], pos[1] + 1, pos[2]];
+                    if let Some(state) = self.block_at(above[0], above[1], above[2])
+                        && ferrite_data::blocks::state(state).is_some_and(|(_, props)| {
+                            props
+                                .iter()
+                                .any(|(key, value)| *key == "waterlogged" && *value == "false")
+                        })
+                    {
+                        let wet = set_property(state, "waterlogged", "true");
+                        self.set_world_block(above[0], above[1], above[2], wet);
+                    }
+                }
             }
         }
+        !vegetation_positions.is_empty()
+    }
+
+    /// `AbstractHugeMushroomFeature.place`: the cap is written before the trunk, and a block is
+    /// only replaced when it is air or in `REPLACEABLE_BY_MUSHROOMS`.
+    fn place_huge_mushroom(
+        &mut self,
+        cfg: &HugeMushroom,
+        random: &mut WorldgenRandom,
+        origin: [i32; 3],
+    ) -> bool {
+        // `getTreeHeight`: `3 + nextInt(3)` above the minimum of 4, doubled on `nextInt(12) == 0`.
+        let mut height = random.next_i32_bound(3) + 4;
+        if random.next_i32_bound(12) == 0 {
+            height *= 2;
+        }
+        if origin[1] < self.min_y + 1 || origin[1] + height + 1 > self.min_y + self.depth - 1 {
+            return false;
+        }
+        if !self.test(&cfg.can_place_on, [origin[0], origin[1] - 1, origin[2]]) {
+            return false;
+        }
+        // `isValidPosition`: every cell of the cap's footprint is air or leaves.
+        for dy in 0..=height {
+            let radius = if cfg.red {
+                if dy >= height - 3 {
+                    cfg.foliage_radius
+                } else {
+                    0
+                }
+            } else if dy > 3 {
+                cfg.foliage_radius
+            } else {
+                0
+            };
+            for dx in -radius..=radius {
+                for dz in -radius..=radius {
+                    let ok = self
+                        .block_at(origin[0] + dx, origin[1] + dy, origin[2] + dz)
+                        .is_some_and(|state| {
+                            ferrite_data::block_props::get(state).is_air
+                                || Self::tag_has("minecraft:leaves", state)
+                        });
+                    if !ok {
+                        return false;
+                    }
+                }
+            }
+        }
+        if cfg.red {
+            self.huge_red_cap(cfg, random, origin, height);
+        } else {
+            self.huge_brown_cap(cfg, random, origin, height);
+        }
+        // The stem provider is sampled at the origin for every stem block.
+        for i in 0..height {
+            let state = self.sample_provider(&cfg.stem, random, origin);
+            self.place_mushroom_block([origin[0], origin[1] + i, origin[2]], state);
+        }
+        true
+    }
+
+    /// `HugeRedMushroomFeature.makeCap`.
+    fn huge_red_cap(
+        &mut self,
+        cfg: &HugeMushroom,
+        random: &mut WorldgenRandom,
+        origin: [i32; 3],
+        height: i32,
+    ) {
+        let inner = cfg.foliage_radius - 2;
+        for dy in height - 3..=height {
+            let radius = if dy < height {
+                cfg.foliage_radius
+            } else {
+                cfg.foliage_radius - 1
+            };
+            for dx in -radius..=radius {
+                for dz in -radius..=radius {
+                    let x_edge = dx == -radius || dx == radius;
+                    let z_edge = dz == -radius || dz == radius;
+                    if dy < height && (x_edge || z_edge) {
+                        continue;
+                    }
+                    let mut state = self.sample_provider(&cfg.cap, random, origin);
+                    let has_all = ferrite_data::blocks::state(state).is_some_and(|(_, props)| {
+                        ["up", "west", "east", "north", "south"]
+                            .iter()
+                            .all(|key| props.iter().any(|(k, _)| k == key))
+                    });
+                    if has_all {
+                        state = set_property(
+                            state,
+                            "up",
+                            if dy >= height - 1 { "true" } else { "false" },
+                        );
+                        state =
+                            set_property(state, "west", if dx < -inner { "true" } else { "false" });
+                        state =
+                            set_property(state, "east", if dx > inner { "true" } else { "false" });
+                        state = set_property(
+                            state,
+                            "north",
+                            if dz < -inner { "true" } else { "false" },
+                        );
+                        state =
+                            set_property(state, "south", if dz > inner { "true" } else { "false" });
+                    }
+                    self.place_mushroom_block(
+                        [origin[0] + dx, origin[1] + dy, origin[2] + dz],
+                        state,
+                    );
+                }
+            }
+        }
+    }
+
+    /// `HugeBrownMushroomFeature.makeCap`: one flat disc at `height`, corners removed.
+    fn huge_brown_cap(
+        &mut self,
+        cfg: &HugeMushroom,
+        random: &mut WorldgenRandom,
+        origin: [i32; 3],
+        height: i32,
+    ) {
+        let r = cfg.foliage_radius;
+        for dx in -r..=r {
+            for dz in -r..=r {
+                let xn = dx == -r;
+                let xp = dx == r;
+                let zn = dz == -r;
+                let zp = dz == r;
+                let x_edge = xn || xp;
+                let z_edge = zn || zp;
+                if x_edge && z_edge {
+                    continue;
+                }
+                let west = xn || (z_edge && dx == 1 - r);
+                let east = xp || (z_edge && dx == r - 1);
+                let north = zn || (x_edge && dz == 1 - r);
+                let south = zp || (x_edge && dz == r - 1);
+                let mut state = self.sample_provider(&cfg.cap, random, origin);
+                let has_all = ferrite_data::blocks::state(state).is_some_and(|(_, props)| {
+                    ["west", "east", "north", "south"]
+                        .iter()
+                        .all(|key| props.iter().any(|(k, _)| k == key))
+                });
+                if has_all {
+                    state = set_property(state, "west", if west { "true" } else { "false" });
+                    state = set_property(state, "east", if east { "true" } else { "false" });
+                    state = set_property(state, "north", if north { "true" } else { "false" });
+                    state = set_property(state, "south", if south { "true" } else { "false" });
+                }
+                self.place_mushroom_block(
+                    [origin[0] + dx, origin[1] + height, origin[2] + dz],
+                    state,
+                );
+            }
+        }
+    }
+
+    /// `AbstractHugeMushroomFeature.placeMushroomBlock`.
+    fn place_mushroom_block(&mut self, pos: [i32; 3], state: u16) {
+        let replaceable = self
+            .block_at(pos[0], pos[1], pos[2])
+            .is_some_and(|existing| {
+                ferrite_data::block_props::get(existing).is_air
+                    || Self::tag_has("minecraft:replaceable_by_mushrooms", existing)
+            });
+        if replaceable {
+            self.set_world_block(pos[0], pos[1], pos[2], state);
+        }
+    }
+
+    /// One placed feature of a `coral_tree`/`coral_claw` config (`PlacedFeature.place`).
+    fn place_sub(&mut self, sub: &SubPlaced, random: &mut WorldgenRandom, pos: [i32; 3]) -> bool {
+        self.run_modifiers(&sub.modifiers, &sub.kind, None, random, 0, pos)
+    }
+
+    /// `CoralTreeFeature.place`.
+    fn place_coral_tree(
+        &mut self,
+        sub: &SubPlaced,
+        random: &mut WorldgenRandom,
+        pos: [i32; 3],
+    ) -> bool {
+        const HORIZONTAL: [(i32, i32); 4] = [(0, -1), (1, 0), (0, 1), (-1, 0)];
+        let mut cursor = pos;
+        let trunk = random.next_i32_bound(3) + 1;
+        for _ in 0..trunk {
+            if !self.place_sub(sub, random, cursor) {
+                // Vanilla reports success when a trunk block fails to place.
+                return true;
+            }
+            cursor[1] += 1;
+        }
+        let top = cursor;
+        let branches = random.next_i32_bound(3) + 2;
+        let order = shuffle_horizontal(random);
+        for &branch in &order[..branches as usize] {
+            let (dx, dz) = HORIZONTAL[branch];
+            cursor = top;
+            cursor[0] += dx;
+            cursor[2] += dz;
+            let length = random.next_i32_bound(5) + 2;
+            let mut placed = 0;
+            for step in 0..length {
+                if !self.place_sub(sub, random, cursor) {
+                    break;
+                }
+                placed += 1;
+                cursor[1] += 1;
+                if step == 0 || (placed >= 2 && random.next_f32() < 0.25) {
+                    cursor[0] += dx;
+                    cursor[2] += dz;
+                    placed = 0;
+                }
+            }
+        }
+        true
+    }
+
+    /// `CoralClawFeature.place`.
+    fn place_coral_claw(
+        &mut self,
+        sub: &SubPlaced,
+        random: &mut WorldgenRandom,
+        pos: [i32; 3],
+    ) -> bool {
+        const HORIZONTAL: [(i32, i32); 4] = [(0, -1), (1, 0), (0, 1), (-1, 0)];
+        if !self.place_sub(sub, random, pos) {
+            return false;
+        }
+        let dir = random.next_i32_bound(4) as usize;
+        let branches = random.next_i32_bound(2) + 2;
+        let order = shuffle_pick(random, [dir, (dir + 1) % 4, (dir + 3) % 4]);
+        for &branch in &order[..branches as usize] {
+            let (dx, dz) = HORIZONTAL[branch];
+            let mut cursor = pos;
+            let length = random.next_i32_bound(2) + 1;
+            cursor[0] += dx;
+            cursor[2] += dz;
+            // `grow` is a direction the claw crawls in: horizontal, or straight up.
+            let (gx, gy, gz, height) = if branch == dir {
+                (dx, 0, dz, random.next_i32_bound(3) + 2)
+            } else {
+                cursor[1] += 1;
+                let up = random.next_i32_bound(2) == 0;
+                let height = random.next_i32_bound(3) + 3;
+                if up {
+                    (0, 1, 0, height)
+                } else {
+                    (dx, 0, dz, height)
+                }
+            };
+            for _ in 0..length {
+                if !self.place_sub(sub, random, cursor) {
+                    break;
+                }
+                cursor[0] += gx;
+                cursor[1] += gy;
+                cursor[2] += gz;
+            }
+            cursor[0] -= gx;
+            cursor[1] -= gy;
+            cursor[2] -= gz;
+            cursor[1] += 1;
+            for _ in 0..height {
+                cursor[0] += dx;
+                cursor[2] += dz;
+                if !self.place_sub(sub, random, cursor) {
+                    break;
+                }
+                if random.next_f32() < 0.25 {
+                    cursor[1] += 1;
+                }
+            }
+        }
+        true
     }
 
     /// `BlockColumnFeature.place`.
@@ -8576,22 +9130,45 @@ mod tests {
             }
         }
         assert!(checked > 1_000, "only {checked} placed features checked");
-        // Feature types that are still unported. `load_biomes` drops them silently, so the
-        // approximate `rust_decorate.rs` path keeps placing these; port them one by one and
-        // remove the entry here.
-        const KNOWN_UNIMPLEMENTED: [&str; 4] = [
-            // `HugeMushroomFeature` (`huge_red_mushroom` / `huge_brown_mushroom`).
-            "dark_forest: dark_forest_vegetation",
-            "mushroom_fields: mushroom_island_vegetation",
-            // `waterlogged_vegetation_patch` (the non-waterlogged sibling parses).
-            "lush_caves: lush_caves_clay",
-            // `CoralTreeFeature` / `CoralClawFeature`.
-            "warm_ocean: warm_ocean_vegetation",
-        ];
-        let mut known = KNOWN_UNIMPLEMENTED.map(str::to_owned).to_vec();
-        known.sort();
+        // Every feature type the data files use is ported. A new unported type must fail here
+        // rather than being dropped silently by `load_biomes`.
         missing.sort();
-        assert_eq!(missing, known, "unparsed placed features changed");
+        assert!(missing.is_empty(), "unparsed placed features: {missing:?}");
+    }
+
+    /// The four placed features that were still unported on 2026-12-05: huge mushrooms,
+    /// `waterlogged_vegetation_patch` and the coral tree/claw pair.
+    #[test]
+    fn the_last_unported_biome_features_parse() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../vanilla/26.3/generated/data/minecraft");
+        if !root.exists() {
+            return;
+        }
+        for name in [
+            "huge_red_mushroom",
+            "huge_brown_mushroom",
+            "clay_pool_with_dripleaves",
+            "clay_with_dripleaves",
+        ] {
+            let path = root.join(format!("worldgen/feature/{name}.json"));
+            let Some(json) = read_json(&path) else {
+                continue;
+            };
+            assert!(parse_kind(&root, &json).is_some(), "{name} does not parse");
+        }
+        for name in [
+            "mushroom_island_vegetation",
+            "dark_forest_vegetation",
+            "lush_caves_clay",
+            "warm_ocean_vegetation",
+        ] {
+            let path = root.join(format!("worldgen/placed_feature/{name}.json"));
+            if !path.exists() {
+                continue;
+            }
+            assert!(parse_placed(&root, name).is_some(), "{name} does not parse");
+        }
     }
 
     #[test]
@@ -8697,6 +9274,85 @@ mod tests {
         assert_eq!(at(10).map(|(name, _)| name), Some("minecraft:kelp_plant"));
         assert_eq!(at(11).map(|(name, _)| name), Some("minecraft:kelp_plant"));
         assert_eq!(at(12).map(|(name, _)| name), Some("minecraft:kelp"));
+    }
+
+    /// The huge red/brown mushrooms were the last two unported types: the config parses and a
+    /// tree grows a stem and cap on `substrate_overworld` without writing below its base.
+    #[test]
+    fn huge_mushrooms_grow_a_stem_and_cap_on_grass() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../vanilla/26.3/generated/data/minecraft");
+        if !root.exists() {
+            return;
+        }
+        let air = ferrite_data::blocks::default_state("minecraft:air").unwrap();
+        let grass = ferrite_data::blocks::default_state("minecraft:grass_block").unwrap();
+
+        struct FlatHost(u16, u16);
+        impl Host for FlatHost {
+            fn ocean_floor(&self, _: (i32, i32), _: i32, _: i32) -> i32 {
+                10
+            }
+            fn block(&self, _: i32, y: i32, _: i32) -> Option<u16> {
+                Some(if y < 10 { self.0 } else { self.1 })
+            }
+            fn biome(&self, _: i32, _: i32, _: i32) -> String {
+                "minecraft:forest".to_owned()
+            }
+        }
+
+        for name in ["huge_red_mushroom", "huge_brown_mushroom"] {
+            let json = read_json(&root.join(format!("worldgen/feature/{name}.json"))).unwrap();
+            let Some(Kind::HugeMushroom(mushroom)) = parse_kind(&root, &json) else {
+                panic!("{name} does not parse");
+            };
+            let mut blocks = vec![air; 32 * 256];
+            for column in 0..256 {
+                blocks[9 * 256 + column] = grass;
+            }
+            let host = FlatHost(grass, air);
+            let mut scratch = Scratch::default();
+            let mut world = World {
+                seed: 42,
+                chunk: (0, 0),
+                origin: (0, 0),
+                min_y: 0,
+                depth: 32,
+                blocks: &mut blocks,
+                host: &host,
+                frozen: None,
+                scratch: &mut scratch,
+                climates: &HashMap::new(),
+                overlay: &mut HashMap::new(),
+            };
+            let mut random = WorldgenRandom::new(7);
+            assert!(
+                world.place_huge_mushroom(&mushroom, &mut random, [8, 10, 8]),
+                "{name} did not place"
+            );
+            assert_eq!(
+                ferrite_data::blocks::state(world.blocks[10 * 256 + 8 * 16 + 8])
+                    .map(|(block, _)| block),
+                Some("minecraft:mushroom_stem"),
+                "{name} trunk"
+            );
+            let cap_name = if mushroom.red {
+                "minecraft:red_mushroom_block"
+            } else {
+                "minecraft:brown_mushroom_block"
+            };
+            let cap_cells = world.blocks[10 * 256..]
+                .iter()
+                .filter(|&&state| {
+                    ferrite_data::blocks::state(state).is_some_and(|(n, _)| n == cap_name)
+                })
+                .count();
+            assert!(cap_cells > 5, "{name} cap has {cap_cells} cells");
+            assert!(
+                world.blocks[..9 * 256].iter().all(|&state| state == air),
+                "{name} wrote below its base"
+            );
+        }
     }
 
     #[test]

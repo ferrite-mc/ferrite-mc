@@ -975,9 +975,10 @@ Nether-only test was missing. It found five:
 - `warm_ocean_vegetation`: `coral_tree` and `coral_claw` (`CoralTreeFeature` /
   `CoralClawFeature`) are not ported.
 
-The test lists those four places in `KNOWN_UNIMPLEMENTED` (sorted) and asserts the unparsed set
-equals it, so porting one fails the test until its name is removed there; a new unported type
-fails it too. Exact bytecode for the four is in the 26.3 class files (`/tmp/kw/full`, never
+All four were ported on 2026-12-05 (`Kind::HugeMushroom`, the `waterlogged` flag on
+`VegetationPatch`, `Kind::CoralTree`/`Kind::CoralClaw`, plus the `cuboid`, `random_chance`,
+`random_block` and `no_op` codecs they need); the test's `KNOWN_UNIMPLEMENTED` list is now empty,
+so a newly unported type fails immediately. Exact bytecode for the four is in the 26.3 class files (`/tmp/kw/full`, never
 committed), read with `javap -p -c`; `AbstractHugeMushroomFeature` documents `getTreeHeight`
 (`3 + nextInt(3)`, doubled on `nextInt(12) == 0`), `placeTrunk` (stem from the provider
 sampled at the origin, written only over air or `REPLACEABLE_BY_MUSHROOMS`), the red cap
@@ -1014,3 +1015,25 @@ neighbour's own terrain instead of its decorated/frozen `OCEAN_FLOOR_WG`, so `se
 `kelp_*` place at different heights and one column is not written at all. A fix needs a 5x5
 replay for the vegetation step (more work per chunk, so measure it against
 [`2026-12-05`](../../perf/2026-12-05/README.md) first) or a cached per-chunk frozen heightmap.
+
+## 17. The last four feature types (2026-12-05)
+
+Ported from the 26.3 class files and the generated data:
+
+- `huge_red_mushroom` / `huge_brown_mushroom`: `getTreeHeight` (`4 + nextInt(3)`, doubled on
+  `nextInt(12) == 0`), the red ring cap (border cells only below the top layer, `up/west/east/
+  north/south` from the inner radius) and the brown flat disc (corners removed, side properties
+  from the edge distances), cap before trunk, only air or `REPLACEABLE_BY_MUSHROOMS` replaced.
+- `waterlogged_vegetation_patch`: the ground pass now samples `depth` before the extra-block
+  roll (the old order was reversed), enclosed ground columns become water, and only those
+  columns grow vegetation, with the block above waterlogged when the state supports it.
+- `coral_tree` / `coral_claw`: the recursive placed-feature calls, horizontal `Util.shuffle`
+  order, the trunk/branch/crawl draws and the `0.25` step-up rolls, plus the placement modifiers
+  they use (`cuboid`, `random_chance`) and the `random_block`/`no_op` codecs of their decoration.
+
+`PlacementModifier` chains now return vanilla's success bit (`FeaturePlacer` ORs the feature
+results), which coral trees need to stop a branch. `every_biome_feature_parses` passes with no
+known exceptions; `the_last_unported_biome_features_parse` and
+`huge_mushrooms_grow_a_stem_and_cap_on_grass` pin the configs and the mushroom geometry. The
+fixture chunk (1,1) is unchanged at 48 cells. `cargo fmt --check`, `clippy -D warnings` and
+`cargo test --workspace` pass.

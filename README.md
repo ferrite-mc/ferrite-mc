@@ -112,10 +112,11 @@ oracle ([full report](docs/handoff/2026-12-01-worldgen-complete.md)).
 
 Geodes and the desert well are exact since: a geode's layers and crystals write through the
 world's write radius (chunk borders included), and the well's `volume_match` predicate is ported.
-`every_biome_feature_parses` now loads every placed feature of every biome, so a type that
-`Features::load_biomes` would silently drop fails the suite; the four still unported ones are
-listed there (huge mushrooms in mushroom fields and dark forest, the lush-caves waterlogged clay
-pool, and the warm-ocean corals).
+`every_biome_feature_parses` loads every placed feature of every biome, so a type that
+`Features::load_biomes` would silently drop fails the suite. All of them now parse: the huge
+red/brown mushrooms of dark forests and mushroom fields, the waterlogged lush-caves clay pool,
+and the warm-ocean coral trees and claws (including the `cuboid`/`random_chance` placements and
+`random_block` providers they use).
 
 ---
 
