@@ -4271,9 +4271,7 @@ impl World<'_> {
                         dx == min_x || dy == -1 || dz == min_z || dx == max_x || dz == max_z;
                     if on_shell {
                         if wy >= self.min_y && !is_solid(self, wx, wy - 1, wz) {
-                            if let Some(at) = self.index(wx, wy, wz) {
-                                self.blocks[at] = cave_air;
-                            }
+                            self.set_world_block(wx, wy, wz, cave_air);
                         } else if is_solid(self, wx, wy, wz) && cur != chest && !cannot_replace(cur)
                         {
                             let st = if dy == -1 && random.next_i32_bound(4) != 0 {
@@ -4281,16 +4279,10 @@ impl World<'_> {
                             } else {
                                 cobble
                             };
-                            if let Some(at) = self.index(wx, wy, wz) {
-                                self.blocks[at] = st;
-                            }
+                            self.set_world_block(wx, wy, wz, st);
                         }
-                    } else if cur != chest
-                        && cur != spawner
-                        && !cannot_replace(cur)
-                        && let Some(at) = self.index(wx, wy, wz)
-                    {
-                        self.blocks[at] = cave_air;
+                    } else if cur != chest && cur != spawner && !cannot_replace(cur) {
+                        self.set_world_block(wx, wy, wz, cave_air);
                     }
                 }
             }
@@ -4308,8 +4300,8 @@ impl World<'_> {
                         .count();
                     if adj_solid == 1 {
                         let loot_seed = random.next_i64();
-                        if let Some(at) = self.index(cx, cy, cz) {
-                            self.blocks[at] = chest;
+                        self.set_world_block(cx, cy, cz, chest);
+                        if self.index(cx, cy, cz).is_some() {
                             self.scratch.block_entities.push((
                                 [cx, cy, cz],
                                 super::decorate::DecoratedBlockEntity::LootChest {
@@ -4331,14 +4323,15 @@ impl World<'_> {
             "minecraft:spider",
         ];
         let entity_id = MOBS[random.next_i32_bound(4) as usize];
-        if let Some(at) = self.index(origin[0], origin[1], origin[2])
-            && !cannot_replace(self.blocks[at])
-        {
-            self.blocks[at] = spawner;
-            self.scratch.block_entities.push((
-                origin,
-                super::decorate::DecoratedBlockEntity::MobSpawner { entity_id },
-            ));
+        let at_origin = self.block_at(origin[0], origin[1], origin[2]).unwrap_or(0);
+        if !cannot_replace(at_origin) {
+            self.set_world_block(origin[0], origin[1], origin[2], spawner);
+            if self.index(origin[0], origin[1], origin[2]).is_some() {
+                self.scratch.block_entities.push((
+                    origin,
+                    super::decorate::DecoratedBlockEntity::MobSpawner { entity_id },
+                ));
+            }
         }
     }
 
@@ -8853,6 +8846,85 @@ mod tests {
             })
             .count();
         assert!(selectors >= 2, "pointed_dripstone and sulfur_spike");
+    }
+
+    /// A dungeon on a chunk border is placed by the chunk it starts in and replayed by its
+    /// neighbour: both must see the room carved on the other side, so the chests land on the same
+    /// cells (the replay used to read the uncarved terrain beyond the border).
+    #[test]
+    fn monster_room_chests_agree_across_a_chunk_border() {
+        let stone = ferrite_data::blocks::default_state("minecraft:stone").unwrap();
+        let air = ferrite_data::blocks::default_state("minecraft:air").unwrap();
+        let chest = ferrite_data::blocks::default_state("minecraft:chest").unwrap();
+        // Stone everywhere, with one air tunnel (the room's opening) west of the room.
+        struct TunnelHost(u16, u16);
+        impl Host for TunnelHost {
+            fn ocean_floor(&self, _: (i32, i32), _: i32, _: i32) -> i32 {
+                8
+            }
+            fn block(&self, x: i32, y: i32, z: i32) -> Option<u16> {
+                let tunnel = z == 8 && (1..=2).contains(&y) && (10..=14).contains(&x);
+                Some(if tunnel { self.1 } else { self.0 })
+            }
+            fn biome(&self, _: i32, _: i32, _: i32) -> String {
+                "minecraft:plains".to_owned()
+            }
+        }
+        let host = TunnelHost(stone, air);
+        let chests_seen_from = |chunk: (i32, i32), seed: u64| -> BTreeSet<[i32; 3]> {
+            let mut blocks = vec![stone; 8 * 256];
+            for y in 0..8 {
+                for z in 0..16 {
+                    for x in 0..16 {
+                        blocks[y * 256 + z * 16 + x] = host
+                            .block(chunk.0 * 16 + x as i32, y as i32, chunk.1 * 16 + z as i32)
+                            .unwrap();
+                    }
+                }
+            }
+            let mut overlay = HashMap::new();
+            let mut scratch = Scratch::default();
+            let mut world = World {
+                seed,
+                chunk,
+                origin: (1, 0),
+                min_y: 0,
+                depth: 8,
+                blocks: &mut blocks,
+                host: &host,
+                frozen: None,
+                scratch: &mut scratch,
+                climates: &HashMap::new(),
+                overlay: &mut overlay,
+            };
+            let mut rng = WorldgenRandom::new(seed);
+            world.place_monster_room(&mut rng, [16, 1, 8]);
+            let mut found = BTreeSet::new();
+            for (i, &b) in blocks.iter().enumerate() {
+                if b == chest {
+                    found.insert([
+                        chunk.0 * 16 + (i % 16) as i32,
+                        (i / 256) as i32,
+                        chunk.1 * 16 + (i / 16 % 16) as i32,
+                    ]);
+                }
+            }
+            found.extend(
+                overlay
+                    .iter()
+                    .filter(|&(_, &b)| b == chest)
+                    .map(|(p, _)| *p),
+            );
+            found
+        };
+        let mut with_chests = 0;
+        for seed in 0..40 {
+            let replayed = chests_seen_from((0, 0), seed);
+            let own = chests_seen_from((1, 0), seed);
+            assert_eq!(replayed, own, "seed {seed}");
+            with_chests += usize::from(!own.is_empty());
+        }
+        assert!(with_chests > 0, "no seed produced a room with chests");
     }
 
     struct VoidHost;

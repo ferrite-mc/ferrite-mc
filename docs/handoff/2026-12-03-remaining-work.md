@@ -701,3 +701,11 @@ evidently did for most edges) is the new default:
 Stronghold lichen went 12 -> 5 (10 extra ones in ours vanished, 3 vanilla ones that ours lacks appeared), so a
 few edges in the oracle did generate in the other order: the remaining edge cells are the true order dependence.
 Workspace tests: 3028 passed.
+
+### Dungeon chests on a chunk border (fixed)
+
+`place_monster_room` wrote only the cells inside the running chunk, so the neighbour that replays a dungeon on a
+chunk border read the other half of the room as uncarved terrain: the chest wall count (`== 1`) differed and the same
+room got different chests from the two chunks (trial chambers at (656,-1,282): ours 4 chests, vanilla 2). Its writes
+now go through `set_world_block` (overlay), like the other features. Trial chambers 14 -> **11** (6 gold ore, 5 lichen).
+Regression test `monster_room_chests_agree_across_a_chunk_border` (fails on the old behaviour from seed 0).
