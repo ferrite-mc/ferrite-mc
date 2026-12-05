@@ -848,6 +848,18 @@ mod tests {
         assert_eq!(vehicle_of(a), None);
     }
 
+    /// The plan can also carry steps for rides another test left in the shared table (a world
+    /// tick expires them), so keep only the ones this ride owns.
+    fn steps_for(state: &GameState, rider: Uuid, vehicle: Uuid) -> Vec<Step> {
+        plan(state)
+            .into_iter()
+            .filter(|step| match step {
+                Step::Move { rider: r, .. } => *r == rider,
+                Step::Detach { vehicle: v } => *v == vehicle,
+            })
+            .collect()
+    }
+
     /// A `GameState` with non-player entities at known positions, like the command snapshot
     /// the world loop publishes for selectors and ride planning.
     fn state_with(entries: &[(Uuid, i32, [f64; 3])]) -> GameState {
@@ -976,14 +988,21 @@ mod tests {
         // one has not yet, so for a tick or two only the rider is in the snapshot.
         let only_rider = state_with(&[(rider, 1, [0.5, 64.0, 0.5])]);
         for _ in 0..TRANSIT_GRACE_TICKS {
-            assert_eq!(plan(&only_rider), vec![], "no detach while in transit");
+            assert_eq!(
+                steps_for(&only_rider, rider, vehicle),
+                vec![],
+                "no detach while in transit"
+            );
             assert_eq!(vehicle_of(rider), Some(vehicle));
         }
         // The destination region publishes it: the ride carries on and the counter resets.
         let both = state_with(&[(rider, 1, [0.5, 64.0, 0.5]), (vehicle, 2, [9.5, 64.0, 0.5])]);
-        assert!(matches!(plan(&both).as_slice(), [Step::Move { .. }]));
+        assert!(matches!(
+            steps_for(&both, rider, vehicle).as_slice(),
+            [Step::Move { .. }]
+        ));
         for _ in 0..TRANSIT_GRACE_TICKS {
-            assert_eq!(plan(&only_rider), vec![]);
+            assert_eq!(steps_for(&only_rider, rider, vehicle), vec![]);
         }
         assert_eq!(
             vehicle_of(rider),
@@ -991,7 +1010,10 @@ mod tests {
             "the earlier absence was forgiven"
         );
         // A vehicle that never comes back ends the ride once the grace is used up.
-        assert_eq!(plan(&only_rider), vec![Step::Detach { vehicle }]);
+        assert_eq!(
+            steps_for(&only_rider, rider, vehicle),
+            vec![Step::Detach { vehicle }]
+        );
         assert_eq!(vehicle_of(rider), None);
     }
 
@@ -1105,7 +1127,7 @@ mod tests {
         mount(rider, vehicle, false).unwrap();
         // An explosion or a piston shoves the rider two blocks away; the seat is authoritative.
         let state = state_with(&[(rider, 1, [2.5, 64.0, 0.5]), (vehicle, 2, [0.5, 64.0, 0.5])]);
-        let steps = plan(&state);
+        let steps = steps_for(&state, rider, vehicle);
         assert_eq!(
             steps,
             [Step::Move {
@@ -1131,9 +1153,12 @@ mod tests {
         // ride ends once the transit grace (a vehicle between two regions) has run out.
         let state = state_with(&[(rider, 1, [0.5, 64.6, 0.5])]);
         for _ in 0..TRANSIT_GRACE_TICKS {
-            assert_eq!(plan(&state), []);
+            assert_eq!(steps_for(&state, rider, vehicle), []);
         }
-        assert_eq!(plan(&state), [Step::Detach { vehicle }]);
+        assert_eq!(
+            steps_for(&state, rider, vehicle),
+            [Step::Detach { vehicle }]
+        );
         assert_eq!(vehicle_of(rider), None);
         assert!(passengers_of(vehicle).is_empty());
 
