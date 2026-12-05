@@ -1,5 +1,8 @@
 # Beardifier and nether fortress blocks (2026-11-30)
 
+> Note (2026-12-05): the `debug_*` oracle harnesses this report names were deleted from
+> `rust_gen.rs`; their numbers are historical measurements, not runnable checks.
+
 ## Done
 
 - **Nether fortress blocks** (`rust_fortress_blocks.rs`): the `postProcess` of all 14

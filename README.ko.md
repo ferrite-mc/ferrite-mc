@@ -1,12 +1,12 @@
 <div align="center">
 
-# Ferrite `v1.0.0`
+# Ferrite `v2.0.0`
 
 **Folia 스타일 리전 멀티스레딩 기반 순수 Rust Minecraft Java 26.3 서버**  
 <sub>단일 틱 루프 병목을 없애고, 바닐라 26.3 코어·월드젠·라이팅·스토리지·플러그인 호스트를 네이티브 Rust 병렬 아키텍처로 구현했습니다.</sub>
 
 <p>
-  <img src="https://img.shields.io/badge/Release-v1.0.0-ef4444?style=flat-square" alt="Release v1.0.0">
+  <img src="https://img.shields.io/badge/Release-v2.0.0-ef4444?style=flat-square" alt="Release v2.0.0">
   <img src="https://img.shields.io/badge/Rust-Edition%202024-f97316?style=flat-square&logo=rust" alt="Rust Edition 2024">
   <img src="https://img.shields.io/badge/Minecraft-26.3%20(Protocol%20777)-22c55e?style=flat-square" alt="Minecraft 26.3">
   <img src="https://img.shields.io/badge/Worldgen-Pure%20Rust-ea580c?style=flat-square" alt="Pure Rust Worldgen">
@@ -37,6 +37,12 @@
 > 변했으므로, 리포트 간 절대값 비교보다 같은 실행 안의 비교를 봐야 합니다.
 > 상세 리포트: [2026-12-02 벤치마크](docs/perf/2026-12-02/README.md) ·
 > 원시 로그: [`docs/perf/2026-12-02/raw/`](docs/perf/2026-12-02/raw/).
+>
+> **2.0.0 (`2026-12-05`):** 아래 런타임 수치는 2.0.0에서 다시 측정하지 않았습니다. 같은
+> 엔진을 설명하며 측정 당시의 1.0.0 커밋을 그대로 표기합니다. 2.0.0에서 측정된 유일한 성능
+> 변화는 월드젠 데이터 파싱(**96.6초 → 5.4초, 17.9배**, 디버그)입니다. `parse_placed`와
+> `read_json`이 데이터 루트별로 메모이즈되어, 서버의 2,726개 바이옴 피처 항목을 바이옴 항목마다
+> 다시 파싱하지 않고 한 번만(고유 피처 211개) 파싱합니다. [2.0.0 릴리즈 노트](docs/release-notes-v2.0.0.md) 참고.
 
 ### 1) 동시 접속 (`bots`, 30초 주행)
 
@@ -142,7 +148,9 @@ Geode(자수정)와 사막 우물은 이제 정확합니다: geode의 층과 수
     전체 비-NMS Paper/Spigot/Bukkit API 판별, `.jar`당 최대 64클래스, 중첩 `config.yml` 키
     해석, 멀티 커맨드 분기 및 **19종 C-ABI v1/v2 훅**(`onEnable`/`onDisable`, 이동, 대미지,
     화재 확산, 틱, 텔레포트, 로깅, 블록 변경 등)을 의존성 없는 Rust `cdylib`로 자동
-    변환하며, 복잡한 플러그인은 JVM 호스트로 안전하게 폴백합니다.
+    변환하며, 복잡한 플러그인은 JVM 호스트로 안전하게 폴백합니다. 서버 실행 중
+    `plugins/`에 넣은 `.jar`도 같은 방식으로 변환·핫로드되고, 변경된 jar는 다음 폴링에서
+    다시 로드됩니다.
 - **🎮 바닐라 26.3 게임플레이 100% 레지스트리 커버리지 (`ferrite-entity`, `ferrite-command`)**  
   생존 몹 **90/90**, 전체 엔티티 **161/161**, 블록 엔티티 **49/49**, 인챈트 **43/43**,
   상태효과 **40/40**, 구조물 **52/52**, 바닐라 명령 루트 **94/94**(`91/94` 트리 완전 일치,

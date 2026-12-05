@@ -40,6 +40,15 @@ a quiet re-run.
 | **Nether** | `41.3 ch/s` | `124.9 ch/s` | `206.2 ch/s` | `4.849 ms` | `148.06 ms` |
 | **The End** | `348.0 ch/s` | `974.7 ch/s` | `1,615.2 ch/s` | `0.619 ms` | `18.61 ms` |
 
+## Startup parse (2026-12-05)
+
+`rust_ore_features.rs` parsed every placed feature once per biome entry: `every_biome_feature_parses`
+made 2,726 calls for only 211 distinct placed features and spent 96.6 s (debug) in `parse_placed`.
+`parse_placed` (and `read_json`, which `load_biomes` re-reads per decoration step) now memoise per
+data root. The test takes 5.4 s (17.9x); the server loads the same 2,726 biome entries per
+step, so its startup spends that parse once too. Measured in debug on the loaded host above; the
+memo removes work, so the direction does not depend on host load, only a precise release figure does.
+
 ## Raw data
 
 [`raw/worldgen.csv`](raw/worldgen.csv) is the unedited `worldgen_bench` CSV (one row per

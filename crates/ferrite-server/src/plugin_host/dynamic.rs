@@ -5,7 +5,9 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, RwLock};
 
-use ferrite_dynamic_plugins::{DynamicHostBridge, DynamicPluginManager, ReloadSummary};
+use ferrite_dynamic_plugins::{
+    DynamicHostBridge, DynamicLoadError, DynamicPluginManager, LoadedDynamicPlugin, ReloadSummary,
+};
 use tokio::sync::mpsc::UnboundedSender;
 use uuid::Uuid;
 
@@ -80,6 +82,15 @@ impl DynamicPluginHooks {
         self.manager.register_interpreted(plugin)?;
         self.broadcast_update_commands();
         Ok(())
+    }
+
+    /// Hot-loads a native plugin library built while the server runs (a jar dropped into
+    /// `plugins/`), replacing a plugin of the same name if one is already loaded.
+    pub fn load_native_library(
+        &self,
+        path: &Path,
+    ) -> Result<LoadedDynamicPlugin, DynamicLoadError> {
+        self.manager.load_library(path)
     }
 
     /// Unloads an interpreted plugin whose jar was removed. Returns whether it was loaded.

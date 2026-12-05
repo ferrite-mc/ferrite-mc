@@ -1,27 +1,143 @@
 # Ferrite 2.0.0
 
-> Minecraft Java **26.3 (protocol 777)** server release: more vanilla game rules, boat paddling,
-> respawn points, command-block feedback, and a working Java service-provider loader.
+> Minecraft Java **26.3 (protocol 777)** server release: the second official release, closing
+> the worldgen oracle gaps, matching vanilla dispenser and bone-meal behaviour, ticking only
+> the simulation distance, reloading plugins live, and parsing worldgen data **17.9×** faster.
+
+Released **2026-12-05**, 194 commits after `v1.0.0`. The wire protocol, the `.fworld`
+format (`FWRD` v3) and the configuration keys are unchanged, so a 1.0.0 world upgrades in
+place. Vanilla-generated data is still prepared locally from the official 26.3 jar.
 
 ## Highlights
 
-- **Game rules**
-  - `command_block_output` now broadcasts command-block feedback to operators (permission level 2).
-  - `show_advancement_messages` gates advancement chat announcements while rewards still run.
-  - `respawn_radius` offsets world-spawn respawns; beds and respawn anchors are now used on death.
-  - `max_minecart_speed` caps minecart speed in blocks per second after powered-rail and furnace
-    acceleration.
-- **Vehicles**
-  - `PaddleBoat` input is stored per ridden boat and drives the left/right paddle metadata.
-- **Java Paper API**
-  - `FerriteServicePluginLoader` delegates to the runtime's real `FerritePluginLoader` (plugin
-    loading, descriptions, listener registration, enable/disable) instead of throwing for every
-    operation.
-- **World and command fixes**
-  - Bed and respawn-anchor points survive death and are selected over the world spawn.
-  - Command-block output is drained once per region tick and only sent when the rule permits it.
+### Worldgen: the remaining oracle gaps are closed
 
-## Packages
+- **Every placed feature type of every biome parses.** `every_biome_feature_parses` loads all
+  2,726 biome entries (211 distinct placed features) and fails when `Features::load_biomes`
+  would silently drop one. The last four types are ported: the huge red/brown mushrooms of
+  dark forests and mushroom fields, the waterlogged lush-caves clay pool, and the warm-ocean
+  coral trees and claws.
+- **Decoration and structures replay across chunk borders like vanilla.** A placed feature
+  reads the neighbours after its structure pieces, mineshafts place once per chunk so
+  stronghold brick draws match, dungeons write through the cross-chunk overlay, ruined portals
+  run in their centre chunk and spread into the neighbours, geodes write their layers and
+  crystals across a border, and ore veins keep their blocks beyond the chunk border for later
+  veins.
+- **Trial chambers and strongholds follow 26.3's order.** `trial_chambers` places its
+  underground structures before its features, keeps the `encapsulate` shell and ports
+  `underwater_magma`; the biome R-tree is built exactly like vanilla; the ore heightmap is
+  frozen before the `FEATURES` status.
+- **Carvers leave `cave_air`**, netherrack blobs write across chunk edges, and structure
+  templates clear their bounds to air before placing.
+- The GPU worldgen plugin and every hook into it were removed; pure-Rust worldgen is the only
+  path.
+
+A stored oracle is a diagnostic, not a deterministic worldgen target: fresh 26.3 runs of the
+same seed differ from each other at fixture chunk `(1,1)` (48 / 43 / 41 / 127 cells against
+Ferrite), because vanilla's inter-chunk decoration order is not reproducible. The oracle
+report therefore treats the residual as run-order noise instead of a deterministic pass/fail
+bound.
+
+### Vanilla gameplay
+
+- **Dispensers** now handle equipping armour and wearables on the player or mob in front,
+  buckets, flint and steel, bone meal, TNT, glowstone, boats/minecarts/spawn eggs/honeycomb
+  waxing, shulker boxes with their contents, firework rockets and wither skulls, glass bottles
+  from water, chests onto tame donkeys/mules/llamas, shears on beehives/mooshrooms/sheep/
+  golems, eggs and snowballs as projectiles, and wither-skull placement only where it would
+  summon the wither.
+- **Bone meal** follows vanilla: `BoneMealItem.growCrop` for crops, saplings and propagules;
+  `GrassBlock.performBonemeal`'s random walks for grass spread, which then runs the biome's
+  bone-meal flower features; pitcher crops grow one stage with their upper half, need light
+  and room; a stem that reaches age 7 runs its random tick.
+- **Mob AI** closes more 26.3 rules: armadillo roll-up/scare detection, half-damage minus one
+  and scute shedding by players and dispensers; bee hive anger (400–780 ticks) and
+  disturbed-hive targeting; skeleton `FleeSunGoal` ranges and lit-spot rules; zombie door
+  breaking saved with `CanBreakDoors` and rolled from local difficulty; creeper fuse and
+  explosion radius; neutral-mob retaliation anger (400–780 ticks); raid waves from
+  `Raid.findRandomSpawnPos`'s real ring; villagers sharing food and breeding by
+  `VillagerMakeLove`; slime-block/bed bounce with vanilla's airborne push; and hurt/death
+  sounds, named death messages and vanilla bow drawing.
+- **Raids** compose waves per difficulty with bonus spawns, ravager riders, ominous banners and
+  patrol-only Bad Omen.
+
+### Simulation and ticking
+
+- Only chunks inside the simulation distance tick block entities, scheduled blocks and mobs;
+  fluid ticks due in a non-block-ticking column are parked rather than dropped.
+- `chunk_level.rs` adds the ticket-level graph with a simulation distance separate from the
+  view distance, and `PlayLogin` sends the configured simulation distance.
+- A command-block chain link in a frozen chunk waits for its chunk instead of being dropped.
+
+### Commands, protocol and saves
+
+- `/particle` parses and sends particle options; inline dialog definitions work in
+  `show_dialog` click events; `run` redirects return to the root with a result-capturing
+  modifier.
+- `level.dat` persists difficulty, world time and weather; registry entry NBT is decoded and
+  encoded in `RegistryData`.
+
+### Plugins
+
+- Interpreted plugin jars **hot-reload and unload** while the server runs, and a `.jar` that
+  needs no native build is interpreted in-process when `rustc` is unavailable.
+- `auto-convert-native` is on by default, and `FerriteServicePluginLoader` delegates to the
+  real plugin loader for descriptions, listeners and enable/disable.
+
+### Storage and operations
+
+- `.fworld` blobs above **4 GiB** are supported, with atomic rolling snapshots under
+  `backups/` (`backup-interval`, `backup-keep`), bounded 16 GiB loads, and fewer world-I/O
+  copies.
+- The optional Prometheus `/metrics` endpoint (`metrics-bind`, off by default) publishes live
+  TPS/MSPT, and `Profiler` snapshots serialize to JSON. The desktop GUI has a
+  ko/en/ja/zh/es language selector wired into the launch options and log output.
+
+## Performance
+
+- **Worldgen data parse (`2026-12-05`).** `parse_placed` and `read_json` are memoised per data
+  root, so the 2,726 biome-feature entries are parsed once (211 distinct features) instead of
+  once per biome entry. `every_biome_feature_parses` went from **96.6 s to 5.4 s (17.9×,
+  debug)**; the server loads the same 2,726 entries per decoration step, so its startup pays
+  that parse once too.
+- **Engine hot paths** measured for 1.0.0 remain unchanged: `.fworld` LZ4 full save 54.19 ms,
+  incremental 1.17 ms, cold load 0.19 ms; 200-player chunk fan-out 62.55 → 0.33 ms
+  (`SharedFrame`); 50,000 lazy DDA rays at 40.4 ns/ray.
+- **Worldgen on the loaded 12-vCPU host (`2026-12-05`)**: Overworld 1T 17.7 ch/s, 12T
+  92.7 ch/s (5.24×, 43.7% efficiency), Nether 12T 206.2 ch/s, End 12T 1,615.2 ch/s. The host
+  was loaded (1-minute load average 10.02 on 12 logical CPUs), so these are indicative only
+  and are not comparable with the quiet 2026-12-02 run (24.8 → 126.5 ch/s Overworld, 5.10×;
+  241.4 Nether; 1,751.2 End at 12 threads). The 2026-12-02 bots, storage, status and join
+  numbers were not rerun for 2.0.0.
+
+## Known limitations
+
+- **Real Minecraft 26.3 client visual/UI verification remains manual**
+  ([`manual-checklist.md`](manual-checklist.md)), including the Windows Tauri GUI check.
+  Automated verification uses protocol bots, `wirecheck` and the worldgen oracle.
+- **Still unenforced vanilla behaviour**: the crafter screen is not modeled, so
+  `ContainerSlotStateChanged` remains a no-op; patrol/phantom spawning, snow accumulation,
+  command fork/sequence limits, projectile block breaking and spectator chunk generation are
+  not enforced.
+- **The worldgen oracle is diagnostic, not pass/fail** (see above); the residual at a fixture
+  chunk is vanilla run-order noise, not a stable target.
+- **The 2026-12-05 worldgen figures come from a loaded host**; a quiet re-run is needed
+  before reading them as a regression or an improvement against 2026-12-02.
+- `glib 0.18.5` is pulled transitively by Tauri 2.12.5 (gtk 0.18); the fixed 0.20 release
+  cannot be selected until that desktop stack moves.
+- Portable archives do not bundle Mojang data. Generate `vanilla/26.3/generated/` locally with
+  Java 25 and `tools/fetch_vanilla.py`.
+
+## Upgrade from 1.0.0
+
+- Same protocol 777, `.fworld` (`FWRD` v3) layout and configuration keys; existing worlds
+  load as-is.
+- Regenerate the vanilla data with `python tools/fetch_vanilla.py` if `vanilla/26.3/generated/`
+  was produced by an older extractor.
+- The workspace version, the GUI version indicator and the release workflow default tag are now
+  **2.0.0**.
+
+## Release packages
 
 - `Ferrite-v2.0.0-ubuntu-x86_64.tar.gz`
 - `Ferrite-v2.0.0-windows-x86_64.zip`
@@ -30,11 +146,7 @@
 The portable packages contain the server and converter binaries, `LICENSE`, `NOTICE.md`, and
 `START-HERE.txt`. Vanilla-generated data is prepared locally from the official server jar.
 
-## Known limitations
+## License
 
-- The crafter screen is not modeled, so `ContainerSlotStateChanged` remains a no-op.
-- Patrol/phantom spawning, snow accumulation, command fork/sequence limits, projectile block
-  breaking, and spectator chunk generation are still unenforced.
-- `glib 0.18.5` is pulled transitively by Tauri 2.12.5 (gtk 0.18); the fixed 0.20 release cannot
-  be selected until that desktop stack moves.
-- Interactive visual validation with a real 26.3 client remains manual.
+Ferrite is licensed under **GPL-3.0-or-later**. See [`LICENSE`](../LICENSE) and
+[`NOTICE.md`](../NOTICE.md).

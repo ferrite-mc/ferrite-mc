@@ -1,5 +1,8 @@
 # Ruined portal box: remaining vegetation cells (2026-12-04)
 
+> Note (2026-12-05): `debug_ruined_portal_box` was deleted from `rust_gen.rs`; the numbers below
+> are historical measurements, not a runnable check.
+
 State on `main` (commit `6222a6cd`, the re-applied block-column/water work): the
 `debug_ruined_portal_box` oracle box (`fixture-world`, seed `-540760265`, chunk (1,1),
 box `17,38,16..30,46,24`) is 1134 cells, 1103 same, **21 diff**:

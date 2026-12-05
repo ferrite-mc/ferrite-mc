@@ -93,7 +93,12 @@ Branches and worktrees (`git branch --list 'worktree-agent-*'`, `.claude/worktre
 
 ## 1. Worldgen vs the oracle (seed 777)
 
-Run: `FERRITE_OVERWORLD_REGIONS=<comma list of vanilla/26.3/oracle-world-full/world/dimensions/minecraft/overworld/region/*.mca> HIST_CHUNK=40,19 HIST_RADIUS=4 cargo test --release -p ferrite-server --lib debug_block_histogram -- --ignored --nocapture`
+> The ignored `debug_*` oracle harnesses that produced the numbers below were deleted on
+> 2026-12-05: separate vanilla runs of the same seed disagree with each other (section 18), so a
+> fixed block-for-block oracle is not a stable target. Keep the measurements as history, not as a
+> runnable check.
+
+Run (removed): `FERRITE_OVERWORLD_REGIONS=<comma list of vanilla/26.3/oracle-world-full/world/dimensions/minecraft/overworld/region/*.mca> HIST_CHUNK=40,19 HIST_RADIUS=4 cargo test --release -p ferrite-server --lib debug_block_histogram -- --ignored --nocapture`
 
 Measured over 81 full chunks (oracle / ours / same cell):
 
@@ -394,10 +399,9 @@ Approximations still present (file, issue):
 ## 4. Plugin auto-convert
 
 - Conversion still needs `rustc` on the server machine (`auto_build_native_plugin` shells out). A
-  release zip user without a toolchain falls back to the JVM host, which is off by default, so the
-  plugin does nothing. Planned fix: an in-process interpreter for `ExtractedHandler`s (the same
-  `HandlerAction`s the generator emits, over the existing host callback table) so no compile step is
-  needed.
+  release zip user without a toolchain runs the converted plugin in the in-process interpreter
+  instead (`ferrite-dynamic-plugins/src/interp.rs`, `register_interpreted`); the embedded JVM host
+  remains the fallback for jars the converter cannot handle.
 - Eligibility rules (`analyze_jar_for_auto_convert`): `ReadyForJvmHost` verdict, at most 64 class
   files, at least one extracted handler. Handler coverage is the `HandlerAction` / `NativeEventKind`
   set in `ferrite-plugin-convert/src/bytecode.rs`; extending it widens what converts.
@@ -438,6 +442,9 @@ Blocks / IO / network:
   `random_tick.rs` rescans all sections each tick.
 - Worldgen: `ferrite-worldgen/src/chunk_gen.rs` per-chunk `vec!` scratch and SipHash maps;
   `chunk_biomes` unpacks 64 entries one by one.
+- Done (2026-12-05): `rust_ore_features.rs` parsed the same placed feature for every biome
+  entry (2,726 calls for 211 distinct features). `parse_placed` and `read_json` now memoise per
+  data root, so `every_biome_feature_parses` takes 5.4 s instead of 96.6 s in debug.
 - `anti_xray.rs`: copies 196 KB per chunk and linear-searches `hidden_ores`.
 - Anvil IO: new flate2 coder per chunk, `lz4` temporary Vecs, `read_compressed` without TLS decoder,
   `PalettedContainer::from_states_u16` double Vec, `section_intern` clears the whole pool at 8,192.
@@ -543,8 +550,10 @@ on a dedicated server, as in vanilla.
 Interpreted plugins hot reload (2026-12-04): `main.rs` `reload_interpreted_jars` polls the mtime of each jar that runs
 interpreted (every 2 s, with the native watcher). A changed jar is analysed again and re-registered under its name
 (`DynamicPluginHooks::reload_interpreted`, which also refreshes client command trees); a removed or no longer
-convertible jar is unloaded (`unload_interpreted`). A new jar dropped in while running still needs a restart
-(the build attempt and analysis only run at startup).
+convertible jar is unloaded (`unload_interpreted`). A new jar dropped in while running is converted and
+hot-loaded on the same 2 s poll (`adopt_new_plugin_jars`: native `cdylib` when `rustc` builds it, the
+interpreter otherwise); only jars that need the embedded JVM host still wait for a restart, because that
+host scans at startup.
 
 Zombie door breaking (2026-12-04): checked against CFR `Zombie.finalizeSpawn` / `BreakDoorGoal`. `CanBreakDoors` was
 never saved or loaded (a door-breaker lost the ability on restart); now both. Natural spawns roll it with
@@ -1056,3 +1065,9 @@ server's chunk generation order). A single stored oracle is one sample; matching
 would require replaying vanilla's generation order, which a live server cannot know. The debug
 test stays a diagnostic, not an acceptance target. This also explains the amethyst and
 kelp/seagrass cells in section 16 and the nether `lastResult` ties.
+
+On 2026-12-05 the 24 ignored `debug_*` / `print_*` oracle harnesses in `rust_gen.rs` were
+deleted (2,858 lines): they were manual diagnostics over a single stored oracle world and
+cannot be a stable target. The deterministic checks stay: structure starts, nether biomes,
+village terrain, fortress blocks, the all-biome feature parse guard, and the fixture generators
+(`dump_village_terrain_fixture`, `dump_fortress_fixture`).

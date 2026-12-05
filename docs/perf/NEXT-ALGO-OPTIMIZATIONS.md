@@ -1,9 +1,15 @@
 # Next-Wave Algorithmic & Structural Optimization Blueprint (Agent Handoff)
 
 This document captures the remaining large architectural & algorithmic optimizations identified
-across `ferrite-mc` v2.1.0 after landing the v3 hotpath, `survival_tick`, `shared_moves`,
+across `ferrite-mc` 2.0.0 after landing the v3 hotpath, `survival_tick`, `shared_moves`,
 `Outbound::SharedBatch`, `explosion.rs` direct-mapped cache, `redstone.rs` `FxMap`, and
 `FworldStore` `RwLock` patches.
+
+**Status 2026-12-05:** items 1 (`global.rs` dense slot visibility), 2 (delta recipe/advancement
+revisions) and 7 (lighting worker-local arrays and the 9-bit pending mask) are in place. The
+worldgen JSON memo is in too: `rust_ore_features.rs` parsed every placed feature per biome entry (2,726 calls
+for 211 distinct features); `parse_placed`/`read_json` now memoise per data root, and
+`every_biome_feature_parses` went from 96.6 s to 5.4 s (debug, 2026-12-05). The rest are still open.
 
 ## Remaining High-Impact Architectural Refactors (Ordered by ROI)
 

@@ -1,12 +1,12 @@
 <div align="center">
 
-# Ferrite `v1.0.0`
+# Ferrite `v2.0.0`
 
 **A Pure-Rust Minecraft Java 26.3 Server with Folia-Style Regionized Multithreading**  
 <sub>Eliminating the single-threaded tick bottleneck with a parallel native Rust core, worldgen, lighting pool, `.fworld` storage, and plugin host.</sub>
 
 <p>
-  <img src="https://img.shields.io/badge/Release-v1.0.0-ef4444?style=flat-square" alt="Release v1.0.0">
+  <img src="https://img.shields.io/badge/Release-v2.0.0-ef4444?style=flat-square" alt="Release v2.0.0">
   <img src="https://img.shields.io/badge/Rust-Edition%202024-f97316?style=flat-square&logo=rust" alt="Rust Edition 2024">
   <img src="https://img.shields.io/badge/Minecraft-26.3%20(Protocol%20777)-22c55e?style=flat-square" alt="Minecraft 26.3">
   <img src="https://img.shields.io/badge/Worldgen-Pure%20Rust-ea580c?style=flat-square" alt="Pure Rust Worldgen">
@@ -37,6 +37,13 @@
 > between 4.6 and 11.0 during the run, so compare columns inside a run, not across reports.
 > Full report: [2026-12-02 benchmark report](docs/perf/2026-12-02/README.md) ·
 > raw logs: [`docs/perf/2026-12-02/raw/`](docs/perf/2026-12-02/raw/).
+>
+> **2.0.0 (`2026-12-05`):** these runtime numbers were not rerun for 2.0.0; they still describe
+> the same engine and carry the 1.0.0 commit that produced them. The only 2.0.0 performance change
+> with a measured number is the worldgen data parse (**96.6 s → 5.4 s, 17.9×**, debug):
+> `parse_placed` and `read_json` are memoised per data root, so the server's 2,726 biome-feature
+> entries are parsed once (211 distinct features) instead of once per biome entry. See the
+> [2.0.0 release notes](docs/release-notes-v2.0.0.md).
 
 ### 1) Bot concurrency (`bots`, 30 s walk)
 
@@ -146,7 +153,8 @@ diagnostic, not a deterministic pass/fail bound.
     nested `config.yml` keys, routes multi-command `onCommand` handlers, and auto-transpiles
     **19 C-ABI v1/v2 hooks** (`onEnable`/`onDisable`, movement, damage, fire spread, tick,
     teleport, logging, block updates, etc.) into dependency-free Rust `cdylib`s (with automatic
-    JVM-host fallback for complex plugins).
+    JVM-host fallback for complex plugins). A `.jar` dropped into `plugins/` while the server runs
+    is converted and hot-loaded the same way, and a changed jar is reloaded on the next poll.
 - **🎮 100% Vanilla 26.3 Registry Coverage (`ferrite-entity`, `ferrite-command`)**  
   **90/90** living mobs, **161/161** entities, **49/49** block entities, **43/43** enchantments,
   **40/40** status effects, **52/52** structures, and **94/94** vanilla command roots

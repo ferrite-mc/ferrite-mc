@@ -924,49 +924,42 @@ async fn run_server(
     let mut interpreted_plugins = Vec::new();
     // The jar each interpreted plugin came from, so the watcher below can reload it.
     let mut interpreted_jars: Vec<(std::path::PathBuf, String)> = Vec::new();
-    if config.plugins.auto_convert_native
-        && let Ok(entries) = std::fs::read_dir(&config.plugins.dir)
-    {
+    // Every jar present at startup, so the watcher only converts jars dropped in later.
+    let startup_jars = plugin_jars(&config.plugins.dir);
+    if config.plugins.auto_convert_native {
         let native_dir = config.plugins.dir.join("native");
-        for entry in entries.flatten() {
-            let path = entry.path();
-            if path
-                .extension()
-                .and_then(|e| e.to_str())
-                .is_some_and(|e| e.eq_ignore_ascii_case("jar"))
-            {
-                match ferrite_plugin_convert::auto_build_native_plugin(&path, &native_dir) {
-                    Ok(ferrite_plugin_convert::AutoBuildOutcome::Built(lib)) => {
-                        tracing::info!(
-                            jar = %path.display(),
-                            native = %lib.display(),
-                            "auto-converted jar to zero-JNI C-ABI v2 native plugin"
-                        );
-                    }
-                    Ok(ferrite_plugin_convert::AutoBuildOutcome::FallbackToJvm(reason)) => {
-                        // An eligible jar whose library could not be compiled (no `rustc`)
-                        // still runs: its handlers are interpreted in-process.
-                        match ferrite_plugin_convert::analyze_jar_for_auto_convert(&path) {
-                            Ok(plan) if plan.auto_convertible => {
-                                tracing::info!(
-                                    jar = %path.display(),
-                                    reason = %reason,
-                                    "native build unavailable; interpreting the converted plugin in-process"
-                                );
-                                let plugin = plugin_host::interpreted_from_plan(&plan);
-                                interpreted_jars.push((path.clone(), plugin.name.clone()));
-                                interpreted_plugins.push(plugin);
-                            }
-                            _ => tracing::info!(
+        for path in &startup_jars {
+            match ferrite_plugin_convert::auto_build_native_plugin(path, &native_dir) {
+                Ok(ferrite_plugin_convert::AutoBuildOutcome::Built(lib)) => {
+                    tracing::info!(
+                        jar = %path.display(),
+                        native = %lib.display(),
+                        "auto-converted jar to zero-JNI C-ABI v2 native plugin"
+                    );
+                }
+                Ok(ferrite_plugin_convert::AutoBuildOutcome::FallbackToJvm(reason)) => {
+                    // An eligible jar whose library could not be compiled (no `rustc`)
+                    // still runs: its handlers are interpreted in-process.
+                    match ferrite_plugin_convert::analyze_jar_for_auto_convert(path) {
+                        Ok(plan) if plan.auto_convertible => {
+                            tracing::info!(
                                 jar = %path.display(),
                                 reason = %reason,
-                                "plugin routed to embedded JVM host"
-                            ),
+                                "native build unavailable; interpreting the converted plugin in-process"
+                            );
+                            let plugin = plugin_host::interpreted_from_plan(&plan);
+                            interpreted_jars.push((path.clone(), plugin.name.clone()));
+                            interpreted_plugins.push(plugin);
                         }
+                        _ => tracing::info!(
+                            jar = %path.display(),
+                            reason = %reason,
+                            "plugin routed to embedded JVM host"
+                        ),
                     }
-                    Err(error) => {
-                        tracing::warn!(jar = %path.display(), %error, "auto-convert scan failed");
-                    }
+                }
+                Err(error) => {
+                    tracing::warn!(jar = %path.display(), %error, "auto-convert scan failed");
                 }
             }
         }
@@ -1339,11 +1332,25 @@ async fn run_server(
                 .iter()
                 .map(|(jar, name)| (jar.clone(), name.clone(), jar_mtime(jar)))
                 .collect();
+        let plugins_dir = config.plugins.dir.clone();
+        let native_dir = config.plugins.dir.join("native");
+        let auto_convert = config.plugins.auto_convert_native;
+        let mut seen: std::collections::HashSet<std::path::PathBuf> =
+            startup_jars.into_iter().collect();
         tokio::spawn(async move {
             let mut interval = tokio::time::interval(std::time::Duration::from_secs(2));
             interval.tick().await;
             loop {
                 interval.tick().await;
+                adopt_new_plugin_jars(
+                    &dynamic,
+                    &plugins_dir,
+                    &native_dir,
+                    auto_convert,
+                    &mut seen,
+                    &mut jars,
+                )
+                .await;
                 reload_interpreted_jars(&dynamic, &mut jars);
                 let summary = dynamic.auto_reload_if_changed();
                 if !summary.loaded.is_empty()
@@ -1517,6 +1524,139 @@ fn jar_mtime(path: &std::path::Path) -> Option<std::time::SystemTime> {
     std::fs::metadata(path).and_then(|m| m.modified()).ok()
 }
 
+/// Every `*.jar` directly inside `dir`, sorted so startup and hot-loading process them in a
+/// stable order.
+fn plugin_jars(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut jars: Vec<std::path::PathBuf> = entries
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| {
+            path.is_file()
+                && path
+                    .extension()
+                    .and_then(|extension| extension.to_str())
+                    .is_some_and(|extension| extension.eq_ignore_ascii_case("jar"))
+        })
+        .collect();
+    jars.sort();
+    jars
+}
+
+/// What the auto-convert pipeline did with one plugin jar.
+enum ConvertedJar {
+    /// Compiled and ready to load as a C-ABI native plugin.
+    Native(std::path::PathBuf),
+    /// The toolchain was unavailable but the jar is convertible: run its handlers in-process.
+    Interpreted(Box<ferrite_plugin_convert::AutoConvertPlan>),
+    /// Needs the embedded JVM host, which only reads jars at startup.
+    Jvm,
+}
+
+/// Runs the same conversion step startup uses, without loading anything.
+fn convert_plugin_jar(
+    jar: &std::path::Path,
+    native_dir: &std::path::Path,
+    auto_convert: bool,
+) -> ConvertedJar {
+    if !auto_convert {
+        return ConvertedJar::Jvm;
+    }
+    match ferrite_plugin_convert::auto_build_native_plugin(jar, native_dir) {
+        Ok(ferrite_plugin_convert::AutoBuildOutcome::Built(lib)) => ConvertedJar::Native(lib),
+        Ok(ferrite_plugin_convert::AutoBuildOutcome::FallbackToJvm(reason)) => {
+            match ferrite_plugin_convert::analyze_jar_for_auto_convert(jar) {
+                Ok(plan) if plan.auto_convertible => {
+                    tracing::info!(
+                        jar = %jar.display(),
+                        reason = %reason,
+                        "native build unavailable; interpreting the converted plugin in-process"
+                    );
+                    ConvertedJar::Interpreted(Box::new(plan))
+                }
+                _ => {
+                    tracing::info!(
+                        jar = %jar.display(),
+                        reason = %reason,
+                        "plugin routed to embedded JVM host"
+                    );
+                    ConvertedJar::Jvm
+                }
+            }
+        }
+        Err(error) => {
+            tracing::warn!(jar = %jar.display(), %error, "auto-convert scan failed");
+            ConvertedJar::Jvm
+        }
+    }
+}
+
+/// Hot-loads plugin jars dropped into `plugins/` while the server runs: a native C-ABI plugin
+/// when `rustc` builds it, otherwise the in-process interpreter. Jars that need the JVM host
+/// still require a restart, because that host only scans at startup.
+async fn adopt_new_plugin_jars(
+    dynamic: &plugin_host::DynamicPluginHooks,
+    plugins_dir: &std::path::Path,
+    native_dir: &std::path::Path,
+    auto_convert: bool,
+    seen: &mut std::collections::HashSet<std::path::PathBuf>,
+    interpreted: &mut Vec<(std::path::PathBuf, String, Option<std::time::SystemTime>)>,
+) {
+    for path in plugin_jars(plugins_dir) {
+        if !seen.insert(path.clone()) {
+            continue;
+        }
+        let mtime = jar_mtime(&path);
+        let jar = path.clone();
+        let native_dir = native_dir.to_path_buf();
+        let converted = tokio::task::spawn_blocking(move || {
+            convert_plugin_jar(&jar, &native_dir, auto_convert)
+        })
+        .await
+        .unwrap_or(ConvertedJar::Jvm);
+        match converted {
+            ConvertedJar::Native(lib) => match dynamic.load_native_library(&lib) {
+                Ok(meta) => tracing::info!(
+                    jar = %path.display(),
+                    plugin = %meta.name,
+                    version = %meta.version,
+                    "plugin jar hot-loaded as a native plugin"
+                ),
+                Err(error) => tracing::warn!(
+                    jar = %path.display(),
+                    %error,
+                    "plugin jar converted but did not load"
+                ),
+            },
+            ConvertedJar::Interpreted(plan) => {
+                let plugin = plugin_host::interpreted_from_plan(&plan);
+                match dynamic.register_interpreted(&plugin) {
+                    Ok(()) => {
+                        tracing::info!(
+                            jar = %path.display(),
+                            plugin = %plugin.name,
+                            "plugin jar hot-loaded in the interpreter"
+                        );
+                        interpreted.push((path, plugin.name, mtime));
+                    }
+                    Err(error) => tracing::warn!(
+                        jar = %path.display(),
+                        plugin = %plugin.name,
+                        %error,
+                        "interpreted plugin did not load"
+                    ),
+                }
+            }
+            ConvertedJar::Jvm => tracing::info!(
+                jar = %path.display(),
+                "plugin jar needs the JVM host; a restart loads it there"
+            ),
+        }
+    }
+}
+
 /// Hot reload for jars that run in the interpreter (they have no library for the native
 /// watcher to see): a changed jar is analysed again and re-registered, a removed one unloaded.
 fn reload_interpreted_jars(
@@ -1572,6 +1712,28 @@ mod tests {
     fn a_config_with_the_removed_gpu_accel_key_still_loads() {
         let config = parse("gpu-accel = true\nthreads = 3\n");
         assert_eq!(config.threads, Some(3));
+    }
+
+    #[test]
+    fn plugin_jars_only_lists_jar_files_in_a_stable_order() {
+        let dir = std::env::temp_dir().join(format!(
+            "ferrite-plugin-jars-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(dir.join("nested.jar")).unwrap();
+        std::fs::write(dir.join("beta.jar"), b"").unwrap();
+        std::fs::write(dir.join("Alpha.JAR"), b"").unwrap();
+        std::fs::write(dir.join("notes.txt"), b"").unwrap();
+        let names: Vec<String> = plugin_jars(&dir)
+            .iter()
+            .map(|path| path.file_name().unwrap().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(names, ["Alpha.JAR", "beta.jar"]);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

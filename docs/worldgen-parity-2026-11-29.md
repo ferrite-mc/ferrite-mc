@@ -1,5 +1,8 @@
 # Worldgen vanilla parity — status (updated 2026-11-30)
 
+> Note (2026-12-05): the `debug_*` oracle harnesses this report names were deleted from
+> `rust_gen.rs`; their numbers are historical measurements, not runnable checks.
+
 Oracle method: a real 26.3 server run (flat/normal worlds, datapack force-load), region files read
 with `mca.py`, compared against Rust tests that embed checksums. Vanilla sources were decompiled
 locally with Vineflower; nothing from Mojang is committed.

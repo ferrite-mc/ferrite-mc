@@ -1,13 +1,14 @@
 # Documentation map
 
-Current as of **2026-12-02 (`v1.0.0`)**.
+Current as of **2026-12-05 (`v2.0.0`)**.
 
 ## Start here
 
 | Document | What it covers |
 |---|---|
-| [`release-notes-v1.0.md`](release-notes-v1.0.md) | Official 1.0.0 notes: highlights, benchmarks, limitations and release packages. |
-| [`../README.md`](../README.md) · [`../README.ko.md`](../README.ko.md) | v1.0.0 benchmark charts, worldgen parity, architecture, quick start and crate map. |
+| [`release-notes-v2.0.0.md`](release-notes-v2.0.0.md) | Official 2.0.0 notes: worldgen parity, vanilla gameplay, simulation distance, plugins, performance, limitations and packages. |
+| [`release-notes-v1.0.md`](release-notes-v1.0.md) | Historical 1.0.0 notes: warm join, pipelined status replies and the first official packages. |
+| [`../README.md`](../README.md) · [`../README.ko.md`](../README.ko.md) | v2.0.0 README: benchmark charts (measured at 1.0.0), worldgen parity, architecture, quick start and crate map. |
 | [`BACKLOG.md`](BACKLOG.md) | The single open work queue. |
 | [`COMMANDS-STATUS.md`](COMMANDS-STATUS.md) | Command-tree parity and remaining command blockers. |
 
@@ -15,7 +16,8 @@ Current as of **2026-12-02 (`v1.0.0`)**.
 
 | Document | What it covers |
 |---|---|
-| [`perf/2026-12-02/README.md`](perf/2026-12-02/README.md) | Current benchmark rerun: bots, worldgen scaling, storage, hot paths, status and criterion (commit `076d766b`). |
+| [`perf/2026-12-02/README.md`](perf/2026-12-02/README.md) | 1.0.0 benchmark rerun: bots, worldgen scaling, storage, hot paths, status and criterion (commit `076d766b`). |
+| [`perf/2026-12-05/README.md`](perf/2026-12-05/README.md) | 2.0.0 worldgen re-run on a loaded host and the memoised worldgen data parse (96.6 s → 5.4 s). |
 | [`perf/2026-11-28/800-bots.md`](perf/2026-11-28/800-bots.md) | 800-bot regression repair and per-stage breakdown. |
 | [`handoff/2026-12-03-remaining-work.md`](handoff/2026-12-03-remaining-work.md) | Everything still open after 2026-12-03: worldgen oracle gaps, mob/villager approximations, protocol, plugins, perf candidates. |
 | [`handoff/2026-12-01-worldgen-complete.md`](handoff/2026-12-01-worldgen-complete.md) | Worldgen oracle parity: Overworld, Nether, End and 52 structures. |

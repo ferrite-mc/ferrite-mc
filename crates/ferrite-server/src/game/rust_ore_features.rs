@@ -911,8 +911,8 @@ struct Ore {
 struct Entry {
     /// The index in the step's sorted feature list: it seeds the feature's random.
     index: usize,
-    modifiers: Vec<Modifier>,
-    kind: Kind,
+    modifiers: Arc<[Modifier]>,
+    kind: Arc<Kind>,
     /// The biomes with this feature; `None` when every biome of the dimension has it.
     biomes: Option<HashSet<String>>,
     /// Whether the feature writes only at its origin, so neighbouring chunks never need it.
@@ -926,8 +926,22 @@ pub(super) struct Features {
     climates: Arc<HashMap<String, BiomeClimate>>,
 }
 
+/// Parsed worldgen JSON, keyed by path. Vanilla data is static for the life of the process, and
+/// `load_biomes` re-reads every biome file once per decoration step, so each document is read and
+/// parsed once per process.
 fn read_json(path: &Path) -> Option<Value> {
-    serde_json::from_str(&std::fs::read_to_string(path).ok()?).ok()
+    static CACHE: std::sync::OnceLock<std::sync::Mutex<HashMap<PathBuf, Arc<Value>>>> =
+        std::sync::OnceLock::new();
+    let cache = CACHE.get_or_init(std::sync::Mutex::default);
+    if let Some(value) = cache.lock().ok().and_then(|cache| cache.get(path).cloned()) {
+        return Some(Value::clone(&value));
+    }
+    let value: Value = serde_json::from_str(&std::fs::read_to_string(path).ok()?).ok()?;
+    let value = Arc::new(value);
+    if let Ok(mut cache) = cache.lock() {
+        cache.insert(path.to_path_buf(), Arc::clone(&value));
+    }
+    Some(Value::clone(&value))
 }
 
 fn int_provider(value: &Value) -> Option<IntProvider> {
@@ -1809,8 +1823,34 @@ fn speleothem_blocks(value: &Value) -> Option<SpeleothemBlocks> {
     })
 }
 
-/// A placed feature file (`worldgen/placed_feature/<short>.json`): its modifiers and feature.
-fn parse_placed(data_root: &Path, short: &str) -> Option<(Vec<Modifier>, Kind)> {
+/// A placed feature file (`worldgen/placed_feature/<short>.json`): its modifiers and feature,
+/// shared by every biome that names it and memoised per data root.
+fn parse_placed(data_root: &Path, short: &str) -> Option<(Arc<[Modifier]>, Arc<Kind>)> {
+    type Cache = std::sync::Mutex<HashMap<(PathBuf, String), (Arc<[Modifier]>, Arc<Kind>)>>;
+    static CACHE: std::sync::OnceLock<Cache> = std::sync::OnceLock::new();
+    // The 2,726 biome entries name only 211 distinct placed features (2026-12-05), and the
+    // decoration steps load the same ones again, so parsing each file once removes almost all of
+    // the startup cost: `every_biome_feature_parses` spent 96.6 s in here for 2,726 calls.
+    let key = (data_root.to_path_buf(), short.to_owned());
+    let cache = CACHE.get_or_init(Default::default);
+    if let Some((modifiers, kind)) = cache
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get(&key)
+        .cloned()
+    {
+        return Some((modifiers, kind));
+    }
+    let (modifiers, kind) = parse_placed_uncached(data_root, short)?;
+    let loaded = (Arc::from(modifiers), Arc::new(kind));
+    cache
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .insert(key, loaded.clone());
+    Some(loaded)
+}
+
+fn parse_placed_uncached(data_root: &Path, short: &str) -> Option<(Vec<Modifier>, Kind)> {
     let placed = read_json(&data_root.join(format!("worldgen/placed_feature/{short}.json")))?;
     let configured = match &placed["feature"] {
         Value::String(id) => read_json(&data_root.join(format!(
@@ -1829,8 +1869,8 @@ fn parse_placed(data_root: &Path, short: &str) -> Option<(Vec<Modifier>, Kind)> 
 /// One placed feature that is not part of a biome's decoration step: what a
 /// `feature_pool_element` of a jigsaw structure runs (`PlacedFeature.place`).
 pub(super) struct StandaloneFeature {
-    modifiers: Vec<Modifier>,
-    kind: Kind,
+    modifiers: Arc<[Modifier]>,
+    kind: Arc<Kind>,
 }
 
 impl StandaloneFeature {
@@ -2709,7 +2749,7 @@ impl Features {
             };
             let have = membership.get(name).cloned().unwrap_or_default();
             let have = (have.len() < biomes.len()).then_some(have);
-            let local_only = matches!(kind, Kind::Spring(_) | Kind::FreezeTopLayer);
+            let local_only = matches!(&*kind, Kind::Spring(_) | Kind::FreezeTopLayer);
             entries.push(Entry {
                 index,
                 modifiers,
@@ -9103,6 +9143,38 @@ mod tests {
     /// drops a feature whose config or modifier is not ported without a trace, so an unported type
     /// only shows up later as a histogram diff or a missing block. This pins the whole data set.
     #[test]
+    fn a_memoised_placed_feature_is_the_same_every_time() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../vanilla/26.3/generated/data/minecraft");
+        if !root.join("worldgen/placed_feature/pile_hay.json").exists() {
+            return;
+        }
+        let (first_modifiers, first_kind) = parse_placed(&root, "pile_hay").expect("parses");
+        let (second_modifiers, second_kind) = parse_placed(&root, "pile_hay").expect("parses");
+        assert!(Arc::ptr_eq(&first_modifiers, &second_modifiers));
+        assert!(Arc::ptr_eq(&first_kind, &second_kind));
+        assert!(parse_placed(&root, "not_a_placed_feature").is_none());
+    }
+
+    #[test]
+    fn read_json_is_cached_per_path() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../vanilla/26.3/generated/data/minecraft");
+        let path = root.join("worldgen/feature/glow_lichen.json");
+        if !path.exists() {
+            return;
+        }
+        let first = read_json(&path).expect("glow_lichen is a feature");
+        let second = read_json(&path).expect("a cached feature is still read");
+        assert_eq!(first, second);
+        assert_eq!(first["type"], "minecraft:multiface_growth");
+        assert!(
+            read_json(&root.join("worldgen/feature/not_a_feature.json")).is_none(),
+            "a missing file stays missing"
+        );
+    }
+
+    #[test]
     fn every_biome_feature_parses() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../vanilla/26.3/generated/data/minecraft");
@@ -9461,7 +9533,7 @@ mod tests {
             springs
                 .entries
                 .iter()
-                .all(|e| matches!(e.kind, Kind::Spring(_)))
+                .all(|e| matches!(&*e.kind, Kind::Spring(_)))
         );
     }
 
@@ -9476,13 +9548,13 @@ mod tests {
         let step =
             Features::load(&root, &report, LOCAL_MODIFICATIONS_STEP).expect("decoration step");
         assert!(step.entries.iter().any(
-            |e| matches!(&e.kind, Kind::Geode(g) if g.outer_wall_distance == (4, 6)
+            |e| matches!(&*e.kind, Kind::Geode(g) if g.outer_wall_distance == (4, 6)
                     && g.distribution_points == (3, 4))
         ));
         let icebergs = step
             .entries
             .iter()
-            .filter(|e| matches!(e.kind, Kind::Iceberg(_)))
+            .filter(|e| matches!(&*e.kind, Kind::Iceberg(_)))
             .count();
         assert_eq!(icebergs, 2, "iceberg_packed and iceberg_blue");
     }
@@ -9648,7 +9720,7 @@ mod tests {
         let pool = lakes
             .entries
             .iter()
-            .find_map(|e| match &e.kind {
+            .find_map(|e| match &*e.kind {
                 Kind::Sequence(subs) => Some(subs),
                 _ => None,
             })
@@ -9661,7 +9733,7 @@ mod tests {
         let speleothems = underground
             .entries
             .iter()
-            .filter(|e| matches!(e.kind, Kind::SpeleothemCluster(_)))
+            .filter(|e| matches!(&*e.kind, Kind::SpeleothemCluster(_)))
             .count();
         assert!(
             speleothems >= 2,
@@ -9670,7 +9742,7 @@ mod tests {
         let selectors = underground
             .entries
             .iter()
-            .filter(|e| match &e.kind {
+            .filter(|e| match &*e.kind {
                 Kind::SimpleRandomSelector(list) => {
                     list.iter().all(|s| matches!(s.kind, Kind::Speleothem(_)))
                 }
@@ -10129,7 +10201,7 @@ mod tests {
             lakes
                 .entries
                 .iter()
-                .filter(|e| matches!(e.kind, Kind::Lake(_)))
+                .filter(|e| matches!(&*e.kind, Kind::Lake(_)))
                 .count(),
             2
         );
@@ -10500,7 +10572,7 @@ mod tests {
         let Some(feature) = StandaloneFeature::load(&root, "minecraft:pile_hay") else {
             panic!("pile_hay must parse");
         };
-        assert!(matches!(feature.kind, Kind::BlockPile(_)));
+        assert!(matches!(&*feature.kind, Kind::BlockPile(_)));
         assert!(feature.modifiers.is_empty());
 
         let air = ferrite_data::blocks::default_state("minecraft:air").unwrap();
