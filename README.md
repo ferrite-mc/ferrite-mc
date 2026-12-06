@@ -89,6 +89,59 @@ Full tables, A* and palette microbenchmarks: [2026-12-06 report](docs/perf/2026-
 
 </details>
 
+### Extreme load
+
+The same build was pushed to **1,000 bots**, view distances 2–16 and a **595 joins/s** storm. The
+server view is now set explicitly with `BOTS_SERVER_VIEW`: earlier runs recorded the client's
+`view=10` while the in-process server streamed view 2.
+
+<p align="center">
+  <img src="docs/perf/2026-12-06-extreme/extreme-scaling.png" alt="Ferrite extreme load: average and p99 MSPT from 100 to 1,000 bots at view 2, with the 1,000-bot run at 9.48 ms average and 36.5 ms p99" width="100%">
+</p>
+
+<p align="center">
+  <img src="docs/perf/2026-12-06-extreme/extreme-views.png" alt="Ferrite view-distance load: 800 bots at view 10 average 58.5 ms, and the 2 MiB queue drops 592 of 800 clients at view 6" width="100%">
+</p>
+
+<p align="center">
+  <img src="docs/perf/2026-12-06-extreme/extreme-joins.png" alt="Ferrite join storms: 800 bots joining in 1.34 seconds and 1,000 bots in 5.96 seconds, all walking" width="100%">
+</p>
+
+At view 2 the 1,000-bot run averages **`9.48 ms`** (`p99 36.5 ms`); at view 10, 800 bots fall to
+**16.2 TPS**; at view 6, the default 2 MiB queue disconnects **592 of 800**.
+
+<details>
+<summary><b>Extreme-load details</b> — per-run table, queue policy, join storm, method</summary>
+
+<br>
+
+- **1,000 bots · view 2** — 1,000/1,000 joined and walked; **`9.479 ms`** average, `p99 36.527 ms`
+  (`max 71.155 ms`), peak `1,046 MiB`.
+- **800 bots · view 10** — **`58.497 ms`** average, `p99 105.554 ms`, **16.2 TPS**: the 50 ms budget
+  is exceeded.
+- **800 bots · view 6 · 2 MiB queue** — only **208/800** finished; 16 MiB kept 800/800 at `22.154 ms`.
+  The default drops clients as slow; its lower tick is not a speedup.
+- **800 bots in 1.34 s** — 595 joins/s, join `p50 22.364 ms`, `p99 548.962 ms`; every client walked.
+
+| Run | Avg / p99 MSPT | Join `p50` / `p99` | Peak RSS | Result |
+|---|---:|---:|---:|---|
+| 1,000 bots · view 2 | `9.48 / 36.53 ms` | `13.2 / 895.8 ms` | `1,046 MiB` | 1,000/1,000 walked |
+| 800 · view 10 | `58.50 / 105.55 ms` | `48.7 / 728.3 ms` | `1,088 MiB` | 486 ticks/30 s (16.2 TPS) |
+| 400 · view 10 | `38.48 / 67.00 ms` | `7.2 / 72.3 ms` | `659 MiB` | 400/400 walked |
+| 200 · view 16 | `27.66 / 47.98 ms` | `14.7 / 72.7 ms` | `511 MiB` | 200/200 walked |
+| 800 · view 6 · 2 MiB | `8.18 / 26.29 ms` | `3.9 / 11.1 ms` | `349 MiB` | **208/800** survived |
+| 800 · view 6 · 16 MiB | `22.15 / 57.39 ms` | `28.2 / 666.7 ms` | `966 MiB` | 800/800 walked |
+| 800 · 1 ms join storm | `8.37 / 30.07 ms` | `22.4 / 549.0 ms` | `867 MiB` | 800/800 walked |
+| 800 · idle | `4.95 / 21.77 ms` | `12.4 / 155.7 ms` | `578 MiB` | 800/800 joined |
+
+The bots run in the server process on the same 12 vCPUs, so CPU and RSS include the clients. The
+host was shared; the sampled 1-minute load moved from `5.67` to `16.01`. High-view rows raise the
+per-connection queue to 16–32 MiB so they measure tick cost rather than the slow-client policy; the
+2 MiB row is that policy's result. Each run is a 30 s walk after the last join. Full method,
+`/forceload` numbers and raw logs: [extreme-load report](docs/perf/2026-12-06-extreme/README.md).
+
+</details>
+
 ### Compared with other server software
 
 <p align="center">

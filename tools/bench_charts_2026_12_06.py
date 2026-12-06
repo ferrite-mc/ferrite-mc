@@ -306,7 +306,7 @@ def overview(bots, flush, scaling):
     footer(
         fig,
         "Ferrite @ 2140fbf6 · shared 12-vCPU Xeon 8358 · sampled 1-minute load 6.4–9.7 · "
-        "`bots` 30 s walk, view=10 · full tables in the 2026-12-06 report",
+        "`bots` 30 s walk, server view 2 (client view 10) · full tables in the 2026-12-06 report",
     )
     save(fig, "bench-overview.png")
 
@@ -317,7 +317,7 @@ def bots_chart(bots):
         fig,
         0.012,
         "Bot concurrency",
-        "100 and 400 bots, 30 s walk, view distance 10. Every run joined and walked to the deadline.",
+        "100 and 400 bots, 30 s walk, server view 2 (client view 10). Every run joined and walked to the deadline.",
     )
 
     ax = fig.add_axes([0.16, 0.20, 0.34, 0.58])

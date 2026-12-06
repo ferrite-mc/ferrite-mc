@@ -1,5 +1,10 @@
 # Performance baseline (2026-11-11, base `6aca3fc`)
 
+> **Extreme-load follow-up: [`2026-12-06-extreme/README.md`](2026-12-06-extreme/README.md).**
+> 100–1,000 bots, server view 2/6/10/16, join storms and `/forceload`; the harness now sets
+> `BOTS_SERVER_VIEW` explicitly. 1,000/1,000 joined and walked at view 2, while 800 bots at
+> view 10 averaged `58.50 ms` (`p99 105.55 ms`, 16.2 TPS).
+>
 > **Latest repository-harness rerun: [`2026-12-06/README.md`](2026-12-06/README.md).** Bots,
 > worldgen, storage, hot paths, status and criterion were re-measured on commit `2140fbf6`, and the
 > path/palette harnesses now report per-scenario percentiles and CSV; the raw logs are committed
@@ -13,7 +18,7 @@
 > report](2026-11-25/README.md). The historical baseline below is unchanged.
 >
 > Latest detailed 800-bot Ferrite rerun: [`2026-11-28/800-bots.md`](2026-11-28/800-bots.md). On a
-> quiet host, 800 bots at `view=10` measure **6.012 ms superflat / 6.448 ms fixture** average
+> quiet host, 800 bots with client `view=10` (the in-process server streamed view 2) measure **6.012 ms superflat / 6.448 ms fixture** average
 > (p99 20.399 / 28.555 ms) after fixing a **17x `survival_tick` regression** introduced after
 > 2026-11-25; the same report keeps the pre-fix 105 ms numbers, the bisect and the raw data.
 

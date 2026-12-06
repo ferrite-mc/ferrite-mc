@@ -328,12 +328,27 @@ async fn run_world(path: Option<std::path::PathBuf>, n: usize) {
     };
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
+    // The server's own view distance sets the chunk radius it streams. Client information is
+    // recorded per player but does not widen the server radius, so a benchmark that only sets
+    // `BOTS_VIEW` is still measuring the `BOTS_SERVER_VIEW` radius below.
+    let server_view: u8 = std::env::var("BOTS_SERVER_VIEW")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(2);
+    // A larger view radius sends the whole area in one burst. The default 2 MiB per-connection
+    // budget disconnects a client that cannot drain that burst; high-view scenarios raise it so
+    // the run measures tick cost rather than the slow-client policy.
+    let send_queue_bytes: usize = std::env::var("BOTS_SEND_QUEUE_BYTES")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(2 * 1024 * 1024);
     let server = tokio::spawn(serve(
         listener,
         ServerConfig {
             online_mode: false,
             max_players: n as u32 + 2,
-            view_distance: 2,
+            view_distance: server_view,
+            send_queue_bytes,
             game: Some(world.sender.clone()),
             ..Default::default()
         },
@@ -406,15 +421,25 @@ async fn run_world(path: Option<std::path::PathBuf>, n: usize) {
         // A few seconds of idle samples before the join storm: the like-for-like floor.
         tokio::time::sleep(std::time::Duration::from_secs(3)).await;
     }
+    let walk_secs: u64 = std::env::var("BOTS_WALK_SECS")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(30);
+    let still = std::env::var("BOTS_STILL").as_deref() == Ok("1");
     let start = tokio::time::Instant::now();
     let storm_start = std::time::Instant::now();
     let (_, cpu_start) = process_usage();
     BYTES_RX.store(0, std::sync::atomic::Ordering::Relaxed);
     let join_ms: std::sync::Arc<std::sync::Mutex<Vec<f64>>> = Default::default();
-    let barrier = std::sync::Arc::new(tokio::sync::Barrier::new(n + 1));
+    // Bots start playing as soon as they join; the join phase ends when the last one arrives.
+    // A barrier would park every client without reading and overflow its outbound queue at
+    // larger view distances (and its wait is not cancel-safe inside a read select).
+    let joined_count = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let all_joined = std::sync::Arc::new(tokio::sync::Notify::new());
     let mut tasks = Vec::new();
     for i in 0..n {
-        let barrier = barrier.clone();
+        let joined_count = joined_count.clone();
+        let all_joined = all_joined.clone();
         let join_ms = join_ms.clone();
         tasks.push(tokio::spawn(async move {
             // `BOTS_STAGGER_MS` spreads the connects: 800 sockets opened in one instant overflow
@@ -430,26 +455,42 @@ async fn run_world(path: Option<std::path::PathBuf>, n: usize) {
                 .lock()
                 .unwrap()
                 .push(joining.elapsed().as_secs_f64() * 1000.0);
-            barrier.wait().await;
-            let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(30);
+            // A real client starts reading the chunk stream immediately after login. Counting
+            // the arrival instead of parking at a barrier keeps every socket draining while the
+            // rest of the storm joins.
+            let joined_now =
+                joined_count.fetch_add(1, std::sync::atomic::Ordering::AcqRel) + 1;
+            if joined_now == n {
+                all_joined.notify_waiters();
+            }
+            let deadline =
+                tokio::time::Instant::now() + std::time::Duration::from_secs(walk_secs);
             let mut interval = tokio::time::interval(std::time::Duration::from_millis(250));
             let mut x = initial[0]; let mut z = initial[2]; let mut rng = i as u64 + 1;
             loop {
                 tokio::select! {
                     _ = tokio::time::sleep_until(deadline) => break,
-                    _ = interval.tick() => { rng = rng.wrapping_mul(6364136223846793005).wrapping_add(1); x += ((rng >> 32) % 3) as f64 - 1.0; z += ((rng >> 40) % 3) as f64 - 1.0; bot.send(&MovePosition {x,y:initial[1],z,flags:1}).await; },
+                    _ = interval.tick() => if !still { rng = rng.wrapping_mul(6364136223846793005).wrapping_add(1); x += ((rng >> 32) % 3) as f64 - 1.0; z += ((rng >> 40) % 3) as f64 - 1.0; bot.send(&MovePosition {x,y:initial[1],z,flags:1}).await; },
                     _ = bot.next_play() => {},
                 }
             }
         }));
     }
-    if tokio::time::timeout(std::time::Duration::from_secs(120), barrier.wait())
-        .await
-        .is_err()
+    if tokio::time::timeout(std::time::Duration::from_secs(120), async {
+        loop {
+            let notified = all_joined.notified();
+            if joined_count.load(std::sync::atomic::Ordering::Acquire) >= n {
+                break;
+            }
+            notified.await;
+        }
+    })
+    .await
+    .is_err()
     {
         println!(
             "{label} JOIN FAILED: only {} of {n} bots joined within 120 s after the storm began",
-            join_ms.lock().unwrap().len()
+            joined_count.load(std::sync::atomic::Ordering::Acquire)
         );
         panic!("bots did not all join");
     }
@@ -467,11 +508,18 @@ async fn run_world(path: Option<std::path::PathBuf>, n: usize) {
         joined.sort_by(f64::total_cmp);
         if let Some(max) = joined.last() {
             println!(
-                "{label} join phase: region ticks={}, p99={:.3} ms, max={max:.2} ms",
+                "{label} join phase: region ticks={}, p50={:.3} ms, p90={:.3} ms, p99={:.3} ms, max={max:.2} ms",
                 joined.len(),
+                joined[(joined.len() - 1) / 2],
+                joined[((joined.len() - 1) as f64 * 0.90) as usize],
                 joined[((joined.len() - 1) as f64 * 0.99) as usize]
             );
         }
+        println!(
+            "{label} join phase duration: {:.2} s, {:.1} joins/s",
+            (walk_start - storm_start).as_secs_f64(),
+            join_ms.lock().unwrap().len() as f64 / (walk_start - storm_start).as_secs_f64()
+        );
         samples.clear();
     }
     // `BOTS_FORCELOAD=<cycles>` drives the batched holder path end to end while the bots walk:
@@ -528,11 +576,14 @@ async fn run_world(path: Option<std::path::PathBuf>, n: usize) {
     let cache = world.cache_stats();
     println!(
         "{label} workload: bots={n}, joined={}/{n}, walked_to_deadline={walked}/{n}, host_cpus={}, \
-         process_threads={threads_at_peak}, walk_s=30, stagger_ms={}, view_distance={}, elapsed_s={elapsed:.1}",
+         process_threads={threads_at_peak}, walk_s={walk_secs}, stagger_ms={}, server_view={server_view}, \
+         client_view={}, still={}, send_queue_mb={:.1}, elapsed_s={elapsed:.1}",
         join_ms.lock().unwrap().len(),
         std::thread::available_parallelism().map_or(0, |c| c.get()),
         std::env::var("BOTS_STAGGER_MS").unwrap_or_else(|_| "0".into()),
         std::env::var("BOTS_VIEW").unwrap_or_else(|_| "8".into()),
+        still,
+        send_queue_bytes as f64 / 1048576.0,
     );
     print_dist(
         &format!("{label} bot join time"),

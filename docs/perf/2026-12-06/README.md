@@ -28,15 +28,20 @@ claim is made.
 | `worldgen_bench` | `target/release/examples/worldgen_bench raw/worldgen.csv` | [`raw/worldgen.txt`](raw/worldgen.txt), [`raw/worldgen.csv`](raw/worldgen.csv) |
 | `status_load` | `SLP_PIPELINE=0` / `=1`, `n=2000` | [`raw/slp_seq.txt`](raw/slp_seq.txt), [`raw/slp_pipe.txt`](raw/slp_pipe.txt) |
 | `criterion` | `cargo bench -p ferrite-protocol -p ferrite-net -p ferrite-world -p ferrite-profiler -p ferrite-recipe` | [`raw/criterion.txt`](raw/criterion.txt) |
-| `bots` | 100/400 bots, 30 s walk, `view=10` | [`raw/bots-*.txt`](raw/) |
+| `bots` | 100/400 bots, 30 s walk, server view 2 (client `view=10`) | [`raw/bots-*.txt`](raw/) |
 
 ![Benchmark overview](bench-overview.png)
 
-## 1. Bot concurrency (`bots`, 30 s walk, `view=10`)
+## 1. Bot concurrency (`bots`, 30 s walk, server view 2)
 
 ![Bot concurrency](bench-bots.png)
 
 All four runs report 100/100 and 400/400 joined and walked to the deadline.
+
+These runs predate the explicit server-view setting: `view_distance=10` in the raw logs is the
+client's reported view, while the in-process server streamed **view 2** (25 chunks). The
+[extreme-load report](../2026-12-06-extreme/README.md) adds `BOTS_SERVER_VIEW` and reports the
+streamed radius separately; the numbers below are view-2 numbers.
 
 | Bots | World | Join `p50` / `p90` / `p99` | Avg MSPT | MSPT `p99` | Peak RSS | CPU | Cache hit |
 |---:|---|---:|---:|---:|---:|---:|---:|

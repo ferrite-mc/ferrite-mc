@@ -1,0 +1,36 @@
+Ferrite extreme-load run, 2026-12-06, working tree (harness adds BOTS_SERVER_VIEW).
+Host: 12 vCPU Xeon 8358, 62 GiB, Linux, shared. Release build.
+
+Fixture world, 30 s walk, BOTS_PROBES=0 BOTS_ONLY_FIXTURE=1, max_players = bots + 2.
+
+Scaling / view 2, 5 ms stagger, 2 MiB queue:
+  ./target/release/examples/bots 100  > fixture-view2-100.txt
+  ./target/release/examples/bots 200  > fixture-view2-200.txt
+  ./target/release/examples/bots 400  > fixture-view2-400.txt
+  ./target/release/examples/bots 600  > fixture-view2-600.txt
+  ./target/release/examples/bots 800  > fixture-view2-800.txt
+  ./target/release/examples/bots 1000 > fixture-view2-1000.txt
+
+Join storm / idle, view 2, 2 MiB queue:
+  BOTS_STAGGER_MS=1 ./target/release/examples/bots 800 > fixture-view2-800-storm1.txt
+  BOTS_STAGGER_MS=1 BOTS_STILL=1 ./target/release/examples/bots 800 > fixture-view2-800-still.txt
+
+View curve, 16/32 MiB queue:
+  BOTS_SERVER_VIEW=6  BOTS_SEND_QUEUE_BYTES=16777216 ./target/release/examples/bots 400 > fixture-view6-400.txt
+  BOTS_SERVER_VIEW=6  BOTS_SEND_QUEUE_BYTES=16777216 ./target/release/examples/bots 800 > fixture-view6-800.txt
+  BOTS_SERVER_VIEW=10 BOTS_SEND_QUEUE_BYTES=16777216 ./target/release/examples/bots 400 > fixture-view10-400.txt
+  BOTS_SERVER_VIEW=10 BOTS_SEND_QUEUE_BYTES=33554432 ./target/release/examples/bots 800 > fixture-view10-800.txt
+  BOTS_SERVER_VIEW=16 BOTS_SEND_QUEUE_BYTES=33554432 ./target/release/examples/bots 200 > fixture-view16-200.txt
+
+Slow-client policy, view 6, default 2 MiB queue:
+  BOTS_SERVER_VIEW=6 ./target/release/examples/bots 800 > fixture-view6-800-queue2.txt
+
+Command storm, view 10, 8 forceload cycles:
+  BOTS_SERVER_VIEW=10 BOTS_SEND_QUEUE_BYTES=16777216 BOTS_FORCELOAD=8 \
+    ./target/release/examples/bots 400 > fixture-view10-400-forceload.txt
+
+Unless the line overrides it, runs used:
+  BOTS_ONLY_FIXTURE=1 BOTS_PROBES=0 BOTS_WALK_SECS=30 BOTS_STAGGER_MS=5 BOTS_VIEW=10
+
+smoke.txt is the 20-bot smoke run after the harness change.
+env.txt holds the uptime samples; the 1-minute load moved from 5.67 to 16.01.

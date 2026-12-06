@@ -1,0 +1,45 @@
+fixture join phase: region ticks=2, p50=0.201 ms, p90=0.201 ms, p99=0.201 ms, max=0.53 ms
+fixture join phase duration: 0.10 s, 200.3 joins/s
+fixture workload: bots=20, joined=20/20, walked_to_deadline=20/20, host_cpus=12, process_threads=76, walk_s=5, stagger_ms=5, server_view=2, client_view=10, still=false, elapsed_s=5.1
+fixture bot join time: n=20, p50=3.908 ms, p90=10.692 ms, p99=15.873 ms, max=21.043 ms
+fixture mspt distribution: n=100, p50=0.611, p90=6.033, p99=9.087, max=11.180
+fixture throughput: 4.4 MiB received by the bots in 5.1 s = 0.86 MiB/s total, 44.2 KiB/s per bot
+fixture keepalive rtt (smoothed per player, server-measured): n=0
+fixture runtime timer lateness, idle: n=0
+fixture runtime timer lateness, join storm: n=0
+fixture runtime timer lateness, walk: n=0
+fixture /list round trip, idle: n=0
+fixture /list round trip, join storm: n=0
+fixture /list round trip, walk: n=0
+fixture: bots=20, avg_mspt=2.341, p99_mspt=9.087, rss_mb=158.1, cpu_percent=17.6, samples=100, cache_hit_rate=68.4%, encodes=366, lookups=2115
+  coordinator events: runs=590, total=8 ms (0.2% of the run), mean=0.0138 ms, p99=0.231 ms, max=3.04 ms
+  coordinator signals: runs=918, total=11 ms (0.2% of the run), mean=0.0120 ms, p99=0.079 ms, max=0.27 ms
+  coordinator clock: runs=542, total=16 ms (0.3% of the run), mean=0.0294 ms, p99=0.152 ms, max=2.10 ms
+  coordinator   head (before game.tick): runs=542, total=3 ms (0.1% of the run), mean=0.0058 ms, p99=0.011 ms, max=0.02 ms
+  coordinator   locator: runs=542, total=1 ms (0.0% of the run), mean=0.0022 ms, p99=0.025 ms, max=0.04 ms
+  coordinator   advancements: runs=542, total=1 ms (0.0% of the run), mean=0.0015 ms, p99=0.006 ms, max=0.14 ms
+  coordinator   recipes: runs=542, total=0 ms (0.0% of the run), mean=0.0004 ms, p99=0.001 ms, max=0.01 ms
+  coordinator   scan: runs=542, total=5 ms (0.1% of the run), mean=0.0099 ms, p99=0.129 ms, max=2.09 ms
+  coordinator   ride: runs=542, total=0 ms (0.0% of the run), mean=0.0007 ms, p99=0.001 ms, max=0.00 ms
+  coordinator   rest: runs=542, total=0 ms (0.0% of the run), mean=0.0004 ms, p99=0.001 ms, max=0.00 ms
+Timings for all regions (tick 50.00 ms, 271.135 ms scoped)
+region-tick                                254.841 ms 509.7% of tick      542 calls    14.877 ms self
+  region-tick/entities                        89.089 ms 178.2% of tick      542 calls    89.089 ms self
+  region-tick/gravity-redstone                60.955 ms 121.9% of tick      542 calls    60.955 ms self
+  region-tick/buttons-and-block-updates       53.405 ms 106.8% of tick      542 calls    53.405 ms self
+  region-tick/finish                          13.817 ms  27.6% of tick      542 calls    13.817 ms self
+  region-tick/players                          9.894 ms  19.8% of tick      542 calls     5.458 ms self
+    region-tick/players/chunk-stream             3.176 ms   6.4% of tick     1930 calls     3.176 ms self
+    region-tick/players/player-update            1.259 ms   2.5% of tick     2034 calls     1.259 ms self
+  region-tick/track-entities                   7.722 ms  15.4% of tick      542 calls     7.722 ms self
+  region-tick/containers                       3.062 ms   6.1% of tick      542 calls     3.062 ms self
+  region-tick/vaults                           0.895 ms   1.8% of tick      542 calls     0.895 ms self
+  region-tick/fire                             0.534 ms   1.1% of tick      542 calls     0.534 ms self
+  region-tick/hoppers                          0.477 ms   1.0% of tick      542 calls     0.477 ms self
+  region-tick/explosions                       0.115 ms   0.2% of tick      542 calls     0.115 ms self
+region-random                                6.679 ms  13.4% of tick      542 calls     6.679 ms self
+region-fluids                                4.973 ms   9.9% of tick      542 calls     1.346 ms self
+  region-fluids/advance                        3.293 ms   6.6% of tick      542 calls     3.293 ms self
+  region-fluids/updates                        0.334 ms   0.7% of tick      542 calls     0.334 ms self
+global-tick                                  4.642 ms   9.3% of tick      542 calls     0.431 ms self
+  global-tick/entity-tracking                  4.211 ms   8.4% of tick      542 calls     4.211 ms self
