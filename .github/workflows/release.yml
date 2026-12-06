@@ -45,11 +45,6 @@ jobs:
             kind: unix
             toolchain: stable
             python: python3
-          - platform: macos-aarch64
-            os: macos-14
-            kind: unix
-            toolchain: stable
-            python: python3
           - platform: windows-x86_64
             os: windows-latest
             kind: windows
@@ -330,13 +325,11 @@ jobs:
           gh release view "$TAG" --repo "$REPO" --json body --jq .body > release-notes.md
           ubuntu_sha=$(sha256sum "packages/Ferrite-${TAG}-ubuntu-x86_64.tar.gz" | cut -d' ' -f1)
           ubuntu_arm_sha=$(sha256sum "packages/Ferrite-${TAG}-ubuntu-aarch64.tar.gz" | cut -d' ' -f1)
-          macos_arm_sha=$(sha256sum "packages/Ferrite-${TAG}-macos-aarch64.tar.gz" | cut -d' ' -f1)
           windows_sha=$(sha256sum "packages/Ferrite-${TAG}-windows-x86_64.zip" | cut -d' ' -f1)
           bench_u_sha=$(sha256sum "packages/ferrite-bench-${TAG}-ubuntu-x86_64" | cut -d' ' -f1)
           bench_u_arm_sha=$(sha256sum "packages/ferrite-bench-${TAG}-ubuntu-aarch64" | cut -d' ' -f1)
-          bench_m_arm_sha=$(sha256sum "packages/ferrite-bench-${TAG}-macos-aarch64" | cut -d' ' -f1)
           bench_w_sha=$(sha256sum "packages/ferrite-bench-${TAG}-windows-x86_64.exe" | cut -d' ' -f1)
-          export TAG ubuntu_sha ubuntu_arm_sha macos_arm_sha windows_sha bench_u_sha bench_u_arm_sha bench_m_arm_sha bench_w_sha
+          export TAG ubuntu_sha ubuntu_arm_sha windows_sha bench_u_sha bench_u_arm_sha bench_w_sha
           python3 - <<'PY'
           import os
           from pathlib import Path
@@ -360,16 +353,12 @@ jobs:
             SHA-256: `{os.environ["ubuntu_sha"]}`
           - **Linux ARM64 (aarch64):** `Ferrite-{tag}-ubuntu-aarch64.tar.gz`
             SHA-256: `{os.environ["ubuntu_arm_sha"]}`
-          - **macOS Apple Silicon (aarch64):** `Ferrite-{tag}-macos-aarch64.tar.gz`
-            SHA-256: `{os.environ["macos_arm_sha"]}`
           - **Windows x86_64:** `Ferrite-{tag}-windows-x86_64.zip`
             SHA-256: `{os.environ["windows_sha"]}`
           - **Benchmark harness, Linux x86_64:** `ferrite-bench-{tag}-ubuntu-x86_64`
             SHA-256: `{os.environ["bench_u_sha"]}`
           - **Benchmark harness, Linux ARM64:** `ferrite-bench-{tag}-ubuntu-aarch64`
             SHA-256: `{os.environ["bench_u_arm_sha"]}`
-          - **Benchmark harness, macOS ARM64:** `ferrite-bench-{tag}-macos-aarch64`
-            SHA-256: `{os.environ["bench_m_arm_sha"]}`
           - **Benchmark harness, Windows x86_64:** `ferrite-bench-{tag}-windows-x86_64.exe`
             SHA-256: `{os.environ["bench_w_sha"]}`
 
@@ -378,7 +367,7 @@ jobs:
           `vanilla/26.3/generated`; when that is missing and Java 25 is installed, the first
           run extracts it from the official server jar. See `BENCH-README.txt`.
 
-          The Windows desktop UI requires the WebView2 runtime. Linux and macOS run headless with
+          The Windows desktop UI requires the WebView2 runtime. Linux runs headless with
           `./ferrite-server --headless`.
           """
           path.write_text(body)
