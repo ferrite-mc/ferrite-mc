@@ -326,6 +326,10 @@ struct WorkerScratch {
     candidates: Vec<usize>,
     /// Reused per-observer buffer for entities that left tracking range this tick.
     removed_ids: Vec<VarInt>,
+    /// Cached 3x3 spatial-cell neighbor list for the last observer cell, avoiding 9 `FxHashMap`
+    /// lookups per observer when many players cluster in the same cell.
+    last_cell: Option<(WorldId, i32, i32)>,
+    cell_near: Vec<usize>,
     /// Per-observer generation stamp for candidate lookup; replaces a sort + dedup of every
     /// observer's 3x3 grid neighbourhood on each tracking tick.
     candidate_stamp: Vec<u32>,
@@ -444,6 +448,8 @@ fn run_tracking_chunk(
 ) {
     scratch.spawns.clear();
     scratch.spawns.resize(input.players.len(), None);
+    scratch.last_cell = None;
+    scratch.cell_near.clear();
     // Keep movement packets across chunks and ticks. The cache records the exact old/new pose
     // and entity id, so a stale slot can never be sent for a different player.
     scratch.moves.truncate(input.players.len());
@@ -486,17 +492,22 @@ fn run_tracking_chunk(
                         candidates.push(ti);
                     }
                 }
-                for dx in -1..=1 {
-                    for dz in -1..=1 {
-                        if let Some(near) = input.grid.get(&(world_id, cx + dx, cz + dz)) {
-                            for &ti in near {
-                                if (!only_moved || input.observer_dirty[ti]) && stamps[ti] != epoch
-                                {
-                                    stamps[ti] = epoch;
-                                    candidates.push(ti);
-                                }
+                let cell_key = (world_id, cx, cz);
+                if scratch.last_cell != Some(cell_key) {
+                    scratch.last_cell = Some(cell_key);
+                    scratch.cell_near.clear();
+                    for dx in -1..=1 {
+                        for dz in -1..=1 {
+                            if let Some(near) = input.grid.get(&(world_id, cx + dx, cz + dz)) {
+                                scratch.cell_near.extend_from_slice(near);
                             }
                         }
+                    }
+                }
+                for &ti in &scratch.cell_near {
+                    if (!only_moved || input.observer_dirty[ti]) && stamps[ti] != epoch {
+                        stamps[ti] = epoch;
+                        candidates.push(ti);
                     }
                 }
             }
@@ -561,6 +572,9 @@ fn run_tracking_chunk(
                             c.old == old_pose && c.new == target_pose && c.entity == target.entity
                         })
                     {
+                        if framed_buf.is_empty() && reserve_hint > 0 {
+                            framed_buf.reserve(reserve_hint);
+                        }
                         let start = entry.start as usize;
                         let end = start + entry.len as usize;
                         framed_buf.extend_from_slice(&input.framed_moves_buf[start..end]);

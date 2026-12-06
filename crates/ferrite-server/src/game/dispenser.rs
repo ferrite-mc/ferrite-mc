@@ -1306,6 +1306,11 @@ impl Dispensers {
         }
     }
 
+    /// Whether no dispensers/droppers are currently tracked in this region.
+    pub fn is_empty(&self) -> bool {
+        self.powered.is_empty()
+    }
+
     /// Fires every dropper or dispenser in a block-ticking chunk whose redstone input rose.
     pub fn tick_in(
         &mut self,

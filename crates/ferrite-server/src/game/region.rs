@@ -19748,6 +19748,9 @@ impl Region {
     /// Fires droppers and dispensers whose redstone input rose this tick (vanilla
     /// `DispenserBlock.neighborChanged`).
     fn tick_dispensers(&mut self, ctx: &TickContext) {
+        if self.dispensers.is_empty() {
+            return;
+        }
         let Some(source) = ctx.source.as_deref() else {
             return;
         };
@@ -21252,7 +21255,9 @@ impl Region {
         // Vanilla sends a vehicle's passenger list in `ServerEntity.sendPairingData`. The ride
         // table is keyed by UUID; publish the network ids on the tracker state before pairing.
         for data in self.entities.tracking_slices_mut().3 {
-            data.tracker.passengers.clear();
+            if !data.tracker.passengers.is_empty() {
+                data.tracker.passengers.clear();
+            }
         }
         if !super::ride::is_empty() {
             let table = super::ride::passenger_table();
@@ -21280,9 +21285,13 @@ impl Region {
                 }
             }
         }
-        // Publish local players' `(session, view_distance)` so adjacent regions can track
-        // border entities against them.
-        if !self.players.is_empty() {
+        // Only touch `CROSS_REGION_VIEWER_META` when other regions have online players; when all
+        // players are in this region, no remote region can query cross-region metadata.
+        let has_remote_players = {
+            let positions = ctx.positions.lock().unwrap_or_else(|e| e.into_inner());
+            positions.len() > self.players.len()
+        };
+        if has_remote_players && !self.players.is_empty() {
             let mut meta = CROSS_REGION_VIEWER_META
                 .lock()
                 .unwrap_or_else(|e| e.into_inner());
@@ -21295,17 +21304,18 @@ impl Region {
                 }
             }
         }
-        // Compute entity horizontal bounding box so we only pull in remote viewers near our
-        // region's entities (zero overhead when no remote players are within tracking reach).
+        // Compute entity horizontal bounding box only when remote players exist outside this region.
         let mut min_x = f64::INFINITY;
         let mut max_x = f64::NEG_INFINITY;
         let mut min_z = f64::INFINITY;
         let mut max_z = f64::NEG_INFINITY;
-        for &pos in self.entities.tracking_slices_mut().0.iter() {
-            min_x = min_x.min(pos.x);
-            max_x = max_x.max(pos.x);
-            min_z = min_z.min(pos.z);
-            max_z = max_z.max(pos.z);
+        if has_remote_players {
+            for &pos in self.entities.tracking_slices_mut().0.iter() {
+                min_x = min_x.min(pos.x);
+                max_x = max_x.max(pos.x);
+                min_z = min_z.min(pos.z);
+                max_z = max_z.max(pos.z);
+            }
         }
         struct RemoteViewerOwned {
             uuid: Uuid,
@@ -21316,7 +21326,7 @@ impl Region {
             outbound: OutboundSender,
         }
         let mut remote_owned: Vec<RemoteViewerOwned> = Vec::new();
-        if min_x.is_finite() {
+        if has_remote_players && min_x.is_finite() {
             // Filter by position FIRST so we never copy `loaded` chunk sets for distant players.
             let nearby: Vec<(Uuid, [f64; 3], u64, i32)> = {
                 let positions = ctx.positions.lock().unwrap_or_else(|e| e.into_inner());

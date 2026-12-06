@@ -129,6 +129,7 @@ fn tracking_table() -> &'static [TrackingInfo] {
 struct Pairing {
     viewer: ViewerKey,
     absent: u8,
+    viewer_hint: u32,
 }
 
 type CachedPacket = Option<Arc<[u8]>>;
@@ -243,20 +244,20 @@ impl ViewerGrid {
     /// Viewers within `range` of `pos`, plus previously paired viewers that must receive a
     /// removal. Each viewer is marked with `stamp` so overlapping grid cells need no sort or
     /// dedup; a dense region otherwise sorted the same viewers once per entity per tick.
-    fn candidates_into(
+    fn append_grid_candidates(
         &self,
         pos: Vec3,
         range: i32,
-        seen_by: &[Pairing],
         found: &mut Vec<usize>,
         stamps: &mut [u32],
         stamp: u32,
     ) {
-        found.clear();
         if self.cells.is_empty() {
             for (vi, slot) in stamps.iter_mut().enumerate().take(self.all) {
-                *slot = stamp;
-                found.push(vi);
+                if *slot != stamp {
+                    *slot = stamp;
+                    found.push(vi);
+                }
             }
         } else {
             let range = f64::from(range);
@@ -271,14 +272,6 @@ impl ViewerGrid {
                         }
                     }
                 }
-            }
-        }
-        for pairing in seen_by {
-            if let Some(vi) = self.index_of.get(&pairing.viewer).copied()
-                && stamps[vi] != stamp
-            {
-                stamps[vi] = stamp;
-                found.push(vi);
             }
         }
     }
@@ -608,7 +601,7 @@ struct TrackScratch {
     stopped_stamp: Vec<u32>,
     candidate_stamp: Vec<u32>,
     stamp: u32,
-    started: Vec<ViewerKey>,
+    started: Vec<(ViewerKey, u32)>,
     candidate_buf: Vec<usize>,
     present_buf: Vec<usize>,
     pkt_buf: Vec<u8>,
@@ -738,21 +731,27 @@ fn track_slice_with<S: std::hash::BuildHasher>(
             *stamp = 1;
         }
         let stamp = *stamp;
-        for pairing in &data.tracker.seen_by {
-            if let Some(vi) = grid.index_of_viewer(viewers, pairing.viewer) {
-                seen_stamp[vi] = stamp;
-            }
-        }
         started.clear();
         present_buf.clear();
-        grid.candidates_into(
-            pos,
-            info.range,
-            &data.tracker.seen_by,
-            candidate_buf,
-            candidate_stamp,
-            stamp,
-        );
+        candidate_buf.clear();
+        for pairing in &mut data.tracker.seen_by {
+            let resolved = viewers
+                .get(pairing.viewer_hint as usize)
+                .is_some_and(|v| v.key == pairing.viewer)
+                .then_some(pairing.viewer_hint as usize)
+                .or_else(|| grid.index_of_viewer(viewers, pairing.viewer));
+            if let Some(vi) = resolved {
+                pairing.viewer_hint = vi as u32;
+                seen_stamp[vi] = stamp;
+                if candidate_stamp[vi] != stamp {
+                    candidate_stamp[vi] = stamp;
+                    candidate_buf.push(vi);
+                }
+            } else {
+                pairing.viewer_hint = u32::MAX;
+            }
+        }
+        grid.append_grid_candidates(pos, info.range, candidate_buf, candidate_stamp, stamp);
         let mut pairing_packets: Option<Vec<Arc<[u8]>>> = None;
         let mut remove_packet: Option<Arc<[u8]>> = None;
         let vis_bits: Option<&[u64]> = if n_viewers >= GRID_MIN_VIEWERS {
@@ -789,7 +788,7 @@ fn track_slice_with<S: std::hash::BuildHasher>(
                     for pkt in pkts.iter() {
                         emit(Some(vi), viewer.key, pkt);
                     }
-                    started.push(viewer.key);
+                    started.push((viewer.key, vi as u32));
                     present_buf.push(vi);
                 }
                 (true, false) => {
@@ -814,7 +813,8 @@ fn track_slice_with<S: std::hash::BuildHasher>(
         // Players missing from the region: keep them through a hand-off, then let go.
         if !data.tracker.seen_by.is_empty() {
             data.tracker.seen_by.retain_mut(|pairing| {
-                if let Some(vi) = grid.index_of_viewer(viewers, pairing.viewer) {
+                if pairing.viewer_hint != u32::MAX {
+                    let vi = pairing.viewer_hint as usize;
                     if stopped_stamp[vi] == stamp {
                         return false;
                     }
@@ -840,11 +840,13 @@ fn track_slice_with<S: std::hash::BuildHasher>(
                 }
             });
         }
-        data.tracker.seen_by.extend(
-            started
-                .drain(..)
-                .map(|viewer| Pairing { viewer, absent: 0 }),
-        );
+        data.tracker
+            .seen_by
+            .extend(started.drain(..).map(|(viewer, viewer_hint)| Pairing {
+                viewer,
+                absent: 0,
+                viewer_hint,
+            }));
         send_changes_arc(
             data,
             pos,

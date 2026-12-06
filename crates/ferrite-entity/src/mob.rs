@@ -3117,6 +3117,33 @@ pub fn check_despawn(
             dx * dx + dy * dy + dz * dz
         })
         .fold(f64::INFINITY, f64::min);
+    check_despawn_with_nearest_sqr(store, key, nearest, peaceful, rng)
+}
+
+/// Same as [`check_despawn`], using a precomputed squared distance to the nearest player
+/// (allowing spatial-grid acceleration when hundreds of players are online).
+pub fn check_despawn_with_nearest_sqr(
+    store: &mut EntityStore,
+    key: EntityKey,
+    nearest: f64,
+    peaceful: bool,
+    rng: &mut Rng,
+) -> bool {
+    let Some(mob) = state(store, key).copied() else {
+        return false;
+    };
+    if mob.is_dead() || !is_mob(store, key) {
+        return false;
+    }
+    if peaceful {
+        return mob.kind.is_hostile() && remove(store, key);
+    }
+    let named_or_leashed = store
+        .data(key)
+        .is_some_and(|data| data.custom_name.is_some() || mob.leash.is_some());
+    if !mob.despawns || mob.persistent || named_or_leashed {
+        return false;
+    }
     let no_despawn = NO_DESPAWN_DISTANCE * NO_DESPAWN_DISTANCE;
     let despawn = crate::natural::category_of(mob.kind)
         .map_or(DESPAWN_DISTANCE, crate::natural::Category::despawn_distance);

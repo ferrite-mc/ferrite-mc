@@ -1056,6 +1056,102 @@ impl TargetGrid {
         }
         best.map(|(_, t)| t)
     }
+
+    fn look_at_within(
+        &self,
+        players: &[Target],
+        pos: Vec3,
+        eye_height: f64,
+        max_distance: f64,
+    ) -> Option<(f32, f32)> {
+        let eye = pos.y + eye_height;
+        let max_sq = max_distance * max_distance;
+        let min_cx = ((pos.x - max_distance).floor() as i32) >> 4;
+        let max_cx = ((pos.x + max_distance).floor() as i32) >> 4;
+        let min_cz = ((pos.z - max_distance).floor() as i32) >> 4;
+        let max_cz = ((pos.z + max_distance).floor() as i32) >> 4;
+        let mut best: Option<(f64, Vec3)> = None;
+        for cx in min_cx..=max_cx {
+            for cz in min_cz..=max_cz {
+                let Some(indices) = self.cells.get(&(cx, cz)) else {
+                    continue;
+                };
+                for &idx in indices {
+                    let player = players[idx].pos;
+                    let dx = player.x - pos.x;
+                    let dz = player.z - pos.z;
+                    let d2 = dx * dx + dz * dz;
+                    if d2 > max_sq || (dx == 0.0 && dz == 0.0 && player.y == eye) {
+                        continue;
+                    }
+                    if best.is_none_or(|(bd2, _)| d2 < bd2) {
+                        best = Some((d2, player));
+                    }
+                }
+            }
+        }
+        let (d2, target) = best?;
+        look_at_point(pos, eye_height, target, d2.sqrt())
+    }
+
+    /// Returns the squared 3D distance to the nearest player for despawn checks.
+    /// Fast-paths when any player is within the 32-block safe radius so dense worlds skip
+    /// scanning distant chunks.
+    fn nearest_despawn_dist_sqr(&self, players: &[Target], pos: Vec3) -> f64 {
+        const SAFE_R: f64 = 32.0;
+        const SAFE_R_SQ: f64 = SAFE_R * SAFE_R;
+        const MAX_R: f64 = 128.0;
+        let mut best = f64::INFINITY;
+        let min_cx = ((pos.x - SAFE_R).floor() as i32) >> 4;
+        let max_cx = ((pos.x + SAFE_R).floor() as i32) >> 4;
+        let min_cz = ((pos.z - SAFE_R).floor() as i32) >> 4;
+        let max_cz = ((pos.z + SAFE_R).floor() as i32) >> 4;
+        for cx in min_cx..=max_cx {
+            for cz in min_cz..=max_cz {
+                let Some(indices) = self.cells.get(&(cx, cz)) else {
+                    continue;
+                };
+                for &idx in indices {
+                    let p = players[idx].pos;
+                    let dx = p.x - pos.x;
+                    let dy = p.y - pos.y;
+                    let dz = p.z - pos.z;
+                    let d2 = dx * dx + dy * dy + dz * dz;
+                    if d2 < SAFE_R_SQ {
+                        return d2;
+                    }
+                    if d2 < best {
+                        best = d2;
+                    }
+                }
+            }
+        }
+        let min_cx2 = ((pos.x - MAX_R).floor() as i32) >> 4;
+        let max_cx2 = ((pos.x + MAX_R).floor() as i32) >> 4;
+        let min_cz2 = ((pos.z - MAX_R).floor() as i32) >> 4;
+        let max_cz2 = ((pos.z + MAX_R).floor() as i32) >> 4;
+        for cx in min_cx2..=max_cx2 {
+            for cz in min_cz2..=max_cz2 {
+                if cx >= min_cx && cx <= max_cx && cz >= min_cz && cz <= max_cz {
+                    continue;
+                }
+                let Some(indices) = self.cells.get(&(cx, cz)) else {
+                    continue;
+                };
+                for &idx in indices {
+                    let p = players[idx].pos;
+                    let dx = p.x - pos.x;
+                    let dy = p.y - pos.y;
+                    let dz = p.z - pos.z;
+                    let d2 = dx * dx + dy * dy + dz * dz;
+                    if d2 < best {
+                        best = d2;
+                    }
+                }
+            }
+        }
+        best
+    }
 }
 
 /// The player a hostile mob hunts: the current target while it stays in range (vanilla goals
@@ -4786,12 +4882,21 @@ pub fn tick_full_with_scratch(
                 } else {
                     LOOK_DISTANCE
                 };
-                look = look_at_within(
-                    start,
-                    f64::from(kind.props().eye_height),
-                    player_positions.as_slice(),
-                    look_range,
-                );
+                look = if target_grid.active && untargetable.is_empty() {
+                    target_grid.look_at_within(
+                        players,
+                        start,
+                        f64::from(kind.props().eye_height),
+                        look_range,
+                    )
+                } else {
+                    look_at_within(
+                        start,
+                        f64::from(kind.props().eye_height),
+                        player_positions.as_slice(),
+                        look_range,
+                    )
+                };
             }
         }
 
@@ -5107,7 +5212,13 @@ pub fn tick_full_with_scratch(
             state.fall_distance += fallen;
         }
         if mob::is_mob(store, key) {
-            mob::check_despawn(store, key, player_positions.as_slice(), *peaceful, rng);
+            if target_grid.active && untargetable.is_empty() {
+                let at = store.pos(key).unwrap_or_default();
+                let nearest = target_grid.nearest_despawn_dist_sqr(players, at);
+                mob::check_despawn_with_nearest_sqr(store, key, nearest, *peaceful, rng);
+            } else {
+                mob::check_despawn(store, key, player_positions.as_slice(), *peaceful, rng);
+            }
         }
     }
     tick_sulfur_contact(store, players, keys, &mut events);
