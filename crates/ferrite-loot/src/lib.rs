@@ -250,6 +250,30 @@ pub trait LootHost: std::fmt::Debug + Send + Sync {
     fn day_time(&self) -> Option<i64> {
         None
     }
+    /// Whether the block position has an unobstructed view of the sky (`location_check.can_see_sky`).
+    fn can_see_sky(&self, _pos: [i32; 3]) -> Option<bool> {
+        None
+    }
+    /// The fluid id and state properties at a block position (`location_check.fluid`).
+    fn fluid_at(&self, _pos: [i32; 3]) -> Option<(String, BTreeMap<String, String>)> {
+        None
+    }
+    /// The current dimension id (`minecraft:overworld`, ...) (`location_check.dimension`).
+    fn dimension(&self) -> Option<String> {
+        None
+    }
+    /// Whether the block position is above a campfire (`location_check.smokey`).
+    fn is_smokey(&self, _pos: [i32; 3]) -> Option<bool> {
+        None
+    }
+    /// The effective light level (`0..=15`) at a block position (`location_check.light`).
+    fn light_level(&self, _pos: [i32; 3]) -> Option<i32> {
+        None
+    }
+    /// Whether a block position lies inside the named structure (`location_check.structures`).
+    fn in_structure(&self, _pos: [i32; 3], _structure: &str) -> Option<bool> {
+        None
+    }
     /// Builds the map components (`minecraft:map_id`, decorations, ...) of an exploration map
     /// pointing at the closest of `destinations` (structure ids) from the context origin, or
     /// `None` when there is none. The default finds nothing, which leaves the stack as it is

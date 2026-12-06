@@ -3092,25 +3092,29 @@ pub fn tick_full_with_scratch(
                                 start.y + f64::from(kind.props().eye_height),
                                 start.z,
                             );
-                            let watched = players.iter().any(|t| {
-                                gazes.get(&t.uuid).is_some_and(|gaze| {
-                                    if gaze.pumpkin {
-                                        return false;
-                                    }
-                                    let player_eye = Vec3::new(t.pos.x, t.pos.y + 1.62, t.pos.z);
-                                    let to_mob = Vec3::new(
-                                        eye.x - player_eye.x,
-                                        eye.y - player_eye.y,
-                                        eye.z - player_eye.z,
-                                    );
-                                    let dist_sq = to_mob.length_sqr();
-                                    if dist_sq < 1e-6 || dist_sq > 32.0 * 32.0 {
-                                        return false;
-                                    }
-                                    let dot = gaze.look.normalize().dot(to_mob.normalize());
-                                    dot > 0.5 && has_line_of_sight(blocks, t.pos, 1.62, start)
-                                })
-                            });
+                            let watched = players
+                                .iter()
+                                .filter(|t| !untargetable.contains(&t.uuid))
+                                .any(|t| {
+                                    gazes.get(&t.uuid).is_some_and(|gaze| {
+                                        if gaze.pumpkin {
+                                            return false;
+                                        }
+                                        let player_eye =
+                                            Vec3::new(t.pos.x, t.pos.y + 1.62, t.pos.z);
+                                        let to_mob = Vec3::new(
+                                            eye.x - player_eye.x,
+                                            eye.y - player_eye.y,
+                                            eye.z - player_eye.z,
+                                        );
+                                        let dist_sq = to_mob.length_sqr();
+                                        if dist_sq < 1e-6 || dist_sq > 32.0 * 32.0 {
+                                            return false;
+                                        }
+                                        let dot = gaze.look.normalize().dot(to_mob.normalize());
+                                        dot > 0.5 && has_line_of_sight(blocks, t.pos, 1.62, start)
+                                    })
+                                });
                             if watched {
                                 walking = None;
                                 speed = 0.0;
@@ -4029,7 +4033,10 @@ pub fn tick_full_with_scratch(
                     }
                 }
                 MobKind::HappyGhast => {
-                    // Vanilla 26.3 `HappyGhast`: gentle peaceful hover without hostile fireballs.
+                    // Vanilla 26.3 `HappyGhast`: gentle peaceful hover with horizontal wander.
+                    let wander = ghast_float_point(store, key, start, rng);
+                    walking = Some(yaw_towards(wander.x - start.x, wander.z - start.z));
+                    speed = 0.18;
                     let bob = if let Some(state) = mob::state_mut(store, key) {
                         state.special_timer = state.special_timer.wrapping_add(1);
                         (f64::from(state.special_timer) * 0.08).sin() * 0.04
@@ -4037,7 +4044,10 @@ pub fn tick_full_with_scratch(
                         0.0
                     };
                     if let Some(vel) = store.vel(key) {
-                        store.set_vel(key, Vec3::new(vel.x * 0.9, bob, vel.z * 0.9));
+                        store.set_vel(
+                            key,
+                            Vec3::new(vel.x * 0.9, vel.y * 0.8 + bob * 0.25, vel.z * 0.9),
+                        );
                     }
                 }
                 MobKind::CopperGolem => {
@@ -4985,6 +4995,8 @@ pub fn tick_full_with_scratch(
             if !was_on_ground {
                 vel.y = (vel.y - GRAVITY * 0.1).max(-0.05);
             }
+        } else if matches!(kind, MobKind::HappyGhast | MobKind::Bat | MobKind::Allay) && !no_ai {
+            // Hovering / flying mobs control their own vertical motion without downward gravity.
         } else {
             // Always apply gravity before `move_entity_with_step` so `delta.y < 0` tests ground
             // support every tick; otherwise a mob walking off a ledge would keep `ON_GROUND`.
@@ -13042,6 +13054,83 @@ mod tests {
         assert!(
             !boomed,
             "warden must not unleash SonicBoom when target dy > 20"
+        );
+    }
+
+    #[test]
+    fn happy_ghast_bat_allay_hover_and_creaking_ignores_untargetable_gaze() {
+        let mut store = EntityStore::default();
+        let mut rng = Rng::new(88);
+        let world = TestWorld::flat(64);
+        let ghast = store.insert(new_mob(
+            MobKind::HappyGhast,
+            Vec3::new(0.5, 72.0, 0.5),
+            &mut rng,
+        ));
+        let bat = store.insert(new_mob(MobKind::Bat, Vec3::new(4.5, 72.0, 0.5), &mut rng));
+        let allay = store.insert(new_mob(MobKind::Allay, Vec3::new(8.5, 72.0, 0.5), &mut rng));
+        let start_ghast_y = store.pos(ghast).unwrap().y;
+        let start_bat_y = store.pos(bat).unwrap().y;
+        let start_allay_y = store.pos(allay).unwrap().y;
+        for _ in 0..10 {
+            let _ = tick_full(
+                &mut store,
+                &world,
+                &[],
+                &MobRules::default(),
+                &[],
+                &[],
+                &mut rng,
+            );
+        }
+        assert!(
+            store.pos(ghast).unwrap().y >= start_ghast_y - 0.5,
+            "happy ghast must hover instead of sinking"
+        );
+        assert!(
+            store.pos(bat).unwrap().y >= start_bat_y - 0.5,
+            "bat must hover/flutter instead of sinking"
+        );
+        assert!(
+            store.pos(allay).unwrap().y >= start_allay_y - 0.5,
+            "allay must hover instead of sinking"
+        );
+
+        let creaking = store.insert(new_mob(
+            MobKind::Creaking,
+            Vec3::new(0.5, 64.0, 0.5),
+            &mut rng,
+        ));
+        let creative = Uuid::from_u128(0xC4EA);
+        let survival = Uuid::from_u128(0x5047);
+        mob::state_mut(&mut store, creaking).unwrap().target = Some(survival);
+        let mut rules = MobRules::default();
+        std::sync::Arc::make_mut(&mut rules.untargetable).insert(creative);
+        std::sync::Arc::make_mut(&mut rules.gazes).insert(
+            creative,
+            crate::enderman::Gaze {
+                look: Vec3::new(-1.0, 0.0, 0.0),
+                pumpkin: false,
+            },
+        );
+        let targets = [
+            Target {
+                uuid: creative,
+                pos: Vec3::new(5.5, 64.0, 0.5),
+            },
+            Target {
+                uuid: survival,
+                pos: Vec3::new(0.5, 64.0, 8.5),
+            },
+        ];
+        let before = store.pos(creaking).unwrap();
+        for _ in 0..4 {
+            let _ = tick_full(&mut store, &world, &targets, &rules, &[], &[], &mut rng);
+        }
+        let after = store.pos(creaking).unwrap();
+        assert!(
+            after.z > before.z + 0.05,
+            "creative player stare must not freeze creaking chasing survival target: {before:?} -> {after:?}"
         );
     }
 }

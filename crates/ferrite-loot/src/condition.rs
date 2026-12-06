@@ -743,7 +743,27 @@ fn property_value(value: &Value) -> String {
     }
 }
 
-/// `location_check` predicate: `biomes` (ids and tags) and `block` (`blocks`, `state`).
+/// Checks whether `val` lies within a vanilla JSON number/object `{min, max}` range.
+fn float_in_range(val: f64, spec: &Value) -> bool {
+    if let Some(exact) = spec.as_f64() {
+        return (val - exact).abs() <= f64::EPSILON;
+    }
+    let Some(obj) = spec.as_object() else {
+        return false;
+    };
+    let min_ok = obj
+        .get("min")
+        .and_then(Value::as_f64)
+        .is_none_or(|min| val >= min);
+    let max_ok = obj
+        .get("max")
+        .and_then(Value::as_f64)
+        .is_none_or(|max| val <= max);
+    min_ok && max_ok
+}
+
+/// `location_check` predicate: `biomes`, `block`, `fluid`, `dimension`, `can_see_sky`, `smokey`,
+/// `light`, `structures`, and `position`.
 fn location_matches(
     predicate: &Value,
     pos: [i32; 3],
@@ -772,6 +792,51 @@ fn location_matches(
                         .all(|(name, value)| value.as_str() == state.get(name).map(String::as_str))
                 });
             blocks_ok && state_ok
+        }),
+        "fluid" => host.fluid_at(pos).is_some_and(|(fluid, state)| {
+            let fluids_ok = wanted.get("fluids").is_none_or(|fluids| {
+                data.resolve_ids("fluid", fluids)
+                    .contains(&normalize_id(&fluid))
+            });
+            let state_ok = wanted
+                .get("state")
+                .and_then(Value::as_object)
+                .is_none_or(|props| {
+                    props
+                        .iter()
+                        .all(|(name, value)| value.as_str() == state.get(name).map(String::as_str))
+                });
+            fluids_ok && state_ok
+        }),
+        "dimension" => wanted.as_str().is_some_and(|expected| {
+            host.dimension()
+                .is_some_and(|dim| normalize_id(&dim) == normalize_id(expected))
+        }),
+        "can_see_sky" => wanted
+            .as_bool()
+            .is_some_and(|expected| host.can_see_sky(pos) == Some(expected)),
+        "smokey" => wanted
+            .as_bool()
+            .is_some_and(|expected| host.is_smokey(pos) == Some(expected)),
+        "light" => wanted.get("light").is_some_and(|range| {
+            host.light_level(pos)
+                .is_some_and(|level| float_in_range(f64::from(level), range))
+        }),
+        "structures" => data
+            .resolve_ids("worldgen/structure", wanted)
+            .iter()
+            .any(|structure| host.in_structure(pos, structure) == Some(true)),
+        "position" => wanted.as_object().is_some_and(|bounds| {
+            let x_ok = bounds
+                .get("x")
+                .is_none_or(|r| float_in_range(f64::from(pos[0]), r));
+            let y_ok = bounds
+                .get("y")
+                .is_none_or(|r| float_in_range(f64::from(pos[1]), r));
+            let z_ok = bounds
+                .get("z")
+                .is_none_or(|r| float_in_range(f64::from(pos[2]), r));
+            x_ok && y_ok && z_ok
         }),
         _ => false,
     })
@@ -842,5 +907,80 @@ mod extra_condition_tests {
         )
         .unwrap();
         assert!(int_cond.test(&ctx, &mut DummyRng));
+    }
+
+    #[derive(Debug)]
+    struct LocationTestHost;
+
+    impl crate::LootHost for LocationTestHost {
+        fn enchantability(&self, _: &str) -> Option<i32> {
+            None
+        }
+        fn max_damage(&self, _: &str) -> Option<i32> {
+            None
+        }
+        fn max_stack_size(&self, _: &str) -> i32 {
+            64
+        }
+        fn can_see_sky(&self, pos: [i32; 3]) -> Option<bool> {
+            Some(pos[1] >= 64)
+        }
+        fn fluid_at(&self, pos: [i32; 3]) -> Option<(String, BTreeMap<String, String>)> {
+            if pos == [1, 64, 2] {
+                Some(("minecraft:water".to_owned(), BTreeMap::new()))
+            } else {
+                None
+            }
+        }
+        fn dimension(&self) -> Option<String> {
+            Some("minecraft:overworld".to_owned())
+        }
+        fn is_smokey(&self, pos: [i32; 3]) -> Option<bool> {
+            Some(pos[0] == 1)
+        }
+        fn light_level(&self, _: [i32; 3]) -> Option<i32> {
+            Some(12)
+        }
+        fn in_structure(&self, _: [i32; 3], structure: &str) -> Option<bool> {
+            Some(structure == "minecraft:village_plains")
+        }
+    }
+
+    #[test]
+    fn location_check_supports_extended_world_predicates() {
+        let defs = Definitions {
+            namespace: "minecraft".to_owned(),
+            predicates: Default::default(),
+            tags: Default::default(),
+            data: Arc::new(GameData::default()),
+        };
+        let cond = parse(
+            &serde_json::json!({
+                "condition": "minecraft:location_check",
+                "predicate": {
+                    "can_see_sky": true,
+                    "smokey": true,
+                    "dimension": "minecraft:overworld",
+                    "fluid": { "fluids": "minecraft:water" },
+                    "light": { "light": { "min": 10, "max": 15 } },
+                    "structures": "minecraft:village_plains",
+                    "position": { "x": { "min": 0, "max": 5 }, "y": 64 }
+                }
+            }),
+            &defs,
+        )
+        .unwrap();
+        let ctx = LootContext {
+            origin: Some([1.5, 64.0, 2.5]),
+            host: Some(Arc::new(LocationTestHost)),
+            ..LootContext::default()
+        };
+        assert!(cond.test(&ctx, &mut DummyRng));
+        let miss = LootContext {
+            origin: Some([1.5, 50.0, 2.5]),
+            host: Some(Arc::new(LocationTestHost)),
+            ..LootContext::default()
+        };
+        assert!(!cond.test(&miss, &mut DummyRng));
     }
 }

@@ -550,10 +550,10 @@ fn firework_star(
     );
     explosion.insert("colors".into(), Tag::IntArray(colors));
     if trail {
-        explosion.insert("trail".into(), Tag::Byte(1));
+        explosion.insert("has_trail".into(), Tag::Byte(1));
     }
     if twinkle {
-        explosion.insert("twinkle".into(), Tag::Byte(1));
+        explosion.insert("has_twinkle".into(), Tag::Byte(1));
     }
     let mut out = ItemStack::from_name(result_item)?;
     out.components.insert(
@@ -1729,8 +1729,8 @@ mod tests {
             explosion.get("colors"),
             Some(&Tag::IntArray(vec![0xB02E26]))
         );
-        assert_eq!(explosion.get("trail"), Some(&Tag::Byte(1)));
-        assert_eq!(explosion.get("twinkle"), Some(&Tag::Byte(1)));
+        assert_eq!(explosion.get("has_trail"), Some(&Tag::Byte(1)));
+        assert_eq!(explosion.get("has_twinkle"), Some(&Tag::Byte(1)));
 
         let mut rocket_grid = vec![ItemStack::empty(); 9];
         rocket_grid[0] = stack("paper", 1);

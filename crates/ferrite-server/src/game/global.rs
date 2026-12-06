@@ -3,7 +3,7 @@ use super::{Dimension, WorldId, chat::PlayerChatState};
 use ferrite_net::game::{Outbound, OutboundSender, packet, shared_packet};
 use ferrite_profiler::Timings;
 use ferrite_protocol::{
-    FrameEncoder, VarInt,
+    Encode, FrameEncoder, Packet, VarInt,
     packets::{login::Property, play::*},
     types::PlainText,
 };
@@ -99,7 +99,7 @@ impl SeenSet {
 }
 
 /// Minimal per-player snapshot copied for parallel entity tracking ticks.
-#[derive(Clone)]
+#[derive(Clone, Copy)]
 struct TickPlayer {
     uuid: Uuid,
     slot: u32,
@@ -110,7 +110,6 @@ struct TickPlayer {
     ground: bool,
     dimension: Dimension,
     world_id: WorldId,
-    outbound: OutboundSender,
 }
 
 impl TickPlayer {
@@ -125,7 +124,6 @@ impl TickPlayer {
             ground: p.ground,
             dimension: p.dimension,
             world_id: p.world_id,
-            outbound: p.outbound.clone(),
         }
     }
 }
@@ -282,6 +280,9 @@ struct FramedMoveEntry {
 #[derive(Default)]
 struct TickInput {
     players: Vec<TickPlayer>,
+    /// Outbound queues indexed by stable player `slot`. Kept out of [`TickPlayer`] so
+    /// [`TickPlayer`] is `Copy` and `Vec::clone` / slot churn avoids cloning `OutboundSender`.
+    senders: Vec<Option<OutboundSender>>,
     grid: FxMap<(WorldId, i32, i32), Vec<usize>>,
     grid_pool: Vec<Vec<usize>>,
     /// Maps stable player `slot` -> index into `players` (`u32::MAX` if not present).
@@ -323,6 +324,8 @@ struct WorkerScratch {
     /// 56-byte hash key per observer-target pair.
     moves: Vec<Option<MoveCache>>,
     candidates: Vec<usize>,
+    /// Reused per-observer buffer for entities that left tracking range this tick.
+    removed_ids: Vec<VarInt>,
     /// Per-observer generation stamp for candidate lookup; replaces a sort + dedup of every
     /// observer's 3x3 grid neighbourhood on each tracking tick.
     candidate_stamp: Vec<u32>,
@@ -502,7 +505,10 @@ fn run_tracking_chunk(
             scratch.candidates.clear();
             scratch.candidates.extend_from_slice(&input.moved_targets);
         }
-        let mut removed_ids: Vec<VarInt> = Vec::new();
+        scratch.removed_ids.clear();
+        let observer_outbound = input.senders[observer.slot as usize]
+            .as_ref()
+            .expect("active observer slot has outbound sender");
         // Pre-concatenate pre-framed wire bytes into one contiguous buffer per observer instead of
         // cloning hundreds of `Arc<SharedFrame>`s across worker threads (which causes severe
         // cross-core MESI atomic refcount contention at 400+ bots).
@@ -538,7 +544,7 @@ fn run_tracking_chunk(
             let target_slot = target.slot as usize;
             if let Some(tracked) = seen.get_mut(target_slot, target.uuid) {
                 if !inside {
-                    removed_ids.push(VarInt(target.entity));
+                    scratch.removed_ids.push(VarInt(target.entity));
                     seen.remove(target_slot);
                     continue;
                 }
@@ -572,7 +578,7 @@ fn run_tracking_chunk(
                                     framed_buf.extend_from_slice(&frame.framed);
                                 }
                                 other => {
-                                    let _ = observer.outbound.send(other.clone());
+                                    let _ = observer_outbound.send(other.clone());
                                 }
                             }
                         }
@@ -604,7 +610,7 @@ fn run_tracking_chunk(
                                         framed_buf.extend_from_slice(&frame.framed);
                                     }
                                     other => {
-                                        let _ = observer.outbound.send(other.clone());
+                                        let _ = observer_outbound.send(other.clone());
                                     }
                                 }
                             }
@@ -639,19 +645,23 @@ fn run_tracking_chunk(
                         framed_buf.extend_from_slice(&frame.framed);
                     }
                     other => {
-                        let _ = observer.outbound.send(other.clone());
+                        let _ = observer_outbound.send(other.clone());
                     }
                 }
                 seen.insert(target_slot, target.uuid, Pose::from(target));
             }
         }
         if !framed_buf.is_empty() {
-            let _ = observer.outbound.send(Outbound::FramedBytes(framed_buf));
+            let _ = observer_outbound.send(Outbound::FramedBytes(framed_buf));
         }
-        if !removed_ids.is_empty() {
-            let _ = observer
-                .outbound
-                .send(packet(&RemoveEntities { ids: removed_ids }));
+        if !scratch.removed_ids.is_empty() {
+            let mut body = Vec::with_capacity(4 + scratch.removed_ids.len() * 3);
+            VarInt(RemoveEntities::ID).encode(&mut body);
+            VarInt(scratch.removed_ids.len() as i32).encode(&mut body);
+            for id in &scratch.removed_ids {
+                id.encode(&mut body);
+            }
+            let _ = observer_outbound.send(Outbound::Packet(body.into()));
         }
     }
 }
@@ -961,6 +971,12 @@ impl GlobalRegion {
         } else {
             self.visible[slot_idx].clear();
         }
+        if let Some(input) = Arc::get_mut(&mut self.tick_input) {
+            if slot_idx >= input.senders.len() {
+                input.senders.resize(slot_idx + 1, None);
+            }
+            input.senders[slot_idx] = Some(p.outbound.clone());
+        }
         self.players.insert(p.uuid, p);
     }
     /// Vanilla `ServerLevel.globalLevelEvent`. With `global` on, every player on the server gets
@@ -1227,6 +1243,11 @@ impl GlobalRegion {
             if let Some(slot) = removed_slot {
                 if let Some(seen) = self.visible.get_mut(slot as usize) {
                     seen.clear();
+                }
+                if let Some(input) = Arc::get_mut(&mut self.tick_input)
+                    && let Some(entry) = input.senders.get_mut(slot as usize)
+                {
+                    *entry = None;
                 }
                 self.free_slots.push(slot);
             }

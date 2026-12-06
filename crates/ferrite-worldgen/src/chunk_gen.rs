@@ -930,6 +930,28 @@ impl NoiseChunkGenerator {
         let base_x = chunk_x * 16;
         let base_z = chunk_z * 16;
 
+        // Pre-warm all 2D `Cached` nodes in post-order across the `5x5` cell corners via batched
+        // SIMD noise evaluation so subsequent vertical Y loops hit `slots_2d` with zero misses.
+        if cells_x * cells_z <= 32 {
+            let mut wx_arr = [0i32; 32];
+            let mut wz_arr = [0i32; 32];
+            let mut k = 0usize;
+            for cz in 0..cells_z {
+                let wz = base_z + (cz * cell_w) as i32;
+                for cx in 0..cells_x {
+                    wx_arr[k] = base_x + (cx * cell_w) as i32;
+                    wz_arr[k] = wz;
+                    k += 1;
+                }
+            }
+            self.settings.final_density.prewarm_2d_caches(
+                &wx_arr[..k],
+                &wz_arr[..k],
+                &self.noises,
+                eval_cache,
+            );
+        }
+
         // Sample density at cell corners (column-major so 2D caches stay hot across all Y).
         thread_local! {
             static GEN_CORNERS: std::cell::RefCell<Vec<f64>> = const { std::cell::RefCell::new(Vec::new()) };

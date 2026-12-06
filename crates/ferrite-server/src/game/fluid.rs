@@ -91,7 +91,7 @@ pub(super) struct RegionFluidWorld<'a> {
     /// The `spread_vines` game rule, read by the random-tick vine handler.
     spread_vines: bool,
     /// Where cross-region placements and redstone wakes are handed to the world loop.
-    pub(super) signals: Option<UnboundedSender<Signal>>,
+    pub(super) signals: Option<&'a UnboundedSender<Signal>>,
     /// Blocks flowing water destroyed (`WaterFluid.beforeDestroyingBlock` drops their loot).
     pub(super) washed: Vec<([i32; 3], u16)>,
     /// When set, block updates are queued per viewer and sent as one batch by [`Self::flush_updates`].
@@ -176,7 +176,7 @@ impl<'a> RegionFluidWorld<'a> {
         }
     }
     /// Lets the world hand cross-region writes to the chunk owner instead of dropping them.
-    pub fn with_signals(mut self, signals: UnboundedSender<Signal>) -> Self {
+    pub fn with_signals(mut self, signals: &'a UnboundedSender<Signal>) -> Self {
         self.signals = Some(signals);
         self
     }
@@ -231,7 +231,7 @@ impl FluidWorld for RegionFluidWorld<'_> {
         if !self.owns(x, z) {
             // Folia ownership: only the owning region writes its chunks. A placement into a
             // loaded neighbour is handed to that region through the world loop.
-            if let (Some(signals), Some(expected)) = (&self.signals, self.read_block_opt(x, y, z)) {
+            if let (Some(signals), Some(expected)) = (self.signals, self.read_block_opt(x, y, z)) {
                 let _ = signals.send(Signal::FluidPlace {
                     dimension: self.source.dimension(),
                     x,
@@ -457,7 +457,7 @@ mod tests {
         let held = HashMap::from([(ferrite_region::ChunkPos(0, 0), 1)]);
         let tracking = Arc::new(Mutex::new(HashMap::new()));
         let (signals, mut received) = tokio::sync::mpsc::unbounded_channel();
-        let mut world = RegionFluidWorld::new(&source, &held, &tracking).with_signals(signals);
+        let mut world = RegionFluidWorld::new(&source, &held, &tracking).with_signals(&signals);
         let water = u32::from(ferrite_data::blocks::default_state("water").unwrap());
         world.set_block(16, 65, 0, water);
         assert_eq!(source.block(16, 65, 0), Some(before));
@@ -512,7 +512,7 @@ mod tests {
         let expected = source.block(16, 65, 0).unwrap();
         source.set_block(16, 65, 0, stone).unwrap();
         let (signals, _rx) = tokio::sync::mpsc::unbounded_channel();
-        east.apply_fluid_place(&source, &tracking, signals, (16, 65, 0), expected, water);
+        east.apply_fluid_place(&source, &tracking, &signals, (16, 65, 0), expected, water);
         assert_eq!(source.block(16, 65, 0), Some(stone));
     }
 
@@ -526,7 +526,7 @@ mod tests {
         let mut east = super::super::region::Region::default();
         east.hold_chunk(ChunkPos(1, 0));
         let (signals, _rx) = tokio::sync::mpsc::unbounded_channel();
-        east.apply_fluid_place(&source, &tracking, signals, (16, 66, 1), sapling, water);
+        east.apply_fluid_place(&source, &tracking, &signals, (16, 66, 1), sapling, water);
         assert_eq!(source.block(16, 66, 1), Some(water));
         assert_eq!(
             east.entities.len(),
@@ -562,7 +562,7 @@ mod tests {
         let mut west = super::super::region::Region::default();
         west.hold_chunk(ChunkPos(0, 0));
         west.schedule_fluid((15, 65, 0));
-        west.tick_fluids(&source, &tracking, signals, true, false);
+        west.tick_fluids(&source, &tracking, &signals, true, false);
         assert_eq!(
             source.block(16, 65, 0),
             Some(air),
@@ -581,11 +581,11 @@ mod tests {
         let mut east = super::super::region::Region::default();
         east.hold_chunk(ChunkPos(1, 0));
         let (place_signals, _place_rx) = tokio::sync::mpsc::unbounded_channel();
-        east.apply_fluid_place(&source, &tracking, place_signals, (16, 65, 0), air, state);
+        east.apply_fluid_place(&source, &tracking, &place_signals, (16, 65, 0), air, state);
         assert_eq!(source.block(16, 65, 0), Some(state));
         let (signals, _unused) = tokio::sync::mpsc::unbounded_channel();
         for _ in 0..30 {
-            east.tick_fluids(&source, &tracking, signals.clone(), true, false);
+            east.tick_fluids(&source, &tracking, &signals, true, false);
         }
         let further = ferrite_fluid::fluid_state(source.block(17, 65, 0).unwrap());
         assert_eq!(

@@ -451,6 +451,11 @@ pub struct Updates {
 }
 
 impl Updates {
+    /// Whether any block changes are waiting to be flushed.
+    pub fn is_empty(&self) -> bool {
+        self.queue.is_empty()
+    }
+
     /// Queues the block at `pos` as changed (vanilla `Level.markAndNotifyBlock`).
     pub fn block_changed(&mut self, pos: [i32; 3]) {
         self.queue.push_back((pos, false));

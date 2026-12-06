@@ -928,12 +928,181 @@ impl DensityFunction {
                     input.compute_batch_xz(xs, y, &fz[..len], noises, cache, out);
                 }
             },
+            DensityFunction::ShiftA { noise_id, noise } => {
+                let Some(n) = noise
+                    .as_deref()
+                    .or_else(|| noises.get(noise_id).map(|n| &**n))
+                else {
+                    out.fill(0.0);
+                    return;
+                };
+                let mut nx = [0.0f64; 32];
+                let mut nz = [0.0f64; 32];
+                for i in 0..len {
+                    nx[i] = xs[i] as f64 * 0.25;
+                    nz[i] = zs[i] as f64 * 0.25;
+                }
+                n.get_batch_xz(&nx[..len], 0.0, &nz[..len], out);
+                for v in out.iter_mut() {
+                    *v *= 4.0;
+                }
+            }
+            DensityFunction::ShiftB { noise_id, noise } => {
+                let Some(n) = noise
+                    .as_deref()
+                    .or_else(|| noises.get(noise_id).map(|n| &**n))
+                else {
+                    out.fill(0.0);
+                    return;
+                };
+                for i in 0..len {
+                    out[i] = n.get_value(zs[i] as f64 * 0.25, xs[i] as f64 * 0.25, 0.0) * 4.0;
+                }
+            }
+            DensityFunction::Spline(spline) => {
+                let mut coords = [0.0f64; 32];
+                spline
+                    .coordinate
+                    .compute_batch_xz(xs, y, zs, noises, cache, &mut coords[..len]);
+                for i in 0..len {
+                    let ctx = FunctionContext::new(xs[i], y, zs[i]);
+                    out[i] = spline.sample_f32(coords[i], &mut |value| {
+                        value.eval_cached(ctx, noises, cache)
+                    });
+                }
+            }
             _ => {
                 for i in 0..len {
                     out[i] =
                         self.compute_cached(FunctionContext::new(xs[i], y, zs[i]), noises, cache);
                 }
             }
+        }
+    }
+
+    /// Pre-warms every 2D [`DensityFunction::Cached`] node in this tree in post-order across
+    /// `(xs[i], zs[i])` using [`Self::compute_batch_xz`]. Must be called with `xs.len() <= 32`
+    /// and unique `(x >> 2) & 7, (z >> 2) & 7` columns (e.g. a chunk's `5x5` cell corners).
+    pub fn prewarm_2d_caches(
+        &self,
+        xs: &[i32],
+        zs: &[i32],
+        noises: &NoiseMap,
+        cache: &mut EvalCache,
+    ) {
+        let len = xs.len();
+        if len == 0 || len > 32 {
+            return;
+        }
+        match self {
+            DensityFunction::Cached { id, is_2d, input } => {
+                if *is_2d {
+                    let col0 = (((xs[0] >> 2) as usize & 7) << 3) | ((zs[0] >> 2) as usize & 7);
+                    let slot0 = *id * EVAL_CACHE_2D_COLS + col0;
+                    if let Some(&(s_gen, cx, cz, _)) = cache.slots_2d.get(slot0)
+                        && s_gen == cache.generation
+                        && cx == xs[0]
+                        && cz == zs[0]
+                    {
+                        return;
+                    }
+                    input.prewarm_2d_caches(xs, zs, noises, cache);
+                    let mut out = [0.0f64; 32];
+                    self.compute_batch_xz(xs, 0, zs, noises, cache, &mut out[..len]);
+                } else {
+                    input.prewarm_2d_caches(xs, zs, noises, cache);
+                }
+            }
+            DensityFunction::Wrapper(inner)
+            | DensityFunction::Interpolated(inner)
+            | DensityFunction::Mapped { input: inner, .. }
+            | DensityFunction::Clamp { input: inner, .. }
+            | DensityFunction::Slice { input: inner, .. } => {
+                inner.prewarm_2d_caches(xs, zs, noises, cache);
+            }
+            DensityFunction::Binary { arg1, arg2, .. } => {
+                arg1.prewarm_2d_caches(xs, zs, noises, cache);
+                arg2.prewarm_2d_caches(xs, zs, noises, cache);
+            }
+            DensityFunction::Lerp {
+                alpha,
+                first,
+                second,
+            } => {
+                alpha.prewarm_2d_caches(xs, zs, noises, cache);
+                first.prewarm_2d_caches(xs, zs, noises, cache);
+                second.prewarm_2d_caches(xs, zs, noises, cache);
+            }
+            DensityFunction::Noise {
+                shift_x, shift_z, ..
+            } => {
+                if let Some(sx) = shift_x {
+                    sx.prewarm_2d_caches(xs, zs, noises, cache);
+                }
+                if let Some(sz) = shift_z {
+                    sz.prewarm_2d_caches(xs, zs, noises, cache);
+                }
+            }
+            DensityFunction::ShiftedNoise {
+                shift_x,
+                shift_y,
+                shift_z,
+                ..
+            } => {
+                shift_x.prewarm_2d_caches(xs, zs, noises, cache);
+                shift_y.prewarm_2d_caches(xs, zs, noises, cache);
+                shift_z.prewarm_2d_caches(xs, zs, noises, cache);
+            }
+            DensityFunction::RangeChoice {
+                input,
+                when_in_range,
+                when_out_of_range,
+                ..
+            } => {
+                input.prewarm_2d_caches(xs, zs, noises, cache);
+                when_in_range.prewarm_2d_caches(xs, zs, noises, cache);
+                when_out_of_range.prewarm_2d_caches(xs, zs, noises, cache);
+            }
+            DensityFunction::IntervalSelect {
+                input, functions, ..
+            } => {
+                input.prewarm_2d_caches(xs, zs, noises, cache);
+                for f in functions {
+                    f.prewarm_2d_caches(xs, zs, noises, cache);
+                }
+            }
+            DensityFunction::Spline(spline) => {
+                fn warm_spline(
+                    spline: &CubicSpline,
+                    xs: &[i32],
+                    zs: &[i32],
+                    noises: &NoiseMap,
+                    cache: &mut EvalCache,
+                ) {
+                    spline.coordinate.prewarm_2d_caches(xs, zs, noises, cache);
+                    for p in &spline.points {
+                        if let SplineValue::Spline(child) = &p.value {
+                            warm_spline(child, xs, zs, noises, cache);
+                        }
+                    }
+                }
+                warm_spline(spline, xs, zs, noises, cache);
+            }
+            DensityFunction::FindTopSurface {
+                density,
+                upper_bound,
+                ..
+            } => {
+                density.prewarm_2d_caches(xs, zs, noises, cache);
+                upper_bound.prewarm_2d_caches(xs, zs, noises, cache);
+            }
+            DensityFunction::Constant(_)
+            | DensityFunction::ShiftA { .. }
+            | DensityFunction::ShiftB { .. }
+            | DensityFunction::OldBlendedNoise { .. }
+            | DensityFunction::Gradient { .. }
+            | DensityFunction::DistanceToPoint { .. }
+            | DensityFunction::EndOuterIslands(_) => {}
         }
     }
 

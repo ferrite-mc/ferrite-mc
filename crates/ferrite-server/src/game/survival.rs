@@ -350,6 +350,8 @@ pub struct Survival {
     pub attr_cache: (u64, u64, u32),
     /// Pending horse/camel riding jump power (`0..=100`, from `PlayerCommand` action 3).
     pub ride_jump_power: i32,
+    /// `creaking_heart` blocks broken this tick; region removes their linked `Creaking`.
+    pub broken_hearts: Vec<[i32; 3]>,
 }
 
 /// `LivingEntity.useItem` progress for a food stack in an `Inventory` slot.
@@ -407,6 +409,7 @@ impl Default for Survival {
             last_synced: (MAX_HEALTH, MAX_FOOD, 5.0),
             attr_cache: (u64::MAX, u64::MAX, 0),
             ride_jump_power: 0,
+            broken_hearts: Vec::new(),
         }
     }
 }

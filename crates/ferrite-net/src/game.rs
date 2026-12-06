@@ -107,6 +107,12 @@ pub enum ServerboundPlay {
     PaddleBoat(ServerboundPaddleBoat),
     /// Vanilla `ServerboundTeleportToEntityPacket` (id 64): spectator teleport.
     TeleportToEntity(ServerboundTeleportToEntity),
+    /// Vanilla `ServerboundPingRequestPacket` (id 38).
+    PingRequest(PlayPingRequest),
+    /// Vanilla `ServerboundPongPacket` (id 45).
+    Pong(ServerboundPong),
+    /// Vanilla `ServerboundSetGameRulePacket` (id 58).
+    SetGameRule(SetGameRule),
 }
 /// `(id, name, spawn, seed)` of the opened world; the seed is the effective one, which for an
 /// existing world is the seed stored on disk rather than the requested one.
@@ -551,6 +557,11 @@ pub fn decode_play(data: &[u8]) -> Result<Option<ServerboundPlay>, DecodeError> 
         35 => Some(ServerboundPlay::PaddleBoat(ServerboundPaddleBoat::decode(
             &mut b,
         )?)),
+        38 => Some(ServerboundPlay::PingRequest(PlayPingRequest::decode(
+            &mut b,
+        )?)),
+        45 => Some(ServerboundPlay::Pong(ServerboundPong::decode(&mut b)?)),
+        58 => Some(ServerboundPlay::SetGameRule(SetGameRule::decode(&mut b)?)),
         64 => Some(ServerboundPlay::TeleportToEntity(
             ServerboundTeleportToEntity::decode(&mut b)?,
         )),
@@ -743,6 +754,35 @@ mod interaction_tests {
             Some(ServerboundPlay::ChatAck(ServerboundChatAck {
                 offset: VarInt(4)
             }))
+        ));
+
+        bytes.clear();
+        encode_packet(&PlayPingRequest { time: 42_000 }, &mut bytes);
+        assert!(matches!(
+            decode_play(&bytes).unwrap(),
+            Some(ServerboundPlay::PingRequest(PlayPingRequest {
+                time: 42_000
+            }))
+        ));
+
+        bytes.clear();
+        encode_packet(&ServerboundPong { id: 9 }, &mut bytes);
+        assert!(matches!(
+            decode_play(&bytes).unwrap(),
+            Some(ServerboundPlay::Pong(ServerboundPong { id: 9 }))
+        ));
+
+        bytes.clear();
+        encode_packet(
+            &SetGameRule {
+                entries: vec![("minecraft:keep_inventory".into(), "true".into())],
+            },
+            &mut bytes,
+        );
+        assert!(matches!(
+            decode_play(&bytes).unwrap(),
+            Some(ServerboundPlay::SetGameRule(SetGameRule { entries }))
+                if entries == vec![("minecraft:keep_inventory".to_owned(), "true".to_owned())]
         ));
     }
 }

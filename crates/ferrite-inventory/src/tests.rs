@@ -200,8 +200,9 @@ fn anvil_repairs_renames_and_charges_levels() {
         f.menu
             .result()
             .effective_component(component_ids::CUSTOM_NAME),
-        Some(Component::Opaque(ferrite_nbt::Tag::String(name))) if name == "Excalibur"
+        Some(Component::CustomName(text)) if text.to_plain_text() == "Excalibur"
     ));
+    assert!(f.menu.result().encode_network().is_ok());
     // A repair material repairs a quarter of the durability per item.
     let mut damaged = item("iron_sword", 1);
     damaged

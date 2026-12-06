@@ -2009,6 +2009,33 @@ fn apply_game_rule(
     };
     Ok(format!("{name} = {}", result.text()))
 }
+
+fn game_rule_values_packet(
+    rules: &Mutex<ferrite_command::gamerule::GameRules>,
+) -> Option<ferrite_protocol::packets::play::GameRuleValues> {
+    let rules = rules.lock().ok()?;
+    let values = ferrite_command::gamerule::GameRules::specs()
+        .iter()
+        .filter_map(|spec| {
+            let value = rules.get(spec.name)?;
+            Some((format!("minecraft:{}", spec.name), value.text()))
+        })
+        .collect();
+    Some(ferrite_protocol::packets::play::GameRuleValues { values })
+}
+
+fn broadcast_game_rule_updates(
+    online: &HashMap<Uuid, commands::OnlinePlayer>,
+    values: Vec<(String, String)>,
+) {
+    if values.is_empty() || online.is_empty() {
+        return;
+    }
+    let pkt = game::packet(&ferrite_protocol::packets::play::GameRuleValues { values });
+    for player in online.values() {
+        let _ = player.outbound.send(pkt.clone());
+    }
+}
 type TransientEntities =
     Arc<Mutex<HashMap<(WorldId, ChunkPos), Arc<Vec<ferrite_entity::EntityRecord>>>>>;
 
@@ -2164,7 +2191,7 @@ fn create_world_scheduler(
                 region.tick_fluids(
                     &fluid_source,
                     &fluid_tracking,
-                    ctx.signals.clone(),
+                    &ctx.signals,
                     water_conversion,
                     lava_conversion,
                 );
@@ -2876,7 +2903,7 @@ async fn run(
                       let source=dimensions.source(dimension).clone();
                       let tracking=tracking.clone();
                       let signals=signal_tx.clone();
-                      worlds.schedule_at_chunk(dimension,chunk,move |r|r.apply_fluid_place(&source,&tracking,signals.clone(),(x,y,z),expected,state));
+                      worlds.schedule_at_chunk(dimension,chunk,move |r|r.apply_fluid_place(&source,&tracking,&signals,(x,y,z),expected,state));
                     }
                   },
                   Signal::RedstoneChange{dimension,positions}=>{
@@ -3281,6 +3308,9 @@ async fn run(
                    }
                    emit(&outbound,&PlayLogin{entity_id:entity,hardcore:false,dimensions:Dimension::ALL.iter().map(|d| d.key().to_owned()).collect(),max_players:VarInt(max_players as i32),view_distance:VarInt(view_distance as i32),simulation_distance:VarInt(settings.simulation_distance),reduced_debug,respawn_screen:true,limited_crafting,dimension_type:VarInt(start_dimension.dimension_type_id()),dimension:start_dimension.key().into(),seed,game_mode:VarInt(start_mode),previous_game_mode:VarInt(0),debug:false,flat,death_location:None,portal_cooldown:VarInt(0),sea_level:VarInt(start_dimension.sea_level()),online_mode,secure_chat});
                    emit(&outbound, &ChangeDifficulty { difficulty: VarInt(difficulty), locked: false });
+                   if let Some(pkt) = game_rule_values_packet(&game_rules) {
+                       emit(&outbound, &pkt);
+                   }
                    emit(&outbound, &region::abilities_for_mode(start_mode));
                    if let Some(cmd_packet) = cached_commands.get(&permission) {
                        let _ = outbound.send(cmd_packet.clone());
@@ -3535,7 +3565,21 @@ async fn run(
                                   });
                               }
                           },
-                          commands::Action::GameRule(name, value) => match apply_game_rule(&game_rules, source.as_ref(), &command_speed, &name, value.as_deref()) { Ok(message) => chat(outbound, &message), Err(error) => chat(outbound, &error) },
+                          commands::Action::GameRule(name, value) => match apply_game_rule(&game_rules, source.as_ref(), &command_speed, &name, value.as_deref()) {
+                              Ok(message) => {
+                                  chat(outbound, &message);
+                                  if let Some(value) = value
+                                      && let Some(parsed) = game_rules.lock().ok().and_then(|r| {
+                                          let canon = ferrite_command::gamerule::canonical_name(&name);
+                                          r.get(&canon).map(|v| (format!("minecraft:{canon}"), v.text()))
+                                      })
+                                  {
+                                      let _ = value;
+                                      broadcast_game_rule_updates(runtime.online, vec![parsed]);
+                                  }
+                              }
+                              Err(error) => chat(outbound, &error),
+                          },
                           commands::Action::World(command) => { mailbox.lock().unwrap().push_back(Command::World(command)); },
                           commands::Action::Clear { targets, item, max_count } => { for target in targets { if let Some((_, target_mailbox, _)) = mailboxes.get(&target) { let target_name = names.get(&target).cloned().unwrap_or_default(); target_mailbox.lock().unwrap().push_back(Command::Clear { target, target_name, item, max_count, feedback: Some(outbound.clone()) }); } } },
                           commands::Action::Give { targets, item, count, item_name, components } => { for target in targets { if let Some((_, target_mailbox, _)) = mailboxes.get(&target) { let target_name = names.get(&target).cloned().unwrap_or_default(); target_mailbox.lock().unwrap().push_back(Command::Give { target, target_name, item, count, item_name: item_name.clone(), components: components.clone(), feedback: Some(outbound.clone()) }); } } },
@@ -3582,7 +3626,23 @@ async fn run(
                           other => { runtime.apply(other).await; }
                       }}
                   }},
-                  GameMessage::Input{session,uuid,packet:ServerboundPlay::ClientTickEnd}=>{let _ = (session, uuid);}
+                  GameMessage::Input{session,uuid,packet:ServerboundPlay::ClientTickEnd | ServerboundPlay::Pong(_)}=>{let _ = (session, uuid);}
+                  GameMessage::Input{session,uuid,packet:ServerboundPlay::SetGameRule(pkt)}=>{
+                      if mailboxes.get(&uuid).is_some_and(|m| m.0 == session)
+                          && permissions.get(&uuid).copied().unwrap_or(0) >= 2
+                      {
+                          let mut updated = Vec::with_capacity(pkt.entries.len());
+                          for (name, value) in &pkt.entries {
+                              if apply_game_rule(&game_rules, source.as_ref(), &command_speed, name, Some(value)).is_ok() {
+                                  let canon = ferrite_command::gamerule::canonical_name(name);
+                                  if let Some(val) = game_rules.lock().ok().and_then(|r| r.get(&canon)) {
+                                      updated.push((format!("minecraft:{canon}"), val.text()));
+                                  }
+                              }
+                          }
+                          broadcast_game_rule_updates(&online, updated);
+                      }
+                  }
                   GameMessage::Input{session,uuid,packet:ServerboundPlay::Punch}=>{if let Some((_,m,_))=mailboxes.get(&uuid).filter(|m| m.0 == session){m.lock().unwrap().push_back(Command::Animate{action:0});}}
                   GameMessage::Input{session,uuid,packet:ServerboundPlay::ClientInfo(info)}=>{if let Some((_,m,_))=mailboxes.get(&uuid).filter(|m| m.0 == session){let server_view = server_view_distances.get(&uuid).copied().unwrap_or(10); let next_view = chunk_level::effective_view(Some(i32::from(info.view_distance)), i32::from(server_view)); if let Some(player)=online.get_mut(&uuid){player.view=next_view;} m.lock().unwrap().push_back(Command::SetViewDistance(next_view));}}
                   GameMessage::Input{session,uuid,packet:ServerboundPlay::ChangeGameMode(pkt)}=>{if let Some((_,m,_))=mailboxes.get(&uuid).filter(|m| m.0 == session){let mode = pkt.mode.0; if (0..=3).contains(&mode) && permissions.get(&uuid).copied().unwrap_or(0) >= 2 { let changed = { let more = &mut command_state.lock().unwrap().more; if mode == 3 { more.spectators.insert(uuid) } else { more.spectators.remove(&uuid) } }; if changed { command_state.lock().unwrap().more.waypoints_rev = command_state.lock().unwrap().more.waypoints_rev.wrapping_add(1); } m.lock().unwrap().push_back(Command::SetMode(mode)); worlds.schedule_global(move |g| g.set_mode(uuid, mode)); }}}
@@ -3738,7 +3798,18 @@ async fn run(
                           }
                           commands::Action::Feedback(feedback) => tracing::info!("{}", feedback.text),
                           commands::Action::Broadcast(feedback) => { let text = feedback.text; worlds.schedule_global(move |g| g.broadcast_text(&text)); },
-                          commands::Action::GameRule(name, value) => match apply_game_rule(&game_rules, source.as_ref(), &command_speed, &name, value.as_deref()) { Ok(message) => tracing::info!("{message}"), Err(error) => tracing::warn!("{error}") },
+                          commands::Action::GameRule(name, value) => match apply_game_rule(&game_rules, source.as_ref(), &command_speed, &name, value.as_deref()) {
+                              Ok(message) => {
+                                  tracing::info!("{message}");
+                                  if value.is_some() {
+                                      let canon = ferrite_command::gamerule::canonical_name(&name);
+                                      if let Some(val) = game_rules.lock().ok().and_then(|r| r.get(&canon)) {
+                                          broadcast_game_rule_updates(runtime.online, vec![(format!("minecraft:{canon}"), val.text())]);
+                                      }
+                                  }
+                              }
+                              Err(error) => tracing::warn!("{error}"),
+                          },
                           commands::Action::Stop => stop = true,
                           commands::Action::Tps => for line in profiler.tps_lines_plain() { tracing::info!("{line}"); },
                           commands::Action::Mspt => for line in profiler.mspt_lines_plain() { tracing::info!("{line}"); },

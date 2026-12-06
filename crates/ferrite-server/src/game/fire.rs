@@ -393,6 +393,16 @@ impl FireTicks {
         }
     }
 
+    /// Whether no fire ticks are currently scheduled.
+    pub fn is_empty(&self) -> bool {
+        self.due.is_empty()
+    }
+
+    /// Advances the internal fire clock by one tick when no fire ticks are scheduled.
+    pub fn advance_clock(&mut self) {
+        self.clock = self.clock.wrapping_add(1);
+    }
+
     /// Runs every due fire tick. `changed` receives blocks whose state a neighbour update must
     /// see (removed fire, new fire, a new age).
     pub fn tick(

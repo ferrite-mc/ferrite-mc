@@ -1884,7 +1884,7 @@ impl RandomTicks {
         let mut world = RegionRandomWorld {
             fluid: RegionFluidWorld::new(source, held, tracking)
                 .with_spread_vines(spread_vines)
-                .with_signals(signals.clone())
+                .with_signals(&signals)
                 .with_batched_updates(),
             tree_requests: Vec::new(),
             raining,

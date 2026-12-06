@@ -234,6 +234,22 @@ pub enum FunctionKind {
         source: String,
         ops: Vec<(String, String, String)>,
     },
+    /// Replaces the stack's item id (`minecraft:set_item`), preserving count and components.
+    SetItem { item: String },
+    /// Updates `minecraft:fireworks` (`flight_duration` and/or `explosions` list).
+    SetFireworks {
+        flight_duration: Option<i8>,
+        explosions: Option<(Vec<ferrite_nbt::Compound>, bool)>,
+    },
+    /// Updates `minecraft:custom_model_data` (`floats`, `flags`, `strings`, `colors`).
+    SetCustomModelData {
+        floats: Option<(Vec<f32>, bool)>,
+        flags: Option<(Vec<bool>, bool)>,
+        strings: Option<(Vec<String>, bool)>,
+        colors: Option<(Vec<i32>, bool)>,
+    },
+    /// Applies `number_of_dyes` random vanilla dye colors to `minecraft:dyed_color`.
+    SetRandomDyes { number_of_dyes: NumberProvider },
     /// A function this crate passes through untouched, retaining its JSON.
     Opaque {
         /// Vanilla function type.
@@ -704,6 +720,99 @@ pub(crate) fn parse(value: &Value, definitions: &Definitions) -> Option<Function
                         .collect()
                 })
                 .unwrap_or_default(),
+        },
+        "minecraft:set_item" => {
+            let item = normalize_id(object.get("item")?.as_str()?);
+            FunctionKind::SetItem { item }
+        }
+        "minecraft:set_fireworks" => {
+            let flight_duration = object
+                .get("flight_duration")
+                .and_then(Value::as_i64)
+                .map(|v| v.clamp(0, i64::from(i8::MAX)) as i8);
+            let explosions = object.get("explosions").map(|spec| {
+                let replace = spec
+                    .get("mode")
+                    .and_then(Value::as_str)
+                    .is_none_or(|m| m == "replace_all");
+                let values = spec
+                    .get("values")
+                    .and_then(Value::as_array)
+                    .map(|arr| {
+                        arr.iter()
+                            .filter_map(|v| match json_to_tag(v) {
+                                Some(Tag::Compound(c)) => Some(c),
+                                _ => None,
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                (values, replace)
+            });
+            FunctionKind::SetFireworks {
+                flight_duration,
+                explosions,
+            }
+        }
+        "minecraft:set_custom_model_data" => {
+            let parse_mode = |v: &Value| {
+                v.get("mode")
+                    .and_then(Value::as_str)
+                    .is_none_or(|m| m == "replace_all")
+            };
+            let floats = object.get("floats").map(|spec| {
+                let vals = spec
+                    .get("values")
+                    .and_then(Value::as_array)
+                    .map(|arr| {
+                        arr.iter()
+                            .filter_map(|v| v.as_f64().map(|f| f as f32))
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                (vals, parse_mode(spec))
+            });
+            let flags = object.get("flags").map(|spec| {
+                let vals = spec
+                    .get("values")
+                    .and_then(Value::as_array)
+                    .map(|arr| arr.iter().filter_map(Value::as_bool).collect())
+                    .unwrap_or_default();
+                (vals, parse_mode(spec))
+            });
+            let strings = object.get("strings").map(|spec| {
+                let vals = spec
+                    .get("values")
+                    .and_then(Value::as_array)
+                    .map(|arr| {
+                        arr.iter()
+                            .filter_map(|v| v.as_str().map(str::to_owned))
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                (vals, parse_mode(spec))
+            });
+            let colors = object.get("colors").map(|spec| {
+                let vals = spec
+                    .get("values")
+                    .and_then(Value::as_array)
+                    .map(|arr| {
+                        arr.iter()
+                            .filter_map(|v| v.as_i64().map(|n| n as i32))
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                (vals, parse_mode(spec))
+            });
+            FunctionKind::SetCustomModelData {
+                floats,
+                flags,
+                strings,
+                colors,
+            }
+        }
+        "minecraft:set_random_dyes" => FunctionKind::SetRandomDyes {
+            number_of_dyes: NumberProvider::parse(object.get("number_of_dyes")),
         },
         other => FunctionKind::Opaque {
             kind: other.to_owned(),
@@ -1424,6 +1533,153 @@ impl FunctionKind {
                     }
                 }
             }
+            Self::SetItem { item } => {
+                stack.item = item.clone();
+            }
+            Self::SetFireworks {
+                flight_duration,
+                explosions,
+            } => {
+                let mut fw = match stack.components.remove("minecraft:fireworks") {
+                    Some(Tag::Compound(existing)) => existing,
+                    _ => ferrite_nbt::Compound::new(),
+                };
+                if let Some(duration) = flight_duration {
+                    fw.insert("flight_duration".to_owned(), Tag::Byte(*duration));
+                }
+                if let Some((values, replace)) = explosions {
+                    let mut list = if *replace {
+                        Vec::new()
+                    } else {
+                        match fw.shift_remove("explosions") {
+                            Some(Tag::List(ferrite_nbt::List::Compound(existing))) => existing,
+                            _ => Vec::new(),
+                        }
+                    };
+                    list.extend(values.iter().cloned());
+                    fw.insert(
+                        "explosions".to_owned(),
+                        Tag::List(ferrite_nbt::List::Compound(list)),
+                    );
+                }
+                stack
+                    .components
+                    .insert("minecraft:fireworks".to_owned(), Tag::Compound(fw));
+            }
+            Self::SetCustomModelData {
+                floats,
+                flags,
+                strings,
+                colors,
+            } => {
+                let mut cmd = match stack.components.remove("minecraft:custom_model_data") {
+                    Some(Tag::Compound(existing)) => existing,
+                    _ => ferrite_nbt::Compound::new(),
+                };
+                if let Some((vals, replace)) = floats {
+                    let mut list = if *replace {
+                        Vec::new()
+                    } else {
+                        match cmd.shift_remove("floats") {
+                            Some(Tag::List(ferrite_nbt::List::Float(existing))) => existing,
+                            _ => Vec::new(),
+                        }
+                    };
+                    list.extend(vals.iter().copied());
+                    cmd.insert(
+                        "floats".to_owned(),
+                        Tag::List(ferrite_nbt::List::Float(list)),
+                    );
+                }
+                if let Some((vals, replace)) = flags {
+                    let mut list = if *replace {
+                        Vec::new()
+                    } else {
+                        match cmd.shift_remove("flags") {
+                            Some(Tag::List(ferrite_nbt::List::Byte(existing))) => existing,
+                            _ => Vec::new(),
+                        }
+                    };
+                    list.extend(vals.iter().map(|b| i8::from(*b)));
+                    cmd.insert("flags".to_owned(), Tag::List(ferrite_nbt::List::Byte(list)));
+                }
+                if let Some((vals, replace)) = strings {
+                    let mut list = if *replace {
+                        Vec::new()
+                    } else {
+                        match cmd.shift_remove("strings") {
+                            Some(Tag::List(ferrite_nbt::List::String(existing))) => existing,
+                            _ => Vec::new(),
+                        }
+                    };
+                    list.extend(vals.iter().cloned());
+                    cmd.insert(
+                        "strings".to_owned(),
+                        Tag::List(ferrite_nbt::List::String(list)),
+                    );
+                }
+                if let Some((vals, replace)) = colors {
+                    let mut list = if *replace {
+                        Vec::new()
+                    } else {
+                        match cmd.shift_remove("colors") {
+                            Some(Tag::List(ferrite_nbt::List::Int(existing))) => existing,
+                            _ => Vec::new(),
+                        }
+                    };
+                    list.extend(vals.iter().copied());
+                    cmd.insert("colors".to_owned(), Tag::List(ferrite_nbt::List::Int(list)));
+                }
+                stack
+                    .components
+                    .insert("minecraft:custom_model_data".to_owned(), Tag::Compound(cmd));
+            }
+            Self::SetRandomDyes { number_of_dyes } => {
+                const DYE_RGB: [i32; 16] = [
+                    0xF9FFFE, 0xF9801D, 0xC74EBD, 0x3AB3DA, 0xFED83D, 0x80C71F, 0xF38BAA, 0x474F52,
+                    0x9D9D97, 0x169C9C, 0x8932B8, 0x3C44AA, 0x835432, 0x5E7C16, 0xB02E26, 0x1D1D21,
+                ];
+                let count = number_of_dyes.get_int(rng).max(0);
+                if count == 0 {
+                    return;
+                }
+                let (mut r_sum, mut g_sum, mut b_sum, mut max_sum, mut n) =
+                    match stack.components.get("minecraft:dyed_color") {
+                        Some(Tag::Int(rgb)) => {
+                            let r = (*rgb >> 16) & 0xFF;
+                            let g = (*rgb >> 8) & 0xFF;
+                            let b = *rgb & 0xFF;
+                            (r, g, b, r.max(g).max(b), 1)
+                        }
+                        _ => (0, 0, 0, 0, 0),
+                    };
+                for _ in 0..count {
+                    let rgb =
+                        DYE_RGB[(rng.next_int(DYE_RGB.len() as i32) as usize) % DYE_RGB.len()];
+                    let r = (rgb >> 16) & 0xFF;
+                    let g = (rgb >> 8) & 0xFF;
+                    let b = rgb & 0xFF;
+                    r_sum += r;
+                    g_sum += g;
+                    b_sum += b;
+                    max_sum += r.max(g).max(b);
+                    n += 1;
+                }
+                let mut r = r_sum / n;
+                let mut g = g_sum / n;
+                let mut b = b_sum / n;
+                let avg_max = max_sum as f32 / n as f32;
+                let cur_max = r.max(g).max(b) as f32;
+                if cur_max > 0.0 {
+                    r = (r as f32 * avg_max / cur_max) as i32;
+                    g = (g as f32 * avg_max / cur_max) as i32;
+                    b = (b as f32 * avg_max / cur_max) as i32;
+                }
+                let blended = ((r & 0xFF) << 16) | ((g & 0xFF) << 8) | (b & 0xFF);
+                stack
+                    .components
+                    .insert("minecraft:dyed_color".to_owned(), Tag::Int(blended));
+            }
             Self::Opaque { .. } => {}
         }
     }
@@ -1597,6 +1853,69 @@ mod tests {
         assert!(matches!(
             stack.components.get("minecraft:lore"),
             Some(Tag::List(ferrite_nbt::List::String(lines))) if lines == &["Relic".to_owned()]
+        ));
+    }
+
+    #[test]
+    fn set_item_fireworks_custom_model_data_and_random_dyes_work() {
+        let defs = crate::Definitions {
+            namespace: "minecraft".to_owned(),
+            predicates: Default::default(),
+            tags: Default::default(),
+            data: std::sync::Arc::new(crate::data::GameData::default()),
+        };
+        let funcs = parse(
+            &serde_json::json!([
+                {
+                    "function": "minecraft:set_item",
+                    "item": "minecraft:firework_rocket"
+                },
+                {
+                    "function": "minecraft:set_fireworks",
+                    "flight_duration": 2,
+                    "explosions": {
+                        "mode": "replace_all",
+                        "values": [{ "shape": "small_ball", "has_trail": 1 }]
+                    }
+                },
+                {
+                    "function": "minecraft:set_custom_model_data",
+                    "floats": { "mode": "replace_all", "values": [1.5] },
+                    "flags": { "mode": "replace_all", "values": [true] },
+                    "strings": { "mode": "replace_all", "values": ["festive"] },
+                    "colors": { "mode": "replace_all", "values": [0xFF00AA] }
+                },
+                {
+                    "function": "minecraft:set_random_dyes",
+                    "number_of_dyes": 2
+                }
+            ]),
+            &defs,
+        )
+        .expect("functions parse");
+        let mut stack = LootStack::new("minecraft:paper");
+        apply(&[funcs], &mut stack, &LootContext::default(), &mut Fixed(1));
+        assert_eq!(stack.item, "minecraft:firework_rocket");
+        assert!(matches!(
+            stack.components.get("minecraft:fireworks"),
+            Some(Tag::Compound(fw))
+                if fw.get("flight_duration") == Some(&Tag::Byte(2))
+                    && matches!(
+                        fw.get("explosions"),
+                        Some(Tag::List(ferrite_nbt::List::Compound(v))) if v.len() == 1
+                    )
+        ));
+        assert!(matches!(
+            stack.components.get("minecraft:custom_model_data"),
+            Some(Tag::Compound(cmd))
+                if cmd.get("floats").is_some()
+                    && cmd.get("flags").is_some()
+                    && cmd.get("strings").is_some()
+                    && cmd.get("colors").is_some()
+        ));
+        assert!(matches!(
+            stack.components.get("minecraft:dyed_color"),
+            Some(Tag::Int(_))
         ));
     }
 }

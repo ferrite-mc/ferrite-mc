@@ -1015,10 +1015,173 @@ fn encode_component_for(id: u16, component: &Component) -> Result<Vec<u8>, WireE
         Component::Opaque(tag) if id == ids::BANNER_PATTERNS => {
             encode_banner_patterns_nbt(tag, &mut out)?;
         }
+        Component::Opaque(tag) if id == ids::FIREWORK_EXPLOSION => {
+            encode_firework_explosion_nbt(tag, &mut out)?;
+        }
+        Component::Opaque(tag) if id == ids::FIREWORKS => {
+            let Tag::Compound(c) = tag else {
+                return Err(WireError::NotRepresentable("fireworks"));
+            };
+            let duration = match c.get("flight_duration") {
+                Some(Tag::Int(n)) => *n,
+                Some(Tag::Byte(n)) => i32::from(*n),
+                Some(Tag::Short(n)) => i32::from(*n),
+                None => 0,
+                _ => return Err(WireError::NotRepresentable("fireworks")),
+            };
+            if !(0..=255).contains(&duration) {
+                return Err(WireError::NotRepresentable("fireworks"));
+            }
+            write_varint(duration, &mut out);
+            match c.get("explosions") {
+                Some(Tag::List(ferrite_nbt::List::Compound(list))) => {
+                    check_len(list.len(), 256)?;
+                    write_count(list.len(), &mut out)?;
+                    for exp in list {
+                        encode_firework_explosion_compound(exp, &mut out)?;
+                    }
+                }
+                Some(Tag::List(ferrite_nbt::List::End)) | None => {
+                    write_count(0, &mut out)?;
+                }
+                _ => return Err(WireError::NotRepresentable("fireworks")),
+            }
+        }
+        Component::Opaque(tag) if id == ids::BASE_COLOR => {
+            let Tag::String(color) = tag else {
+                return Err(WireError::NotRepresentable("base_color"));
+            };
+            let color_id = dye_color_id(color).ok_or(WireError::NotRepresentable("base_color"))?;
+            write_varint(color_id, &mut out);
+        }
+        Component::Opaque(tag) if id == ids::OMINOUS_BOTTLE_AMPLIFIER => {
+            let level = match tag {
+                Tag::Int(n) => *n,
+                Tag::Byte(n) => i32::from(*n),
+                Tag::Short(n) => i32::from(*n),
+                _ => return Err(WireError::NotRepresentable("ominous_bottle_amplifier")),
+            };
+            if !(0..=4).contains(&level) {
+                return Err(WireError::NotRepresentable("ominous_bottle_amplifier"));
+            }
+            write_varint(level, &mut out);
+        }
+        Component::Opaque(tag) if id == ids::BLOCK_STATE => {
+            let Tag::Compound(c) = tag else {
+                return Err(WireError::NotRepresentable("block_state"));
+            };
+            check_len(c.len(), MAX_LIST)?;
+            write_count(c.len(), &mut out)?;
+            for (k, v) in c {
+                let Tag::String(s) = v else {
+                    return Err(WireError::NotRepresentable("block_state"));
+                };
+                write_string(k, &mut out)?;
+                write_string(s, &mut out)?;
+            }
+        }
+        Component::Opaque(tag) if id == ids::NOTE_BLOCK_SOUND => {
+            let Tag::String(s) = tag else {
+                return Err(WireError::NotRepresentable("note_block_sound"));
+            };
+            write_string(s, &mut out)?;
+        }
+        Component::Opaque(tag) if id == ids::SUSPICIOUS_STEW_EFFECTS => {
+            use ferrite_nbt::List;
+            let entries = match tag {
+                Tag::List(List::Compound(entries)) => entries.as_slice(),
+                Tag::List(List::End) => &[],
+                _ => return Err(WireError::NotRepresentable("suspicious_stew_effects")),
+            };
+            check_len(entries.len(), MAX_LIST)?;
+            write_count(entries.len(), &mut out)?;
+            for entry in entries {
+                let Some(Tag::String(effect_name)) = entry.get("id") else {
+                    return Err(WireError::NotRepresentable("suspicious_stew_effects"));
+                };
+                let effect_id = registry_ids::mob_effect_id(effect_name)
+                    .ok_or(WireError::NotRepresentable("suspicious_stew_effects"))?;
+                let duration = match entry.get("duration") {
+                    Some(Tag::Int(n)) => *n,
+                    Some(Tag::Short(n)) => i32::from(*n),
+                    Some(Tag::Byte(n)) => i32::from(*n),
+                    None => 160,
+                    _ => return Err(WireError::NotRepresentable("suspicious_stew_effects")),
+                };
+                write_varint(i32::from(effect_id), &mut out);
+                write_varint(duration.max(0), &mut out);
+            }
+        }
+        Component::Opaque(tag)
+            if matches!(
+                id,
+                ids::LOCK | ids::CONTAINER_LOOT | ids::MAP_DECORATIONS | ids::BUCKET_ENTITY_DATA
+            ) =>
+        {
+            out.extend_from_slice(&nbt_bytes(tag)?);
+        }
         Component::Opaque(_) => return Err(WireError::NotRepresentable(component.kind())),
         Component::Raw(bytes) => out.extend_from_slice(bytes),
     }
     Ok(out)
+}
+
+fn encode_firework_explosion_nbt(tag: &Tag, out: &mut Vec<u8>) -> Result<(), WireError> {
+    let Tag::Compound(c) = tag else {
+        return Err(WireError::NotRepresentable("firework_explosion"));
+    };
+    encode_firework_explosion_compound(c, out)
+}
+
+fn encode_firework_explosion_compound(
+    c: &ferrite_nbt::Compound,
+    out: &mut Vec<u8>,
+) -> Result<(), WireError> {
+    let shape = match c.get("shape") {
+        Some(Tag::String(s)) => match s.as_str() {
+            "small_ball" => 0,
+            "large_ball" => 1,
+            "star" => 2,
+            "creeper" => 3,
+            "burst" => 4,
+            _ => return Err(WireError::NotRepresentable("firework_explosion")),
+        },
+        _ => 0,
+    };
+    write_varint(shape, out);
+    let write_colors = |key: &str, out: &mut Vec<u8>| -> Result<(), WireError> {
+        use ferrite_nbt::List;
+        match c.get(key) {
+            Some(Tag::IntArray(arr)) => {
+                check_len(arr.len(), MAX_LIST)?;
+                write_count(arr.len(), out)?;
+                for &rgb in arr {
+                    out.extend_from_slice(&rgb.to_be_bytes());
+                }
+            }
+            Some(Tag::List(List::Int(list))) => {
+                check_len(list.len(), MAX_LIST)?;
+                write_count(list.len(), out)?;
+                for &rgb in list {
+                    out.extend_from_slice(&rgb.to_be_bytes());
+                }
+            }
+            Some(Tag::List(List::End)) | None => write_count(0, out)?,
+            _ => return Err(WireError::NotRepresentable("firework_explosion")),
+        }
+        Ok(())
+    };
+    write_colors("colors", out)?;
+    write_colors("fade_colors", out)?;
+    let flag = |primary: &str, fallback: &str| {
+        matches!(
+            c.get(primary).or_else(|| c.get(fallback)),
+            Some(Tag::Byte(b)) if *b != 0
+        )
+    };
+    out.push(u8::from(flag("has_trail", "trail")));
+    out.push(u8::from(flag("has_twinkle", "twinkle")));
+    Ok(())
 }
 
 fn dye_color_id(name: &str) -> Option<i32> {
@@ -1438,7 +1601,9 @@ fn skip_component_payload(id: u16, reader: &mut Reader<'_>, depth: u8) -> Result
             })?;
         }
         ids::POT_DECORATIONS => {
-            reader.prefixed(4, Reader::varint)?;
+            for _ in 0..4 {
+                reader.optional(|reader| item_stack_template(reader, depth))?;
+            }
         }
         ids::BLOCK_STATE => {
             reader.prefixed(MAX_LIST, |reader| {

@@ -1863,9 +1863,10 @@ impl Menu {
             if wanted.is_empty() {
                 result.components.remove(ids::CUSTOM_NAME);
             } else {
-                result
-                    .components
-                    .insert_opaque(ids::CUSTOM_NAME, Tag::String(wanted.into()));
+                result.components.insert(
+                    ids::CUSTOM_NAME,
+                    Component::CustomName(ferrite_text::Component::text(wanted)),
+                );
             }
             cost += 1;
             rename_cost = 1;

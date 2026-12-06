@@ -1119,6 +1119,14 @@ async fn play(
                                 continue;
                             }
                         }
+                        if let game::ServerboundPlay::PingRequest(req) = packet {
+                            let _ = outbound.send(game::packet(
+                                &ferrite_protocol::packets::play::PlayPongResponse {
+                                    time: req.time,
+                                },
+                            ));
+                            continue;
+                        }
                         game.send(GameMessage::Input { session, uuid, packet })
                             .map_err(|_| anyhow::anyhow!("game loop stopped"))?;
                     }

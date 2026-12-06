@@ -906,6 +906,8 @@ pub struct MobState {
     pub no_ai: bool,
     /// True while Ferrite set `no_ai` to hand vehicle steering to a rider (not `{NoAI:1b}`).
     pub ride_controlled: bool,
+    /// Heart block linked to a spawned `Creaking`; breaking or sleeping that heart kills it.
+    pub home_heart: Option<[i32; 3]>,
     /// Ticks the mob keeps burning (`Entity.remainingFireTicks`); it takes 1 damage a second.
     pub fire: u16,
     /// Ticks until the wander goal picks a new direction; zero picks now.
@@ -1251,6 +1253,7 @@ impl MobState {
             loot_dropped: false,
             no_ai: false,
             ride_controlled: false,
+            home_heart: None,
             fire: 0,
             wander_timer: 0,
             dragon_phase: crate::dragon::DragonPhase::Holding,

@@ -33,6 +33,47 @@ use std::{
 use tokio::sync::mpsc::UnboundedSender;
 use uuid::Uuid;
 
+fn damage_type_id(kind: &str) -> i32 {
+    static IDS: OnceLock<HashMap<&'static str, i32>> = OnceLock::new();
+    let map = IDS.get_or_init(|| {
+        ferrite_data::registries::data_entries("damage_type")
+            .unwrap_or(&[])
+            .iter()
+            .enumerate()
+            .map(|(i, &key)| (key.trim_start_matches("minecraft:"), i as i32))
+            .collect()
+    });
+    map.get(kind.trim_start_matches("minecraft:"))
+        .copied()
+        .or_else(|| map.get("generic").copied())
+        .unwrap_or(0)
+}
+
+fn damage_kind_registry_key(kind: DamageKind) -> &'static str {
+    match kind {
+        DamageKind::Fall => "fall",
+        DamageKind::Drown => "drown",
+        DamageKind::Lava => "lava",
+        DamageKind::Fire => "on_fire",
+        DamageKind::Void => "out_of_world",
+        DamageKind::Starve => "starve",
+        DamageKind::Magic => "magic",
+        DamageKind::Wither => "wither",
+        DamageKind::Explosion => "explosion",
+        DamageKind::Mob => "mob_attack",
+        DamageKind::Arrow => "arrow",
+        DamageKind::Fireball => "fireball",
+        DamageKind::Freeze => "freeze",
+        DamageKind::InWall => "in_wall",
+        DamageKind::Cactus => "cactus",
+        DamageKind::SweetBerryBush => "sweet_berry_bush",
+        DamageKind::HotFloor => "hot_floor",
+        DamageKind::Campfire => "campfire",
+        DamageKind::GenericKill => "generic_kill",
+        DamageKind::Generic => "generic",
+    }
+}
+
 /// The attribute slot name of an armor equipment slot (`Mob.getApproximateAttributeWith`).
 fn armor_slot_name(slot: ferrite_entity::EquipmentSlot) -> &'static str {
     use ferrite_entity::EquipmentSlot;
@@ -2681,9 +2722,9 @@ impl Player {
         } else {
             0
         };
-        let mut chunks = Vec::with_capacity(count);
+        let mut chunks = Vec::new();
         let mut idx = 0usize;
-        let mut sent_indices: Vec<usize> = Vec::with_capacity(count);
+        let mut sent_indices: Vec<usize> = Vec::new();
         while chunks.len() < count && idx < check_limit {
             let (x, z) = self.queue[idx];
             let outbound = if let Some(source) = &self.source {
@@ -2713,6 +2754,10 @@ impl Player {
                 ferrite_protocol::encode_packet(&chunk, &mut packet);
                 Outbound::Packet(packet.into())
             };
+            if chunks.is_empty() {
+                chunks.reserve(count);
+                sent_indices.reserve(count);
+            }
             sent_indices.push(idx);
             chunks.push((x, z, outbound));
             idx += 1;
@@ -3264,6 +3309,9 @@ impl Player {
                 let _ = source.update_block_entity(pos[0], pos[1], pos[2], |entity| {
                     (entity.take().is_some(), ())
                 });
+            }
+            if name == Some("minecraft:creaking_heart") {
+                self.survival.broken_hearts.push(pos);
             }
             if !super::targeting::is_untargetable_mode(self.gamemode)
                 && name
@@ -4562,8 +4610,17 @@ impl Player {
             id: VarInt(self.entity),
             yaw: self.yaw,
         });
+        let damage_pkt = packet(&DamageEvent {
+            entity_id: VarInt(self.entity),
+            source_type: VarInt(damage_type_id(damage_kind_registry_key(kind))),
+            source_cause_id: VarInt(0),
+            source_direct_id: VarInt(0),
+            source_position: None,
+        });
         let _ = self.outbound.send(hurt_pkt.clone());
+        let _ = self.outbound.send(damage_pkt.clone());
         self.broadcast_chunk_others(hurt_pkt);
+        self.broadcast_chunk_others(damage_pkt);
         let hurt_sound = if self.survival.dead {
             "minecraft:entity.player.death"
         } else if kind.is_fire() {
@@ -7868,7 +7925,7 @@ impl Region {
     pub fn wake_loaded_chunks(
         &mut self,
         source: &super::anvil::AnvilChunkSource,
-        signals: UnboundedSender<Signal>,
+        signals: &UnboundedSender<Signal>,
     ) {
         let mut pending = std::mem::take(&mut self.pending_chunk_loads);
         if pending.is_empty() {
@@ -8077,7 +8134,7 @@ impl Region {
                             }
                             self.wake_seam_cell(
                                 source,
-                                &signals,
+                                signals,
                                 outside_chunk,
                                 ([x, y, z], inside_state),
                                 ([ox, y, oz], outside_state),
@@ -8387,7 +8444,7 @@ impl Region {
             {
                 let mut world =
                     super::fluid::RegionFluidWorld::new(source, &self.held_chunks, &ctx.tracking)
-                        .with_signals(ctx.signals.clone());
+                        .with_signals(&ctx.signals);
                 ferrite_fluid::FluidWorld::set_block(&mut world, pos[0], pos[1], pos[2], next);
             }
             self.updates.block_changed(pos);
@@ -8588,7 +8645,7 @@ impl Region {
         {
             let mut world =
                 super::fluid::RegionFluidWorld::new(source, &self.held_chunks, tracking)
-                    .with_signals(signals.clone());
+                    .with_signals(signals);
             self.updates.apply(&mut world, &mut removed);
         }
         for (pos, removed_state) in &removed {
@@ -8629,7 +8686,7 @@ impl Region {
         &mut self,
         source: &super::anvil::AnvilChunkSource,
         tracking: &Tracking,
-        signals: UnboundedSender<Signal>,
+        signals: &UnboundedSender<Signal>,
         water_conversion: bool,
         lava_conversion: bool,
     ) {
@@ -8646,7 +8703,7 @@ impl Region {
             water_conversion,
             lava_conversion,
         )
-        .with_signals(signals.clone())
+        .with_signals(signals)
         .with_batched_updates()
         .with_ticking(&self.ticking);
         let timings = self.timings.clone();
@@ -8715,7 +8772,7 @@ impl Region {
         &mut self,
         source: &super::anvil::AnvilChunkSource,
         tracking: &Tracking,
-        signals: UnboundedSender<Signal>,
+        signals: &UnboundedSender<Signal>,
         (x, y, z): (i32, i32, i32),
         expected: u32,
         state: u32,
@@ -8778,7 +8835,7 @@ impl Region {
         {
             let mut world =
                 super::fluid::RegionFluidWorld::new(source, &self.held_chunks, tracking)
-                    .with_signals(signals.clone());
+                    .with_signals(signals);
             self.updates.apply(&mut world, &mut removed);
         }
         for (pos, removed_state) in &removed {
@@ -15748,12 +15805,22 @@ impl Region {
             };
             let (id, yaw) = (VarInt(data.id), data.yaw);
             let players = &self.players;
+            let dmg_pkt = DamageEvent {
+                entity_id: id,
+                source_type: VarInt(damage_type_id("generic")),
+                source_cause_id: VarInt(0),
+                source_direct_id: VarInt(0),
+                source_position: None,
+            };
             tracker::broadcast(
                 &self.entities,
                 key,
                 &HurtAnimation { id, yaw },
                 &mut |viewer, bytes| deliver(players, ctx, viewer, bytes),
             );
+            tracker::broadcast(&self.entities, key, &dmg_pkt, &mut |viewer, bytes| {
+                deliver(players, ctx, viewer, bytes)
+            });
         }
         for (uuid, action) in std::mem::take(&mut self.pending_swings) {
             let key = self.entities.keys().iter().copied().find(|key| {
@@ -15955,6 +16022,9 @@ impl Region {
                 .lock()
                 .map(|r| SurvivalRules::from(&r).pvp)
                 .unwrap_or(true);
+            let attacker_entity_id = p.entity;
+            let attacker_ground = p.ground;
+            let attacker_sprinting = p.survival.sprinting;
             let mut hurt_keys = Vec::new();
             let mut pvp_hits: Vec<(Uuid, f32, i32, i32)> = Vec::new();
             let mut crystals = Vec::new();
@@ -15964,6 +16034,7 @@ impl Region {
             if strength + 1.0e-9 < minimum_charge {
                 continue;
             }
+            let mut reset_fall_distance = false;
             for id in attacks {
                 let Some(key) = self.entities.key_of(id) else {
                     if pvp_enabled
@@ -16151,12 +16222,14 @@ impl Region {
                         }
                     }
                     let wind_burst = combat::wind_burst_level(&stack);
-                    if wind_burst > 0
-                        && stack.name() == Some("minecraft:mace")
-                        && fall_distance > 1.5
-                    {
+                    let mace_smash = stack.name() == Some("minecraft:mace") && fall_distance > 1.5;
+                    if mace_smash {
+                        reset_fall_distance = true;
+                    }
+                    if wind_burst > 0 && mace_smash {
                         arrow::wind_burst(&mut self.entities, target);
-                        if let Some(attacker_p) = self.players.get(&uuid) {
+                        if let Some(attacker_p) = self.players.get_mut(&uuid) {
+                            attacker_p.survival.explosion_push = Some("minecraft:wind_charge");
                             send(
                                 attacker_p,
                                 &SetEntityMotion {
@@ -16189,7 +16262,7 @@ impl Region {
                     }
                 }
                 let swept = matches!(hurt, mob::Hurt::Survived { .. } | mob::Hurt::Died)
-                    && combat::can_sweep(sword, strength, p.ground, p.survival.sprinting);
+                    && combat::can_sweep(sword, strength, attacker_ground, attacker_sprinting);
                 owner_attacks.push((uuid, key));
                 mob::credit(&mut self.entities, key, uuid);
                 let anger_targets = player_anger_targets(&self.players);
@@ -16243,12 +16316,26 @@ impl Region {
                 let yaw = data.yaw;
                 let mob_pos = self.entities.pos(key);
                 let players = &self.players;
+                let dmg_pkt = DamageEvent {
+                    entity_id: id,
+                    source_type: VarInt(damage_type_id(if reset_fall_distance {
+                        "mace_smash"
+                    } else {
+                        "player_attack"
+                    })),
+                    source_cause_id: VarInt(attacker_entity_id + 1),
+                    source_direct_id: VarInt(attacker_entity_id + 1),
+                    source_position: Some([feet.x, feet.y, feet.z]),
+                };
                 tracker::broadcast(
                     &self.entities,
                     key,
                     &HurtAnimation { id, yaw },
                     &mut |viewer, bytes| deliver(players, ctx, viewer, bytes),
                 );
+                tracker::broadcast(&self.entities, key, &dmg_pkt, &mut |viewer, bytes| {
+                    deliver(players, ctx, viewer, bytes)
+                });
                 if critical {
                     tracker::broadcast(
                         &self.entities,
@@ -16297,12 +16384,42 @@ impl Region {
                     0.0,
                     0,
                 );
+                let victim_pos = self
+                    .players
+                    .get(&victim_uuid)
+                    .map(|v| ferrite_math::Vec3::new(v.pos[0], v.pos[1], v.pos[2]));
+                if stack.name() == Some("minecraft:mace") && fall_distance > 1.5 {
+                    reset_fall_distance = true;
+                    let wind_burst = combat::wind_burst_level(&stack);
+                    if wind_burst > 0 {
+                        if let Some(vpos) = victim_pos {
+                            arrow::wind_burst(&mut self.entities, vpos);
+                        }
+                        if let Some(attacker_p) = self.players.get_mut(&uuid) {
+                            attacker_p.survival.explosion_push = Some("minecraft:wind_charge");
+                            send(
+                                attacker_p,
+                                &SetEntityMotion {
+                                    id: VarInt(attacker_p.entity),
+                                    velocity: ferrite_protocol::types::LpVec3([
+                                        0.0,
+                                        1.2 + 0.35 * f64::from(wind_burst),
+                                        0.0,
+                                    ]),
+                                },
+                            );
+                        }
+                    }
+                }
                 if fire_lvl > 0
                     && let Some(victim) = self.players.get_mut(&victim_uuid)
                     && !victim.effects.fire_resistance()
                 {
                     victim.survival.fire_ticks = victim.survival.fire_ticks.max(fire_lvl * 80);
                 }
+            }
+            if reset_fall_distance && let Some(attacker_p) = self.players.get_mut(&uuid) {
+                attacker_p.survival.fall_distance = 0.0;
             }
             if hit_any && let Some(p) = self.players.get_mut(&uuid) {
                 let selected = p.inventory.selected;
@@ -17621,9 +17738,12 @@ impl Region {
         ctx: &TickContext,
         removed: &mut Vec<([i32; 3], u16)>,
     ) {
+        if self.updates.is_empty() {
+            return;
+        }
         let mut world =
             super::fluid::RegionFluidWorld::new(source, &self.held_chunks, &ctx.tracking)
-                .with_signals(ctx.signals.clone());
+                .with_signals(&ctx.signals);
         self.updates.apply(&mut world, removed);
     }
 
@@ -19321,7 +19441,7 @@ impl Region {
         let now = self.tick_clock;
         let mut world =
             super::fluid::RegionFluidWorld::new(source, &self.held_chunks, &ctx.tracking)
-                .with_signals(ctx.signals.clone())
+                .with_signals(&ctx.signals)
                 .with_ticking(&self.ticking);
         let mut settled_pumpkins = Vec::new();
         if !self.delayed_updates.is_empty() {
@@ -20421,7 +20541,7 @@ impl Region {
         let placed = {
             let mut world =
                 super::fluid::RegionFluidWorld::new(source, &self.held_chunks, &ctx.tracking)
-                    .with_signals(ctx.signals.clone());
+                    .with_signals(&ctx.signals);
             super::fire::placement_state(&world, pos).map(|state| {
                 ferrite_fluid::FluidWorld::set_block(
                     &mut world,
@@ -21644,6 +21764,16 @@ impl Region {
             for (at, state, above_air) in p.note_blocks.drain(..) {
                 self.play_note_block(ctx, at, state, above_air);
             }
+            for heart_pos in p.survival.broken_hearts.drain(..) {
+                for key in self.entities.keys().to_vec() {
+                    if mob::state(&self.entities, key).is_some_and(|m| {
+                        m.kind == mob::MobKind::Creaking && m.home_heart == Some(heart_pos)
+                    }) && let Some(flags) = self.entities.flags_mut(key)
+                    {
+                        flags.set(ferrite_entity::Flags::REMOVED, true);
+                    }
+                }
+            }
             if !updated {
                 forget_viewer_meta(p.uuid);
                 let held = p.loaded.iter().map(|(x, z)| ChunkPos(*x, *z)).collect();
@@ -21701,7 +21831,7 @@ impl Region {
                 ];
                 let mut world =
                     super::fluid::RegionFluidWorld::new(source, &self.held_chunks, &ctx.tracking)
-                        .with_signals(ctx.signals.clone());
+                        .with_signals(&ctx.signals);
                 if let Some(state) = super::fire::placement_state(&world, pos) {
                     ferrite_fluid::FluidWorld::set_block(
                         &mut world,
@@ -21730,8 +21860,10 @@ impl Region {
         self.tick_block_ticks(ctx, &mut button_changed);
         // A chunk this region just took may have fluid, support or gravity cells that were
         // stopped at its edge while the neighbour was unloaded.
-        if let Some(source) = ctx.source.as_deref() {
-            self.wake_loaded_chunks(source, ctx.signals.clone());
+        if !self.pending_chunk_loads.is_empty()
+            && let Some(source) = ctx.source.as_deref()
+        {
+            self.wake_loaded_chunks(source, &ctx.signals);
         }
         let mut changed = self.tick_block_updates(ctx);
         changed.extend(button_changed);
@@ -21870,10 +22002,12 @@ impl Region {
         // Vanilla `FireBlock.tick` runs on scheduled ticks and changes blocks through the same
         // neighbor-update path as any other block change.
         let mut fire_changed = Vec::new();
-        if let Some(source) = ctx.source.as_deref() {
+        if self.fire.is_empty() {
+            self.fire.advance_clock();
+        } else if let Some(source) = ctx.source.as_deref() {
             let mut world =
                 super::fluid::RegionFluidWorld::new(source, &self.held_chunks, &ctx.tracking)
-                    .with_signals(ctx.signals.clone())
+                    .with_signals(&ctx.signals)
                     .with_ticking(&self.ticking);
             self.fire.tick(
                 &mut world,
@@ -23068,11 +23202,24 @@ impl Region {
                                 .is_some_and(|m| !m.is_dead() && m.kind == mob::MobKind::Creaking)
                         });
                         if !has_creaking {
-                            self.entities.insert(mob::new_mob(
+                            let mut creaking = mob::new_mob(
                                 mob::MobKind::Creaking,
                                 ferrite_math::Vec3::new(cx, cy, cz),
                                 &mut self.rng,
-                            ));
+                            );
+                            if let Some(m) = creaking.data.mob.as_mut() {
+                                m.home_heart = Some(pos);
+                            }
+                            self.entities.insert(creaking);
+                        }
+                    } else if !awake {
+                        for key in self.entities.keys().to_vec() {
+                            if mob::state(&self.entities, key).is_some_and(|m| {
+                                m.kind == mob::MobKind::Creaking && m.home_heart == Some(pos)
+                            }) && let Some(flags) = self.entities.flags_mut(key)
+                            {
+                                flags.set(ferrite_entity::Flags::REMOVED, true);
+                            }
                         }
                     }
                 }
@@ -31732,7 +31879,7 @@ mod neighbor_ownership_tests {
         region.schedule_fluid((8, 65, 8));
         set_ticking(&mut region, (40, 40));
         for _ in 0..30 {
-            region.tick_fluids(&source, &tracking, signals.clone(), true, false);
+            region.tick_fluids(&source, &tracking, &signals, true, false);
         }
         assert_eq!(
             ferrite_fluid::fluid_state(source.block(9, 65, 8).unwrap()).kind,
@@ -31741,7 +31888,7 @@ mod neighbor_ownership_tests {
         );
         set_ticking(&mut region, (0, 0));
         for _ in 0..30 {
-            region.tick_fluids(&source, &tracking, signals.clone(), true, false);
+            region.tick_fluids(&source, &tracking, &signals, true, false);
         }
         assert_eq!(
             ferrite_fluid::fluid_state(source.block(9, 65, 8).unwrap()).kind,
@@ -31864,7 +32011,7 @@ mod neighbor_ownership_tests {
         let started = std::time::Instant::now();
         let mut passes = 0;
         while !region.pending_chunk_loads.is_empty() {
-            region.wake_loaded_chunks(&source, signals.clone());
+            region.wake_loaded_chunks(&source, &signals);
             passes += 1;
         }
         let elapsed = started.elapsed();
@@ -31888,7 +32035,7 @@ mod neighbor_ownership_tests {
         let mut region = Region::default();
         region.hold_chunk(ChunkPos(0, 0));
         let (signals, _rx) = tokio::sync::mpsc::unbounded_channel();
-        region.wake_loaded_chunks(&source, signals);
+        region.wake_loaded_chunks(&source, &signals);
         assert_eq!(source.block(16, 65, 0), None, "east chunk is unloaded");
 
         loop {
@@ -31902,10 +32049,10 @@ mod neighbor_ownership_tests {
         source.set_block(16, 65, 0, air).unwrap();
         region.hold_chunk(ChunkPos(1, 0));
         let (signals, _rx) = tokio::sync::mpsc::unbounded_channel();
-        region.wake_loaded_chunks(&source, signals.clone());
+        region.wake_loaded_chunks(&source, &signals);
         let tracking = Arc::new(Mutex::new(HashMap::new()));
         for _ in 0..4 {
-            region.tick_fluids(&source, &tracking, signals.clone(), true, false);
+            region.tick_fluids(&source, &tracking, &signals, true, false);
         }
         assert_eq!(
             ferrite_fluid::fluid_state(source.block(16, 65, 0).unwrap()).kind,
@@ -31942,7 +32089,7 @@ mod neighbor_ownership_tests {
         for _ in 0..8 {
             // The world loop ticks fluids after the region tick (`game/mod.rs`).
             region.tick(&ctx);
-            region.tick_fluids(&source, &ctx.tracking, ctx.signals.clone(), true, false);
+            region.tick_fluids(&source, &ctx.tracking, &ctx.signals, true, false);
         }
         assert_eq!(
             ferrite_fluid::fluid_state(source.block(16, 65, 0).unwrap()).kind,
@@ -31969,14 +32116,14 @@ mod neighbor_ownership_tests {
         let mut region = Region::default();
         region.hold_chunk(ChunkPos(0, 0));
         let (signals, _rx) = tokio::sync::mpsc::unbounded_channel();
-        region.wake_loaded_chunks(&source, signals);
+        region.wake_loaded_chunks(&source, &signals);
         region.hold_chunk(ChunkPos(1, 0));
         let (signals, _rx) = tokio::sync::mpsc::unbounded_channel();
-        region.wake_loaded_chunks(&source, signals.clone());
+        region.wake_loaded_chunks(&source, &signals);
 
         let tracking = Arc::new(Mutex::new(HashMap::new()));
         let mut world =
-            RegionFluidWorld::new(&source, &region.held_chunks, &tracking).with_signals(signals);
+            RegionFluidWorld::new(&source, &region.held_chunks, &tracking).with_signals(&signals);
         let mut removed = Vec::new();
         region.updates.apply(&mut world, &mut removed);
         assert!(
@@ -32006,7 +32153,7 @@ mod neighbor_ownership_tests {
         let mut region = Region::default();
         region.hold_chunk(ChunkPos(0, 0));
         let (signals, _rx) = tokio::sync::mpsc::unbounded_channel();
-        region.wake_loaded_chunks(&source, signals);
+        region.wake_loaded_chunks(&source, &signals);
         assert!(
             region.fluid_ticks.contains((4, 70, 4)),
             "water above open air was not scheduled"
@@ -32026,7 +32173,7 @@ mod neighbor_ownership_tests {
         let mut east = Region::default();
         east.hold_chunk(ChunkPos(1, 0));
         let (signals, mut received) = tokio::sync::mpsc::unbounded_channel();
-        east.wake_loaded_chunks(&source, signals);
+        east.wake_loaded_chunks(&source, &signals);
         let mut woken = false;
         while let Ok(signal) = received.try_recv() {
             if let Signal::FluidChange { x, y, z, .. } = signal
@@ -32086,8 +32233,8 @@ mod neighbor_ownership_tests {
 
         let mut west = Region::default();
         west.hold_chunk(ChunkPos(0, 0));
-        let mut world = RegionFluidWorld::new(&source, &west.held_chunks, &tracking)
-            .with_signals(signals.clone());
+        let mut world =
+            RegionFluidWorld::new(&source, &west.held_chunks, &tracking).with_signals(&signals);
         west.updates.block_changed([15, 64, 0]);
         let mut removed = Vec::new();
         west.updates.apply(&mut world, &mut removed);
@@ -32107,7 +32254,7 @@ mod neighbor_ownership_tests {
         east.remote_block_changed(origin);
         assert_eq!(east.remote_changes, vec![[15, 64, 0]]);
         let mut world =
-            RegionFluidWorld::new(&source, &east.held_chunks, &tracking).with_signals(signals);
+            RegionFluidWorld::new(&source, &east.held_chunks, &tracking).with_signals(&signals);
         east.updates.apply(&mut world, &mut removed);
         assert_eq!(removed.len(), 1);
         assert_eq!(removed[0].0, [16, 64, 0]);
@@ -32127,7 +32274,7 @@ mod neighbor_ownership_tests {
         region.hold_chunk(ChunkPos(0, 0));
         region.hold_chunk(ChunkPos(1, 0));
         let mut world =
-            RegionFluidWorld::new(&source, &region.held_chunks, &tracking).with_signals(signals);
+            RegionFluidWorld::new(&source, &region.held_chunks, &tracking).with_signals(&signals);
         region.updates.block_changed([15, 64, 0]);
         let mut removed = Vec::new();
         region.updates.apply(&mut world, &mut removed);
@@ -32145,7 +32292,7 @@ mod neighbor_ownership_tests {
         let mut region = Region::default();
         region.hold_chunk(ChunkPos(0, 0));
         let mut world =
-            RegionFluidWorld::new(&source, &region.held_chunks, &tracking).with_signals(signals);
+            RegionFluidWorld::new(&source, &region.held_chunks, &tracking).with_signals(&signals);
         region.updates.block_changed([15, 64, 0]);
         region.updates.apply(&mut world, &mut Vec::new());
         assert!(received.try_recv().is_err());

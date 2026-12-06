@@ -819,6 +819,11 @@ enum Kind {
         charge_count: i32,
         amount_per_charge: i32,
         spread_attempts: i32,
+        growth_rounds: i32,
+        spread_rounds: i32,
+        catalyst_chance: f32,
+        extra_rare_growths_min: i32,
+        extra_rare_growths_max: i32,
     },
     Speleothem(Box<Speleothem>),
     SpeleothemCluster(Box<SpeleothemCluster>),
@@ -2164,11 +2169,34 @@ fn parse_kind(data_root: &Path, value: &Value) -> Option<Kind> {
                 .collect();
             (!subs.is_empty()).then_some(Kind::Overlay(subs))
         }
-        "sculk_patch" => Some(Kind::SculkPatch {
-            charge_count: value["charge_count"].as_i64().unwrap_or(10) as i32,
-            amount_per_charge: value["amount_per_charge"].as_i64().unwrap_or(32) as i32,
-            spread_attempts: value["spread_attempts"].as_i64().unwrap_or(64) as i32,
-        }),
+        "sculk_patch" => {
+            let extra = &value["extra_rare_growths"];
+            let (extra_min, extra_max) = if let Some(n) = extra.as_i64() {
+                (n as i32, n as i32)
+            } else if let Some(obj) = extra.as_object() {
+                let min = obj
+                    .get("min_inclusive")
+                    .and_then(|v| v.as_i64())
+                    .unwrap_or(0) as i32;
+                let max = obj
+                    .get("max_inclusive")
+                    .and_then(|v| v.as_i64())
+                    .unwrap_or(min as i64) as i32;
+                (min, max.max(min))
+            } else {
+                (0, 0)
+            };
+            Some(Kind::SculkPatch {
+                charge_count: value["charge_count"].as_i64().unwrap_or(10) as i32,
+                amount_per_charge: value["amount_per_charge"].as_i64().unwrap_or(32) as i32,
+                spread_attempts: value["spread_attempts"].as_i64().unwrap_or(64) as i32,
+                growth_rounds: value["growth_rounds"].as_i64().unwrap_or(0) as i32,
+                spread_rounds: value["spread_rounds"].as_i64().unwrap_or(1) as i32,
+                catalyst_chance: value["catalyst_chance"].as_f64().unwrap_or(0.5) as f32,
+                extra_rare_growths_min: extra_min,
+                extra_rare_growths_max: extra_max,
+            })
+        }
         "speleothem" => Some(Kind::Speleothem(Box::new(Speleothem {
             blocks: speleothem_blocks(value)?,
             chance_of_taller_generation: value["chance_of_taller_generation"]
@@ -3127,10 +3155,19 @@ impl World<'_> {
                     charge_count,
                     amount_per_charge,
                     spread_attempts,
+                    growth_rounds,
+                    spread_rounds,
+                    catalyst_chance,
+                    extra_rare_growths_min,
+                    extra_rare_growths_max,
                 } => self.place_sculk_patch(
                     *charge_count,
                     *amount_per_charge,
                     *spread_attempts,
+                    *growth_rounds,
+                    *spread_rounds,
+                    *catalyst_chance,
+                    (*extra_rare_growths_min, *extra_rare_growths_max),
                     random,
                     pos,
                 ),
@@ -5623,12 +5660,58 @@ impl World<'_> {
         false
     }
 
-    /// `SculkPatchFeature.place`: replaces nearby stone/deepslate with `sculk` around `origin`.
+    fn is_air_state(st: u16) -> bool {
+        ferrite_data::blocks::state(st).is_some_and(|(name, _)| {
+            matches!(
+                name,
+                "minecraft:air" | "minecraft:cave_air" | "minecraft:void_air"
+            )
+        })
+    }
+
+    /// `SculkPatchFeature.canSpreadFrom`: origin must be air/water/sculk_vein and touch a solid face.
+    fn can_spread_sculk_from(&self, origin: [i32; 3], vein: u16) -> bool {
+        let Some(origin_st) = self.block_at(origin[0], origin[1], origin[2]) else {
+            return false;
+        };
+        let origin_open = Self::is_air_state(origin_st)
+            || origin_st == vein
+            || ferrite_data::blocks::state(origin_st)
+                .is_some_and(|(name, _)| name == "minecraft:water");
+        if !origin_open {
+            return false;
+        }
+        for [dx, dy, dz] in [
+            [1, 0, 0],
+            [-1, 0, 0],
+            [0, 1, 0],
+            [0, -1, 0],
+            [0, 0, 1],
+            [0, 0, -1],
+        ] {
+            if let Some(st) = self.block_at(origin[0] + dx, origin[1] + dy, origin[2] + dz)
+                && !Self::is_air_state(st)
+                && ferrite_data::block_props::get(st).can_occlude
+            {
+                return true;
+            }
+        }
+        false
+    }
+
+    /// `SculkPatchFeature.place`: honors `canSpreadFrom`, `growth_rounds`, `spread_rounds`,
+    /// `#sculk_replaceable_world_gen`, `sculk_vein`, `sculk_sensor`, `sculk_shrieker[can_summon=true]`,
+    /// `extra_rare_growths`, and `catalyst_chance`.
+    #[allow(clippy::too_many_arguments)]
     fn place_sculk_patch(
         &mut self,
         charge_count: i32,
         amount_per_charge: i32,
         spread_attempts: i32,
+        growth_rounds: i32,
+        spread_rounds: i32,
+        catalyst_chance: f32,
+        extra_rare_growths: (i32, i32),
         random: &mut WorldgenRandom,
         origin: [i32; 3],
     ) {
@@ -5636,19 +5719,119 @@ impl World<'_> {
         if sculk == 0 {
             return;
         }
-        let total = (charge_count * amount_per_charge / 8).min(spread_attempts * 2);
-        let rad = 5;
-        for _ in 0..total {
-            let dx = random.next_i32_bound(rad * 2 + 1) - rad;
-            let dy = random.next_i32_bound(5) - 2;
-            let dz = random.next_i32_bound(rad * 2 + 1) - rad;
-            let p = [origin[0] + dx, origin[1] + dy, origin[2] + dz];
-            if let Some(st) = self.block_at(p[0], p[1], p[2])
-                && Self::tag_has("minecraft:sculk_replaceable", st)
-                && self.adjacent_to_air(p[0], p[1], p[2])
-                && let Some(at) = self.index(p[0], p[1], p[2])
+        let vein_down = ferrite_data::blocks::state_id(
+            "minecraft:sculk_vein",
+            &[
+                ("down", "true"),
+                ("east", "false"),
+                ("north", "false"),
+                ("south", "false"),
+                ("up", "false"),
+                ("waterlogged", "false"),
+                ("west", "false"),
+            ],
+        )
+        .or_else(|| ferrite_data::blocks::default_state("minecraft:sculk_vein"))
+        .unwrap_or(0);
+        let sensor = ferrite_data::blocks::default_state("minecraft:sculk_sensor").unwrap_or(0);
+        let shrieker = ferrite_data::blocks::state_id(
+            "minecraft:sculk_shrieker",
+            &[
+                ("can_summon", "true"),
+                ("shrieking", "false"),
+                ("waterlogged", "false"),
+            ],
+        )
+        .or_else(|| ferrite_data::blocks::default_state("minecraft:sculk_shrieker"))
+        .unwrap_or(0);
+        let catalyst = ferrite_data::blocks::default_state("minecraft:sculk_catalyst").unwrap_or(0);
+
+        if !self.can_spread_sculk_from(origin, vein_down) {
+            return;
+        }
+        let total_rounds = (growth_rounds.max(0) + spread_rounds.max(0)).max(1);
+        let is_replaceable = |st: u16| {
+            Self::tag_has("minecraft:sculk_replaceable_world_gen", st)
+                || Self::tag_has("minecraft:sculk_replaceable", st)
+        };
+        let mut placed_sculk: Vec<[i32; 3]> = Vec::new();
+        for round in 0..total_rounds {
+            let is_growth_round = round < growth_rounds.max(0);
+            let mut cursors: Vec<([i32; 3], i32)> = (0..charge_count.max(1))
+                .map(|_| (origin, amount_per_charge.max(1)))
+                .collect();
+            for _ in 0..spread_attempts.max(1) {
+                let mut any_active = false;
+                for (cur, charge) in &mut cursors {
+                    if *charge <= 0 {
+                        continue;
+                    }
+                    any_active = true;
+                    let nx = cur[0] + random.next_i32_bound(3) - 1;
+                    let ny = cur[1] + random.next_i32_bound(3) - 1;
+                    let nz = cur[2] + random.next_i32_bound(3) - 1;
+                    let next = [nx, ny, nz];
+                    if let Some(st) = self.block_at(nx, ny, nz) {
+                        if is_replaceable(st) && self.adjacent_to_air(nx, ny, nz) {
+                            self.set_world_block(nx, ny, nz, sculk);
+                            placed_sculk.push(next);
+                            *cur = next;
+                            *charge -= 1;
+                            if let Some(above) = self.block_at(nx, ny + 1, nz)
+                                && Self::is_air_state(above)
+                            {
+                                if is_growth_round {
+                                    let roll = random.next_i32_bound(11);
+                                    if roll == 0 && shrieker != 0 {
+                                        self.set_world_block(nx, ny + 1, nz, shrieker);
+                                    } else if roll <= 2 && sensor != 0 {
+                                        self.set_world_block(nx, ny + 1, nz, sensor);
+                                    } else if vein_down != 0 && random.next_i32_bound(3) == 0 {
+                                        self.set_world_block(nx, ny + 1, nz, vein_down);
+                                    }
+                                } else if vein_down != 0 && random.next_i32_bound(3) == 0 {
+                                    self.set_world_block(nx, ny + 1, nz, vein_down);
+                                }
+                            }
+                        } else if st == sculk || Self::is_air_state(st) {
+                            *cur = next;
+                        }
+                    }
+                }
+                if !any_active {
+                    break;
+                }
+            }
+        }
+
+        if extra_rare_growths.1 > 0 && shrieker != 0 && !placed_sculk.is_empty() {
+            let span = (extra_rare_growths.1 - extra_rare_growths.0).max(0) + 1;
+            let extra_count = extra_rare_growths.0 + random.next_i32_bound(span);
+            for _ in 0..extra_count.max(0) {
+                let p = placed_sculk[random.next_i32_bound(placed_sculk.len() as i32) as usize];
+                if self
+                    .block_at(p[0], p[1] + 1, p[2])
+                    .is_some_and(Self::is_air_state)
+                {
+                    self.set_world_block(p[0], p[1] + 1, p[2], shrieker);
+                }
+            }
+        }
+
+        if catalyst != 0 && random.next_f32() < catalyst_chance {
+            if let Some(st) = self.block_at(origin[0], origin[1] - 1, origin[2])
+                && st == sculk
+                && self
+                    .block_at(origin[0], origin[1], origin[2])
+                    .is_some_and(Self::is_air_state)
             {
-                self.blocks[at] = sculk;
+                self.set_world_block(origin[0], origin[1], origin[2], catalyst);
+            } else if let Some(&p) = placed_sculk.first()
+                && self
+                    .block_at(p[0], p[1] + 1, p[2])
+                    .is_some_and(Self::is_air_state)
+            {
+                self.set_world_block(p[0], p[1] + 1, p[2], catalyst);
             }
         }
     }
@@ -10758,6 +10941,94 @@ mod tests {
                 7,
             )
             .is_empty()
+        );
+    }
+
+    #[test]
+    fn sculk_patch_honors_can_spread_from_growth_rounds_veins_and_shrieker() {
+        let air = ferrite_data::blocks::default_state("minecraft:air").unwrap();
+        let deepslate = ferrite_data::blocks::default_state("minecraft:deepslate").unwrap();
+        let sculk = ferrite_data::blocks::default_state("minecraft:sculk").unwrap();
+        let shrieker = ferrite_data::blocks::state_id(
+            "minecraft:sculk_shrieker",
+            &[
+                ("can_summon", "true"),
+                ("shrieking", "false"),
+                ("waterlogged", "false"),
+            ],
+        )
+        .unwrap();
+        let min_y = 0;
+        let height = 16;
+        let mut blocks = vec![air; 16 * 16 * height as usize];
+        // Solid deepslate floor at y=0..=5, open air at y=6..15.
+        for y in 0..=5 {
+            for z in 0..16 {
+                for x in 0..16 {
+                    let idx = (y as usize) * 256 + (z as usize) * 16 + (x as usize);
+                    blocks[idx] = deepslate;
+                }
+            }
+        }
+        struct EmptyHost;
+        impl Host for EmptyHost {
+            fn ocean_floor(&self, _: (i32, i32), _: i32, _: i32) -> i32 {
+                0
+            }
+            fn block(&self, _: i32, _: i32, _: i32) -> Option<u16> {
+                None
+            }
+            fn biome(&self, _: i32, _: i32, _: i32) -> String {
+                "minecraft:deep_dark".to_owned()
+            }
+        }
+        let mut rng = WorldgenRandom::new(42);
+        let mut scratch = Scratch::default();
+        let climates = HashMap::new();
+        let mut overlay = HashMap::new();
+        {
+            let mut world = World {
+                seed: 42,
+                chunk: (0, 0),
+                origin: (0, 0),
+                min_y,
+                depth: height,
+                blocks: &mut blocks,
+                host: &EmptyHost,
+                frozen: None,
+                scratch: &mut scratch,
+                climates: &climates,
+                overlay: &mut overlay,
+            };
+            // Floating air at y=10 cannot spread (no solid neighbor).
+            world.place_sculk_patch(10, 32, 64, 1, 1, 0.5, (1, 2), &mut rng, [8, 10, 8]);
+        }
+        assert!(
+            !blocks.contains(&sculk),
+            "sculk_patch must not spread when canSpreadFrom is false"
+        );
+
+        // Origin at y=6 touches deepslate floor at y=5.
+        {
+            let mut world = World {
+                seed: 42,
+                chunk: (0, 0),
+                origin: (0, 0),
+                min_y,
+                depth: height,
+                blocks: &mut blocks,
+                host: &EmptyHost,
+                frozen: None,
+                scratch: &mut scratch,
+                climates: &climates,
+                overlay: &mut overlay,
+            };
+            world.place_sculk_patch(10, 32, 64, 1, 1, 0.5, (2, 2), &mut rng, [8, 6, 8]);
+        }
+        assert!(blocks.contains(&sculk), "sculk_patch must place sculk");
+        assert!(
+            blocks.contains(&shrieker),
+            "sculk_patch with growth_rounds/extra_rare_growths must place sculk_shrieker[can_summon=true]"
         );
     }
 }

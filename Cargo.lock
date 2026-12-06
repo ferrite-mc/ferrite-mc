@@ -1218,6 +1218,7 @@ version = "0.5.2"
 dependencies = [
  "ferrite-item",
  "ferrite-nbt",
+ "ferrite-text",
 ]
 
 [[package]]

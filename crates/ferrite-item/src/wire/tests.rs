@@ -292,7 +292,7 @@ fn sample_payload(id: u16) -> Vec<u8> {
             vi(1),
         ]),
         ids::BASE_COLOR => vi(1),
-        ids::POT_DECORATIONS => cat([vi(1), vi(1)]),
+        ids::POT_DECORATIONS => vec![0, 0, 0, 0],
         ids::CONTAINER => cat([vi(2), vec![0], vec![1], template()]),
         ids::BLOCK_STATE => cat([vi(1), string("a"), string("b")]),
         ids::BEES => cat([vi(1), vi(0), empty_nbt(), vi(20), vi(0)]),
@@ -1019,4 +1019,76 @@ fn trim_and_lodestone_tracker_decode_typed_round_trip() {
         decoded_compass.components.get(ids::LODESTONE_TRACKER),
         compass.components.get(ids::LODESTONE_TRACKER)
     );
+}
+
+#[test]
+fn opaque_gameplay_components_encode_and_decode_on_wire() {
+    use ferrite_nbt::{Compound, List, Tag};
+
+    let mut exp = Compound::new();
+    exp.insert("shape".into(), Tag::String("star".into()));
+    exp.insert("colors".into(), Tag::IntArray(vec![0xFF0000]));
+    exp.insert("has_trail".into(), Tag::Byte(1));
+    let mut star = ItemStack::from_name("minecraft:firework_star").unwrap();
+    star.components.insert(
+        ids::FIREWORK_EXPLOSION,
+        Component::Opaque(Tag::Compound(exp.clone())),
+    );
+    let wire = star.encode_network().unwrap();
+    assert!(ItemStack::decode_network(&wire).is_ok());
+
+    let mut fw = Compound::new();
+    fw.insert("flight_duration".into(), Tag::Int(2));
+    fw.insert("explosions".into(), Tag::List(List::Compound(vec![exp])));
+    let mut rocket = ItemStack::from_name("minecraft:firework_rocket").unwrap();
+    rocket
+        .components
+        .insert(ids::FIREWORKS, Component::Opaque(Tag::Compound(fw)));
+    assert!(ItemStack::decode_network(&rocket.encode_network().unwrap()).is_ok());
+
+    let mut shield = ItemStack::from_name("minecraft:shield").unwrap();
+    shield.components.insert(
+        ids::BASE_COLOR,
+        Component::Opaque(Tag::String("blue".into())),
+    );
+    assert!(ItemStack::decode_network(&shield.encode_network().unwrap()).is_ok());
+
+    let mut bottle = ItemStack::from_name("minecraft:ominous_bottle").unwrap();
+    bottle.components.insert(
+        ids::OMINOUS_BOTTLE_AMPLIFIER,
+        Component::Opaque(Tag::Int(3)),
+    );
+    assert!(ItemStack::decode_network(&bottle.encode_network().unwrap()).is_ok());
+
+    let mut bs = Compound::new();
+    bs.insert("honey_level".into(), Tag::String("5".into()));
+    let mut hive = ItemStack::from_name("minecraft:beehive").unwrap();
+    hive.components
+        .insert(ids::BLOCK_STATE, Component::Opaque(Tag::Compound(bs)));
+    assert!(ItemStack::decode_network(&hive.encode_network().unwrap()).is_ok());
+
+    let mut head = ItemStack::from_name("minecraft:player_head").unwrap();
+    head.components.insert(
+        ids::NOTE_BLOCK_SOUND,
+        Component::Opaque(Tag::String("minecraft:entity.ender_dragon.ambient".into())),
+    );
+    assert!(ItemStack::decode_network(&head.encode_network().unwrap()).is_ok());
+
+    let mut effect = Compound::new();
+    effect.insert("id".into(), Tag::String("minecraft:night_vision".into()));
+    effect.insert("duration".into(), Tag::Int(100));
+    let mut stew = ItemStack::from_name("minecraft:suspicious_stew").unwrap();
+    stew.components.insert(
+        ids::SUSPICIOUS_STEW_EFFECTS,
+        Component::Opaque(Tag::List(List::Compound(vec![effect]))),
+    );
+    assert!(ItemStack::decode_network(&stew.encode_network().unwrap()).is_ok());
+
+    // 4 fixed optional templates for POT_DECORATIONS (one present brick, 3 absent)
+    let mut pot_bytes = Vec::new();
+    pot_bytes.push(1);
+    pot_bytes.extend_from_slice(&template());
+    pot_bytes.extend_from_slice(&[0, 0, 0]);
+    let pot = stack_with_raw(ids::POT_DECORATIONS, pot_bytes);
+    assert!(ItemStack::decode_network(&pot.encode_network().unwrap()).is_ok());
 }

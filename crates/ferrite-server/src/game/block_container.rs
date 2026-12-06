@@ -815,9 +815,9 @@ mod tests {
     async fn editing_one_slot_keeps_the_unsendable_components_of_the_others() {
         let source = loaded().await;
         source.set_block(6, 70, 6, state("chest", &[])).unwrap();
-        let mut special = ItemStack::from_name("firework_star").unwrap();
+        let mut special = ItemStack::from_name("beehive").unwrap();
         special.components.insert_opaque(
-            ferrite_item::component_ids::FIREWORK_EXPLOSION,
+            ferrite_item::component_ids::BEES,
             Tag::Compound(Compound::new()),
         );
         assert!(
