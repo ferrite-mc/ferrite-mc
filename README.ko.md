@@ -6,7 +6,7 @@
   <a href="https://github.com/ferrite-mc/ferrite-mc/releases"><img src="https://img.shields.io/badge/release-v1.0.1-e11d48?style=flat-square" alt="v1.0.1"></a>
   <a href="https://www.rust-lang.org"><img src="https://img.shields.io/badge/Rust-Edition%202024-3f3f46?style=flat-square&logo=rust&logoColor=white" alt="Rust Edition 2024"></a>
   <a href="https://minecraft.net"><img src="https://img.shields.io/badge/Minecraft-26.3%20%C2%B7%20Proto%20777-3f3f46?style=flat-square" alt="Minecraft 26.3, 프로토콜 777"></a>
-  <a href="#워크스페이스-27개-크레이트"><img src="https://img.shields.io/badge/workspace-27%20crates-3f3f46?style=flat-square" alt="27개 워크스페이스 크레이트"></a>
+  <a href="#워크스페이스-28개-크레이트"><img src="https://img.shields.io/badge/workspace-28%20crates-3f3f46?style=flat-square" alt="28개 워크스페이스 크레이트"></a>
   <a href="crates/ferrite-server/ui"><img src="https://img.shields.io/badge/Windows-Tauri%202-3f3f46?style=flat-square" alt="Windows 데스크톱 앱"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0--or--later-3f3f46?style=flat-square" alt="GPL-3.0-or-later"></a>
 </p>
@@ -18,7 +18,7 @@
   <a href="#아키텍처">아키텍처</a> ·
   <a href="#바닐라-패리티">바닐라 패리티</a> ·
   <a href="#빠른-시작-및-배포">빠른 시작</a> ·
-  <a href="#워크스페이스-27개-크레이트">크레이트</a> ·
+  <a href="#워크스페이스-28개-크레이트">크레이트</a> ·
   <a href="docs/README.md">문서</a> ·
   <a href="README.md">English</a>
 </p>
@@ -313,14 +313,14 @@ flowchart LR
 ### 요구 사항
 
 - **Rust stable** (Edition 2024)
-- **Python 3** + **Java 25** (최초 1회 바닐라 26.3 데이터 로컬 추출용)
+- **Java 25 JDK** (최초 1회 `ferrite-fetch`로 바닐라 26.3 데이터 로컬 추출용)
 - **WebView2** (Windows GUI 전용, `--headless` 및 Linux 불필요)
 
 ### 소스에서 실행
 
 ```sh
 source tools/env.sh                          # Linux / Git Bash  (PowerShell: . .\tools\env.ps1)
-python tools/fetch_vanilla.py                # 26.3 바닐라 데이터 로컬 추출 (최초 1회)
+cargo run -p ferrite-fetch                   # 26.3 바닐라 데이터 로컬 추출 (최초 1회)
 cargo run --release -p ferrite-server -- --headless --storage fworld --lighting-pool
 ```
 
@@ -373,13 +373,13 @@ Linux 서버용 보안 강화 유닛 파일은 [`deploy/ferrite.service`](deploy
 
 ---
 
-## 워크스페이스 (27개 크레이트)
+## 워크스페이스 (28개 크레이트)
 
 | 계층 | 크레이트 | 역할 |
 |---|---|---|
 | **프로토콜·네트워크** | `ferrite-protocol`, `ferrite-net`, `ferrite-text` | 26.3/777 패킷 코덱, 프레이밍, CFB8 암호화, `SharedFrame`, 라이터 오프로드, 속도 제한, 텍스트 컴포넌트 |
 | **리전 코어** | `ferrite-region`, `ferrite-math` | Folia 스타일 리저나이저, 병렬 리전 스케줄러, AABB/벡터/레이캐스트 수학 |
-| **월드·월드젠** | `ferrite-world`, `ferrite-worldgen`, `ferrite-light`, `ferrite-nbt`, `ferrite-data` | 청크, `.fworld`/Anvil IO, SIMD 밀도/바이옴/구조물, 병렬 라이팅 풀, NBT/SNBT, 바닐라 26.3 데이터 테이블 |
+| **월드·월드젠** | `ferrite-world`, `ferrite-worldgen`, `ferrite-light`, `ferrite-nbt`, `ferrite-data`, `ferrite-fetch` | 청크, `.fworld`/Anvil IO, SIMD 밀도/바이옴/구조물, 병렬 라이팅 풀, NBT/SNBT, 바닐라 26.3 데이터 테이블·순수 Rust 추출기 |
 | **게임플레이** | `ferrite-entity`, `ferrite-fluid`, `ferrite-inventory`, `ferrite-item`, `ferrite-recipe`, `ferrite-loot` | 몹·AI, 유체, 컨테이너 메뉴, 아이템 컴포넌트·와이어 코덱, 조합법, 전리품 테이블 |
 | **명령·운영** | `ferrite-command`, `ferrite-admin`, `ferrite-profiler`, `ferrite-config`, `ferrite-console` | Brigadier 디스패처, 게임 규칙, 밴/OP/화이트리스트, `/tps`/`/mspt`/플레임그래프, TOML 설정, 콘솔 |
 | **플러그인** | `ferrite-plugin-host`, `ferrite-jvm`, `ferrite-dynamic-plugins`, `ferrite-plugin-convert`, `ferrite-plugin-meta` | 임베디드 JVM Paper/Spigot 호스트, JNI 브리지, C-ABI v2 네이티브 로더, `.jar` 바이트코드 변환기, 메타데이터 |

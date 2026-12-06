@@ -1206,6 +1206,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "ferrite-fetch"
+version = "1.0.1"
+dependencies = [
+ "anyhow",
+ "ferrite-protocol",
+ "flate2",
+ "reqwest 0.12.28",
+ "serde",
+ "sha1",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
+]
+
+[[package]]
 name = "ferrite-fluid"
 version = "1.0.1"
 dependencies = [
@@ -1394,6 +1409,7 @@ dependencies = [
  "ferrite-data",
  "ferrite-dynamic-plugins",
  "ferrite-entity",
+ "ferrite-fetch",
  "ferrite-fluid",
  "ferrite-inventory",
  "ferrite-item",

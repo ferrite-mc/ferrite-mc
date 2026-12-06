@@ -7,7 +7,7 @@
 //! NBT into `defaults.nbt`, which the generated `items.rs` embeds with `include_bytes!`, so the
 //! crate parses no JSON at runtime.
 //!
-//! The vanilla data is produced by `python tools/fetch_vanilla.py`; this script only reads it
+//! The vanilla data is produced by `cargo run -p ferrite-fetch`; this script only reads it
 //! and fails with a pointer to that command when it is missing.
 
 use std::collections::BTreeMap;
@@ -174,7 +174,7 @@ fn gen_wire_registries(registry: &serde_json::Value, enchantment_dir: &Path) -> 
 fn missing(path: &Path) -> ! {
     panic!(
         "vanilla data for Minecraft {VERSION} is missing at {}\n\
-         run `python tools/fetch_vanilla.py` in the workspace root to generate it",
+         run `cargo run -p ferrite-fetch` in the workspace root to generate it",
         path.display()
     )
 }

@@ -20,7 +20,7 @@ cargo fmt --all
 
 ## Vanilla data
 
-`python tools/fetch_vanilla.py` downloads the 26.3 server jar and runs its data generator
+`cargo run -p ferrite-fetch` downloads the 26.3 server jar and runs its data generator
 into `vanilla/26.3/generated/` (`reports/packets.json`, `reports/blocks.json`,
 `reports/registries.json`, `data/minecraft/**`). It needs Java 25:
 `JAVA_HOME="C:/Program Files/Eclipse Adoptium/jdk-25.0.5.8-hotspot"`.

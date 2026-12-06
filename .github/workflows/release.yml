@@ -69,15 +69,15 @@ jobs:
         uses: actions/cache@v4
         with:
           path: vanilla
-          key: vanilla-release-${{ runner.os }}-${{ hashFiles('tools/fetch_vanilla.py', 'tools/extractor/**') }}
+          key: vanilla-release-${{ runner.os }}-${{ hashFiles('crates/ferrite-fetch/**', 'tools/extractor/**') }}
 
       - name: Fetch vanilla data
-        run: ${{ matrix.python }} tools/fetch_vanilla.py
+        run: cargo run -p ferrite-fetch
 
-      - name: Build converters
+      - name: Build converters & fetcher
         env:
           RUSTUP_TOOLCHAIN: ${{ matrix.toolchain }}
-        run: cargo build --release -p ferrite-world -p ferrite-plugin-convert --bin ferrite-convert --bin ferrite-plugin-convert
+        run: cargo build --release -p ferrite-world -p ferrite-plugin-convert -p ferrite-fetch --bin ferrite-convert --bin ferrite-plugin-convert --bin ferrite-fetch
 
       - name: Build benchmark harness
         env:
@@ -120,13 +120,13 @@ jobs:
           TAG="${{ github.event.inputs.tag || github.ref_name }}"
           mkdir -p package/tools/extractor
           cp target/release/ferrite-server package/
+          cp target/release/ferrite-fetch package/
           cp target/release/ferrite-convert package/
           cp target/release/ferrite-plugin-convert package/
           cp target/release/examples/bots package/ferrite-bench
           cp target/release/ferrite-convert "ferrite-convert-${TAG}-ubuntu-x86_64"
           cp target/release/examples/bots "ferrite-bench-${TAG}-ubuntu-x86_64"
           cp LICENSE NOTICE.md ferrite.toml.example package/
-          cp tools/fetch_vanilla.py package/tools/
           cp tools/extractor/*.java package/tools/extractor/
           cat > package/START-HERE.txt <<'EOF'
           Ferrite — Ubuntu x86_64 portable build
@@ -134,7 +134,7 @@ jobs:
           Run ./ferrite-server --headless from a Ferrite working directory.
           On first launch after setting eula=true, Ferrite automatically downloads
           the official Minecraft 26.3 server jar and extracts vanilla/26.3/generated/
-          if Java 25 JDK is installed (or you can run python3 tools/fetch_vanilla.py).
+          if Java 25 JDK is installed (or run ./ferrite-fetch manually).
 
           World maintenance (Anvil .mca <-> .fworld FWRD v3):
             ./ferrite-convert anvil-to-fworld <world_dir> <world.fworld>
@@ -198,13 +198,13 @@ jobs:
           $tag = "${{ github.event.inputs.tag || github.ref_name }}"
           New-Item -ItemType Directory -Force package/tools/extractor | Out-Null
           Copy-Item target/release/ferrite-server.exe package/
+          Copy-Item target/release/ferrite-fetch.exe package/
           Copy-Item target/release/ferrite-convert.exe package/
           Copy-Item target/release/ferrite-plugin-convert.exe package/
           Copy-Item target/release/examples/bots.exe package/ferrite-bench.exe
           Copy-Item target/release/ferrite-convert.exe "ferrite-convert-$tag-windows-x86_64.exe"
           Copy-Item target/release/examples/bots.exe "ferrite-bench-$tag-windows-x86_64.exe"
           Copy-Item LICENSE, NOTICE.md, ferrite.toml.example package/
-          Copy-Item tools/fetch_vanilla.py package/tools/
           Copy-Item tools/extractor/*.java package/tools/extractor/
           @"
           Ferrite — Windows x64 portable build
@@ -213,7 +213,7 @@ jobs:
           ferrite-server.exe --headless for the terminal console.
           On first launch after setting eula=true, Ferrite automatically downloads
           the official Minecraft 26.3 server jar and extracts vanilla\26.3\generated\
-          if Java 25 JDK is installed (or you can run python tools\fetch_vanilla.py).
+          if Java 25 JDK is installed (or run ferrite-fetch.exe manually).
 
           World maintenance (Anvil .mca <-> .fworld FWRD v3):
             ferrite-convert.exe anvil-to-fworld <world_dir> <world.fworld>

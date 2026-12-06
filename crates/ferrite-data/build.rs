@@ -1,7 +1,7 @@
 //! Turns the vanilla data generator output in `vanilla/<version>/generated/` into static Rust
 //! tables for block states, registries, packet ids and block physics.
 //!
-//! The data is produced by `python tools/fetch_vanilla.py`; this script only reads it and
+//! The data is produced by `cargo run -p ferrite-fetch`; this script only reads it and
 //! fails with a pointer to that command when it is missing.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -111,7 +111,7 @@ fn main() {
 fn missing(path: &Path) -> ! {
     panic!(
         "vanilla data for Minecraft {VERSION} is missing at {}\n\
-         run `python tools/fetch_vanilla.py` in the workspace root to generate it",
+         run `cargo run -p ferrite-fetch` in the workspace root to generate it",
         path.display()
     )
 }

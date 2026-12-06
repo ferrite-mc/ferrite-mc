@@ -39,6 +39,7 @@ crossbeam.workspace = true
 ferrite-command = { path = "../ferrite-command" }
 ferrite-config = { path = "../ferrite-config" }
 ferrite-admin = { path = "../ferrite-admin" }
+ferrite-fetch = { path = "../ferrite-fetch" }
 ferrite-data.workspace = true
 ferrite-math = { path = "../ferrite-math" }
 ferrite-profiler = { path = "../ferrite-profiler" }

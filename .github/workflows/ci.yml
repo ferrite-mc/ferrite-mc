@@ -72,10 +72,10 @@ jobs:
         uses: actions/cache@v4
         with:
           path: vanilla
-          key: vanilla-${{ runner.os }}-${{ hashFiles('tools/fetch_vanilla.py', 'tools/make_fixture_world.py', 'tools/extractor/**') }}
+          key: vanilla-${{ runner.os }}-${{ hashFiles('crates/ferrite-fetch/**', 'tools/make_fixture_world.py', 'tools/extractor/**') }}
 
       - name: Fetch vanilla data
-        run: ${{ matrix.python }} tools/fetch_vanilla.py
+        run: cargo run -p ferrite-fetch
 
       - name: Test fixture generation helpers
         run: ${{ matrix.python }} -m unittest discover -s tools -p test_make_fixture_world.py

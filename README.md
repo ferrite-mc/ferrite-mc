@@ -6,7 +6,7 @@
   <a href="https://github.com/ferrite-mc/ferrite-mc/releases"><img src="https://img.shields.io/badge/release-v1.0.1-e11d48?style=flat-square" alt="v1.0.1"></a>
   <a href="https://www.rust-lang.org"><img src="https://img.shields.io/badge/Rust-Edition%202024-3f3f46?style=flat-square&logo=rust&logoColor=white" alt="Rust Edition 2024"></a>
   <a href="https://minecraft.net"><img src="https://img.shields.io/badge/Minecraft-26.3%20%C2%B7%20Proto%20777-3f3f46?style=flat-square" alt="Minecraft 26.3, protocol 777"></a>
-  <a href="#workspace-27-crates"><img src="https://img.shields.io/badge/workspace-27%20crates-3f3f46?style=flat-square" alt="27 workspace crates"></a>
+  <a href="#workspace-28-crates"><img src="https://img.shields.io/badge/workspace-28%20crates-3f3f46?style=flat-square" alt="28 workspace crates"></a>
   <a href="crates/ferrite-server/ui"><img src="https://img.shields.io/badge/Windows-Tauri%202-3f3f46?style=flat-square" alt="Windows desktop app"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0--or--later-3f3f46?style=flat-square" alt="GPL-3.0-or-later"></a>
 </p>
@@ -18,7 +18,7 @@
   <a href="#architecture">Architecture</a> ·
   <a href="#vanilla-parity">Vanilla Parity</a> ·
   <a href="#quick-start--deployment">Quick Start</a> ·
-  <a href="#workspace-27-crates">Crates</a> ·
+  <a href="#workspace-28-crates">Crates</a> ·
   <a href="docs/README.md">Docs</a> ·
   <a href="README.ko.md">한국어</a>
 </p>
@@ -316,14 +316,14 @@ Verified block-by-block and biome-by-biome against an official 26.3 server oracl
 ### Prerequisites
 
 - **Rust stable** (Edition 2024)
-- **Python 3** + **Java 25** (one-time local extraction of vanilla 26.3 data into `vanilla/`)
+- **Java 25 JDK** (one-time local extraction of vanilla 26.3 data into `vanilla/` via `ferrite-fetch`)
 - **WebView2** (Windows GUI only; not required for `--headless` or Linux)
 
 ### Run from source
 
 ```sh
 source tools/env.sh                          # Linux / Git Bash  (PowerShell: . .\tools\env.ps1)
-python tools/fetch_vanilla.py                # extract 26.3 data locally (first run only)
+cargo run -p ferrite-fetch                   # extract 26.3 data locally (first run only)
 cargo run --release -p ferrite-server -- --headless --storage fworld --lighting-pool
 ```
 
@@ -378,13 +378,13 @@ Copy [`ferrite.toml.example`](ferrite.toml.example) to `ferrite.toml` in your wo
 
 ---
 
-## Workspace (27 Crates)
+## Workspace (28 Crates)
 
 | Layer | Crates | Responsibility |
 |---|---|---|
 | **Protocol & Network** | `ferrite-protocol`, `ferrite-net`, `ferrite-text` | 26.3/777 packet codecs, framing, CFB8 encryption, `SharedFrame`, writer offload, rate limits, rich text components |
 | **Region Core** | `ferrite-region`, `ferrite-math` | Folia-style regionizer, parallel region schedulers, AABB/vector/raycast math |
-| **World & Generation** | `ferrite-world`, `ferrite-worldgen`, `ferrite-light`, `ferrite-nbt`, `ferrite-data` | Chunks, `.fworld`/Anvil IO, SIMD density/biomes/structures, parallel lighting pool, NBT/SNBT, vanilla 26.3 tables |
+| **World & Generation** | `ferrite-world`, `ferrite-worldgen`, `ferrite-light`, `ferrite-nbt`, `ferrite-data`, `ferrite-fetch` | Chunks, `.fworld`/Anvil IO, SIMD density/biomes/structures, parallel lighting pool, NBT/SNBT, vanilla 26.3 tables & pure-Rust fetcher |
 | **Gameplay** | `ferrite-entity`, `ferrite-fluid`, `ferrite-inventory`, `ferrite-item`, `ferrite-recipe`, `ferrite-loot` | Mobs & AI, fluids, container menus, item components & wire codecs, crafting recipes, loot tables |
 | **Commands & Ops** | `ferrite-command`, `ferrite-admin`, `ferrite-profiler`, `ferrite-config`, `ferrite-console` | Brigadier dispatcher, gamerules, bans/ops/whitelist, `/tps`/`/mspt`/flamegraphs, TOML config, console |
 | **Plugins** | `ferrite-plugin-host`, `ferrite-jvm`, `ferrite-dynamic-plugins`, `ferrite-plugin-convert`, `ferrite-plugin-meta` | Embedded JVM Paper/Spigot host, JNI bridge, C-ABI v2 native loader, `.jar` bytecode transpiler, plugin metadata |
