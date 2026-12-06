@@ -1,0 +1,595 @@
+    Finished `bench` profile [optimized] target(s) in 0.20s
+     Running unittests src/lib.rs (target/release/build/ferrite-net/e553877823737ac6/out/ferrite_net-e553877823737ac6)
+
+running 70 tests
+test cfb8::tests::aes_ni_matches_fips197 ... ignored
+test cfb8::tests::matches_reference_over_random_inputs ... ignored
+test cfb8::tests::nist_cfb8_vector ... ignored
+test chunk_tests::chunk_contains_platform_and_correct_heightmap ... ignored
+test configuration_test::configuration_sends_known_pack_and_registries ... ignored
+test encryption_tests::encrypted_login_roundtrip ... ignored
+test encryption_tests::encryption_handshake_rejects_bad_verify_token ... ignored
+test encryption_tests::minecraft_digest_vectors ... ignored
+test forwarding::tests::legacy_host_split_reads_address_uuid_and_properties ... ignored
+test forwarding::tests::legacy_host_with_invalid_address_is_rejected ... ignored
+test forwarding::tests::legacy_host_without_forwarding_data_is_none ... ignored
+test forwarding::tests::legacy_host_without_properties_is_accepted ... ignored
+test forwarding::tests::velocity_payload_tampering_is_rejected ... ignored
+test forwarding::tests::velocity_payload_with_valid_hmac_is_accepted ... ignored
+test forwarding::tests::velocity_payload_with_wrong_secret_is_rejected ... ignored
+test forwarding::tests::velocity_v3_parses_chat_signing_key ... ignored
+test forwarding::tests::velocity_version_one_payload_is_accepted ... ignored
+test game::interaction_tests::routes_interaction_packets ... ignored
+test game::interaction_tests::routes_signed_chat_and_acknowledgements ... ignored
+test game::interaction_tests::routes_survival_input_packets ... ignored
+test game::queue_tests::a_batch_is_one_message_and_releases_its_full_byte_budget ... ignored
+test game::queue_tests::a_shared_batch_is_one_message_and_releases_its_full_byte_budget ... ignored
+test game::queue_tests::queue_rejects_when_byte_budget_is_exhausted ... ignored
+test game::recipe_book_tests::change_settings_decodes ... ignored
+test game::recipe_book_tests::seen_recipe_decodes_the_display_id ... ignored
+test game_channel_tests::play_input_decodes_to_typed_event ... ignored
+test keepalive_tests::configuration_wait_sends_keepalive ... ignored
+test keepalive_tests::unanswered_keepalive_disconnects_the_client ... ignored
+test login_test::offline_login_compresses_and_sends_profile ... ignored
+test login_test::other_protocols_are_rejected_at_login ... ignored
+test login_test::velocity_forwarding_replaces_the_login_profile ... ignored
+test rate_limit::tests::a_clock_that_goes_backwards_does_not_grant_tokens ... ignored
+test rate_limit::tests::burst_passes_then_the_next_message_is_refused ... ignored
+test rate_limit::tests::chat_and_command_buckets_are_independent ... ignored
+test rate_limit::tests::default_matches_vanillas_spam_threshold ... ignored
+test rate_limit::tests::degenerate_configs_do_not_panic_or_lock_out ... ignored
+test rate_limit::tests::disabled_limits_allow_everything ... ignored
+test rate_limit::tests::ip_connection_limiter_throttles_burst_and_exempts_loopback_by_default ... ignored
+test rate_limit::tests::ip_limiter_evicts_oldest_and_keeps_its_memory_bound ... ignored
+test rate_limit::tests::ip_limiter_sweeps_stale_buckets ... ignored
+test rate_limit::tests::other_packets_are_never_limited ... ignored
+test rate_limit::tests::tokens_refill_with_time_and_cap_at_the_burst ... ignored
+test rate_limit_tests::drop_action_discards_the_excess_and_keeps_the_connection ... ignored
+test rate_limit_tests::spamming_chat_is_kicked_and_the_excess_never_reaches_the_game ... ignored
+test registry::tests::resolves_nested_and_optional_tags_and_rejects_cycles ... ignored
+test registry::tests::synchronized_registries_match_vanilla_26_3 ... ignored
+test registry_tests::vanilla_registries_and_tags_are_resolved ... ignored
+test settings::tests::ping_is_measured_from_the_keepalive_round_trip_and_smoothed ... ignored
+test settings::tests::settings_are_kept_until_forgotten ... ignored
+test settings::tests::the_virtual_host_is_the_handshake_name_and_port ... ignored
+test stats::tests::counters_accumulate_and_connections_never_underflow ... ignored
+test tests::oversized_handshake_frame_is_rejected ... ignored
+test tests::silent_client_is_disconnected_by_the_read_timeout ... ignored
+test tests::silent_configuration_client_is_disconnected_by_the_read_timeout ... ignored
+test tests::stalled_writer_overflows_budget_and_sends_timed_out_disconnect ... ignored
+test tests::status_json_reports_sample_favicon_and_secure_chat ... ignored
+test tests::status_ping_over_tcp ... ignored
+test tests::status_state_scopes_leave_to_the_session ... ignored
+test username_tests::disabling_validation_allows_special_characters_but_keeps_the_floor ... ignored
+test username_tests::login_with_a_special_name_is_refused_unless_validation_is_off ... ignored
+test username_tests::strict_validation_is_the_default ... ignored
+test validation_tests::custom_compression_level_and_offload_knobs_encode_cleanly ... ignored
+test validation_tests::offloaded_encrypted_writer_preserves_ordering_and_graceful_disconnect ... ignored
+test validation_tests::rejects_unrepresentable_compression_threshold ... ignored
+test validation_tests::serve_enforces_max_connections_and_ip_rate_limit ... ignored
+test validation_tests::shared_frame_reuses_precompressed_wire_bytes_and_falls_back_on_mismatch ... ignored
+test validation_tests::writer_propagates_io_error_on_offloaded_batch ... ignored
+test wire::tests::encrypted_stream_roundtrips_under_backpressure ... ignored
+test wire::tests::split_halves_encrypt_and_decrypt_a_batch ... ignored
+test wire::tests::vectored_write_sends_every_slice_in_order ... ignored
+
+test result: ok. 0 passed; 0 failed; 70 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running benches/cfb8.rs (target/release/build/ferrite-net/af9835b6eb587d8c/out/cfb8-af9835b6eb587d8c)
+cfb8 backend: aes-ni
+Benchmarking cfb8/65536/encrypt/reference
+Benchmarking cfb8/65536/encrypt/reference: Warming up for 3.0000 s
+
+Warning: Unable to complete 100 samples in 5.0s. You may wish to increase target time to 6.5s, enable flat sampling, or reduce sample count to 60.
+Benchmarking cfb8/65536/encrypt/reference: Collecting 100 samples in estimated 6.4925 s (5050 iterations)
+Benchmarking cfb8/65536/encrypt/reference: Analyzing
+cfb8/65536/encrypt/reference
+                        time:   [1.2903 ms 1.2974 ms 1.3051 ms]
+                        thrpt:  [47.890 MiB/s 48.172 MiB/s 48.437 MiB/s]
+Found 2 outliers among 100 measurements (2.00%)
+  2 (2.00%) high mild
+Benchmarking cfb8/65536/encrypt/current
+Benchmarking cfb8/65536/encrypt/current: Warming up for 3.0000 s
+Benchmarking cfb8/65536/encrypt/current: Collecting 100 samples in estimated 8.5034 s (10k iterations)
+Benchmarking cfb8/65536/encrypt/current: Analyzing
+cfb8/65536/encrypt/current
+                        time:   [843.52 µs 846.21 µs 849.07 µs]
+                        thrpt:  [73.610 MiB/s 73.859 MiB/s 74.094 MiB/s]
+Found 8 outliers among 100 measurements (8.00%)
+  8 (8.00%) high mild
+Benchmarking cfb8/65536/decrypt/reference
+Benchmarking cfb8/65536/decrypt/reference: Warming up for 3.0000 s
+
+Warning: Unable to complete 100 samples in 5.0s. You may wish to increase target time to 6.5s, enable flat sampling, or reduce sample count to 60.
+Benchmarking cfb8/65536/decrypt/reference: Collecting 100 samples in estimated 6.5121 s (5050 iterations)
+Benchmarking cfb8/65536/decrypt/reference: Analyzing
+cfb8/65536/decrypt/reference
+                        time:   [1.2783 ms 1.2848 ms 1.2919 ms]
+                        thrpt:  [48.377 MiB/s 48.645 MiB/s 48.895 MiB/s]
+Found 9 outliers among 100 measurements (9.00%)
+  5 (5.00%) high mild
+  4 (4.00%) high severe
+Benchmarking cfb8/65536/decrypt/current
+Benchmarking cfb8/65536/decrypt/current: Warming up for 3.0000 s
+Benchmarking cfb8/65536/decrypt/current: Collecting 100 samples in estimated 5.7064 s (35k iterations)
+Benchmarking cfb8/65536/decrypt/current: Analyzing
+cfb8/65536/decrypt/current
+                        time:   [159.54 µs 163.30 µs 167.87 µs]
+                        thrpt:  [372.31 MiB/s 382.73 MiB/s 391.76 MiB/s]
+Found 11 outliers among 100 measurements (11.00%)
+  8 (8.00%) high mild
+  3 (3.00%) high severe
+
+Benchmarking cfb8/1048576/encrypt/reference
+Benchmarking cfb8/1048576/encrypt/reference: Warming up for 3.0000 s
+Benchmarking cfb8/1048576/encrypt/reference: Collecting 100 samples in estimated 6.0345 s (300 iterations)
+Benchmarking cfb8/1048576/encrypt/reference: Analyzing
+cfb8/1048576/encrypt/reference
+                        time:   [20.163 ms 20.229 ms 20.305 ms]
+                        thrpt:  [49.249 MiB/s 49.433 MiB/s 49.596 MiB/s]
+Found 16 outliers among 100 measurements (16.00%)
+  10 (10.00%) high mild
+  6 (6.00%) high severe
+Benchmarking cfb8/1048576/encrypt/current
+Benchmarking cfb8/1048576/encrypt/current: Warming up for 3.0000 s
+Benchmarking cfb8/1048576/encrypt/current: Collecting 100 samples in estimated 5.3637 s (400 iterations)
+Benchmarking cfb8/1048576/encrypt/current: Analyzing
+cfb8/1048576/encrypt/current
+                        time:   [13.487 ms 13.521 ms 13.558 ms]
+                        thrpt:  [73.758 MiB/s 73.958 MiB/s 74.148 MiB/s]
+Found 2 outliers among 100 measurements (2.00%)
+  2 (2.00%) high mild
+Benchmarking cfb8/1048576/decrypt/reference
+Benchmarking cfb8/1048576/decrypt/reference: Warming up for 3.0000 s
+Benchmarking cfb8/1048576/decrypt/reference: Collecting 100 samples in estimated 6.2405 s (300 iterations)
+Benchmarking cfb8/1048576/decrypt/reference: Analyzing
+cfb8/1048576/decrypt/reference
+                        time:   [20.585 ms 20.689 ms 20.798 ms]
+                        thrpt:  [48.082 MiB/s 48.334 MiB/s 48.578 MiB/s]
+Benchmarking cfb8/1048576/decrypt/current
+Benchmarking cfb8/1048576/decrypt/current: Warming up for 3.0000 s
+Benchmarking cfb8/1048576/decrypt/current: Collecting 100 samples in estimated 5.0202 s (1900 iterations)
+Benchmarking cfb8/1048576/decrypt/current: Analyzing
+cfb8/1048576/decrypt/current
+                        time:   [2.5835 ms 2.6270 ms 2.6748 ms]
+                        thrpt:  [373.86 MiB/s 380.67 MiB/s 387.06 MiB/s]
+Found 9 outliers among 100 measurements (9.00%)
+  6 (6.00%) high mild
+  3 (3.00%) high severe
+
+     Running benches/rate_limit.rs (target/release/build/ferrite-net/020bf20a9691b1ae/out/rate_limit-020bf20a9691b1ae)
+Benchmarking ip_limiter/already_tracked
+Benchmarking ip_limiter/already_tracked: Warming up for 3.0000 s
+Benchmarking ip_limiter/already_tracked: Collecting 100 samples in estimated 5.0001 s (42M iterations)
+Benchmarking ip_limiter/already_tracked: Analyzing
+ip_limiter/already_tracked
+                        time:   [114.65 ns 116.43 ns 118.41 ns]
+                        thrpt:  [8.4452 Melem/s 8.5889 Melem/s 8.7222 Melem/s]
+Found 12 outliers among 100 measurements (12.00%)
+  4 (4.00%) high mild
+  8 (8.00%) high severe
+Benchmarking ip_limiter/miss_at_capacity
+Benchmarking ip_limiter/miss_at_capacity: Warming up for 3.0000 s
+Benchmarking ip_limiter/miss_at_capacity: Collecting 100 samples in estimated 5.0006 s (2.6M iterations)
+Benchmarking ip_limiter/miss_at_capacity: Analyzing
+ip_limiter/miss_at_capacity
+                        time:   [2.0209 µs 2.0482 µs 2.0792 µs]
+                        thrpt:  [480.97 Kelem/s 488.22 Kelem/s 494.83 Kelem/s]
+Found 16 outliers among 100 measurements (16.00%)
+  16 (16.00%) high mild
+
+     Running benches/writer_stage.rs (target/release/build/ferrite-net/3c135a0e4ef438cd/out/writer_stage-3c135a0e4ef438cd)
+writer stage: 4 x 64 KiB packets per connection every 50 ms, cfb8 backend aes-ni, 12 tokio workers, 12 cpus, 5 s per row
+ conns     mode     p50 us     p99 us   p99.9 us     max us   batches
+     8   inline       1077       6900       7359       7370       701
+     8  offload       1076       1710       1958       3935       696
+    32   inline       1105       5932       7335       7557      2727
+    32  offload       1085       1969       3805       5716      2753
+    64   inline       1694       6795       8661      15049      5200
+    64  offload       1169       5922       7687      11010      4939
+   128   inline      47749     107698     124807     132534      5823
+   128  offload       2555      73235     102308     102385      5207
+     Running unittests src/lib.rs (target/release/build/ferrite-profiler/d6339043feb78226/out/ferrite_profiler-d6339043feb78226)
+
+running 34 tests
+test paper::tests::colored_mspt_line_colors_by_tick_budget ... ignored
+test paper::tests::colored_tps_line_colors_each_value ... ignored
+test paper::tests::mspt_lines_cover_both_windows ... ignored
+test paper::tests::plain_mspt_line_lists_every_metric ... ignored
+test paper::tests::plain_tps_line_matches_paper ... ignored
+test paper::tests::plain_tps_line_uses_one_decimal ... ignored
+test paper::tests::region_tps_line_shows_the_short_windows ... ignored
+test prometheus::tests::renders_valid_prometheus_gauges ... ignored
+test sampler::tests::exports_plain_text_and_json ... ignored
+test sampler::tests::samples_are_attributed_to_the_scope_the_thread_is_in ... ignored
+test sampler::tests::stop_is_idempotent_and_safe_before_any_sample ... ignored
+test stats::tests::empty_samples_are_all_zero ... ignored
+test stats::tests::percentile_of_one_hundred_values ... ignored
+test stats::tests::percentile_of_two_hundred_values ... ignored
+test stats::tests::percentile_uses_nearest_rank ... ignored
+test stats::tests::single_sample_is_every_percentile ... ignored
+test tick::tests::concurrent_recording_from_eight_threads ... ignored
+test tick::tests::empty_monitor_reports_full_tps_and_no_mspt ... ignored
+test tick::tests::mspt_windows_pick_the_right_ticks ... ignored
+test tick::tests::per_region_windows_are_isolated ... ignored
+test tick::tests::regional_recording_leaves_the_global_window_alone ... ignored
+test tick::tests::reset_region_clears_only_that_slot ... ignored
+test tick::tests::tps_accounts_for_lag_spikes ... ignored
+test tick::tests::tps_follows_tick_duration ... ignored
+test tick::tests::tps_is_capped_at_twenty ... ignored
+test tick::tests::tps_windows_use_their_own_tick_ranges ... ignored
+test timings::tests::display_prints_the_tree ... ignored
+test timings::tests::per_region_counters_are_isolated ... ignored
+test timings::tests::records_scopes_concurrently_from_eight_threads ... ignored
+test timings::tests::report_builds_a_tree_sorted_by_total_time ... ignored
+test timings::tests::reset_starts_a_fresh_period ... ignored
+test timings::tests::same_name_nested_twice_creates_a_child ... ignored
+test timings::tests::scope_percentages_of_tick_use_the_reference ... ignored
+test timings::tests::scopes_are_attributed_to_the_bound_region ... ignored
+
+test result: ok. 0 passed; 0 failed; 34 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running benches/scope.rs (target/release/build/ferrite-profiler/78ce00a6f3ecb4f9/out/scope-78ce00a6f3ecb4f9)
+Benchmarking timings/scope_enter_exit_cached
+Benchmarking timings/scope_enter_exit_cached: Warming up for 3.0000 s
+Benchmarking timings/scope_enter_exit_cached: Collecting 100 samples in estimated 5.0002 s (62M iterations)
+Benchmarking timings/scope_enter_exit_cached: Analyzing
+timings/scope_enter_exit_cached
+                        time:   [82.724 ns 84.682 ns 86.962 ns]
+Found 9 outliers among 100 measurements (9.00%)
+  6 (6.00%) high mild
+  3 (3.00%) high severe
+Benchmarking timings/scope_enter_exit_nested_3
+Benchmarking timings/scope_enter_exit_nested_3: Warming up for 3.0000 s
+Benchmarking timings/scope_enter_exit_nested_3: Collecting 100 samples in estimated 5.0011 s (17M iterations)
+Benchmarking timings/scope_enter_exit_nested_3: Analyzing
+timings/scope_enter_exit_nested_3
+                        time:   [290.01 ns 296.58 ns 303.85 ns]
+Found 8 outliers among 100 measurements (8.00%)
+  8 (8.00%) high mild
+
+     Running unittests src/lib.rs (target/release/build/ferrite-protocol/576a3360f9bdfdf4/out/ferrite_protocol-576a3360f9bdfdf4)
+
+running 79 tests
+test codec::tests::bool_decode_rejects_non_boolean ... ignored
+test codec::tests::decode_partial_every_prefix_of_five_byte_varint ... ignored
+test codec::tests::decode_string_limits_characters_not_only_bytes ... ignored
+test codec::tests::decode_string_rejects_negative_and_oversized_lengths ... ignored
+test codec::tests::partial_varint ... ignored
+test codec::tests::strings_options_arrays_uuids ... ignored
+test codec::tests::varint_and_varlong_fast_len_and_encode_match_reference ... ignored
+test codec::tests::varint_decode_fast_path_consumes_exactly_one_or_two_bytes ... ignored
+test codec::tests::varint_known_values ... ignored
+test codec::tests::varlong_decode_fast_path_consumes_exactly_one_or_two_bytes ... ignored
+test codec::tests::varlong_known_values ... ignored
+test codec::tests::varlong_max_len_and_overlong ... ignored
+test codec::tests::vec_decode_huge_length_short_input_is_eof ... ignored
+test codec::varint_slice_tests::encode_slice_fast_matches_the_scalar_encoder ... ignored
+test codec::varlong_fast_path_tests::varlong_encoding_matches_the_scalar_reference_at_every_length_boundary ... ignored
+test frame::tests::backend_frames_decode_with_flate2 ... ignored
+test frame::tests::compressed_bomb_length_is_rejected_before_allocating ... ignored
+test frame::tests::compressed_data_len_above_max_rejected ... ignored
+test frame::tests::compressed_declared_length_mismatch_rejected ... ignored
+test frame::tests::corrupt_zlib_payload_errors ... ignored
+test frame::tests::decoder_reuses_scratch_across_frame_sizes ... ignored
+test frame::tests::empty_body_compresses_as_the_uncompressed_marker ... ignored
+test frame::tests::encode_to_arc_matches_encode_across_compression_modes ... ignored
+test frame::tests::flate2_frames_decode_with_backend ... ignored
+test frame::tests::frame_len_above_max_rejected ... ignored
+test frame::tests::frames_roundtrip ... ignored
+test frame::tests::highly_compressible_body_within_the_deflate_ratio_is_accepted ... ignored
+test frame::tests::incompressible_payload_roundtrips ... ignored
+test frame::tests::rejects_varint_overflow_oversized_frames_and_compression_bombs ... ignored
+test frame::tests::skip_incompressible_falls_back_to_uncompressed_marker ... ignored
+test frame::tests::truncated_zlib_payload_errors ... ignored
+test packets::configuration_tests::configuration_packets_roundtrip ... ignored
+test packets::handshake::tests::intention_rejects_unknown_intent ... ignored
+test packets::handshake::tests::intention_roundtrips_for_every_intent ... ignored
+test packets::login_tests::login_packet_roundtrips ... ignored
+test packets::multiplayer_tests::multiplayer_packet_roundtrips ... ignored
+test packets::multiplayer_tests::player_info_marks_players_listed ... ignored
+test packets::play::chat_tests::chat_packets_roundtrip ... ignored
+test packets::play::chat_tests::chat_type_uses_holder_id_plus_one ... ignored
+test packets::play::chat_tests::last_seen_bitset_is_three_bytes ... ignored
+test packets::play::chat_tests::rejects_oversized_profile_key ... ignored
+test packets::play::command_feedback_tests::block_entity_packets_roundtrip ... ignored
+test packets::play::command_feedback_tests::boss_bar_and_team_packets_roundtrip ... ignored
+test packets::play::command_feedback_tests::effect_and_title_packets_roundtrip ... ignored
+test packets::play::command_feedback_tests::equipment_packet_marks_all_but_the_last_slot ... ignored
+test packets::play::command_feedback_tests::level_particles_put_the_option_bytes_right_after_the_particle_id ... ignored
+test packets::play::command_feedback_tests::scoreboard_packets_roundtrip ... ignored
+test packets::play::command_feedback_tests::server_links_roundtrip_known_and_custom_entries ... ignored
+test packets::play::command_feedback_tests::sound_and_particle_packets_roundtrip ... ignored
+test packets::play::command_feedback_tests::world_border_packets_roundtrip ... ignored
+test packets::play::interaction_tests::camera_dialog_and_post_effect_packets_roundtrip_with_vanilla_ids ... ignored
+test packets::play::interaction_tests::container_packets_roundtrip ... ignored
+test packets::play::interaction_tests::custom_payload_packets_roundtrip_and_have_the_vanilla_ids ... ignored
+test packets::play::interaction_tests::entity_packets_roundtrip ... ignored
+test packets::play::interaction_tests::interaction_packets_roundtrip ... ignored
+test packets::play::interaction_tests::item_cooldown_roundtrips_and_has_the_vanilla_id ... ignored
+test packets::play::interaction_tests::merchant_offers_reject_an_oversized_list ... ignored
+test packets::play::interaction_tests::merchant_packets_roundtrip ... ignored
+test packets::play::interaction_tests::set_passengers_roundtrips_with_the_vanilla_id ... ignored
+test packets::play::interaction_tests::tracked_waypoint_matches_the_bytes_the_vanilla_codec_writes ... ignored
+test packets::play::refusal_tests::chat_type_refuses_inline_definitions ... ignored
+test packets::play::refusal_tests::chunk_data_refuses_block_entities ... ignored
+test packets::play::refusal_tests::item_stack_refuses_component_patches ... ignored
+test packets::play::refusal_tests::newly_added_play_serverbound_packets_roundtrip ... ignored
+test packets::play::refusal_tests::objective_refuses_an_unknown_number_format ... ignored
+test packets::play::refusal_tests::player_info_batch_matches_single_and_multi_entry_wire_layout ... ignored
+test packets::play::refusal_tests::score_refuses_an_unknown_number_format ... ignored
+test packets::play::refusal_tests::signed_message_body_refuses_cached_signatures ... ignored
+test packets::play::sign_packet_tests::player_command_sign_update_and_editor_roundtrip ... ignored
+test packets::play_tests::play_packet_roundtrips ... ignored
+test packets::status::tests::status_packets_roundtrip_and_ids ... ignored
+test particle::tests::an_item_with_a_component_patch_is_refused ... ignored
+test particle::tests::dust_matches_the_vanilla_layout ... ignored
+test particle::tests::every_option_shape_round_trips ... ignored
+test particle::tests::ids_match_the_generated_registry_when_present ... ignored
+test tests::protocol_negotiation_accepts_26_3_and_refuses_mismatches ... ignored
+test tests::resolves_vanilla_dir_from_exe_and_env_before_stale_manifest ... ignored
+test types::tests::block_pos_packs ... ignored
+test types::tests::lp_vec3_matches_vanilla_quantization ... ignored
+
+test result: ok. 0 passed; 0 failed; 79 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running benches/protocol.rs (target/release/build/ferrite-protocol/6a54064748ed29cd/out/protocol-6a54064748ed29cd)
+Benchmarking varint/encode_mixed
+Benchmarking varint/encode_mixed: Warming up for 500.00 ms
+Benchmarking varint/encode_mixed: Collecting 20 samples in estimated 2.0005 s (100k iterations)
+Benchmarking varint/encode_mixed: Analyzing
+varint/encode_mixed     time:   [20.062 µs 20.864 µs 21.671 µs]
+                        thrpt:  [189.01 Melem/s 196.32 Melem/s 204.16 Melem/s]
+Benchmarking varint/decode_mixed
+Benchmarking varint/decode_mixed: Warming up for 500.00 ms
+Benchmarking varint/decode_mixed: Collecting 20 samples in estimated 2.0006 s (161k iterations)
+Benchmarking varint/decode_mixed: Analyzing
+varint/decode_mixed     time:   [12.392 µs 12.876 µs 13.486 µs]
+                        thrpt:  [303.71 Melem/s 318.11 Melem/s 330.52 Melem/s]
+
+Benchmarking frame_64B/encode_plain
+Benchmarking frame_64B/encode_plain: Warming up for 500.00 ms
+Benchmarking frame_64B/encode_plain: Collecting 20 samples in estimated 2.0000 s (268M iterations)
+Benchmarking frame_64B/encode_plain: Analyzing
+frame_64B/encode_plain  time:   [6.8060 ns 7.1074 ns 7.5613 ns]
+                        thrpt:  [7.8828 GiB/s 8.3863 GiB/s 8.7576 GiB/s]
+Found 1 outliers among 20 measurements (5.00%)
+  1 (5.00%) high severe
+Benchmarking frame_64B/decode_plain
+Benchmarking frame_64B/decode_plain: Warming up for 500.00 ms
+Benchmarking frame_64B/decode_plain: Collecting 20 samples in estimated 2.0000 s (66M iterations)
+Benchmarking frame_64B/decode_plain: Analyzing
+frame_64B/decode_plain  time:   [28.891 ns 29.605 ns 30.287 ns]
+                        thrpt:  [1.9680 GiB/s 2.0134 GiB/s 2.0631 GiB/s]
+Found 1 outliers among 20 measurements (5.00%)
+  1 (5.00%) high mild
+Benchmarking frame_64B/encode_compressed
+Benchmarking frame_64B/encode_compressed: Warming up for 500.00 ms
+Benchmarking frame_64B/encode_compressed: Collecting 20 samples in estimated 2.0001 s (301k iterations)
+Benchmarking frame_64B/encode_compressed: Analyzing
+frame_64B/encode_compressed
+                        time:   [6.4913 µs 6.5596 µs 6.6671 µs]
+                        thrpt:  [9.1547 MiB/s 9.3048 MiB/s 9.4025 MiB/s]
+Found 3 outliers among 20 measurements (15.00%)
+  1 (5.00%) high mild
+  2 (10.00%) high severe
+Benchmarking frame_64B/decode_compressed
+Benchmarking frame_64B/decode_compressed: Warming up for 500.00 ms
+Benchmarking frame_64B/decode_compressed: Collecting 20 samples in estimated 2.0000 s (7.3M iterations)
+Benchmarking frame_64B/decode_compressed: Analyzing
+frame_64B/decode_compressed
+                        time:   [272.00 ns 279.18 ns 287.29 ns]
+                        thrpt:  [212.45 MiB/s 218.62 MiB/s 224.39 MiB/s]
+
+Benchmarking frame_1KiB/encode_plain
+Benchmarking frame_1KiB/encode_plain: Warming up for 500.00 ms
+Benchmarking frame_1KiB/encode_plain: Collecting 20 samples in estimated 2.0000 s (91M iterations)
+Benchmarking frame_1KiB/encode_plain: Analyzing
+frame_1KiB/encode_plain time:   [21.139 ns 21.832 ns 22.717 ns]
+                        thrpt:  [41.980 GiB/s 43.682 GiB/s 45.115 GiB/s]
+Found 2 outliers among 20 measurements (10.00%)
+  2 (10.00%) high mild
+Benchmarking frame_1KiB/decode_plain
+Benchmarking frame_1KiB/decode_plain: Warming up for 500.00 ms
+Benchmarking frame_1KiB/decode_plain: Collecting 20 samples in estimated 2.0000 s (40M iterations)
+Benchmarking frame_1KiB/decode_plain: Analyzing
+frame_1KiB/decode_plain time:   [44.554 ns 45.964 ns 47.408 ns]
+                        thrpt:  [20.116 GiB/s 20.748 GiB/s 21.405 GiB/s]
+Found 3 outliers among 20 measurements (15.00%)
+  3 (15.00%) high severe
+Benchmarking frame_1KiB/encode_compressed
+Benchmarking frame_1KiB/encode_compressed: Warming up for 500.00 ms
+Benchmarking frame_1KiB/encode_compressed: Collecting 20 samples in estimated 2.0002 s (130k iterations)
+Benchmarking frame_1KiB/encode_compressed: Analyzing
+frame_1KiB/encode_compressed
+                        time:   [14.239 µs 14.464 µs 14.761 µs]
+                        thrpt:  [66.158 MiB/s 67.519 MiB/s 68.584 MiB/s]
+Found 2 outliers among 20 measurements (10.00%)
+  2 (10.00%) high severe
+Benchmarking frame_1KiB/decode_compressed
+Benchmarking frame_1KiB/decode_compressed: Warming up for 500.00 ms
+Benchmarking frame_1KiB/decode_compressed: Collecting 20 samples in estimated 2.0008 s (446k iterations)
+Benchmarking frame_1KiB/decode_compressed: Analyzing
+frame_1KiB/decode_compressed
+                        time:   [4.1441 µs 4.1868 µs 4.2459 µs]
+                        thrpt:  [230.00 MiB/s 233.25 MiB/s 235.65 MiB/s]
+
+Benchmarking frame_64KiB/encode_plain
+Benchmarking frame_64KiB/encode_plain: Warming up for 500.00 ms
+Benchmarking frame_64KiB/encode_plain: Collecting 20 samples in estimated 2.0002 s (1.3M iterations)
+Benchmarking frame_64KiB/encode_plain: Analyzing
+frame_64KiB/encode_plain
+                        time:   [1.5909 µs 1.6011 µs 1.6146 µs]
+                        thrpt:  [37.801 GiB/s 38.121 GiB/s 38.364 GiB/s]
+Found 1 outliers among 20 measurements (5.00%)
+  1 (5.00%) high mild
+Benchmarking frame_64KiB/decode_plain
+Benchmarking frame_64KiB/decode_plain: Warming up for 500.00 ms
+Benchmarking frame_64KiB/decode_plain: Collecting 20 samples in estimated 2.0005 s (612k iterations)
+Benchmarking frame_64KiB/decode_plain: Analyzing
+frame_64KiB/decode_plain
+                        time:   [3.2326 µs 3.2603 µs 3.2934 µs]
+                        thrpt:  [18.533 GiB/s 18.721 GiB/s 18.881 GiB/s]
+Found 1 outliers among 20 measurements (5.00%)
+  1 (5.00%) high severe
+Benchmarking frame_64KiB/encode_compressed
+Benchmarking frame_64KiB/encode_compressed: Warming up for 500.00 ms
+Benchmarking frame_64KiB/encode_compressed: Collecting 20 samples in estimated 2.1792 s (1890 iterations)
+Benchmarking frame_64KiB/encode_compressed: Analyzing
+frame_64KiB/encode_compressed
+                        time:   [1.0935 ms 1.1151 ms 1.1386 ms]
+                        thrpt:  [54.894 MiB/s 56.051 MiB/s 57.154 MiB/s]
+Benchmarking frame_64KiB/decode_compressed
+Benchmarking frame_64KiB/decode_compressed: Warming up for 500.00 ms
+Benchmarking frame_64KiB/decode_compressed: Collecting 20 samples in estimated 2.0013 s (26k iterations)
+Benchmarking frame_64KiB/decode_compressed: Analyzing
+frame_64KiB/decode_compressed
+                        time:   [74.414 µs 77.361 µs 81.840 µs]
+                        thrpt:  [763.69 MiB/s 807.90 MiB/s 839.89 MiB/s]
+Found 4 outliers among 20 measurements (20.00%)
+  4 (20.00%) high severe
+
+Benchmarking string/decode_ascii_4096
+Benchmarking string/decode_ascii_4096: Warming up for 500.00 ms
+Benchmarking string/decode_ascii_4096: Collecting 20 samples in estimated 2.0052 s (26k iterations)
+Benchmarking string/decode_ascii_4096: Analyzing
+string/decode_ascii_4096
+                        time:   [77.227 µs 81.855 µs 88.616 µs]
+                        thrpt:  [969.78 MiB/s 1.0253 GiB/s 1.0867 GiB/s]
+Found 2 outliers among 20 measurements (10.00%)
+  1 (5.00%) high mild
+  1 (5.00%) high severe
+
+Benchmarking frame_reuse/64KiB_then_4KiB
+Benchmarking frame_reuse/64KiB_then_4KiB: Warming up for 500.00 ms
+Benchmarking frame_reuse/64KiB_then_4KiB: Collecting 20 samples in estimated 2.0013 s (24k iterations)
+Benchmarking frame_reuse/64KiB_then_4KiB: Analyzing
+frame_reuse/64KiB_then_4KiB
+                        time:   [80.486 µs 82.045 µs 83.498 µs]
+                        thrpt:  [795.31 MiB/s 809.38 MiB/s 825.06 MiB/s]
+
+Benchmarking compression_256KiB/libdeflater_compress
+Benchmarking compression_256KiB/libdeflater_compress: Warming up for 1.0000 s
+Benchmarking compression_256KiB/libdeflater_compress: Collecting 10 samples in estimated 10.147 s (2145 iterations)
+Benchmarking compression_256KiB/libdeflater_compress: Analyzing
+compression_256KiB/libdeflater_compress
+                        time:   [4.7574 ms 4.8020 ms 4.8599 ms]
+                        thrpt:  [51.442 MiB/s 52.062 MiB/s 52.549 MiB/s]
+Benchmarking compression_256KiB/flate2_compress
+Benchmarking compression_256KiB/flate2_compress: Warming up for 1.0000 s
+Benchmarking compression_256KiB/flate2_compress: Collecting 10 samples in estimated 10.198 s (1320 iterations)
+Benchmarking compression_256KiB/flate2_compress: Analyzing
+compression_256KiB/flate2_compress
+                        time:   [7.5700 ms 7.6111 ms 7.6837 ms]
+                        thrpt:  [32.536 MiB/s 32.847 MiB/s 33.025 MiB/s]
+Found 2 outliers among 10 measurements (20.00%)
+  2 (20.00%) high severe
+Benchmarking compression_256KiB/libdeflater_decompress
+Benchmarking compression_256KiB/libdeflater_decompress: Warming up for 1.0000 s
+Benchmarking compression_256KiB/libdeflater_decompress: Collecting 10 samples in estimated 10.000 s (33k iterations)
+Benchmarking compression_256KiB/libdeflater_decompress: Analyzing
+compression_256KiB/libdeflater_decompress
+                        time:   [289.59 µs 295.15 µs 301.31 µs]
+                        thrpt:  [829.72 MiB/s 847.03 MiB/s 863.29 MiB/s]
+Benchmarking compression_256KiB/flate2_decompress
+Benchmarking compression_256KiB/flate2_decompress: Warming up for 1.0000 s
+Benchmarking compression_256KiB/flate2_decompress: Collecting 10 samples in estimated 10.015 s (17k iterations)
+Benchmarking compression_256KiB/flate2_decompress: Analyzing
+compression_256KiB/flate2_decompress
+                        time:   [544.79 µs 565.47 µs 591.28 µs]
+                        thrpt:  [422.81 MiB/s 442.11 MiB/s 458.89 MiB/s]
+Found 1 outliers among 10 measurements (10.00%)
+  1 (10.00%) high severe
+
+     Running unittests src/lib.rs (target/release/build/ferrite-recipe/3396ef1885cd0e8b/out/ferrite_recipe-3396ef1885cd0e8b)
+
+running 11 tests
+test brewing::tests::gunpowder_and_dragon_breath_change_the_bottle ... ignored
+test brewing::tests::ingredient_names_are_namespaced_but_optional_and_ingredients_are_recognised ... ignored
+test brewing::tests::redstone_extends_glowstone_amplifies_and_spider_eyes_invert ... ignored
+test brewing::tests::water_brews_the_base_potions_and_awkward_brews_the_effects ... ignored
+test matching::tests::a_runtime_recipe_in_bad_json_or_of_an_unknown_shape_is_an_error ... ignored
+test matching::tests::runtime_cooking_recipes_match_by_kind_and_stonecutting_lists_every_option ... ignored
+test tags::tests::cycles_are_errors ... ignored
+test tags::tests::missing_required_tags_are_errors ... ignored
+test tags::tests::nested_tags_are_resolved ... ignored
+test tags::tests::object_entries_parse_required_flag ... ignored
+test tags::tests::optional_missing_tags_are_skipped ... ignored
+
+test result: ok. 0 passed; 0 failed; 11 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running benches/matching.rs (target/release/build/ferrite-recipe/cc48e110f8a3775e/out/matching-cc48e110f8a3775e)
+10,000 random 3x3 grids: 62.33 ms total, 6.233 us/grid, 1 matched
+     Running unittests src/lib.rs (target/release/build/ferrite-world/ef1891cab7f612db/out/ferrite_world-ef1891cab7f612db)
+
+running 20 tests
+test be_slice_tests::simd_big_endian_write_matches_scalar_for_all_lengths ... ignored
+test chunk_nbt::tests::chunk_from_nbt_bytes_matches_owned_tag_loader ... ignored
+test chunk_nbt::tests::out_of_range_global_bits_are_rejected_without_overflowing ... ignored
+test frequency_tests::frequencies_track_single_indirect_and_direct_palettes ... ignored
+test frequency_tests::from_states_u16_matches_incremental_sets ... ignored
+test frequency_tests::from_states_u16_supports_the_maximum_state_id ... ignored
+test frequency_tests::from_values_rejects_unusable_global_bits_without_overflowing ... ignored
+test frequency_tests::from_values_supports_the_maximum_value ... ignored
+test frequency_tests::from_values_u32_matches_incremental_sets ... ignored
+test frequency_tests::from_values_u32_supports_the_maximum_value ... ignored
+test fworld::tests::accepts_v4_total_beyond_u32_when_records_stay_small ... ignored
+test fworld::tests::cold_store_keeps_chunks_compressed_and_roundtrips_cleanly ... ignored
+test fworld::tests::fworld_v4_decode_and_cold_stream_roundtrip ... ignored
+test fworld::tests::header_auto_selects_v4_past_the_u32_total_boundary ... ignored
+test fworld::tests::rejects_bad_magic_corrupt_checksum_and_preserves_independent_clone ... ignored
+test fworld::tests::rejects_decompression_bombs_beyond_limit ... ignored
+test fworld::tests::rejects_forged_chunk_count_header ... ignored
+test fworld::tests::roundtrips_all_compression_modes_single_and_parallel ... ignored
+test fworld::tests::write_snapshot_to_dir_creates_valid_backups_and_rotates ... ignored
+test registry::tests::every_vanilla_heightmap_predicate_is_representable ... ignored
+
+test result: ok. 0 passed; 0 failed; 20 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/bin/ferrite-convert.rs (target/release/build/ferrite-world/a94c776abd666654/out/ferrite_convert-a94c776abd666654)
+
+running 3 tests
+test tests::parses_mca_filenames_and_dimension_fworld_paths ... ignored
+test tests::roundtrips_anvil_and_fworld_across_dimensions ... ignored
+test tests::snapshot_verify_and_recompress_subcommands_work ... ignored
+
+test result: ok. 0 passed; 0 failed; 3 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running benches/chunk_load.rs (target/release/build/ferrite-world/78fb1a153019e68f/out/chunk_load-78fb1a153019e68f)
+Benchmarking chunk_from_nbt
+Benchmarking chunk_from_nbt: Warming up for 3.0000 s
+Benchmarking chunk_from_nbt: Collecting 100 samples in estimated 5.2072 s (50k iterations)
+Benchmarking chunk_from_nbt: Analyzing
+chunk_from_nbt          time:   [99.923 µs 101.49 µs 103.30 µs]
+Found 10 outliers among 100 measurements (10.00%)
+  4 (4.00%) high mild
+  6 (6.00%) high severe
+
+     Running benches/chunk_stages.rs (target/release/build/ferrite-world/8ce7d2ccf7f9de97/out/chunk_stages-8ce7d2ccf7f9de97)
+fixture chunks: 1024
+Benchmarking chunk_stages/region_read_all
+Benchmarking chunk_stages/region_read_all: Warming up for 3.0000 s
+
+Warning: Unable to complete 20 samples in 5.0s. You may wish to increase target time to 8.1s, enable flat sampling, or reduce sample count to 10.
+Benchmarking chunk_stages/region_read_all: Collecting 20 samples in estimated 8.1296 s (210 iterations)
+Benchmarking chunk_stages/region_read_all: Analyzing
+chunk_stages/region_read_all
+                        time:   [39.044 ms 39.362 ms 39.663 ms]
+Benchmarking chunk_stages/nbt_parse_all
+Benchmarking chunk_stages/nbt_parse_all: Warming up for 3.0000 s
+Benchmarking chunk_stages/nbt_parse_all: Collecting 20 samples in estimated 5.5655 s (80 iterations)
+Benchmarking chunk_stages/nbt_parse_all: Analyzing
+chunk_stages/nbt_parse_all
+                        time:   [69.248 ms 70.849 ms 72.810 ms]
+Found 3 outliers among 20 measurements (15.00%)
+  2 (10.00%) high mild
+  1 (5.00%) high severe
+Benchmarking chunk_stages/chunk_from_nbt_all
+Benchmarking chunk_stages/chunk_from_nbt_all: Warming up for 3.0000 s
+Benchmarking chunk_stages/chunk_from_nbt_all: Collecting 20 samples in estimated 5.5718 s (60 iterations)
+Benchmarking chunk_stages/chunk_from_nbt_all: Analyzing
+chunk_stages/chunk_from_nbt_all
+                        time:   [91.096 ms 91.745 ms 92.492 ms]
+Found 2 outliers among 20 measurements (10.00%)
+  2 (10.00%) high mild
+

@@ -1,0 +1,1 @@
+400 mobs x 8 viewers x 300 ticks: 60.90 ms (507.5 ns/entity-tick, 1289440 bytes)
