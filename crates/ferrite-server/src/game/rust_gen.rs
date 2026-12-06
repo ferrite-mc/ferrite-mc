@@ -66,6 +66,50 @@ impl<K: Eq + Hash, V> ShardedOnceCache<K, V> {
     }
 }
 
+/// 16-way sharded `RwLock<FxMap<K, V>>` cache with per-shard bounded eviction for worldgen workers.
+struct ShardedMap<K, V> {
+    shards: [RwLock<FxMap<K, V>>; WORLDGEN_CACHE_SHARDS],
+    max_per_shard: usize,
+}
+
+impl<K: Eq + Hash, V> ShardedMap<K, V> {
+    fn new(total_capacity: usize) -> Self {
+        Self {
+            shards: std::array::from_fn(|_| RwLock::new(FxMap::default())),
+            max_per_shard: (total_capacity / WORLDGEN_CACHE_SHARDS).max(16),
+        }
+    }
+
+    #[inline]
+    fn shard_index(&self, key: &K) -> usize {
+        let mut h = FxHasher::default();
+        key.hash(&mut h);
+        (h.finish() as usize) & (WORLDGEN_CACHE_SHARDS - 1)
+    }
+
+    fn insert(&self, key: K, value: V) {
+        let mut guard = self.shards[self.shard_index(&key)].write();
+        if guard.len() >= self.max_per_shard {
+            guard.clear();
+        }
+        guard.insert(key, value);
+    }
+
+    fn remove(&self, key: &K) -> Option<V> {
+        let idx = self.shard_index(key);
+        if self.shards[idx].read().is_empty() {
+            return None;
+        }
+        self.shards[idx].write().remove(key)
+    }
+}
+
+impl<K: Eq + Hash, V: Clone> ShardedMap<K, V> {
+    fn get_cloned(&self, key: &K) -> Option<V> {
+        self.shards[self.shard_index(key)].read().get(key).cloned()
+    }
+}
+
 #[path = "rust_jigsaw_exact.rs"]
 mod assembly;
 #[path = "rust_decorate.rs"]
@@ -326,22 +370,16 @@ impl DimHost<'_> {
             .generator
             .generator_for(self.dimension)
             .generate_chunk_into_u16_with(chunk.0, chunk.1, &mut buf, beardifier.as_ref(), true);
-        {
-            let mut stash = self.generator.prebuilt.lock().unwrap();
-            if stash.len() >= 256 {
-                stash.clear();
-            }
-            stash.insert(
-                (self.dimension, chunk.0, chunk.1),
-                Prebuilt {
-                    chunk: c,
-                    active,
-                    blocks: buf.clone(),
-                    entities: Vec::new(),
-                    mineshafts_placed: false,
-                },
-            );
-        }
+        self.generator.prebuilt.insert(
+            (self.dimension, chunk.0, chunk.1),
+            Prebuilt {
+                chunk: c,
+                active,
+                blocks: buf.clone(),
+                entities: Vec::new(),
+                mineshafts_placed: false,
+            },
+        );
         let arc = Arc::new(buf);
         if self.dimension == Dimension::Nether {
             let mut guard = self.generator.nether_terrain.lock().unwrap();
@@ -1098,8 +1136,6 @@ struct OverworldFeatures {
     top_layer: Option<ore_features::Features>,
 }
 
-type TerrainSlot = Arc<std::sync::OnceLock<Arc<Terrain>>>;
-
 /// Pure-Rust world generator safe for concurrent multi-region chunk generation.
 pub struct RustGenerator {
     seed: u64,
@@ -1126,16 +1162,16 @@ pub struct RustGenerator {
     /// `BiomeManager.obfuscateSeed` of the world seed, for the fiddled biome lookups of features.
     zoom_seed: i64,
     /// `OCEAN_FLOOR_WG` heights (first free y) of overworld chunks, for the ore probes.
-    /// Each entry is wrapped in `OnceLock` so concurrent chunk workers share a single
-    /// terrain computation per `(x, z)` instead of duplicating 3×3 neighbour terrain work.
-    floors: std::sync::Mutex<HashMap<(i32, i32), TerrainSlot>>,
+    /// 16-way sharded `OnceLock` cache so concurrent chunk workers share a single terrain
+    /// computation per `(x, z)` without global mutex contention or whole-cache clear cliffs.
+    floors: ShardedOnceCache<(i32, i32), Arc<Terrain>>,
     /// The netherrack/magma a ruined portal's spread wrote beyond its own chunk, by the chunk that
     /// placed the portal (vanilla's `WorldGenRegion` writes them into the neighbour).
-    portal_spills: std::sync::Mutex<HashMap<(i32, i32), Arc<PortalSpill>>>,
+    portal_spills: ShardedMap<(i32, i32), Arc<PortalSpill>>,
     /// The overworld terrain with the ruined portals around it standing (see `terrain_for_features`).
-    portal_terrain: std::sync::Mutex<HashMap<(i32, i32), Arc<Terrain>>>,
+    portal_terrain: ShardedMap<(i32, i32), Arc<Terrain>>,
     /// Terrain built for a neighbour's ore step, kept for the chunk's own `generate`.
-    prebuilt: std::sync::Mutex<HashMap<(Dimension, i32, i32), Prebuilt>>,
+    prebuilt: ShardedMap<(Dimension, i32, i32), Prebuilt>,
     /// Raw Nether terrain cache for 3×3 neighbour feature lookups (bounded to 2048 chunks).
     nether_terrain: std::sync::Mutex<ChunkBlocksCache>,
 }
@@ -2201,13 +2237,7 @@ impl RustGenerator {
                                 },
                                 &mut spill,
                             );
-                            {
-                                let mut spills = self.portal_spills.lock().unwrap();
-                                if spills.len() >= 256 {
-                                    spills.clear();
-                                }
-                                spills.insert((x, z), Arc::new(spill));
-                            }
+                            self.portal_spills.insert((x, z), Arc::new(spill));
                             if let Some(water) = water_state {
                                 for idx in restore_water {
                                     raw_blocks[idx] = water;
@@ -2302,7 +2332,7 @@ impl RustGenerator {
                 Some(&terrain.floors),
                 false,
             );
-            let spill = self.portal_spills.lock().unwrap().get(&(nx, nz)).cloned();
+            let spill = self.portal_spills.get_cloned(&(nx, nz));
             for (pos, state) in spill.iter().flat_map(|s| s.iter()) {
                 if pos[0].div_euclid(16) == x && pos[2].div_euclid(16) == z {
                     out.push((*pos, *state));
@@ -2318,8 +2348,8 @@ impl RustGenerator {
     /// snapshot (which the spread itself reads, so there is no recursion) lacks it.
     fn terrain_for_features(&self, x: i32, z: i32) -> Arc<Terrain> {
         let raw = self.terrain_of(x, z);
-        if let Some(done) = self.portal_terrain.lock().unwrap().get(&(x, z)) {
-            return done.clone();
+        if let Some(done) = self.portal_terrain.get_cloned(&(x, z)) {
+            return done;
         }
         const HEIGHT_BLOCKS: u32 = 384;
         let min_y = raw.min_y;
@@ -2357,11 +2387,7 @@ impl RustGenerator {
                 raw.biomes.clone(),
             )
         };
-        let mut cache = self.portal_terrain.lock().unwrap();
-        if cache.len() > 256 {
-            cache.clear();
-        }
-        cache.insert((x, z), result.clone());
+        self.portal_terrain.insert((x, z), result.clone());
         result
     }
 
@@ -3072,10 +3098,10 @@ impl RustGenerator {
             overworld_features: std::sync::OnceLock::new(),
             nether_features: std::sync::OnceLock::new(),
             end_features: std::sync::OnceLock::new(),
-            floors: std::sync::Mutex::new(HashMap::new()),
-            portal_spills: std::sync::Mutex::new(HashMap::new()),
-            portal_terrain: std::sync::Mutex::new(HashMap::new()),
-            prebuilt: std::sync::Mutex::new(HashMap::new()),
+            floors: ShardedOnceCache::new(1024),
+            portal_spills: ShardedMap::new(256),
+            portal_terrain: ShardedMap::new(256),
+            prebuilt: ShardedMap::new(512),
             nether_terrain: std::sync::Mutex::new(HashMap::new()),
             zoom_seed: zoom_seed_of(seed),
         }
@@ -3130,17 +3156,7 @@ impl RustGenerator {
 
     /// The terrain of an overworld chunk, generating it when unseen.
     fn terrain_of(&self, x: i32, z: i32) -> Arc<Terrain> {
-        let slot = {
-            let mut cache = self.floors.lock().unwrap();
-            if cache.len() > 1024 {
-                cache.clear();
-            }
-            Arc::clone(
-                cache
-                    .entry((x, z))
-                    .or_insert_with(|| Arc::new(std::sync::OnceLock::new())),
-            )
-        };
+        let slot = self.floors.slot((x, z));
         Arc::clone(slot.get_or_init(|| {
             let beardifier = self.beardifier_for_chunk(Dimension::Overworld, x, z);
             let mut buffer = Vec::new();
@@ -3158,22 +3174,16 @@ impl RustGenerator {
             let floors = self.ocean_floor_of(&terrain_only, min_y);
             let mineshaft_entities =
                 self.place_mineshafts(x, z, min_y, height, &mut buffer, &floors, &biomes);
-            {
-                let mut stash = self.prebuilt.lock().unwrap();
-                if stash.len() >= 512 {
-                    stash.clear();
-                }
-                stash.insert(
-                    (Dimension::Overworld, x, z),
-                    Prebuilt {
-                        chunk,
-                        active,
-                        blocks: buffer.clone(),
-                        entities: mineshaft_entities,
-                        mineshafts_placed: true,
-                    },
-                );
-            }
+            self.prebuilt.insert(
+                (Dimension::Overworld, x, z),
+                Prebuilt {
+                    chunk,
+                    active,
+                    blocks: buffer.clone(),
+                    entities: mineshaft_entities,
+                    mineshafts_placed: true,
+                },
+            );
             let mut surface_h = [0u16; 256];
             ferrite_world::simd_heightmap::scan_surface_heights_u16_air2(
                 &terrain_only,
@@ -3231,17 +3241,7 @@ impl RustGenerator {
     }
 
     fn remember_terrain(&self, x: i32, z: i32, terrain: Arc<Terrain>) {
-        let slot = {
-            let mut cache = self.floors.lock().unwrap();
-            if cache.len() > 1024 {
-                cache.clear();
-            }
-            Arc::clone(
-                cache
-                    .entry((x, z))
-                    .or_insert_with(|| Arc::new(std::sync::OnceLock::new())),
-            )
-        };
+        let slot = self.floors.slot((x, z));
         let _ = slot.set(terrain);
     }
 
@@ -3858,10 +3858,10 @@ impl ChunkGenerator for RustGenerator {
             static RAW_BLOCKS: std::cell::RefCell<Vec<u16>> = const { std::cell::RefCell::new(Vec::new()) };
         }
         let mut raw_blocks = RAW_BLOCKS.with(|cell| std::mem::take(&mut *cell.borrow_mut()));
-        let mut prebuilt = self.prebuilt.lock().unwrap().remove(&(dimension, x, z));
+        let mut prebuilt = self.prebuilt.remove(&(dimension, x, z));
         if prebuilt.is_none() && dimension == Dimension::Overworld {
             let _ = self.terrain_of(x, z);
-            prebuilt = self.prebuilt.lock().unwrap().remove(&(dimension, x, z));
+            prebuilt = self.prebuilt.remove(&(dimension, x, z));
         }
         let mut mineshaft_entities = Vec::new();
         let mineshafts_placed = prebuilt.as_ref().is_some_and(|b| b.mineshafts_placed);
@@ -5911,7 +5911,7 @@ mod tests {
                 beardifier.as_ref(),
                 true,
             );
-            bare.prebuilt.lock().unwrap().insert(
+            bare.prebuilt.insert(
                 (Dimension::Overworld, cx, cz),
                 Prebuilt {
                     chunk,

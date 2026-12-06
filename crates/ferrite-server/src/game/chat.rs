@@ -16,8 +16,8 @@
 use ferrite_protocol::packets::play::{
     LastSeenUpdate, MessageSignature, RemoteChatSessionData, ServerboundChat,
 };
-use rsa::{Pkcs1v15Sign, RsaPublicKey, pkcs8::DecodePublicKey};
-use sha2::{Digest, Sha256};
+use rsa::sha2::{Digest, Sha256};
+use rsa::{Pkcs1v15Sign, PublicKey, pkcs8::DecodePublicKey};
 use std::collections::VecDeque;
 use uuid::Uuid;
 
@@ -27,7 +27,7 @@ pub const LAST_SEEN_COUNT: usize = 20;
 /// A validated chat session: the client's profile key plus its declared lifetime.
 pub struct ChatSession {
     data: RemoteChatSessionData,
-    key: RsaPublicKey,
+    key: PublicKey,
 }
 impl ChatSession {
     pub fn data(&self) -> &RemoteChatSessionData {
@@ -129,7 +129,7 @@ impl ChatChain {
     }
     fn unpack(
         &mut self,
-        key: &RsaPublicKey,
+        key: &PublicKey,
         signature: Option<MessageSignature>,
         chat: &ServerboundChat,
         last_seen: Vec<MessageSignature>,
@@ -208,7 +208,7 @@ fn signature_payload(
     out
 }
 
-fn verify(key: &RsaPublicKey, payload: &[u8], signature: &MessageSignature) -> bool {
+fn verify(key: &PublicKey, payload: &[u8], signature: &MessageSignature) -> bool {
     let digest = Sha256::digest(payload);
     key.verify(Pkcs1v15Sign::new::<Sha256>(), &digest, &signature.0)
         .is_ok()
@@ -364,7 +364,7 @@ impl PlayerChatState {
         {
             return Err(SessionError::Expired);
         }
-        let key = RsaPublicKey::from_public_key_der(&data.profile_key.key)
+        let key = PublicKey::from_public_key_der(&data.profile_key.key)
             .map_err(|_| SessionError::InvalidKey)?;
         let session_id = data.session_id;
         self.session = Some(ChatSession { data, key });
@@ -427,18 +427,17 @@ impl PlayerChatState {
 mod tests {
     use super::*;
     use ferrite_protocol::{Decode, Encode};
-    use rand::rngs::OsRng;
-    use rsa::RsaPrivateKey;
+    use rsa::PrivateKey;
     use rsa::pkcs8::EncodePublicKey;
     use std::sync::OnceLock;
 
     const NOW: i64 = 1_700_000_000_000;
 
-    fn keys() -> &'static (RsaPrivateKey, RsaPublicKey) {
-        static KEYS: OnceLock<(RsaPrivateKey, RsaPublicKey)> = OnceLock::new();
+    fn keys() -> &'static (PrivateKey, PublicKey) {
+        static KEYS: OnceLock<(PrivateKey, PublicKey)> = OnceLock::new();
         KEYS.get_or_init(|| {
-            let private = RsaPrivateKey::new(&mut OsRng, 2048).expect("test RSA key");
-            let public = RsaPublicKey::from(&private);
+            let private = PrivateKey::new(&mut getrandom::SysRng, 2048).expect("test RSA key");
+            let public = private.to_public_key();
             (private, public)
         })
     }

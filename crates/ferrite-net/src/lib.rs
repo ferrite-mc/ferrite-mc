@@ -48,22 +48,16 @@ pub struct SamplePlayer {
 /// leave cannot remove the new one.
 #[derive(Debug, Default)]
 pub struct StatusState {
-    players: std::sync::Mutex<Vec<(u64, SamplePlayer)>>,
+    players: parking_lot::RwLock<Vec<(u64, SamplePlayer)>>,
     /// Pre-framed `StatusResponse` wire bytes invalidated on player join/leave.
-    cached_wire: std::sync::RwLock<Option<(u64, Arc<[u8]>)>>,
+    cached_wire: parking_lot::RwLock<Option<(u64, Arc<[u8]>)>>,
 }
 impl StatusState {
     fn invalidate_cache(&self) {
-        *self
-            .cached_wire
-            .write()
-            .unwrap_or_else(|error| error.into_inner()) = None;
+        *self.cached_wire.write() = None;
     }
     pub fn join(&self, session: u64, name: impl Into<String>, id: uuid::Uuid) {
-        let mut players = self
-            .players
-            .lock()
-            .unwrap_or_else(|error| error.into_inner());
+        let mut players = self.players.write();
         players.retain(|(_, player)| player.id != id);
         players.push((
             session,
@@ -76,24 +70,17 @@ impl StatusState {
         self.invalidate_cache();
     }
     pub fn leave(&self, session: u64) {
-        let mut players = self
-            .players
-            .lock()
-            .unwrap_or_else(|error| error.into_inner());
+        let mut players = self.players.write();
         players.retain(|(tracked, _)| *tracked != session);
         drop(players);
         self.invalidate_cache();
     }
     pub fn online(&self) -> usize {
-        self.players
-            .lock()
-            .unwrap_or_else(|error| error.into_inner())
-            .len()
+        self.players.read().len()
     }
     pub fn players(&self) -> Vec<SamplePlayer> {
         self.players
-            .lock()
-            .unwrap_or_else(|error| error.into_inner())
+            .read()
             .iter()
             .map(|(_, player)| player.clone())
             .collect()
@@ -119,11 +106,7 @@ fn status_config_fingerprint(config: &ServerConfig) -> u64 {
 fn status_wire_frame(config: &ServerConfig) -> Arc<[u8]> {
     let fp = status_config_fingerprint(config);
     {
-        let guard = config
-            .status
-            .cached_wire
-            .read()
-            .unwrap_or_else(|error| error.into_inner());
+        let guard = config.status.cached_wire.read();
         if let Some((cached_fp, frame)) = &*guard
             && *cached_fp == fp
         {
@@ -135,12 +118,7 @@ fn status_wire_frame(config: &ServerConfig) -> Arc<[u8]> {
     let mut wire = Vec::new();
     FrameEncoder::default().encode(&packet.to_frame(), &mut wire);
     let arc: Arc<[u8]> = Arc::from(wire);
-    let mut guard = config
-        .status
-        .cached_wire
-        .write()
-        .unwrap_or_else(|error| error.into_inner());
-    *guard = Some((fp, Arc::clone(&arc)));
+    *config.status.cached_wire.write() = Some((fp, Arc::clone(&arc)));
     arc
 }
 
@@ -275,7 +253,7 @@ pub async fn serve(listener: TcpListener, config: ServerConfig) -> Result<()> {
     // a forwarded connection.
     let key = if !config.forwarding.is_proxy() && (config.online_mode || config.encrypt_offline) {
         Some(std::sync::Arc::new(
-            tokio::task::spawn_blocking(|| rsa::RsaPrivateKey::new(&mut rand::thread_rng(), 1024))
+            tokio::task::spawn_blocking(|| rsa::PrivateKey::new(&mut getrandom::SysRng, 1024))
                 .await??,
         ))
     } else {
@@ -473,7 +451,7 @@ async fn send_raw<W: tokio::io::AsyncWrite + Unpin>(
 async fn handle_connection(
     mut stream: Wire,
     config: Arc<ServerConfig>,
-    key: Option<std::sync::Arc<rsa::RsaPrivateKey>>,
+    key: Option<std::sync::Arc<rsa::PrivateKey>>,
     peer: std::net::IpAddr,
 ) -> Result<()> {
     let mut decoder = FrameDecoder::default();
@@ -583,7 +561,7 @@ async fn offline_login(
     mut stream: Wire,
     mut decoder: FrameDecoder,
     config: ServerConfig,
-    key: Option<std::sync::Arc<rsa::RsaPrivateKey>>,
+    key: Option<std::sync::Arc<rsa::PrivateKey>>,
     legacy: Option<forwarding::LegacyForwarding>,
     peer: std::net::IpAddr,
     virtual_host: (String, u16),
@@ -755,7 +733,7 @@ struct Profile {
 }
 type ConfigWireKey = (Option<usize>, u32, bool);
 static CONFIG_INIT_CACHE: std::sync::OnceLock<
-    std::sync::Mutex<std::collections::HashMap<ConfigWireKey, Arc<[u8]>>>,
+    parking_lot::RwLock<std::collections::HashMap<ConfigWireKey, Arc<[u8]>>>,
 > = std::sync::OnceLock::new();
 
 fn config_init_wire(encoder: &FrameEncoder) -> Arc<[u8]> {
@@ -764,9 +742,9 @@ fn config_init_wire(encoder: &FrameEncoder) -> Arc<[u8]> {
         packets::configuration::{ClientboundCustomPayload, ClientboundKnownPacks, KnownPack},
     };
     let key = encoder.compression_config();
-    let cache =
-        CONFIG_INIT_CACHE.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()));
-    if let Some(wire) = cache.lock().unwrap().get(&key).cloned() {
+    let cache = CONFIG_INIT_CACHE
+        .get_or_init(|| parking_lot::RwLock::new(std::collections::HashMap::new()));
+    if let Some(wire) = cache.read().get(&key).cloned() {
         return wire;
     }
     let mut brand = Vec::new();
@@ -790,23 +768,19 @@ fn config_init_wire(encoder: &FrameEncoder) -> Arc<[u8]> {
         &mut init_wire,
     );
     let arc: Arc<[u8]> = Arc::from(init_wire);
-    cache
-        .lock()
-        .unwrap()
-        .entry(key)
-        .or_insert_with(|| Arc::clone(&arc));
+    cache.write().entry(key).or_insert_with(|| Arc::clone(&arc));
     arc
 }
 
 static CONFIG_WIRE_CACHE: std::sync::OnceLock<
-    std::sync::Mutex<std::collections::HashMap<ConfigWireKey, Arc<[u8]>>>,
+    parking_lot::RwLock<std::collections::HashMap<ConfigWireKey, Arc<[u8]>>>,
 > = std::sync::OnceLock::new();
 
 fn config_registry_wire(encoder: &FrameEncoder, vanilla: &registry::VanillaData) -> Arc<[u8]> {
     let key = encoder.compression_config();
-    let cache =
-        CONFIG_WIRE_CACHE.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()));
-    if let Some(wire) = cache.lock().unwrap().get(&key).cloned() {
+    let cache = CONFIG_WIRE_CACHE
+        .get_or_init(|| parking_lot::RwLock::new(std::collections::HashMap::new()));
+    if let Some(wire) = cache.read().get(&key).cloned() {
         return wire;
     }
     let mut wire = Vec::with_capacity(256 * 1024);
@@ -825,11 +799,7 @@ fn config_registry_wire(encoder: &FrameEncoder, vanilla: &registry::VanillaData)
         &mut wire,
     );
     let arc: Arc<[u8]> = Arc::from(wire);
-    cache
-        .lock()
-        .unwrap()
-        .entry(key)
-        .or_insert_with(|| Arc::clone(&arc));
+    cache.write().entry(key).or_insert_with(|| Arc::clone(&arc));
     arc
 }
 
@@ -1573,7 +1543,7 @@ fn minecraft_digest(digest: &[u8]) -> String {
 async fn authenticate(
     stream: &mut Wire,
     decoder: &mut FrameDecoder,
-    key: &rsa::RsaPrivateKey,
+    key: &rsa::PrivateKey,
     name: &str,
     online: bool,
     timeout: Duration,
@@ -1584,12 +1554,9 @@ async fn authenticate(
 )> {
     use ferrite_protocol::packets::login::{EncryptionRequest, EncryptionResponse, Property};
     use rand::RngCore;
-    use rsa::{Pkcs1v15Encrypt, pkcs8::EncodePublicKey};
+    use rsa::pkcs8::EncodePublicKey;
     use sha1::{Digest, Sha1};
-    let der = rsa::RsaPublicKey::from(key)
-        .to_public_key_der()?
-        .as_bytes()
-        .to_vec();
+    let der = key.to_public_key().to_public_key_der()?.as_bytes().to_vec();
     let mut token = [0u8; 16];
     rand::thread_rng().fill_bytes(&mut token);
     send_packet(
@@ -1624,10 +1591,10 @@ async fn authenticate(
     }
     let response = EncryptionResponse::decode(&mut body)?;
     let secret = key
-        .decrypt(Pkcs1v15Encrypt, &response.shared_secret)
+        .pkcs1v15_decrypt(&response.shared_secret)
         .context("invalid encrypted secret")?;
     let check = key
-        .decrypt(Pkcs1v15Encrypt, &response.verify_token)
+        .pkcs1v15_decrypt(&response.verify_token)
         .context("invalid encrypted token")?;
     if check != token {
         bail!("invalid verify token");
@@ -2830,7 +2797,7 @@ mod encryption_tests {
     use ferrite_protocol::packets::login::{
         EncryptionRequest, EncryptionResponse, LoginStart, LoginSuccess, SetCompression,
     };
-    use rsa::{Pkcs1v15Encrypt, RsaPublicKey, pkcs8::DecodePublicKey};
+    use rsa::{PublicKey, pkcs8::DecodePublicKey};
     use sha1::{Digest, Sha1};
     use tokio::net::TcpStream;
     #[test]
@@ -2882,16 +2849,13 @@ mod encryption_tests {
         assert_eq!(VarInt::decode(&mut body).unwrap().0, EncryptionRequest::ID);
         let request = EncryptionRequest::decode(&mut body).unwrap();
         assert!(!request.should_authenticate);
-        let key = RsaPublicKey::from_public_key_der(&request.public_key).unwrap();
+        let key = PublicKey::from_public_key_der(&request.public_key).unwrap();
         let secret: [u8; 16] = std::array::from_fn(|_| rand::random());
-        let mut rng = rand::thread_rng();
         send_packet(
             &mut stream,
             &EncryptionResponse {
-                shared_secret: key.encrypt(&mut rng, Pkcs1v15Encrypt, &secret).unwrap(),
-                verify_token: key
-                    .encrypt(&mut rng, Pkcs1v15Encrypt, &request.verify_token)
-                    .unwrap(),
+                shared_secret: key.pkcs1v15_encrypt(&secret).unwrap(),
+                verify_token: key.pkcs1v15_encrypt(&request.verify_token).unwrap(),
             },
         )
         .await
@@ -2967,18 +2931,15 @@ mod encryption_tests {
         let mut body = bytes.as_slice();
         assert_eq!(VarInt::decode(&mut body).unwrap().0, EncryptionRequest::ID);
         let request = EncryptionRequest::decode(&mut body).unwrap();
-        let key = RsaPublicKey::from_public_key_der(&request.public_key).unwrap();
+        let key = PublicKey::from_public_key_der(&request.public_key).unwrap();
         let secret: [u8; 16] = [0x11; 16];
         let mut wrong_token = request.verify_token.clone();
         wrong_token[0] ^= 0xFF;
-        let mut rng = rand::thread_rng();
         send_packet(
             &mut stream,
             &EncryptionResponse {
-                shared_secret: key.encrypt(&mut rng, Pkcs1v15Encrypt, &secret).unwrap(),
-                verify_token: key
-                    .encrypt(&mut rng, Pkcs1v15Encrypt, &wrong_token)
-                    .unwrap(),
+                shared_secret: key.pkcs1v15_encrypt(&secret).unwrap(),
+                verify_token: key.pkcs1v15_encrypt(&wrong_token).unwrap(),
             },
         )
         .await

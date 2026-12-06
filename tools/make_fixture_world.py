@@ -34,6 +34,8 @@ stored chunks) are reproducible on every machine.
 
 import gzip
 import hashlib
+import pathlib
+import re
 import shutil
 import struct
 import subprocess
@@ -42,7 +44,17 @@ import threading
 import time
 import zlib
 
-from fetch_vanilla import ROOT, default_version
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+
+
+def default_version() -> str:
+    lib = ROOT / "crates/ferrite-protocol/src/lib.rs"
+    if lib.is_file():
+        src = lib.read_text(encoding="utf-8")
+        m = re.search(r'GAME_VERSION: &str = "([^"]+)"', src)
+        if m:
+            return m.group(1)
+    return "26.3"
 
 SEED = "ferrite-fixture"
 # Flush, then flush again and compare: equal region files mean every chunk is
@@ -309,7 +321,7 @@ def main() -> None:
     base = ROOT / "vanilla" / version
     jar = base / "server.jar"
     if not jar.exists():
-        sys.exit(f"missing {jar}; run python tools/fetch_vanilla.py first")
+        sys.exit(f"missing {jar}; run `cargo run -p ferrite-fetch` first")
     out = base / "fixture-world"
     if (out / ".complete").exists() and not force:
         print(f"ok: cached {out}")

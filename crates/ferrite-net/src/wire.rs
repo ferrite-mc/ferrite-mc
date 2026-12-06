@@ -264,10 +264,11 @@ impl AsyncWrite for Wire {
             }
             Poll::Ready(Ok(written)) => {
                 // Short write: rewind and advance by exactly the bytes the
-                // socket accepted, so the caller retries with `data[written..]`.
+                // socket accepted, reusing `scratch` to avoid a heap allocation.
                 cipher.restore(saved);
-                let mut accepted = data[..written].to_vec();
-                cipher.encrypt(&mut accepted);
+                scratch.truncate(written);
+                scratch.copy_from_slice(&data[..written]);
+                cipher.encrypt(&mut scratch);
                 this.scratch = scratch;
                 Poll::Ready(Ok(written))
             }
