@@ -166,6 +166,9 @@ pub fn apply_bone_meal(
         // `SaplingBlock.isBonemealSuccess`: 45%; `performBonemeal` is `advanceTree`.
         let mut outcome = BoneMeal::default();
         if rng.next_f32() < 0.45 {
+            if name == "minecraft:bamboo_sapling" {
+                return grow_bamboo(source, pos, rng);
+            }
             if property(state, "stage").unwrap_or("0") == "0" {
                 let next_state = with_props(state, &[("stage", "1")])?;
                 let _ = source.set_block(pos[0], pos[1], pos[2], u32::from(next_state));
@@ -175,6 +178,47 @@ pub fn apply_bone_meal(
             }
         }
         return Some(outcome);
+    }
+    match name {
+        "minecraft:bamboo" => return grow_bamboo(source, pos, rng),
+        "minecraft:kelp" | "minecraft:kelp_plant" => return grow_kelp(source, pos),
+        "minecraft:seagrass" => return grow_seagrass(source, pos),
+        "minecraft:sea_pickle" => return grow_sea_pickle(source, pos, state),
+        "minecraft:cave_vines" | "minecraft:cave_vines_plant" => {
+            if property(state, "berries") != Some("true")
+                && let Some(next_state) = with_props(state, &[("berries", "true")])
+            {
+                let _ = source.set_block(pos[0], pos[1], pos[2], u32::from(next_state));
+                return Some(BoneMeal {
+                    changes: vec![(pos, next_state)],
+                    grow_tree: None,
+                });
+            }
+            return None;
+        }
+        "minecraft:azalea" | "minecraft:flowering_azalea" => {
+            let mut outcome = BoneMeal::default();
+            if rng.next_f32() < 0.45 {
+                outcome.grow_tree = Some(pos);
+            }
+            return Some(outcome);
+        }
+        "minecraft:red_mushroom"
+        | "minecraft:brown_mushroom"
+        | "minecraft:crimson_fungus"
+        | "minecraft:warped_fungus" => {
+            let mut outcome = BoneMeal::default();
+            if rng.next_f32() < 0.40 {
+                outcome.grow_tree = Some(pos);
+            }
+            return Some(outcome);
+        }
+        "minecraft:netherrack" => return grow_netherrack_to_nylium(source, pos, rng),
+        "minecraft:moss_block" => return spread_moss(source, pos, rng),
+        "minecraft:crimson_nylium" | "minecraft:warped_nylium" => {
+            return spread_nylium(source, pos, name, rng);
+        }
+        _ => {}
     }
     if name == "minecraft:grass_block" {
         // `GrassBlock.isValidBonemealTarget`: the cell above the clicked block must be air and
@@ -190,6 +234,299 @@ pub fn apply_bone_meal(
         return Some(grass_spread(source, pos, rng));
     }
     None
+}
+
+fn read_state(source: &AnvilChunkSource, pos: [i32; 3]) -> Option<u16> {
+    source
+        .block(pos[0], pos[1], pos[2])
+        .and_then(|s| u16::try_from(s).ok())
+}
+
+fn grow_bamboo(
+    source: &AnvilChunkSource,
+    pos: [i32; 3],
+    rng: &mut ferrite_entity::Rng,
+) -> Option<BoneMeal> {
+    let mut top_y = pos[1];
+    while top_y < pos[1] + 16 {
+        let Some(st) = read_state(source, [pos[0], top_y + 1, pos[2]]) else {
+            break;
+        };
+        let Some((bname, _)) = ferrite_data::blocks::state(st) else {
+            break;
+        };
+        if bname == "minecraft:bamboo" {
+            top_y += 1;
+        } else {
+            break;
+        }
+    }
+    let bamboo_state = ferrite_data::blocks::default_state("minecraft:bamboo")?;
+    let mut changes = Vec::new();
+    let grow_count = 1 + rng.next_int(2);
+    for dy in 1..=grow_count {
+        let ty = top_y + dy;
+        let target = [pos[0], ty, pos[2]];
+        if !room_above(source, [pos[0], ty - 1, pos[2]]) {
+            break;
+        }
+        let Some(st) = read_state(source, target) else {
+            break;
+        };
+        if !ferrite_data::block_props::get(st).is_air {
+            break;
+        }
+        let _ = source.set_block(target[0], target[1], target[2], u32::from(bamboo_state));
+        changes.push((target, bamboo_state));
+    }
+    if changes.is_empty() {
+        None
+    } else {
+        Some(BoneMeal {
+            changes,
+            grow_tree: None,
+        })
+    }
+}
+
+fn grow_kelp(source: &AnvilChunkSource, pos: [i32; 3]) -> Option<BoneMeal> {
+    let mut top_y = pos[1];
+    while top_y < pos[1] + 26 {
+        let Some(st) = read_state(source, [pos[0], top_y + 1, pos[2]]) else {
+            break;
+        };
+        let Some((bname, _)) = ferrite_data::blocks::state(st) else {
+            break;
+        };
+        if matches!(bname, "minecraft:kelp" | "minecraft:kelp_plant") {
+            top_y += 1;
+        } else {
+            break;
+        }
+    }
+    let next_pos = [pos[0], top_y + 1, pos[2]];
+    let above = read_state(source, next_pos)?;
+    if ferrite_data::blocks::state(above)?.0 != "minecraft:water" {
+        return None;
+    }
+    let kelp_plant = ferrite_data::blocks::default_state("minecraft:kelp_plant")?;
+    let kelp_head = ferrite_data::blocks::default_state("minecraft:kelp")?;
+    let mut changes = Vec::new();
+    let cur_pos = [pos[0], top_y, pos[2]];
+    let _ = source.set_block(cur_pos[0], cur_pos[1], cur_pos[2], u32::from(kelp_plant));
+    changes.push((cur_pos, kelp_plant));
+    let _ = source.set_block(next_pos[0], next_pos[1], next_pos[2], u32::from(kelp_head));
+    changes.push((next_pos, kelp_head));
+    Some(BoneMeal {
+        changes,
+        grow_tree: None,
+    })
+}
+
+fn grow_seagrass(source: &AnvilChunkSource, pos: [i32; 3]) -> Option<BoneMeal> {
+    let above_pos = [pos[0], pos[1] + 1, pos[2]];
+    let above = read_state(source, above_pos)?;
+    if ferrite_data::blocks::state(above)?.0 != "minecraft:water" {
+        return None;
+    }
+    let lower = ferrite_data::blocks::state_id("minecraft:tall_seagrass", &[("half", "lower")])?;
+    let upper = ferrite_data::blocks::state_id("minecraft:tall_seagrass", &[("half", "upper")])?;
+    let _ = source.set_block(pos[0], pos[1], pos[2], u32::from(lower));
+    let _ = source.set_block(above_pos[0], above_pos[1], above_pos[2], u32::from(upper));
+    Some(BoneMeal {
+        changes: vec![(pos, lower), (above_pos, upper)],
+        grow_tree: None,
+    })
+}
+
+fn grow_sea_pickle(source: &AnvilChunkSource, pos: [i32; 3], state: u16) -> Option<BoneMeal> {
+    let count = property(state, "pickles")
+        .and_then(|s| s.parse::<u8>().ok())
+        .unwrap_or(1);
+    if count >= 4 {
+        return None;
+    }
+    let next = (count + 1).min(4).to_string();
+    let next_state = with_props(state, &[("pickles", next.as_str())])?;
+    let _ = source.set_block(pos[0], pos[1], pos[2], u32::from(next_state));
+    Some(BoneMeal {
+        changes: vec![(pos, next_state)],
+        grow_tree: None,
+    })
+}
+
+fn grow_netherrack_to_nylium(
+    source: &AnvilChunkSource,
+    pos: [i32; 3],
+    rng: &mut ferrite_entity::Rng,
+) -> Option<BoneMeal> {
+    let above = read_state(source, [pos[0], pos[1] + 1, pos[2]])?;
+    if !ferrite_data::block_props::get(above).is_air {
+        return None;
+    }
+    let mut has_crimson = false;
+    let mut has_warped = false;
+    for dx in -1..=1 {
+        for dy in -1..=1 {
+            for dz in -1..=1 {
+                if let Some(st) = read_state(source, [pos[0] + dx, pos[1] + dy, pos[2] + dz])
+                    && let Some((bname, _)) = ferrite_data::blocks::state(st)
+                {
+                    has_crimson |= bname == "minecraft:crimson_nylium";
+                    has_warped |= bname == "minecraft:warped_nylium";
+                }
+            }
+        }
+    }
+    let target_name = match (has_crimson, has_warped) {
+        (true, true) => {
+            if rng.next_int(2) == 0 {
+                "minecraft:crimson_nylium"
+            } else {
+                "minecraft:warped_nylium"
+            }
+        }
+        (true, false) => "minecraft:crimson_nylium",
+        (false, true) => "minecraft:warped_nylium",
+        (false, false) => return None,
+    };
+    let next_state = ferrite_data::blocks::default_state(target_name)?;
+    let _ = source.set_block(pos[0], pos[1], pos[2], u32::from(next_state));
+    Some(BoneMeal {
+        changes: vec![(pos, next_state)],
+        grow_tree: None,
+    })
+}
+
+fn spread_moss(
+    source: &AnvilChunkSource,
+    pos: [i32; 3],
+    rng: &mut ferrite_entity::Rng,
+) -> Option<BoneMeal> {
+    let above = read_state(source, [pos[0], pos[1] + 1, pos[2]])?;
+    if !ferrite_data::block_props::get(above).is_air {
+        return None;
+    }
+    let moss_block = ferrite_data::blocks::default_state("minecraft:moss_block")?;
+    let moss_carpet = ferrite_data::blocks::default_state("minecraft:moss_carpet")?;
+    let short_grass = ferrite_data::blocks::default_state("minecraft:short_grass")?;
+    let azalea = ferrite_data::blocks::default_state("minecraft:azalea")?;
+    let flowering = ferrite_data::blocks::default_state("minecraft:flowering_azalea")?;
+    let mut changes = Vec::new();
+    for dx in -2..=2 {
+        for dz in -2..=2 {
+            if rng.next_f32() > 0.65 {
+                continue;
+            }
+            for dy in -1..=1 {
+                let bp = [pos[0] + dx, pos[1] + dy, pos[2] + dz];
+                let up = [bp[0], bp[1] + 1, bp[2]];
+                let (Some(base_st), Some(up_st)) = (read_state(source, bp), read_state(source, up))
+                else {
+                    continue;
+                };
+                let Some((bname, _)) = ferrite_data::blocks::state(base_st) else {
+                    continue;
+                };
+                if !ferrite_data::block_props::get(up_st).is_air {
+                    continue;
+                }
+                if matches!(
+                    bname,
+                    "minecraft:stone"
+                        | "minecraft:deepslate"
+                        | "minecraft:granite"
+                        | "minecraft:diorite"
+                        | "minecraft:andesite"
+                        | "minecraft:tuff"
+                        | "minecraft:dirt"
+                        | "minecraft:coarse_dirt"
+                        | "minecraft:rooted_dirt"
+                        | "minecraft:moss_block"
+                ) {
+                    if bname != "minecraft:moss_block" {
+                        let _ = source.set_block(bp[0], bp[1], bp[2], u32::from(moss_block));
+                        changes.push((bp, moss_block));
+                    }
+                    let roll = rng.next_f32();
+                    let deco = if roll < 0.15 {
+                        Some(short_grass)
+                    } else if roll < 0.25 {
+                        Some(moss_carpet)
+                    } else if roll < 0.29 {
+                        Some(azalea)
+                    } else if roll < 0.31 {
+                        Some(flowering)
+                    } else {
+                        None
+                    };
+                    if let Some(d) = deco {
+                        let _ = source.set_block(up[0], up[1], up[2], u32::from(d));
+                        changes.push((up, d));
+                    }
+                    break;
+                }
+            }
+        }
+    }
+    Some(BoneMeal {
+        changes,
+        grow_tree: None,
+    })
+}
+
+fn spread_nylium(
+    source: &AnvilChunkSource,
+    pos: [i32; 3],
+    nylium: &str,
+    rng: &mut ferrite_entity::Rng,
+) -> Option<BoneMeal> {
+    let above = read_state(source, [pos[0], pos[1] + 1, pos[2]])?;
+    if !ferrite_data::block_props::get(above).is_air {
+        return None;
+    }
+    let is_warped = nylium == "minecraft:warped_nylium";
+    let roots = ferrite_data::blocks::default_state(if is_warped {
+        "minecraft:warped_roots"
+    } else {
+        "minecraft:crimson_roots"
+    })?;
+    let fungus = ferrite_data::blocks::default_state(if is_warped {
+        "minecraft:warped_fungus"
+    } else {
+        "minecraft:crimson_fungus"
+    })?;
+    let mut changes = Vec::new();
+    for dx in -2..=2 {
+        for dz in -2..=2 {
+            if rng.next_f32() > 0.35 {
+                continue;
+            }
+            let up = [pos[0] + dx, pos[1] + 1, pos[2] + dz];
+            let below = [pos[0] + dx, pos[1], pos[2] + dz];
+            let (Some(up_st), Some(below_st)) = (read_state(source, up), read_state(source, below))
+            else {
+                continue;
+            };
+            if !ferrite_data::block_props::get(up_st).is_air {
+                continue;
+            }
+            if ferrite_data::blocks::state(below_st).is_some_and(|(n, _)| {
+                matches!(
+                    n,
+                    "minecraft:crimson_nylium" | "minecraft:warped_nylium" | "minecraft:netherrack"
+                )
+            }) {
+                let plant = if rng.next_f32() < 0.15 { fungus } else { roots };
+                let _ = source.set_block(up[0], up[1], up[2], u32::from(plant));
+                changes.push((up, plant));
+            }
+        }
+    }
+    Some(BoneMeal {
+        changes,
+        grow_tree: None,
+    })
 }
 
 /// `PitcherCropBlock.performBonemeal`: the lower half ages by one (clicking the upper half works
@@ -780,5 +1117,48 @@ mod tests {
         let _ = source.set_block(6, 65, 6, 0);
         let grown = apply_bone_meal(&source, [6, 64, 6], id("1", "lower"), &mut rng).unwrap();
         assert_eq!(property(grown.changes[0].1, "age"), Some("2"));
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn bone_meal_grows_kelp_seagrass_sea_pickle_and_netherrack_to_nylium() {
+        let source = world().await;
+        let mut rng = ferrite_entity::Rng::new(9);
+        let water = ferrite_data::blocks::default_state("water").unwrap();
+
+        let kelp = ferrite_data::blocks::default_state("kelp").unwrap();
+        let _ = source.set_block(1, 64, 1, u32::from(kelp));
+        let _ = source.set_block(1, 65, 1, u32::from(water));
+        let grown_kelp = apply_bone_meal(&source, [1, 64, 1], kelp, &mut rng).unwrap();
+        assert_eq!(grown_kelp.changes.len(), 2);
+        assert_eq!(
+            ferrite_data::blocks::state(grown_kelp.changes[1].1).map(|s| s.0),
+            Some("minecraft:kelp")
+        );
+
+        let seagrass = ferrite_data::blocks::default_state("seagrass").unwrap();
+        let _ = source.set_block(3, 64, 1, u32::from(seagrass));
+        let _ = source.set_block(3, 65, 1, u32::from(water));
+        let grown_seagrass = apply_bone_meal(&source, [3, 64, 1], seagrass, &mut rng).unwrap();
+        assert_eq!(grown_seagrass.changes.len(), 2);
+        assert_eq!(property(grown_seagrass.changes[1].1, "half"), Some("upper"));
+
+        let pickle = ferrite_data::blocks::state_id(
+            "sea_pickle",
+            &[("pickles", "2"), ("waterlogged", "true")],
+        )
+        .unwrap();
+        let _ = source.set_block(5, 64, 1, u32::from(pickle));
+        let grown_pickle = apply_bone_meal(&source, [5, 64, 1], pickle, &mut rng).unwrap();
+        assert_eq!(property(grown_pickle.changes[0].1, "pickles"), Some("3"));
+
+        let netherrack = ferrite_data::blocks::default_state("netherrack").unwrap();
+        let crimson = ferrite_data::blocks::default_state("crimson_nylium").unwrap();
+        let _ = source.set_block(10, 64, 10, u32::from(netherrack));
+        let _ = source.set_block(11, 64, 10, u32::from(crimson));
+        let grown_nylium = apply_bone_meal(&source, [10, 64, 10], netherrack, &mut rng).unwrap();
+        assert_eq!(
+            ferrite_data::blocks::state(grown_nylium.changes[0].1).map(|s| s.0),
+            Some("minecraft:crimson_nylium")
+        );
     }
 }

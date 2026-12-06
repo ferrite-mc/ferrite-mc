@@ -200,7 +200,7 @@ pub fn capacity_of(kind: &str) -> usize {
         1
     } else if name.ends_with("_boat") || name.ends_with("_raft") {
         2
-    } else if name == "camel" {
+    } else if name == "camel" || name == "camel_husk" {
         3
     } else if name == "happy_ghast" {
         4
@@ -268,6 +268,14 @@ pub fn restore(rider: Uuid, vehicle: Uuid) {
     if rides.contains_key(&rider) {
         return;
     }
+    // Reject corrupted NBT that would form a ride cycle.
+    let mut cursor = vehicle;
+    while let Some(seat) = rides.get(&cursor) {
+        if seat.vehicle == rider {
+            return;
+        }
+        cursor = seat.vehicle;
+    }
     let order = NEXT_ORDER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     rides.insert(
         rider,
@@ -285,10 +293,32 @@ pub fn dismount(rider: Uuid) -> Option<Uuid> {
     if is_empty() {
         return None;
     }
-    let mut rides = rides();
-    let removed = rides.remove(&rider).map(|s| s.vehicle);
-    sync_ride_count(&rides);
+    let (removed, still_has_passengers) = {
+        let mut rides = rides();
+        let removed = rides.remove(&rider).map(|s| s.vehicle);
+        let still = removed.is_some_and(|v| rides.values().any(|s| s.vehicle == v));
+        sync_ride_count(&rides);
+        (removed, still)
+    };
+    if let Some(vehicle) = removed
+        && !still_has_passengers
+    {
+        set_controlled(vehicle, false);
+    }
     removed
+}
+
+/// Returns `Some(vehicle)` if `rider` is the controlling (first) passenger of `vehicle`.
+pub fn controlling_vehicle_of(rider: Uuid) -> Option<Uuid> {
+    if is_empty() {
+        return None;
+    }
+    let rides = rides();
+    let seat = rides.get(&rider)?;
+    let is_first = !rides
+        .values()
+        .any(|other| other.vehicle == seat.vehicle && other.order < seat.order);
+    is_first.then_some(seat.vehicle)
 }
 
 /// Returns `true` when no entity is currently riding another.
@@ -359,10 +389,19 @@ pub fn request_dismount(rider: Uuid) {
 
 /// Forgets a player who left.
 pub fn forget(uuid: Uuid) {
-    if !is_empty() {
+    let vacated = if !is_empty() {
         let mut rides = rides();
+        let prev = rides.get(&uuid).map(|s| s.vehicle);
         rides.retain(|rider, seat| *rider != uuid && seat.vehicle != uuid);
+        let vacated = prev.filter(|v| !rides.values().any(|s| s.vehicle == *v));
         sync_ride_count(&rides);
+        vacated
+    } else {
+        None
+    };
+    set_controlled(uuid, false);
+    if let Some(vehicle) = vacated {
+        set_controlled(vehicle, false);
     }
     follows().retain(|viewer, target| *viewer != uuid && *target != uuid);
     forget_shoulders(uuid);

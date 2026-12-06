@@ -971,6 +971,11 @@ impl NoiseChunkGenerator {
             && !sec_nodes.is_empty()
             && sec_nodes.len() <= 8;
         let mut sec_inputs: Vec<Vec<f32>> = Vec::new();
+        let sec_prog = if sec_pure {
+            min_exact.and_then(|(_, secondary)| crate::density::OuterProgram::compile(secondary))
+        } else {
+            None
+        };
         if min_exact.is_some() {
             inner_c.resize(corner_count, 0.0);
             if sec_pure {
@@ -1062,17 +1067,37 @@ impl NoiseChunkGenerator {
                         }
                         if near_pos {
                             let wy = min_y + (cy * cell_h) as i32;
-                            let s =
-                                secondary.compute(FunctionContext::new(wx, wy, wz), &self.noises);
-                            if sec_pure {
-                                for (node, values) in sec_nodes.iter().zip(&mut sec_inputs) {
-                                    values[i] = node
-                                        .compute(FunctionContext::new(wx, wy, wz), &self.noises)
-                                        as f32;
+                            let ctx = FunctionContext::new(wx, wy, wz);
+                            let s = if sec_pure {
+                                // Evaluate each `interpolated` cave/noodle node once and derive
+                                // `s` via `eval_outer_multi_f32` instead of computing them twice.
+                                let mut vals = [0.0f32; 8];
+                                let n = sec_nodes.len();
+                                if n <= vals.len() {
+                                    for (k, (node, values)) in
+                                        sec_nodes.iter().zip(&mut sec_inputs).enumerate()
+                                    {
+                                        let v = node.compute(ctx, &self.noises) as f32;
+                                        values[i] = v;
+                                        vals[k] = v;
+                                    }
+                                    f64::from(secondary.eval_outer_multi_f32(&vals[..n], 0))
+                                } else {
+                                    let mut dyn_vals = Vec::with_capacity(n);
+                                    for (node, values) in sec_nodes.iter().zip(&mut sec_inputs) {
+                                        let v = node.compute(ctx, &self.noises) as f32;
+                                        values[i] = v;
+                                        dyn_vals.push(v);
+                                    }
+                                    f64::from(secondary.eval_outer_multi_f32(&dyn_vals, 0))
                                 }
-                            } else if min_exact.is_some() {
-                                sec_c[i] = s as f32;
-                            }
+                            } else {
+                                let s = secondary.compute(ctx, &self.noises);
+                                if min_exact.is_some() {
+                                    sec_c[i] = s as f32;
+                                }
+                                s
+                            };
                             if s < corners[i] {
                                 corners[i] = s;
                             }
@@ -1359,7 +1384,11 @@ impl NoiseChunkGenerator {
                                         for (v, cell) in vals.iter_mut().zip(&cell_nodes) {
                                             *v = cell[i];
                                         }
-                                        secondary.eval_outer_multi_f32(&vals, 0)
+                                        if let Some(prog) = &sec_prog {
+                                            prog.eval(&vals)
+                                        } else {
+                                            secondary.eval_outer_multi_f32(&vals, 0)
+                                        }
                                     } else {
                                         cell_sec[i]
                                     };
@@ -1528,34 +1557,57 @@ impl NoiseChunkGenerator {
         section_biomes.resize(sections, [0u32; 64]);
 
         if !climate_varies_y {
+            let mut xs = [0i32; 16];
+            let mut zs = [0i32; 16];
+            for bz in 0..4 {
+                for bx in 0..4 {
+                    let i = bz * 4 + bx;
+                    xs[i] = base_x + (bx * 4) as i32;
+                    zs[i] = base_z + (bz * 4) as i32;
+                }
+            }
+            let targets = self.settings.climate.sample_batch_2d_cached_16(
+                &xs,
+                min_y + 64,
+                &zs,
+                &self.noises,
+                &mut surface_cache,
+                true,
+            );
             let mut surf_sec = [0u32; 64];
-            for bx in 0..4 {
-                let wx = base_x + (bx * 4) as i32;
-                for bz in 0..4 {
-                    let wz = base_z + (bz * 4) as i32;
-                    let target = self.settings.climate.sample_cached(
-                        FunctionContext::new(wx, min_y + 64, wz),
-                        &self.noises,
-                        &mut surface_cache,
-                    );
-                    let biome_id = self.biome_from_sample(wx, wz, target);
-                    surface_biomes_4x4[bz * 4 + bx] = biome_id;
-                    for by in 0..4 {
-                        surf_sec[(by * 4 + bz) * 4 + bx] = biome_id;
-                    }
+            for i in 0..16 {
+                let biome_id = self.biome_from_sample(xs[i], zs[i], targets[i]);
+                surface_biomes_4x4[i] = biome_id;
+                let bz = i >> 2;
+                let bx = i & 3;
+                for by in 0..4 {
+                    surf_sec[(by * 4 + bz) * 4 + bx] = biome_id;
                 }
             }
             section_biomes.fill(surf_sec);
         } else if !self.settings.climate.horizontal_channels_depend_on_y() {
+            let mut xs = [0i32; 16];
+            let mut zs = [0i32; 16];
+            for bz in 0..4 {
+                for bx in 0..4 {
+                    let i = bz * 4 + bx;
+                    xs[i] = base_x + (bx * 4) as i32;
+                    zs[i] = base_z + (bz * 4) as i32;
+                }
+            }
+            let base_2ds = self.settings.climate.sample_batch_2d_cached_16(
+                &xs,
+                sea_level + 4,
+                &zs,
+                &self.noises,
+                &mut surface_cache,
+                false,
+            );
             for bx in 0..4 {
                 let wx = base_x + (bx * 4) as i32;
                 for bz in 0..4 {
                     let wz = base_z + (bz * 4) as i32;
-                    let base_2d = self.settings.climate.sample_2d_channels_cached(
-                        FunctionContext::new(wx, sea_level + 4, wz),
-                        &self.noises,
-                        &mut surface_cache,
-                    );
+                    let base_2d = base_2ds[bz * 4 + bx];
                     let col_zero = if self.settings.end_biomes.is_none() {
                         self.settings
                             .biome_source

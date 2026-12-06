@@ -68,6 +68,9 @@ pub fn tick_falling_blocks(
     min_y: i32,
     max_y: i32,
 ) {
+    if !store.has_falling() {
+        return;
+    }
     let kind = falling_type();
     let keys = store.keys().to_vec();
     for key in keys {

@@ -401,6 +401,16 @@ impl MobKind {
         matches!(self, Self::Spider | Self::CaveSpider)
     }
 
+    /// Vanilla `minecraft:knockback_resistance` base attribute for mobs that resist knockback.
+    pub fn knockback_resistance(self) -> f64 {
+        match self {
+            Self::IronGolem | Self::Warden | Self::Shulker => 1.0,
+            Self::Ravager => 0.75,
+            Self::Hoglin | Self::Zoglin => 0.6,
+            _ => 0.0,
+        }
+    }
+
     /// Vanilla `#minecraft:undead` entity tag: takes bonus damage from Smite.
     pub fn is_undead(self) -> bool {
         self.is_zombie_like()
@@ -894,6 +904,8 @@ pub struct MobState {
     pub loot_dropped: bool,
     /// Vanilla `NoAI`: no goals, so the mob never walks, looks or attacks; gravity still applies.
     pub no_ai: bool,
+    /// True while Ferrite set `no_ai` to hand vehicle steering to a rider (not `{NoAI:1b}`).
+    pub ride_controlled: bool,
     /// Ticks the mob keeps burning (`Entity.remainingFireTicks`); it takes 1 damage a second.
     pub fire: u16,
     /// Ticks until the wander goal picks a new direction; zero picks now.
@@ -1238,6 +1250,7 @@ impl MobState {
             school_leader: None,
             loot_dropped: false,
             no_ai: false,
+            ride_controlled: false,
             fire: 0,
             wander_timer: 0,
             dragon_phase: crate::dragon::DragonPhase::Holding,
@@ -1930,6 +1943,12 @@ pub fn sync_state_metadata(data: &mut EntityData) {
                 MetaValue::Int(i32::from(state.special_timer)),
             );
         }
+        MobKind::Warden => {
+            data.metadata.set(
+                crate::metadata::warden::ANGER_LEVEL,
+                MetaValue::Int(i32::from(state.anger.min(150))),
+            );
+        }
         MobKind::SnowGolem => {
             data.metadata.set(
                 crate::metadata::snow_golem::PUMPKIN,
@@ -2379,6 +2398,11 @@ pub fn hurt_with(
     if state.kind == MobKind::Wither && state.special_timer > 0 {
         return Some(Hurt::Immune);
     }
+    // Vanilla `Creaking.hurtServer`: a Creaking is invulnerable to normal melee/projectile hits;
+    // only armor-bypassing damage (void, `/kill`, Creaking Heart destruction) can damage it.
+    if state.kind == MobKind::Creaking && !bypass_armor {
+        return Some(Hurt::Immune);
+    }
     // `LivingEntity.hurtServer`: while the invulnerability window is still above half
     // (`invulnerableTime > 10`), a hit only lands when it is stronger than the last one and
     // then deals just the difference.
@@ -2392,12 +2416,34 @@ pub fn hurt_with(
         (amount, true)
     };
     let raw_amount = amount + if full_hit { 0.0 } else { state.last_hurt };
-    // `CombatRules.getDamageAfterAbsorb`: armour takes away up to 80% of a hit.
-    let amount = if state.armor_points > 0.0 && !bypass_armor {
-        let reduction = (state.armor_points / 5.0)
-            .max(state.armor_points - amount / 2.0)
-            .clamp(0.0, 20.0);
-        amount * (1.0 - reduction / 25.0)
+    // `CombatRules.getDamageAfterAbsorb` + `getDamageAfterMagicAbsorb`: combine body armor
+    // (`state.armor_points`, e.g. horse/wolf armor) with worn humanoid armor defense, toughness,
+    // and generic Protection EPF.
+    let amount = if !bypass_armor {
+        let armor_stats = store
+            .data(key)
+            .map(|data| {
+                let mut stacks = Vec::with_capacity(4);
+                for slot in [
+                    crate::EquipmentSlot::Feet,
+                    crate::EquipmentSlot::Legs,
+                    crate::EquipmentSlot::Chest,
+                    crate::EquipmentSlot::Head,
+                ] {
+                    if let Some(stack) = data.equipment.get(slot) {
+                        stacks.push(stack);
+                    }
+                }
+                crate::combat::armor_stats(&stacks)
+            })
+            .unwrap_or_default();
+        let defense = state.armor_points + armor_stats.defense;
+        let after_armor = if defense > 0.0 {
+            crate::combat::damage_after_armor(amount, defense, armor_stats.toughness)
+        } else {
+            amount
+        };
+        crate::combat::damage_after_protection(after_armor, armor_stats.epf_generic)
     } else {
         amount
     };
@@ -2502,6 +2548,23 @@ fn apply_effect_events(
     }
 }
 
+/// Vanilla `LivingEntity.isInvertedHealAndHarm`: undead mobs swap Instant Health and Instant
+/// Damage so healing harms them (6 << amp) and harming heals them (4 << amp).
+fn invert_instant_for_undead(
+    kind: MobKind,
+    instance: crate::effect::MobEffectInstance,
+) -> crate::effect::MobEffectInstance {
+    if !kind.is_undead() {
+        return instance;
+    }
+    let inverted = match instance.kind() {
+        crate::effect::Effect::InstantHealth => crate::effect::Effect::InstantDamage,
+        crate::effect::Effect::InstantDamage => crate::effect::Effect::InstantHealth,
+        _ => return instance,
+    };
+    crate::effect::MobEffectInstance::new(inverted.id(), instance.duration, instance.amplifier)
+}
+
 /// `LivingEntity.addEffect` on a mob: stores the effect (a weaker instance never replaces a
 /// stronger one) and applies instant health or damage at once. Returns the instance now
 /// stored when the client must be told about it, `None` for instant effects, a kept stronger
@@ -2511,11 +2574,23 @@ pub fn add_effect(
     key: EntityKey,
     instance: crate::effect::MobEffectInstance,
 ) -> Option<crate::effect::MobEffectInstance> {
-    if !is_mob(store, key) {
+    let mob_kind = state(store, key)?.kind;
+    let kind = instance.kind();
+    // Vanilla `LivingEntity.canBeAffected`: undead mobs are immune to Poison and Regeneration;
+    // spiders are immune to Poison.
+    if mob_kind.is_undead()
+        && matches!(
+            kind,
+            crate::effect::Effect::Poison | crate::effect::Effect::Regeneration
+        )
+    {
         return None;
     }
-    let kind = instance.kind();
-    let events = store.data_mut(key)?.effects.add(instance);
+    if mob_kind.is_spider_like() && kind == crate::effect::Effect::Poison {
+        return None;
+    }
+    let effective = invert_instant_for_undead(mob_kind, instance);
+    let events = store.data_mut(key)?.effects.add(effective);
     apply_effect_events(store, key, events);
     if kind.is_instant() {
         return None;
@@ -2532,8 +2607,9 @@ pub fn apply_instant_scaled(
     instance: crate::effect::MobEffectInstance,
     scale: f64,
 ) {
-    if is_mob(store, key) {
-        let events = crate::effect::ActiveEffects::instant_events(instance, scale);
+    if let Some(mob_kind) = state(store, key).map(|s| s.kind) {
+        let effective = invert_instant_for_undead(mob_kind, instance);
+        let events = crate::effect::ActiveEffects::instant_events(effective, scale);
         apply_effect_events(store, key, events);
     }
 }
@@ -2869,14 +2945,34 @@ pub fn knockback_with(
     extra_y: f64,
 ) {
     let Some(pos) = store.pos(key) else { return };
-    // A sulfur cube's archetype can resist part of the knockback (`KNOCKBACK_RESISTANCE`).
-    let resistance = store
-        .data(key)
-        .filter(|data| data.mob.is_some_and(|mob| mob.kind == MobKind::SulfurCube))
-        .map_or(0.0, |data| {
+    // Combine base mob knockback resistance (`IronGolem`/`Warden`/`Shulker`/`Ravager`/
+    // `Hoglin`/`Zoglin`), `SulfurCube` absorbed resistance, and worn Netherite armor (+0.1 each).
+    let resistance = store.data(key).map_or(0.0, |data| {
+        let base = data.mob.map_or(0.0, |mob| mob.kind.knockback_resistance());
+        let sulfur = if data.mob.is_some_and(|mob| mob.kind == MobKind::SulfurCube) {
             crate::sulfur::knockback_resistance(&data.absorbed)
-        });
-    let strength_xz = strength_xz * (1.0 - resistance.clamp(0.0, 1.0));
+        } else {
+            0.0
+        };
+        let mut armor_kb = 0.0;
+        for slot in [
+            crate::EquipmentSlot::Feet,
+            crate::EquipmentSlot::Legs,
+            crate::EquipmentSlot::Chest,
+            crate::EquipmentSlot::Head,
+        ] {
+            if let Some(name) = data.equipment.get(slot).and_then(|s| s.name())
+                && name.contains("netherite_")
+            {
+                armor_kb += 0.1;
+            }
+        }
+        (base + sulfur + armor_kb).clamp(0.0, 1.0)
+    });
+    let strength_xz = strength_xz * (1.0 - resistance);
+    if strength_xz <= 0.0 && extra_y == 0.0 {
+        return;
+    }
     let mut dx = pos.x - source.x;
     let mut dz = pos.z - source.z;
     if dx * dx + dz * dz < 1.0e-5 {
@@ -2886,13 +2982,15 @@ pub fn knockback_with(
     }
     let length = (dx * dx + dz * dz).sqrt();
     let mut vel = store.vel(key).unwrap_or_default();
-    vel.x = dx / length * strength_xz;
-    vel.z = dz / length * strength_xz;
-    if store
-        .flags(key)
-        .is_some_and(|flags| flags.has(Flags::ON_GROUND))
-    {
-        vel.y = vel.y.max(0.4);
+    if strength_xz > 0.0 {
+        vel.x = vel.x * 0.5 + dx / length * strength_xz;
+        vel.z = vel.z * 0.5 + dz / length * strength_xz;
+        if store
+            .flags(key)
+            .is_some_and(|flags| flags.has(Flags::ON_GROUND))
+        {
+            vel.y = (vel.y * 0.5 + strength_xz).min(0.4);
+        }
     }
     vel.y += extra_y;
     store.set_vel(key, vel);
@@ -2913,6 +3011,13 @@ pub fn apply_fall_damage(store: &mut EntityStore, key: EntityKey, distance: f32)
             | MobKind::Chicken
             | MobKind::Parrot
             | MobKind::Blaze
+            | MobKind::Breeze
+            | MobKind::Wither
+            | MobKind::Phantom
+            | MobKind::Allay
+            | MobKind::Bat
+            | MobKind::Ghast
+            | MobKind::HappyGhast
     ) {
         return None;
     }
@@ -3914,5 +4019,76 @@ mod tests {
             Some(&MetaValue::Int(0))
         );
         assert!(converted.metadata.get(19).is_none());
+    }
+
+    #[test]
+    fn undead_mobs_invert_instant_heal_harm_and_ignore_poison_regen() {
+        use crate::effect::{Effect, MobEffectInstance};
+        let mut store = EntityStore::default();
+        let mut rng = Rng::new(1);
+        let zombie = store.insert(new_mob(MobKind::Zombie, Vec3::ZERO, &mut rng));
+        assert!(
+            add_effect(
+                &mut store,
+                zombie,
+                MobEffectInstance::new(Effect::Poison.id(), 100, 0)
+            )
+            .is_none()
+        );
+        assert!(
+            add_effect(
+                &mut store,
+                zombie,
+                MobEffectInstance::new(Effect::Regeneration.id(), 100, 0)
+            )
+            .is_none()
+        );
+        assert!(store.data(zombie).unwrap().effects.is_empty());
+        // Instant Health damages undead (6 HP for amp 0).
+        add_effect(
+            &mut store,
+            zombie,
+            MobEffectInstance::new(Effect::InstantHealth.id(), 1, 0),
+        );
+        assert!((state(&store, zombie).unwrap().health - 14.0).abs() < 1e-5);
+        // Instant Damage heals undead (+4 HP for amp 0).
+        add_effect(
+            &mut store,
+            zombie,
+            MobEffectInstance::new(Effect::InstantDamage.id(), 1, 0),
+        );
+        assert!((state(&store, zombie).unwrap().health - 18.0).abs() < 1e-5);
+    }
+
+    #[test]
+    fn knockback_respects_mob_resistance_and_armor_toughness_reduces_damage() {
+        let mut store = EntityStore::default();
+        let mut rng = Rng::new(2);
+        let golem = store.insert(new_mob(
+            MobKind::IronGolem,
+            Vec3::new(5.0, 64.0, 0.0),
+            &mut rng,
+        ));
+        store.flags_mut(golem).unwrap().set(Flags::ON_GROUND, true);
+        knockback(&mut store, golem, Vec3::new(0.0, 64.0, 0.0));
+        assert_eq!(store.vel(golem).unwrap(), Vec3::ZERO);
+
+        let zombie = store.insert(new_mob(MobKind::Zombie, Vec3::ZERO, &mut rng));
+        for (slot, name) in [
+            (crate::EquipmentSlot::Head, "minecraft:diamond_helmet"),
+            (crate::EquipmentSlot::Chest, "minecraft:diamond_chestplate"),
+            (crate::EquipmentSlot::Legs, "minecraft:diamond_leggings"),
+            (crate::EquipmentSlot::Feet, "minecraft:diamond_boots"),
+        ] {
+            set_equipment_stack(
+                &mut store,
+                zombie,
+                slot,
+                ferrite_item::ItemStack::from_name(name),
+            );
+        }
+        // Full diamond armor (20 defense, 8 toughness) on a 10 HP hit leaves > 16 HP.
+        hurt(&mut store, zombie, 10.0, None);
+        assert!(state(&store, zombie).unwrap().health > 16.0);
     }
 }

@@ -506,10 +506,11 @@ fn run_tracking_chunk(
         // Pre-concatenate pre-framed wire bytes into one contiguous buffer per observer instead of
         // cloning hundreds of `Arc<SharedFrame>`s across worker threads (which causes severe
         // cross-core MESI atomic refcount contention at 400+ bots).
-        let mut framed_buf: Vec<u8> = if shared_encoder.is_some() && seen.active.len() >= 8 {
-            Vec::with_capacity(seen.active.len().min(scratch.candidates.len()) * 18)
+        let mut framed_buf: Vec<u8> = Vec::new();
+        let reserve_hint = if shared_encoder.is_some() && seen.active.len() >= 8 {
+            seen.active.len().min(scratch.candidates.len()) * 18
         } else {
-            Vec::new()
+            0
         };
         let has_hidden = !input.hidden.is_empty();
         let has_framed = !input.framed_moves.is_empty();
@@ -597,6 +598,9 @@ fn run_tracking_chunk(
                             for packet in &cache.packets {
                                 match packet {
                                     Outbound::SharedFrame(frame) => {
+                                        if framed_buf.is_empty() && reserve_hint > 0 {
+                                            framed_buf.reserve(reserve_hint);
+                                        }
                                         framed_buf.extend_from_slice(&frame.framed);
                                     }
                                     other => {
@@ -628,7 +632,12 @@ fn run_tracking_chunk(
                     )
                 });
                 match spawn_pkt {
-                    Outbound::SharedFrame(frame) => framed_buf.extend_from_slice(&frame.framed),
+                    Outbound::SharedFrame(frame) => {
+                        if framed_buf.is_empty() && reserve_hint > 0 {
+                            framed_buf.reserve(reserve_hint);
+                        }
+                        framed_buf.extend_from_slice(&frame.framed);
+                    }
                     other => {
                         let _ = observer.outbound.send(other.clone());
                     }
@@ -1479,7 +1488,14 @@ impl GlobalRegion {
                 .push(std::mem::take(&mut self.visible[p.slot as usize]));
         }
         let avail = std::thread::available_parallelism().map_or(1, |n| n.get());
-        let threads = if n_players < 48 { 1 } else { avail.min(12) };
+        let max_threads = avail.min(12);
+        // Scale threads to ~128 observers/thread so 400 bots wake 3 workers instead of 11,
+        // avoiding condvar/scheduler tail latency on loaded hosts.
+        let threads = if n_players < 96 {
+            1
+        } else {
+            n_players.div_ceil(128).clamp(2, max_threads)
+        };
         if threads == 1 {
             run_tracking_chunk(
                 &self.tick_input,
@@ -1493,10 +1509,10 @@ impl GlobalRegion {
                 self.visible[slot] = seen;
             }
         } else {
-            let worker_count = threads - 1;
+            let max_workers = max_threads.saturating_sub(1).max(1);
             let pool = self
                 .workers
-                .get_or_insert_with(|| TrackingWorkers::new(worker_count));
+                .get_or_insert_with(|| TrackingWorkers::new(max_workers));
             let per = n_players.div_ceil(threads);
             let (lock, work_cv, done_cv) = &*pool.state;
             {
@@ -1507,7 +1523,7 @@ impl GlobalRegion {
                 job.pending_chunks.clear();
                 job.done_chunks.clear();
                 // Leave the first chunk (`0..per`) on the already-running main thread and wake
-                // only `threads - 1` workers to cut OS scheduler tail latency.
+                // only as many workers as there are pending chunks.
                 while self.observed_buf.len() > per {
                     let len = self.observed_buf.len();
                     let split_at = len.saturating_sub(per).max(per);
@@ -1519,7 +1535,9 @@ impl GlobalRegion {
                     chunk.extend(self.observed_buf.drain(split_at..));
                     job.pending_chunks.push((split_at, chunk));
                 }
-                work_cv.notify_all();
+                for _ in 0..job.pending_chunks.len() {
+                    work_cv.notify_one();
+                }
             }
             // Main thread processes `0..self.observed_buf.len()` concurrently with workers.
             run_tracking_chunk(

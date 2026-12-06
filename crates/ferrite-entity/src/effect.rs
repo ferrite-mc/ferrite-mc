@@ -400,14 +400,26 @@ pub struct AttributeModifiers {
 }
 
 /// `LivingEntity.activeEffects`: one instance per effect id.
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, Default)]
 pub struct ActiveEffects {
     instances: Vec<MobEffectInstance>,
+    revision: u64,
+}
+
+impl PartialEq for ActiveEffects {
+    fn eq(&self, other: &Self) -> bool {
+        self.instances == other.instances
+    }
 }
 
 impl ActiveEffects {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    #[inline]
+    pub fn revision(&self) -> u64 {
+        self.revision
     }
 
     pub fn iter(&self) -> impl Iterator<Item = &MobEffectInstance> {
@@ -481,6 +493,7 @@ impl ActiveEffects {
         }
         self.instances.retain(|i| i.effect != instance.effect);
         self.instances.push(instance);
+        self.revision = self.revision.wrapping_add(1);
         events
     }
 
@@ -489,6 +502,7 @@ impl ActiveEffects {
         let mut events = Vec::new();
         if let Some(at) = self.instances.iter().position(|i| i.effect == effect.id()) {
             let instance = self.instances.remove(at);
+            self.revision = self.revision.wrapping_add(1);
             if effect == Effect::Absorption {
                 events.push(EffectEvent::RemoveAbsorb(
                     4.0 * f32::from(instance.amplifier as i16 + 1),
@@ -501,6 +515,9 @@ impl ActiveEffects {
     /// `LivingEntity.removeAllEffects` (milk, death): returns removed instances.
     pub fn clear(&mut self) -> (Vec<MobEffectInstance>, Vec<EffectEvent>) {
         let instances = std::mem::take(&mut self.instances);
+        if !instances.is_empty() {
+            self.revision = self.revision.wrapping_add(1);
+        }
         let events = instances
             .iter()
             .filter(|i| i.effect == Effect::Absorption.id())
@@ -559,6 +576,9 @@ impl ActiveEffects {
                 true
             }
         });
+        if !expired.is_empty() {
+            self.revision = self.revision.wrapping_add(1);
+        }
         for instance in &expired {
             if instance.effect == Effect::Absorption.id() {
                 events.push(EffectEvent::RemoveAbsorb(

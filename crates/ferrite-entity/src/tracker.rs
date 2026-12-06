@@ -131,6 +131,9 @@ struct Pairing {
     absent: u8,
 }
 
+type CachedPacket = Option<Arc<[u8]>>;
+type CachedEquipPacket = Option<((u64, u64), CachedPacket)>;
+
 /// Per-entity tracker state (vanilla `ServerEntity` plus the `seenBy` set).
 #[derive(Debug, Clone, Default)]
 pub struct TrackerState {
@@ -147,6 +150,13 @@ pub struct TrackerState {
     /// Passenger network ids published by the owning region for `sendPairingData`. The ride
     /// table is keyed by UUID; the region resolves these each tick.
     pub passengers: Vec<i32>,
+    /// Cached wire-encoded `UpdateAttributes` pairing packet (`None` = not yet computed,
+    /// `Some(None)` = entity has no syncable default attributes, `Some(Some(pkt))` = cached).
+    cached_attributes_pkt: Option<CachedPacket>,
+    /// Cached wire-encoded `SetEntityData` pairing packet keyed by `metadata.revision()`.
+    cached_meta_pkt: Option<(u64, CachedPacket)>,
+    /// Cached wire-encoded `SetEquipment` pairing packet keyed by `(equipment.revision(), fallback_tag)`.
+    cached_equip_pkt: CachedEquipPacket,
 }
 
 impl TrackerState {
@@ -444,27 +454,49 @@ fn build_pairing_packets(
         },
         pkt_buf,
     ));
-    let values = data.metadata.non_default();
-    if !values.is_empty() {
-        packets.push(encode_arc(
-            &SetEntityData {
-                id: VarInt(data.id),
-                values,
-            },
-            pkt_buf,
-        ));
+    let meta_rev = data.metadata.revision();
+    let meta_pkt = match &data.tracker.cached_meta_pkt {
+        Some((rev, cached)) if *rev == meta_rev => cached.clone(),
+        _ => {
+            let values = data.metadata.non_default();
+            let encoded = (!values.is_empty()).then(|| {
+                encode_arc(
+                    &SetEntityData {
+                        id: VarInt(data.id),
+                        values,
+                    },
+                    pkt_buf,
+                )
+            });
+            data.tracker.cached_meta_pkt = Some((meta_rev, encoded.clone()));
+            encoded
+        }
+    };
+    if let Some(pkt) = meta_pkt {
+        packets.push(pkt);
     }
     // Vanilla `ServerEntity.sendPairingData` sends a living entity's syncable
-    // attributes before its equipment.
-    let attributes = default_attributes(data);
-    if !attributes.is_empty() {
-        packets.push(encode_arc(
-            &UpdateAttributes {
-                entity_id: VarInt(data.id),
-                attributes,
-            },
-            pkt_buf,
-        ));
+    // attributes before its equipment. Default attributes are static per entity, so cache
+    // the wire-encoded packet on `TrackerState`.
+    let attr_pkt = match &data.tracker.cached_attributes_pkt {
+        Some(cached) => cached.clone(),
+        None => {
+            let attributes = default_attributes(data);
+            let encoded = (!attributes.is_empty()).then(|| {
+                encode_arc(
+                    &UpdateAttributes {
+                        entity_id: VarInt(data.id),
+                        attributes,
+                    },
+                    pkt_buf,
+                )
+            });
+            data.tracker.cached_attributes_pkt = Some(encoded.clone());
+            encoded
+        }
+    };
+    if let Some(pkt) = attr_pkt {
+        packets.push(pkt);
     }
     // A viewer that starts tracking later still needs the entity's active
     // effects; the trader's night invisibility is one of them.
@@ -480,46 +512,65 @@ fn build_pairing_packets(
             pkt_buf,
         ));
     }
-    paired_equipment.clear();
-    for slot in crate::EquipmentSlot::ALL {
-        if let Some(stack) = data.equipment.get(slot) {
-            paired_equipment.push((slot.as_wire_slot(), stack.clone()));
-        } else if let Some(state) = data.mob {
-            let idx = slot.as_index();
-            if idx < crate::mob::EQUIPMENT_SLOTS {
-                let item = state.equipment[idx];
-                if item != 0 {
-                    paired_equipment.push((
-                        slot.as_wire_slot(),
-                        ferrite_item::ItemStack::with_count(item, 1),
-                    ));
-                }
-            } else if slot == crate::EquipmentSlot::Body
-                && crate::mob::can_use_equipment_slot(state.kind, slot)
-                && state.armor != 0
-            {
-                paired_equipment.push((
-                    slot.as_wire_slot(),
-                    ferrite_item::ItemStack::with_count(state.armor, 1),
-                ));
-            } else if slot == crate::EquipmentSlot::Saddle
-                && crate::mob::can_use_equipment_slot(state.kind, slot)
-                && state.saddled
-                && let Some(saddle) = saddle_stack()
-            {
-                paired_equipment.push((slot.as_wire_slot(), saddle));
-            }
+    let mob_equip_tag = data.mob.map_or(0u64, |state| {
+        let mut h = u64::from(state.armor)
+            | (u64::from(state.saddled) << 16)
+            | (u64::from(state.equipment[0]) << 17);
+        for (idx, &item) in state.equipment.iter().enumerate().skip(1) {
+            h ^= u64::from(item).rotate_left((idx as u32) * 9);
         }
-    }
-    if !paired_equipment.is_empty() {
-        packets.push(encode_arc(
-            &SetEquipment {
-                entity_id: VarInt(data.id),
-                // Copy rather than take: the scratch keeps its capacity for the next pairing.
-                slots: paired_equipment.clone(),
-            },
-            pkt_buf,
-        ));
+        h
+    });
+    let equip_key = (data.equipment.revision(), mob_equip_tag);
+    let equip_pkt = match &data.tracker.cached_equip_pkt {
+        Some((k, cached)) if *k == equip_key => cached.clone(),
+        _ => {
+            paired_equipment.clear();
+            for slot in crate::EquipmentSlot::ALL {
+                if let Some(stack) = data.equipment.get(slot) {
+                    paired_equipment.push((slot.as_wire_slot(), stack.clone()));
+                } else if let Some(state) = data.mob {
+                    let idx = slot.as_index();
+                    if idx < crate::mob::EQUIPMENT_SLOTS {
+                        let item = state.equipment[idx];
+                        if item != 0 {
+                            paired_equipment.push((
+                                slot.as_wire_slot(),
+                                ferrite_item::ItemStack::with_count(item, 1),
+                            ));
+                        }
+                    } else if slot == crate::EquipmentSlot::Body
+                        && crate::mob::can_use_equipment_slot(state.kind, slot)
+                        && state.armor != 0
+                    {
+                        paired_equipment.push((
+                            slot.as_wire_slot(),
+                            ferrite_item::ItemStack::with_count(state.armor, 1),
+                        ));
+                    } else if slot == crate::EquipmentSlot::Saddle
+                        && crate::mob::can_use_equipment_slot(state.kind, slot)
+                        && state.saddled
+                        && let Some(saddle) = saddle_stack()
+                    {
+                        paired_equipment.push((slot.as_wire_slot(), saddle));
+                    }
+                }
+            }
+            let encoded = (!paired_equipment.is_empty()).then(|| {
+                encode_arc(
+                    &SetEquipment {
+                        entity_id: VarInt(data.id),
+                        slots: paired_equipment.clone(),
+                    },
+                    pkt_buf,
+                )
+            });
+            data.tracker.cached_equip_pkt = Some((equip_key, encoded.clone()));
+            encoded
+        }
+    };
+    if let Some(pkt) = equip_pkt {
+        packets.push(pkt);
     }
     if let Some(state) = data.mob
         && let Some((_, holder)) = state.leash
@@ -1023,22 +1074,22 @@ fn send_changes_arc(
                 state.last_pitch = pitch;
             }
         }
-        if let Some(values) = data.metadata.pack_dirty()
-            && !present.is_empty()
-        {
-            let pkt = encode_arc(&SetEntityData { id, values }, pkt_buf);
-            broadcast_pkt(&pkt);
-        }
-        let dirty_equipment = data.equipment.take_dirty_wire_slots();
-        if !dirty_equipment.is_empty() && !present.is_empty() {
-            let pkt = encode_arc(
-                &SetEquipment {
-                    entity_id: VarInt(data.id),
-                    slots: dirty_equipment,
-                },
-                pkt_buf,
-            );
-            broadcast_pkt(&pkt);
+        if !present.is_empty() {
+            if let Some(values) = data.metadata.pack_dirty() {
+                let pkt = encode_arc(&SetEntityData { id, values }, pkt_buf);
+                broadcast_pkt(&pkt);
+            }
+            let dirty_equipment = data.equipment.take_dirty_wire_slots();
+            if !dirty_equipment.is_empty() {
+                let pkt = encode_arc(
+                    &SetEquipment {
+                        entity_id: VarInt(data.id),
+                        slots: dirty_equipment,
+                    },
+                    pkt_buf,
+                );
+                broadcast_pkt(&pkt);
+            }
         }
         let head = pack_degrees(data.head_yaw);
         if head != state.last_head_yaw {

@@ -75,6 +75,38 @@ pub enum Condition {
         /// Enchantment whose level selects the chance.
         enchantment: String,
     },
+    /// Checks weather state (`minecraft:weather_check`).
+    WeatherCheck {
+        raining: Option<bool>,
+        thundering: Option<bool>,
+    },
+    /// Checks world day time (`minecraft:time_check`).
+    TimeCheck {
+        period: Option<i64>,
+        min: Option<i64>,
+        max: Option<i64>,
+    },
+    /// Checks scoreboard objective values (`minecraft:entity_scores`).
+    EntityScores {
+        entity: Option<String>,
+        scores: Vec<(String, Option<i32>, Option<i32>)>,
+    },
+    /// Checks an integer context value against bounds (`minecraft:int_value_check`).
+    IntValueCheck {
+        min: Option<i32>,
+        max: Option<i32>,
+        value: Value,
+    },
+    /// Checks a float context value against bounds (`minecraft:float_value_check`).
+    FloatValueCheck {
+        min: Option<f32>,
+        max: Option<f32>,
+        value: Value,
+    },
+    /// Checks whether the rolled enchantment is active (`minecraft:enchantment_active_check`).
+    EnchantmentActiveCheck { active: bool },
+    /// Checks an environment attribute (`minecraft:environment_attribute_check`).
+    EnvironmentAttributeCheck { attribute: String, value: Value },
     /// A condition type this crate keeps opaque; always satisfied.
     Opaque {
         /// Vanilla condition type (or predicate id when unresolved).
@@ -147,6 +179,65 @@ impl Condition {
                 None => context.this_entity.is_none(),
                 Some(damage) => crate::entity::damage_matches(predicate, damage, data),
             },
+            Self::WeatherCheck {
+                raining,
+                thundering,
+            } => {
+                let Some(host) = context.host.as_deref() else {
+                    return true;
+                };
+                if let (Some(want), Some(actual)) = (*raining, host.raining())
+                    && actual != want
+                {
+                    return false;
+                }
+                if let (Some(want), Some(actual)) = (*thundering, host.thundering())
+                    && actual != want
+                {
+                    return false;
+                }
+                true
+            }
+            Self::TimeCheck { period, min, max } => {
+                let Some(mut t) = context.host.as_deref().and_then(|h| h.day_time()) else {
+                    return true;
+                };
+                if let Some(p) = *period
+                    && p > 0
+                {
+                    t = t.rem_euclid(p);
+                }
+                min.is_none_or(|lo| t >= lo) && max.is_none_or(|hi| t <= hi)
+            }
+            Self::EntityScores { scores, .. } => {
+                if context.scores.is_empty() && context.this_entity.is_none() {
+                    return true;
+                }
+                scores.iter().all(|(obj, lo, hi)| {
+                    let Some(&val) = context.scores.get(obj) else {
+                        return false;
+                    };
+                    lo.is_none_or(|m| val >= m) && hi.is_none_or(|m| val <= m)
+                })
+            }
+            Self::IntValueCheck { min, max, value } => {
+                if let Some(n) = value.as_i64().and_then(|v| i32::try_from(v).ok()) {
+                    min.is_none_or(|lo| n >= lo) && max.is_none_or(|hi| n <= hi)
+                } else {
+                    true
+                }
+            }
+            Self::FloatValueCheck { min, max, value } => {
+                if let Some(n) = value.as_f64().map(|v| v as f32) {
+                    min.is_none_or(|lo| n >= lo) && max.is_none_or(|hi| n <= hi)
+                } else {
+                    true
+                }
+            }
+            Self::EnchantmentActiveCheck { active } => context
+                .enchantment_active
+                .is_none_or(|actual| actual == *active),
+            Self::EnvironmentAttributeCheck { .. } => true,
             Self::Opaque { .. } => true,
             Self::Inverted(condition) => !condition.test(context, rng),
             Self::AnyOf(conditions) => conditions
@@ -282,7 +373,11 @@ fn parse_object(
     definitions: &Definitions,
     resolving: &mut Vec<String>,
 ) -> Condition {
-    let kind = object.get("type").and_then(Value::as_str).unwrap_or("");
+    let kind = object
+        .get("type")
+        .or_else(|| object.get("condition"))
+        .and_then(Value::as_str)
+        .unwrap_or("");
     match kind {
         "minecraft:random_chance" => Condition::RandomChance {
             chance: float(object.get("chance")) as f32,
@@ -347,6 +442,109 @@ fn parse_object(
                 .and_then(Value::as_str)
                 .unwrap_or("minecraft:fortune")
                 .to_owned(),
+        },
+        "minecraft:weather_check" => Condition::WeatherCheck {
+            raining: object.get("raining").and_then(Value::as_bool),
+            thundering: object.get("thundering").and_then(Value::as_bool),
+        },
+        "minecraft:time_check" => {
+            let period = object.get("period").and_then(Value::as_i64);
+            let (min, max) = match object.get("value") {
+                Some(Value::Number(n)) => {
+                    let v = n.as_i64();
+                    (v, v)
+                }
+                Some(Value::Object(range)) => (
+                    range.get("min").and_then(Value::as_i64),
+                    range.get("max").and_then(Value::as_i64),
+                ),
+                _ => (None, None),
+            };
+            Condition::TimeCheck { period, min, max }
+        }
+        "minecraft:entity_scores" => {
+            let mut scores = Vec::new();
+            if let Some(map) = object.get("scores").and_then(Value::as_object) {
+                for (obj, range) in map {
+                    let (lo, hi) = match range {
+                        Value::Number(n) => {
+                            let v = n.as_i64().and_then(|x| i32::try_from(x).ok());
+                            (v, v)
+                        }
+                        Value::Object(r) => (
+                            r.get("min")
+                                .and_then(Value::as_i64)
+                                .and_then(|x| i32::try_from(x).ok()),
+                            r.get("max")
+                                .and_then(Value::as_i64)
+                                .and_then(|x| i32::try_from(x).ok()),
+                        ),
+                        _ => (None, None),
+                    };
+                    scores.push((obj.clone(), lo, hi));
+                }
+            }
+            Condition::EntityScores {
+                entity: object
+                    .get("entity")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned),
+                scores,
+            }
+        }
+        "minecraft:int_value_check" => {
+            let (min, max) = match object.get("range") {
+                Some(Value::Number(n)) => {
+                    let v = n.as_i64().and_then(|x| i32::try_from(x).ok());
+                    (v, v)
+                }
+                Some(Value::Object(r)) => (
+                    r.get("min")
+                        .and_then(Value::as_i64)
+                        .and_then(|x| i32::try_from(x).ok()),
+                    r.get("max")
+                        .and_then(Value::as_i64)
+                        .and_then(|x| i32::try_from(x).ok()),
+                ),
+                _ => (None, None),
+            };
+            Condition::IntValueCheck {
+                min,
+                max,
+                value: object.get("value").cloned().unwrap_or(Value::Null),
+            }
+        }
+        "minecraft:float_value_check" => {
+            let (min, max) = match object.get("range") {
+                Some(Value::Number(n)) => {
+                    let v = n.as_f64().map(|x| x as f32);
+                    (v, v)
+                }
+                Some(Value::Object(r)) => (
+                    r.get("min").and_then(Value::as_f64).map(|x| x as f32),
+                    r.get("max").and_then(Value::as_f64).map(|x| x as f32),
+                ),
+                _ => (None, None),
+            };
+            Condition::FloatValueCheck {
+                min,
+                max,
+                value: object.get("value").cloned().unwrap_or(Value::Null),
+            }
+        }
+        "minecraft:enchantment_active_check" => Condition::EnchantmentActiveCheck {
+            active: object
+                .get("active")
+                .and_then(Value::as_bool)
+                .unwrap_or(true),
+        },
+        "minecraft:environment_attribute_check" => Condition::EnvironmentAttributeCheck {
+            attribute: object
+                .get("attribute")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_owned(),
+            value: object.get("value").cloned().unwrap_or(Value::Null),
         },
         other => Condition::Opaque {
             kind: other.to_owned(),
@@ -577,4 +775,72 @@ fn location_matches(
         }),
         _ => false,
     })
+}
+
+#[cfg(test)]
+mod extra_condition_tests {
+    use super::*;
+    use crate::data::GameData;
+    use std::sync::Arc;
+
+    struct DummyRng;
+    impl crate::Rng for DummyRng {
+        fn next_int(&mut self, _: i32) -> i32 {
+            0
+        }
+        fn next_float(&mut self) -> f32 {
+            0.5
+        }
+    }
+
+    #[test]
+    fn entity_scores_value_checks_and_enchantment_active_evaluate_cleanly() {
+        let defs = Definitions {
+            namespace: "minecraft".to_owned(),
+            predicates: Default::default(),
+            tags: Default::default(),
+            data: Arc::new(GameData::default()),
+        };
+        let score_cond = parse(
+            &serde_json::json!({
+                "condition": "minecraft:entity_scores",
+                "entity": "this",
+                "scores": { "kills": { "min": 2, "max": 5 } }
+            }),
+            &defs,
+        )
+        .unwrap();
+        let mut ctx = LootContext {
+            this_entity: Some(crate::EntityFacts::default()),
+            ..LootContext::default()
+        };
+        ctx.scores.insert("kills".to_owned(), 3);
+        assert!(score_cond.test(&ctx, &mut DummyRng));
+        ctx.scores.insert("kills".to_owned(), 7);
+        assert!(!score_cond.test(&ctx, &mut DummyRng));
+
+        let active_cond = parse(
+            &serde_json::json!({
+                "condition": "minecraft:enchantment_active_check",
+                "active": true
+            }),
+            &defs,
+        )
+        .unwrap();
+        ctx.enchantment_active = Some(false);
+        assert!(!active_cond.test(&ctx, &mut DummyRng));
+        ctx.enchantment_active = Some(true);
+        assert!(active_cond.test(&ctx, &mut DummyRng));
+
+        let int_cond = parse(
+            &serde_json::json!({
+                "condition": "minecraft:int_value_check",
+                "value": 4,
+                "range": { "min": 3, "max": 5 }
+            }),
+            &defs,
+        )
+        .unwrap();
+        assert!(int_cond.test(&ctx, &mut DummyRng));
+    }
 }

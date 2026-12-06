@@ -757,6 +757,27 @@ impl NormalNoise {
         let z2 = z * 1.018_126_888_217_522_7;
         (self.first.get_value(x, y, z) + self.second.get_value(x2, y2, z2)) * self.value_factor
     }
+
+    /// Evaluates a slice of `(xs[i], y, zs[i])` positions sharing a single `y` coordinate,
+    /// matching [`Self::get_value`] bit-for-bit via batched 8-wide AVX2 `FloatPerlin` evaluation.
+    pub fn get_batch_xz(&self, xs: &[f64], y: f64, zs: &[f64], out: &mut [f64]) {
+        debug_assert_eq!(xs.len(), zs.len());
+        debug_assert_eq!(xs.len(), out.len());
+        if let Some(legacy) = &self.legacy {
+            let mut acc = [0.0f32; 32];
+            for ((x_ch, z_ch), o_ch) in xs.chunks(32).zip(zs.chunks(32)).zip(out.chunks_mut(32)) {
+                let len = x_ch.len();
+                legacy.get_batch_xz(x_ch, y, z_ch, &mut acc[..len]);
+                for i in 0..len {
+                    o_ch[i] = f64::from(acc[i]);
+                }
+            }
+            return;
+        }
+        for i in 0..xs.len() {
+            out[i] = self.get_value(xs[i], y, zs[i]);
+        }
+    }
 }
 
 /// Vanilla's `BlendedNoise` (`minecraft:old_blended_noise`).
@@ -1382,6 +1403,151 @@ impl FloatPerlin {
             lerp2(d001, d101, d011, d111),
         )
     }
+
+    #[cfg(target_arch = "x86_64")]
+    #[target_feature(enable = "avx2")]
+    unsafe fn get_8x_xz_avx2(&self, xs: &[f64; 8], yi: f64, zs: &[f64; 8]) -> [f32; 8] {
+        use core::arch::x86_64::*;
+
+        let y = Self::wrap(yi) + self.offset[1];
+        let fy = y.floor() as i32;
+        let ry = (y - f64::from(fy)) as f32;
+        let smooth_scalar = |t: f32| t * t * t * (t * (t * 6.0 - 15.0) + 10.0);
+        let ay_v = _mm256_set1_ps(smooth_scalar(ry));
+
+        let mut fx_arr = [0i32; 8];
+        let mut fz_arr = [0i32; 8];
+        let mut rx_arr = [0.0f32; 8];
+        let mut rz_arr = [0.0f32; 8];
+        for lane in 0..8 {
+            let x = Self::wrap(xs[lane]) + self.offset[0];
+            let z = Self::wrap(zs[lane]) + self.offset[2];
+            let fx = x.floor() as i32;
+            let fz = z.floor() as i32;
+            fx_arr[lane] = fx;
+            fz_arr[lane] = fz;
+            rx_arr[lane] = (x - f64::from(fx)) as f32;
+            rz_arr[lane] = (z - f64::from(fz)) as f32;
+        }
+
+        let mut d000 = [0.0f32; 8];
+        let mut d100 = [0.0f32; 8];
+        let mut d010 = [0.0f32; 8];
+        let mut d110 = [0.0f32; 8];
+        let mut d001 = [0.0f32; 8];
+        let mut d101 = [0.0f32; 8];
+        let mut d011 = [0.0f32; 8];
+        let mut d111 = [0.0f32; 8];
+        for lane in 0..8 {
+            let fx = fx_arr[lane];
+            let fz = fz_arr[lane];
+            let rx = rx_arr[lane];
+            let rz = rz_arr[lane];
+            let x0 = self.permute(fx);
+            let x1 = self.permute(fx + 1);
+            let xy00 = self.permute(x0 + fy);
+            let xy01 = self.permute(x0 + fy + 1);
+            let xy10 = self.permute(x1 + fy);
+            let xy11 = self.permute(x1 + fy + 1);
+            d000[lane] = Self::grad_dot(self.permute(xy00 + fz), rx, ry, rz);
+            d100[lane] = Self::grad_dot(self.permute(xy10 + fz), rx - 1.0, ry, rz);
+            d010[lane] = Self::grad_dot(self.permute(xy01 + fz), rx, ry - 1.0, rz);
+            d110[lane] = Self::grad_dot(self.permute(xy11 + fz), rx - 1.0, ry - 1.0, rz);
+            d001[lane] = Self::grad_dot(self.permute(xy00 + fz + 1), rx, ry, rz - 1.0);
+            d101[lane] = Self::grad_dot(self.permute(xy10 + fz + 1), rx - 1.0, ry, rz - 1.0);
+            d011[lane] = Self::grad_dot(self.permute(xy01 + fz + 1), rx, ry - 1.0, rz - 1.0);
+            d111[lane] = Self::grad_dot(self.permute(xy11 + fz + 1), rx - 1.0, ry - 1.0, rz - 1.0);
+        }
+
+        // SAFETY: AVX2 is verified by the caller; only basic add/sub/mul (no FMA) is used so
+        // rounding is bit-identical to scalar `f32`.
+        let rx_v = unsafe { _mm256_loadu_ps(rx_arr.as_ptr()) };
+        let rz_v = unsafe { _mm256_loadu_ps(rz_arr.as_ptr()) };
+        let c6 = _mm256_set1_ps(6.0);
+        let c15 = _mm256_set1_ps(15.0);
+        let c10 = _mm256_set1_ps(10.0);
+        let smooth8 = |t: __m256| {
+            _mm256_mul_ps(
+                _mm256_mul_ps(_mm256_mul_ps(t, t), t),
+                _mm256_add_ps(
+                    _mm256_mul_ps(t, _mm256_sub_ps(_mm256_mul_ps(t, c6), c15)),
+                    c10,
+                ),
+            )
+        };
+        let lerp8 = |a: __m256, p0: __m256, p1: __m256| {
+            _mm256_add_ps(p0, _mm256_mul_ps(a, _mm256_sub_ps(p1, p0)))
+        };
+        let ax_v = smooth8(rx_v);
+        let az_v = smooth8(rz_v);
+
+        let v000 = unsafe { _mm256_loadu_ps(d000.as_ptr()) };
+        let v100 = unsafe { _mm256_loadu_ps(d100.as_ptr()) };
+        let v010 = unsafe { _mm256_loadu_ps(d010.as_ptr()) };
+        let v110 = unsafe { _mm256_loadu_ps(d110.as_ptr()) };
+        let v001 = unsafe { _mm256_loadu_ps(d001.as_ptr()) };
+        let v101 = unsafe { _mm256_loadu_ps(d101.as_ptr()) };
+        let v011 = unsafe { _mm256_loadu_ps(d011.as_ptr()) };
+        let v111 = unsafe { _mm256_loadu_ps(d111.as_ptr()) };
+
+        let x0 = lerp8(ay_v, lerp8(ax_v, v000, v100), lerp8(ax_v, v010, v110));
+        let x1 = lerp8(ay_v, lerp8(ax_v, v001, v101), lerp8(ax_v, v011, v111));
+        let res = lerp8(az_v, x0, x1);
+        let mut out = [0.0f32; 8];
+        unsafe { _mm256_storeu_ps(out.as_mut_ptr(), res) };
+        out
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn accumulate_scaled_xz(
+        &self,
+        xs: &[f64],
+        y_scaled: f64,
+        zs: &[f64],
+        freq: f64,
+        amplitude: f32,
+        acc: &mut [f32],
+        use_avx2: bool,
+    ) {
+        let len = xs.len();
+        let mut offset = 0usize;
+        #[cfg(target_arch = "x86_64")]
+        if use_avx2 {
+            while offset + 8 <= len {
+                let bx = [
+                    xs[offset] * freq,
+                    xs[offset + 1] * freq,
+                    xs[offset + 2] * freq,
+                    xs[offset + 3] * freq,
+                    xs[offset + 4] * freq,
+                    xs[offset + 5] * freq,
+                    xs[offset + 6] * freq,
+                    xs[offset + 7] * freq,
+                ];
+                let bz = [
+                    zs[offset] * freq,
+                    zs[offset + 1] * freq,
+                    zs[offset + 2] * freq,
+                    zs[offset + 3] * freq,
+                    zs[offset + 4] * freq,
+                    zs[offset + 5] * freq,
+                    zs[offset + 6] * freq,
+                    zs[offset + 7] * freq,
+                ];
+                // SAFETY: `use_avx2` confirmed runtime AVX2 support.
+                let vals = unsafe { self.get_8x_xz_avx2(&bx, y_scaled, &bz) };
+                for lane in 0..8 {
+                    acc[offset + lane] += amplitude * vals[lane];
+                }
+                offset += 8;
+            }
+        }
+        #[cfg(not(target_arch = "x86_64"))]
+        let _ = use_avx2;
+        for i in offset..len {
+            acc[i] += amplitude * self.get(xs[i] * freq, y_scaled, zs[i] * freq);
+        }
+    }
 }
 
 /// The two interleaved float stacks of `NormalNoise.createForLegacyNetherBiome`.
@@ -1489,6 +1655,64 @@ impl LegacyNetherNoise {
             value += amplitude * noise.0.get(x * frequency, y * frequency, z * frequency);
         }
         value
+    }
+
+    /// Evaluates `(xs[i], y, zs[i])` across every octave layer with AVX2 8-wide SIMD,
+    /// preserving the exact layer-by-layer IEEE-754 float accumulation order of [`Self::get`].
+    pub fn get_batch_xz(&self, xs: &[f64], y: f64, zs: &[f64], out: &mut [f32]) {
+        debug_assert_eq!(xs.len(), zs.len());
+        debug_assert_eq!(xs.len(), out.len());
+        out.fill(0.0);
+        #[cfg(target_arch = "x86_64")]
+        let use_avx2 = xs.len() >= 8 && std::arch::is_x86_feature_detected!("avx2");
+        #[cfg(not(target_arch = "x86_64"))]
+        let use_avx2 = false;
+        for (noise, frequency, amplitude) in &self.layers {
+            noise.0.accumulate_scaled_xz(
+                xs,
+                y * frequency,
+                zs,
+                *frequency,
+                *amplitude,
+                out,
+                use_avx2,
+            );
+        }
+    }
+}
+
+#[cfg(test)]
+mod float_perlin_batch_tests {
+    use super::*;
+
+    #[test]
+    fn float_perlin_and_legacy_nether_batch_xz_are_bit_identical_to_scalar() {
+        let mut rng = crate::random::XoroshiroRandom::from_seed(0x9E37_79B9_7F4A_7C15);
+        let noise = NormalNoise::with_base_amplitude(&mut rng, -7, &[1.0, 1.0, 1.0, 1.0], 1.0);
+        let legacy =
+            LegacyNetherNoise::new(0x9E37_79B9_7F4A_7C15, -7, 4, 1.0, &[1.0, 1.0, 1.0, 1.0]);
+        let mut xs = [0.0f64; 25];
+        let mut zs = [0.0f64; 25];
+        for i in 0..25 {
+            xs[i] = (i as f64 - 12.0) * 4.0 + if i == 24 { 16_777_300.0 } else { 0.0 };
+            zs[i] = ((i % 5) as f64 - 2.0) * 7.25;
+        }
+        let mut out = [0.0f64; 25];
+        noise.get_batch_xz(&xs, 68.0, &zs, &mut out);
+        let mut legacy_out = [0.0f32; 25];
+        legacy.get_batch_xz(&xs, 68.0, &zs, &mut legacy_out);
+        for i in 0..25 {
+            assert_eq!(
+                out[i].to_bits(),
+                noise.get_value(xs[i], 68.0, zs[i]).to_bits(),
+                "NormalNoise mismatch at index {i}"
+            );
+            assert_eq!(
+                legacy_out[i].to_bits(),
+                legacy.get(xs[i], 68.0, zs[i]).to_bits(),
+                "LegacyNetherNoise mismatch at index {i}"
+            );
+        }
     }
 }
 

@@ -106,6 +106,9 @@ pub struct Tick {
 /// Ticks every rocket. Free rockets climb (`vel * (1.15, 1, 1.15) + (0, 0.04, 0)`) and burst on
 /// hitting a block; attached rockets are left to the region, which owns the player.
 pub fn tick_fireworks(store: &mut EntityStore, blocks: &impl BlockGetter) -> Tick {
+    if !store.has_fireworks() {
+        return Tick::default();
+    }
     let kind = firework_type();
     let mut tick = Tick::default();
     for key in store.keys().to_vec() {

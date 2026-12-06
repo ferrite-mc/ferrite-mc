@@ -4,7 +4,7 @@ use ferrite_command::gamerule::GameRules;
 use ferrite_nbt::{List, Tag, binary};
 use ferrite_world::{
     BlobCompression, BlockStateRegistry, Chunk, FworldColdStore, LightData, LightSection,
-    RegionCompression, RegionFile, RuntimeRegistry, chunk_from_nbt, encode_chunk_packet_into,
+    RegionCompression, RegionFile, RuntimeRegistry, chunk_from_nbt_bytes, encode_chunk_packet_into,
 };
 use std::path::Path;
 
@@ -39,32 +39,40 @@ fn read_column(
     let Some(data) = region.read_chunk(x, z)? else {
         return Ok(None);
     };
-    let (_, tag) = binary::read_named(&data)?;
-    column_from_tag(&tag, dimension, registry).map(Some)
+    column_from_nbt_bytes(&data, dimension, registry).map(Some)
 }
 
-/// Builds a column and its stored light from the NBT of one Anvil chunk. Used for chunks read
-/// from region files and for chunks returned by an external generator.
-pub(super) fn column_from_tag(
-    tag: &Tag,
+/// Builds a column and its stored light from raw uncompressed Anvil chunk NBT bytes via the
+/// zero-copy NBT reader.
+pub(super) fn column_from_nbt_bytes(
+    bytes: &[u8],
     dimension: Dimension,
     registry: &RuntimeRegistry,
 ) -> anyhow::Result<(Chunk, LightData)> {
-    let chunk = chunk_from_nbt(tag, dimension.min_y(), dimension.height() as u32, registry)?;
+    let chunk = chunk_from_nbt_bytes(
+        bytes,
+        dimension.min_y(),
+        dimension.height() as u32,
+        registry,
+    )?;
     let sections = dimension.light_sections();
     let min_section = dimension.min_y().div_euclid(16);
     let mut light = LightData {
         sky: vec![LightSection::Unknown; sections],
         block: vec![LightSection::Unknown; sections],
     };
-    if let Tag::Compound(root) = tag
-        && let Some(Tag::List(List::Compound(sections))) = root.get("sections")
+    if let Ok((_, binary::TagRef::Compound(root))) = binary::read_named_ref(bytes)
+        && let Some(secs @ binary::TagRef::List { elem_id: 10, .. }) = root.get("sections")
+        && let Some(iter) = secs.list_iter()
     {
-        for section in sections {
-            let Some(Tag::Byte(y)) = section.get("Y") else {
+        for item in iter {
+            let binary::TagRef::Compound(section) = item else {
                 continue;
             };
-            let idx = i32::from(*y) - min_section + 1;
+            let Some(binary::TagRef::Byte(y)) = section.get("Y") else {
+                continue;
+            };
+            let idx = i32::from(y) - min_section + 1;
             if !(0..light.sky.len() as i32).contains(&idx) {
                 continue;
             }
@@ -72,13 +80,11 @@ pub(super) fn column_from_tag(
                 ("SkyLight", &mut light.sky),
                 ("BlockLight", &mut light.block),
             ] {
-                if let Some(Tag::ByteArray(bytes)) = section.get(name) {
-                    anyhow::ensure!(bytes.len() == 2048, "invalid {name} length");
-                    let mut array = Box::new([0; 2048]);
-                    for (dst, src) in array.iter_mut().zip(bytes) {
-                        *dst = *src as u8;
-                    }
-                    target[idx as usize] = LightSection::Data(Arc::from(*array));
+                if let Some(binary::TagRef::ByteArray(light_bytes)) = section.get(name) {
+                    let arr: &[u8; 2048] = light_bytes
+                        .try_into()
+                        .map_err(|_| anyhow::anyhow!("invalid {name} length"))?;
+                    target[idx as usize] = LightSection::Data(Arc::new(*arr));
                 }
             }
         }
@@ -2900,10 +2906,11 @@ fn load_or_generate_column(
                 } else {
                     let bytes = fworld.world.read().unwrap().get_raw(x, z)?;
                     match bytes {
-                        Some(raw) => {
-                            let (_, tag) = binary::read_named(&raw)?;
-                            Some(column_from_tag(&tag, source.dimension, &source.registry)?)
-                        }
+                        Some(raw) => Some(column_from_nbt_bytes(
+                            &raw,
+                            source.dimension,
+                            &source.registry,
+                        )?),
                         None => None,
                     }
                 }

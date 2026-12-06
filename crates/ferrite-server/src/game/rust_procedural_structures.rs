@@ -8,6 +8,8 @@
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
 
+use ferrite_nbt::{Compound, List, Tag};
+
 use super::decorate::DecoratedBlockEntity;
 use super::fortress::{Dir, Legacy};
 use super::ore_features::WorldgenRandom;
@@ -97,6 +99,38 @@ impl<'a, 'b> PiecePlacer<'a, 'b> {
             Dir::East => (b[0] + z, b[2] + x),
         };
         [wx, y + b[1], wz]
+    }
+
+    fn spawn_mob_if_in_chunk(
+        &self,
+        out: &mut Vec<Compound>,
+        id: &'static str,
+        x: i32,
+        y: i32,
+        z: i32,
+        extra: &[(&'static str, Tag)],
+    ) {
+        let pos = self.world(x, y, z);
+        if pos[0].div_euclid(16) != self.chunk.chunk_x
+            || pos[2].div_euclid(16) != self.chunk.chunk_z
+        {
+            return;
+        }
+        let mut c = Compound::new();
+        c.insert("id".into(), Tag::String(id.to_owned()));
+        c.insert(
+            "Pos".into(),
+            Tag::List(List::Double(vec![
+                f64::from(pos[0]) + 0.5,
+                f64::from(pos[1]),
+                f64::from(pos[2]) + 0.5,
+            ])),
+        );
+        c.insert("PersistenceRequired".into(), Tag::Byte(1));
+        for (k, v) in extra {
+            c.insert((*k).to_owned(), v.clone());
+        }
+        out.push(c);
     }
 
     fn index(&self, pos: [i32; 3]) -> Option<usize> {
@@ -313,7 +347,8 @@ pub(super) fn place_buried_treasure(
     }
 }
 
-/// `SwampHutPiece.postProcess` (7×7×9).
+/// `SwampHutPiece.postProcess` (7×7×9), returning the hut's persistent witch & black cat when
+/// inside `chunk`.
 pub(super) fn place_swamp_hut(
     chunk: &mut Chunk<'_>,
     random: &mut WorldgenRandom,
@@ -321,12 +356,13 @@ pub(super) fn place_swamp_hut(
     scx: i32,
     scz: i32,
     ground_y: i32,
-) {
+) -> Vec<Compound> {
+    let mut spawned = Vec::new();
     let mut rng = Legacy::large_feature_seed(world_seed as i64, scx, scz);
     let dir = horizontal_dir(rng.next_int(4));
     let bounds = make_bounds(scx * 16, ground_y, scz * 16, dir, 7, 7, 9);
     if !overlaps_chunk(&bounds, chunk.chunk_x, chunk.chunk_z) {
-        return;
+        return spawned;
     }
     let mut p = PiecePlacer::new(chunk, random, bounds, dir);
     let spruce = st("minecraft:spruce_planks");
@@ -387,6 +423,18 @@ pub(super) fn place_swamp_hut(
             p.fill_column_down(oak_log, x, -1, z);
         }
     }
+
+    // Vanilla `SwampHutPiece`: 1 persistent witch + 1 persistent all_black cat inside the hut.
+    p.spawn_mob_if_in_chunk(&mut spawned, "minecraft:witch", 2, 2, 5, &[]);
+    p.spawn_mob_if_in_chunk(
+        &mut spawned,
+        "minecraft:cat",
+        3,
+        2,
+        4,
+        &[("variant", Tag::String("minecraft:all_black".to_owned()))],
+    );
+    spawned
 }
 
 /// `DesertPyramidPiece.postProcess` (21×15×21).
@@ -680,7 +728,8 @@ pub(super) fn place_ocean_monument(
     world_seed: u64,
     scx: i32,
     scz: i32,
-) {
+) -> Vec<Compound> {
+    let mut spawned = Vec::new();
     let mut rng = Legacy::large_feature_seed(world_seed as i64, scx, scz);
     let dir = horizontal_dir(rng.next_int(4));
     let bounds = [
@@ -692,7 +741,7 @@ pub(super) fn place_ocean_monument(
         scz * 16 - 29 + 57,
     ];
     if !overlaps_chunk(&bounds, chunk.chunk_x, chunk.chunk_z) {
-        return;
+        return spawned;
     }
     let mut p = PiecePlacer::new(chunk, random, bounds, dir);
     let prismarine = st("minecraft:prismarine");
@@ -763,6 +812,17 @@ pub(super) fn place_ocean_monument(
         }
     }
 
+    // Deterministic wet sponge ceiling clusters (vanilla `OceanMonumentSimpleTopRoom`)
+    let wet_sponge = st("minecraft:wet_sponge");
+    let left_sponge = rng.next_int(2) == 0;
+    let right_sponge = rng.next_int(2) == 0 || !left_sponge;
+    if left_sponge {
+        p.fill_box(10, 9, 10, 14, 10, 14, wet_sponge, wet_sponge);
+    }
+    if right_sponge {
+        p.fill_box(43, 9, 10, 47, 10, 14, wet_sponge, wet_sponge);
+    }
+
     // Underwater prismarine support stilts along the perimeter grid
     for x in (0..=57).step_by(7) {
         for z in (0..=57).step_by(7) {
@@ -771,6 +831,12 @@ pub(super) fn place_ocean_monument(
             }
         }
     }
+
+    // Vanilla `OceanMonumentPieces`: 3 persistent elder guardians (penthouse + left & right wings).
+    p.spawn_mob_if_in_chunk(&mut spawned, "minecraft:elder_guardian", 29, 16, 29, &[]);
+    p.spawn_mob_if_in_chunk(&mut spawned, "minecraft:elder_guardian", 9, 6, 11, &[]);
+    p.spawn_mob_if_in_chunk(&mut spawned, "minecraft:elder_guardian", 48, 6, 11, &[]);
+    spawned
 }
 
 fn overlaps_chunk(bounds: &[i32; 6], cx: i32, cz: i32) -> bool {
@@ -840,10 +906,11 @@ mod tests {
             entities: Vec::new(),
         };
         let mut random = super::super::ore_features::decoration_random(777, 0, 0, 0, 4);
-        place_swamp_hut(&mut chunk, &mut random, 777, 0, 0, 64);
+        let spawned = place_swamp_hut(&mut chunk, &mut random, 777, 0, 0, 64);
         assert!(chunk.blocks.contains(&st("minecraft:spruce_planks")));
         assert!(chunk.blocks.contains(&st("minecraft:cauldron")));
         assert!(chunk.blocks.contains(&st("minecraft:crafting_table")));
+        assert_eq!(spawned.len(), 2);
     }
 
     #[test]
@@ -903,7 +970,7 @@ mod tests {
             entities: Vec::new(),
         };
         let mut random = super::super::ore_features::decoration_random(777, 0, 0, 0, 4);
-        place_ocean_monument(&mut chunk, &mut random, 777, 0, 0);
+        let _ = place_ocean_monument(&mut chunk, &mut random, 777, 0, 0);
         assert!(chunk.blocks.contains(&st("minecraft:prismarine_bricks")));
         assert!(chunk.blocks.contains(&st("minecraft:gold_block")));
     }

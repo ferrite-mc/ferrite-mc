@@ -238,6 +238,7 @@ impl EntityIndex {
         self.entries.remove(&uuid);
         self.origins.remove(&uuid);
         self.slots.remove(&uuid);
+        self.equipment.remove(&uuid);
         self.nbt.remove(&uuid);
         self.snapshots.remove(&uuid);
     }

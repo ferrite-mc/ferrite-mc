@@ -484,6 +484,36 @@ pub type Mailbox = Arc<Mutex<VecDeque<Command>>>;
 pub type ChunkObservers = HashMap<Uuid, (super::WorldId, HashSet<(i32, i32)>, OutboundSender)>;
 pub type Tracking = Arc<Mutex<ChunkObservers>>;
 
+type ViewerMetaMap = ferrite_math::fx::FxMap<Uuid, (u64, i32, String)>;
+
+/// Lightweight cross-region viewer metadata (`session`, `view_distance`, `name`) keyed by
+/// player UUID so `Region::track_entities` can track entities across regions and
+/// `ServerboundPlay::CommandSuggestion` can complete online player names.
+static CROSS_REGION_VIEWER_META: std::sync::LazyLock<Mutex<ViewerMetaMap>> =
+    std::sync::LazyLock::new(|| Mutex::new(ViewerMetaMap::default()));
+
+fn publish_viewer_meta(uuid: Uuid, session: u64, view_distance: i32, name: &str) {
+    let mut map = CROSS_REGION_VIEWER_META
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    if let Some(entry) = map.get_mut(&uuid) {
+        entry.0 = session;
+        entry.1 = view_distance;
+        if entry.2 != name {
+            entry.2 = name.to_owned();
+        }
+    } else {
+        map.insert(uuid, (session, view_distance, name.to_owned()));
+    }
+}
+
+fn forget_viewer_meta(uuid: Uuid) {
+    CROSS_REGION_VIEWER_META
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .remove(&uuid);
+}
+
 /// How many world ticks a leash holder stays usable after its last sighting. Moving an entity
 /// between regions removes it from the shared snapshots for a tick or two, so the lead waits
 /// out the hand-off instead of snapping.
@@ -2548,6 +2578,48 @@ impl Player {
         }
         self.queue = new.into();
         self.prefetched = 0;
+    }
+    fn dismount_to_safe_spot(&mut self) {
+        let source = self.dimensions.source(self.dimension).clone();
+        let bx = self.pos[0].floor() as i32;
+        let by = self.pos[1].floor() as i32;
+        let bz = self.pos[2].floor() as i32;
+        let is_free = |x: i32, y: i32, z: i32| -> bool {
+            let Some(st) = source.block(x, y, z).and_then(|s| u16::try_from(s).ok()) else {
+                return false;
+            };
+            let props = ferrite_data::block_props::get(st);
+            props.is_air || !props.full_collision
+        };
+        let is_solid = |x: i32, y: i32, z: i32| -> bool {
+            let Some(st) = source.block(x, y, z).and_then(|s| u16::try_from(s).ok()) else {
+                return false;
+            };
+            ferrite_data::block_props::get(st).full_collision
+        };
+        const OFFSETS: [(i32, i32); 9] = [
+            (1, 0),
+            (-1, 0),
+            (0, 1),
+            (0, -1),
+            (1, 1),
+            (-1, -1),
+            (1, -1),
+            (-1, 1),
+            (0, 0),
+        ];
+        for (ox, oz) in OFFSETS {
+            for oy in [0, 1, -1] {
+                let x = bx + ox;
+                let y = by + oy;
+                let z = bz + oz;
+                if is_solid(x, y - 1, z) && is_free(x, y, z) && is_free(x, y + 1, z) {
+                    self.pos = [f64::from(x) + 0.5, f64::from(y), f64::from(z) + 0.5];
+                    self.teleport();
+                    return;
+                }
+            }
+        }
     }
     fn teleport(&mut self) {
         let id = self.next_teleport;
@@ -4655,6 +4727,15 @@ impl Player {
     /// Feeds `Attributes.MAX_HEALTH` (health boost), `water_movement_efficiency` (Depth Strider),
     /// and `sneaking_speed` (Swift Sneak) into the survival state and client attributes.
     fn refresh_attributes(&mut self) {
+        let key = (
+            self.inventory.revision(),
+            self.effects.revision(),
+            self.survival.base_max_health.to_bits(),
+        );
+        if self.survival.attr_cache == key {
+            return;
+        }
+        self.survival.attr_cache = key;
         let bonus = self.effects.attributes().max_health_bonus;
         self.survival
             .set_max_health(self.survival.base_max_health + bonus);
@@ -4818,7 +4899,11 @@ impl Player {
         let wearing_leather = armor_slots.iter().any(|stack| !stack.is_empty())
             && combat::is_wearing_leather_armor(&armor_slots);
         self.survival.shrieker_cooldown = self.survival.shrieker_cooldown.saturating_sub(1);
-        self.refresh_attributes();
+        // `tick_effects()` below calls `self.refresh_attributes()` if effects expire/change;
+        // call `refresh_attributes` once per tick only when inventory/effects/base changed.
+        if !matches!(self.gamemode, 1 | 3) {
+            self.refresh_attributes();
+        }
         let in_powder_snow = if feet_state == 0 && eye_state == 0 {
             false
         } else {
@@ -6095,6 +6180,7 @@ impl Player {
                 }
                 Command::SetViewDistance(vd) => {
                     self.view = vd;
+                    publish_viewer_meta(self.uuid, self.session, vd, &self.name);
                     self.refresh_chunks();
                     continue;
                 }
@@ -7136,10 +7222,11 @@ impl Player {
                     }
                 }
                 ServerboundPlay::PlayerInput(p) => {
-                    // Input bit 5 is sneak: it gets a rider off its vehicle.
+                    // Input bit 5 is sneak: it gets a rider off its vehicle and places it safely.
                     self.sneaking = p.flags & 0x20 != 0;
-                    if p.flags & 0x20 != 0 {
+                    if p.flags & 0x20 != 0 && super::ride::vehicle_of(self.uuid).is_some() {
                         super::ride::request_dismount(self.uuid);
+                        self.dismount_to_safe_spot();
                     }
                 }
                 ServerboundPlay::MoveVehicle(p) => {
@@ -7148,7 +7235,7 @@ impl Player {
                         && valid_move(start, to)
                         && p.yaw.is_finite()
                         && p.pitch.is_finite()
-                        && super::ride::vehicle_of(self.uuid).is_some()
+                        && super::ride::controlling_vehicle_of(self.uuid).is_some()
                     {
                         self.pos = to;
                         self.yaw = p.yaw;
@@ -7181,6 +7268,14 @@ impl Player {
                             }
                             _ => {}
                         }
+                    } else if matches!(p.action.0, 3 | 4) {
+                        // Vanilla `START_RIDING_JUMP` (3) / `STOP_RIDING_JUMP` (4): record charged
+                        // jump power (`0..=100`) so `tick_horses` launches the mount.
+                        self.survival.ride_jump_power = if p.action.0 == 3 {
+                            p.data.0.clamp(0, 100)
+                        } else {
+                            0
+                        };
                     }
                 }
                 ServerboundPlay::SignUpdate(p) => super::blocks::edit_sign(self, &p),
@@ -7228,6 +7323,41 @@ impl Player {
                     if super::ride::vehicle_of(self.uuid).is_some() {
                         self.boat_paddle = Some((p.left, p.right));
                     }
+                }
+                ServerboundPlay::CommandSuggestion(p) => {
+                    // Respond to `AskServer` tab-completion requests with matching online player
+                    // names or basic entity selectors for the trailing token.
+                    let raw = p.command.strip_prefix('/').unwrap_or(&p.command);
+                    let token_start = raw.rfind(' ').map_or(0, |i| i + 1);
+                    let prefix = &raw[token_start..];
+                    let prefix_lower = prefix.to_ascii_lowercase();
+                    let offset = p.command.len() - raw.len() + token_start;
+                    let mut entries = Vec::new();
+                    {
+                        let meta = CROSS_REGION_VIEWER_META
+                            .lock()
+                            .unwrap_or_else(|e| e.into_inner());
+                        for (_, _, name) in meta.values() {
+                            if name.to_ascii_lowercase().starts_with(&prefix_lower) {
+                                entries.push(
+                                    ferrite_protocol::packets::play::CommandSuggestionEntry {
+                                        text: name.clone(),
+                                        tooltip: None,
+                                    },
+                                );
+                            }
+                        }
+                    }
+                    entries.sort_by(|a, b| a.text.cmp(&b.text));
+                    send(
+                        self,
+                        &ferrite_protocol::packets::play::CommandSuggestions {
+                            id: p.id,
+                            start: VarInt(offset as i32),
+                            length: VarInt(prefix.len() as i32),
+                            suggestions: entries,
+                        },
+                    );
                 }
                 ServerboundPlay::ChangeDifficulty(_) | ServerboundPlay::LockDifficulty(_) => {}
                 ServerboundPlay::TeleportToEntity(p) => {
@@ -9303,10 +9433,13 @@ impl Region {
         targets.clear();
         targets.extend(players.iter().map(|(&uuid, &pos)| ai::Target { uuid, pos }));
         self.scratch_mob_players = players;
-        let trading = self.trading_traders();
-        if has_trader {
+        let trading = if has_trader {
+            let trading = self.trading_traders();
             self.tick_trader_lifetimes(&trading, ctx);
-        }
+            trading
+        } else {
+            Default::default()
+        };
         // Nothing in between adds a lead, so a region whose mobs held none above still has none.
         let has_leashes = has_leash_candidate && self.has_leashes();
         let holders = if has_leashes {
@@ -10275,9 +10408,7 @@ impl Region {
         // A few held chunks are checked per tick; `claim_generation_spawn` answers `Some(true)`
         // once per chunk this server generated.
         self.gen_checked.retain(|chunk| held.contains(chunk));
-        if spawn_rules.spawn_mobs
-            && let Some(source) = ctx.source.as_ref()
-        {
+        if let Some(source) = ctx.source.as_ref() {
             let unchecked: Vec<ChunkPos> = held
                 .iter()
                 .filter(|chunk| !self.gen_checked.contains(chunk))
@@ -10292,18 +10423,23 @@ impl Region {
                 if !claimed {
                     continue;
                 }
+                // Structure template entities (villagers, iron golems, shulkers, elytra item
+                // frames, illagers) always spawn on chunk generation even when `doMobSpawning`
+                // is false, matching vanilla `StructureStart.placeInChunk`.
                 for nbt in source.structure_entities(chunk.0, chunk.1) {
                     if let Some(record) = super::entity_save::entity_from_nbt(&nbt) {
                         self.entities.insert(record);
                     }
                 }
-                for record in ferrite_entity::natural::chunk_generation_spawns(
-                    &spawn_env,
-                    (chunk.0, chunk.1),
-                    &mut self.rng,
-                    hard,
-                ) {
-                    self.entities.insert(record);
+                if spawn_rules.spawn_mobs {
+                    for record in ferrite_entity::natural::chunk_generation_spawns(
+                        &spawn_env,
+                        (chunk.0, chunk.1),
+                        &mut self.rng,
+                        hard,
+                    ) {
+                        self.entities.insert(record);
+                    }
                 }
             }
         }
@@ -14423,15 +14559,207 @@ impl Region {
         }
     }
 
-    /// Pushes players inside a wind charge's radius away from the impact and deals one damage.
+    /// Pushes players inside a wind charge's radius away from the impact, triggers nearby
+    /// interactive blocks (doors, trapdoors, fence gates, buttons, levers, candles), and deals one damage.
     /// Mobs are pushed by [`ferrite_entity::arrow::wind_burst`].
     fn wind_charge_burst(
         &mut self,
+        ctx: &TickContext,
         center: ferrite_math::Vec3,
         owner: Option<Uuid>,
         players: &[(Uuid, ferrite_math::AABB)],
     ) {
         ferrite_entity::arrow::wind_burst(&mut self.entities, center);
+        if let Some(source) = ctx.source.as_deref() {
+            let mut changed_blocks: Vec<[i32; 3]> = Vec::new();
+            let mut pending_buttons: Vec<([i32; 3], u32)> = Vec::new();
+            let mut sounds: Vec<([i32; 3], &'static str)> = Vec::new();
+            let cx = center.x.floor() as i32;
+            let cy = center.y.floor() as i32;
+            let cz = center.z.floor() as i32;
+            {
+                let mut world =
+                    super::fluid::RegionFluidWorld::new(source, &self.held_chunks, &ctx.tracking);
+                for x in (cx - 1)..=(cx + 1) {
+                    for y in (cy - 1)..=(cy + 1) {
+                        for z in (cz - 1)..=(cz + 1) {
+                            let dx = (f64::from(x) + 0.5) - center.x;
+                            let dy = (f64::from(y) + 0.5) - center.y;
+                            let dz = (f64::from(z) + 0.5) - center.z;
+                            if dx * dx + dy * dy + dz * dz > 1.75 * 1.75 {
+                                continue;
+                            }
+                            let chunk = ChunkPos(x.div_euclid(16), z.div_euclid(16));
+                            if !self.held_chunks.contains_key(&chunk) {
+                                continue;
+                            }
+                            let Some(raw) = source.block(x, y, z) else {
+                                continue;
+                            };
+                            let Ok(st) = u16::try_from(raw) else {
+                                continue;
+                            };
+                            let Some((full_name, props)) = ferrite_data::blocks::state(st) else {
+                                continue;
+                            };
+                            let short = full_name.strip_prefix("minecraft:").unwrap_or(full_name);
+                            let prop =
+                                |k: &str| props.iter().find(|(pk, _)| *pk == k).map(|(_, v)| *v);
+                            let with_prop = |base: u16, key: &str, val: &str| -> Option<u16> {
+                                let (bname, bprops) = ferrite_data::blocks::state(base)?;
+                                let mut next_props: Vec<(&str, &str)> =
+                                    Vec::with_capacity(bprops.len());
+                                for &(k, v) in bprops {
+                                    next_props.push((k, if k == key { val } else { v }));
+                                }
+                                ferrite_data::blocks::state_id(bname, &next_props)
+                            };
+                            if (short.ends_with("_door") && short != "iron_door")
+                                || (short.ends_with("_trapdoor") && short != "iron_trapdoor")
+                                || short.ends_with("_fence_gate")
+                            {
+                                let is_open = prop("open") == Some("true");
+                                let next_open = if is_open { "false" } else { "true" };
+                                if let Some(next) = with_prop(st, "open", next_open) {
+                                    ferrite_fluid::FluidWorld::set_block(
+                                        &mut world,
+                                        x,
+                                        y,
+                                        z,
+                                        u32::from(next),
+                                    );
+                                    changed_blocks.push([x, y, z]);
+                                    if short.ends_with("_door") {
+                                        let other_y = match prop("half") {
+                                            Some("upper") => Some(y - 1),
+                                            Some("lower") => Some(y + 1),
+                                            _ => None,
+                                        };
+                                        if let Some(oy) = other_y
+                                            && let Some(other_raw) = source.block(x, oy, z)
+                                            && let Ok(ost) = u16::try_from(other_raw)
+                                            && ferrite_data::blocks::state(ost).map(|s| s.0)
+                                                == Some(full_name)
+                                            && let Some(onext) = with_prop(ost, "open", next_open)
+                                        {
+                                            ferrite_fluid::FluidWorld::set_block(
+                                                &mut world,
+                                                x,
+                                                oy,
+                                                z,
+                                                u32::from(onext),
+                                            );
+                                            changed_blocks.push([x, oy, z]);
+                                        }
+                                        sounds.push((
+                                            [x, y, z],
+                                            if is_open {
+                                                "minecraft:block.wooden_door.close"
+                                            } else {
+                                                "minecraft:block.wooden_door.open"
+                                            },
+                                        ));
+                                    } else if short.ends_with("_trapdoor") {
+                                        sounds.push((
+                                            [x, y, z],
+                                            if is_open {
+                                                "minecraft:block.wooden_trapdoor.close"
+                                            } else {
+                                                "minecraft:block.wooden_trapdoor.open"
+                                            },
+                                        ));
+                                    } else {
+                                        sounds.push((
+                                            [x, y, z],
+                                            if is_open {
+                                                "minecraft:block.fence_gate.close"
+                                            } else {
+                                                "minecraft:block.fence_gate.open"
+                                            },
+                                        ));
+                                    }
+                                }
+                            } else if short == "lever" {
+                                let powered = prop("powered") == Some("true");
+                                if let Some(next) =
+                                    with_prop(st, "powered", if powered { "false" } else { "true" })
+                                {
+                                    ferrite_fluid::FluidWorld::set_block(
+                                        &mut world,
+                                        x,
+                                        y,
+                                        z,
+                                        u32::from(next),
+                                    );
+                                    changed_blocks.push([x, y, z]);
+                                    sounds.push(([x, y, z], "minecraft:block.lever.click"));
+                                }
+                            } else if short.ends_with("_button") && prop("powered") != Some("true")
+                            {
+                                if let Some(next) = with_prop(st, "powered", "true") {
+                                    ferrite_fluid::FluidWorld::set_block(
+                                        &mut world,
+                                        x,
+                                        y,
+                                        z,
+                                        u32::from(next),
+                                    );
+                                    changed_blocks.push([x, y, z]);
+                                    let ticks = if matches!(
+                                        short,
+                                        "stone_button" | "polished_blackstone_button"
+                                    ) {
+                                        20
+                                    } else {
+                                        30
+                                    };
+                                    pending_buttons.push(([x, y, z], ticks));
+                                    sounds
+                                        .push(([x, y, z], "minecraft:block.stone_button.click_on"));
+                                }
+                            } else if (short == "candle"
+                                || short.ends_with("_candle")
+                                || short == "candle_cake"
+                                || short.ends_with("_candle_cake"))
+                                && prop("lit") == Some("true")
+                            {
+                                if let Some(next) = with_prop(st, "lit", "false") {
+                                    ferrite_fluid::FluidWorld::set_block(
+                                        &mut world,
+                                        x,
+                                        y,
+                                        z,
+                                        u32::from(next),
+                                    );
+                                    changed_blocks.push([x, y, z]);
+                                    sounds.push(([x, y, z], "minecraft:block.candle.extinguish"));
+                                }
+                            } else if short == "bell" {
+                                sounds.push(([x, y, z], "minecraft:block.bell.use"));
+                            }
+                        }
+                    }
+                }
+            }
+            for at in changed_blocks {
+                self.updates.block_changed(at);
+            }
+            for (at, ticks) in pending_buttons {
+                self.buttons.schedule(at, ticks);
+            }
+            for (at, sound) in sounds {
+                self.play_sound_near(
+                    ferrite_math::Vec3::new(
+                        f64::from(at[0]) + 0.5,
+                        f64::from(at[1]) + 0.5,
+                        f64::from(at[2]) + 0.5,
+                    ),
+                    sound,
+                    1.0,
+                    1.0,
+                );
+            }
+        }
         let radius = arrow::WIND_CHARGE_RADIUS;
         for (uuid, box_) in players {
             if owner == Some(*uuid) {
@@ -15034,12 +15362,15 @@ impl Region {
         }
         let riders: Vec<Uuid> = self.players.keys().copied().collect();
         for rider in riders {
-            let moves = self
+            let (moves, jump_power) = self
                 .players
                 .get_mut(&rider)
-                .map(|p| std::mem::take(&mut p.vehicle_moves))
+                .map(|p| {
+                    let j = std::mem::take(&mut p.survival.ride_jump_power);
+                    (std::mem::take(&mut p.vehicle_moves), j)
+                })
                 .unwrap_or_default();
-            let (Some(last), Some(vehicle)) = (moves.last(), super::ride::vehicle_of(rider)) else {
+            let Some(vehicle) = super::ride::controlling_vehicle_of(rider) else {
                 continue;
             };
             let Some(key) = self
@@ -15051,13 +15382,49 @@ impl Region {
             else {
                 continue;
             };
-            if ferrite_entity::horse::is_steerable(&self.entities, key)
-                || ferrite_entity::mob::state(&self.entities, key).is_none()
+            if jump_power > 0
+                && ferrite_entity::horse::is_steerable(&self.entities, key)
+                && self
+                    .entities
+                    .flags(key)
+                    .is_some_and(|f| f.has(ferrite_entity::Flags::ON_GROUND))
+                && let Some(state) = ferrite_entity::mob::state(&self.entities, key)
             {
-                self.entities
-                    .set_pos(key, ferrite_math::Vec3::new(last[0], last[1], last[2]));
-                if let Some(data) = self.entities.data_mut(key) {
-                    data.yaw = last[3] as f32;
+                let strength = f64::from(state.jump.max(0.4));
+                let scale = if jump_power >= 90 {
+                    1.0
+                } else {
+                    0.4 + 0.4 * f64::from(jump_power) / 90.0
+                };
+                let mut vel = self.entities.vel(key).unwrap_or_default();
+                vel.y = strength * scale;
+                self.entities.set_vel(key, vel);
+                if let Some(flags) = self.entities.flags_mut(key) {
+                    flags.set(ferrite_entity::Flags::NEEDS_SYNC, true);
+                }
+            }
+            let Some(last) = moves.last() else {
+                continue;
+            };
+            // Only saddled tame horses and boats accept client `MoveVehicle` steering; minecarts
+            // are rail-driven server-side and must not be hijacked off their track.
+            let is_boat = self.entities.data(key).is_some_and(|d| {
+                ferrite_entity::vehicle::is_boat_name(ferrite_data::entity_props::get(d.kind).key)
+            });
+            if (ferrite_entity::horse::is_steerable(&self.entities, key) || is_boat)
+                && let Some(cur) = self.entities.pos(key)
+            {
+                let next = ferrite_math::Vec3::new(last[0], last[1], last[2]);
+                // Reject implausible per-tick jumps (>10 blocks/tick) to prevent teleport exploits.
+                if next.x.is_finite()
+                    && next.y.is_finite()
+                    && next.z.is_finite()
+                    && cur.distance_to_sqr(next) <= 100.0
+                {
+                    self.entities.set_pos(key, next);
+                    if let Some(data) = self.entities.data_mut(key) {
+                        data.yaw = last[3] as f32;
+                    }
                 }
             }
         }
@@ -15076,10 +15443,16 @@ impl Region {
             };
             let rider = super::ride::passengers_of(horse).into_iter().next();
             let Some(rider) = rider else {
-                if ferrite_entity::mob::state(&self.entities, key).is_some_and(|s| s.no_ai) {
+                // Only clear `no_ai` if Ferrite itself set it for player-steered riding; preserve
+                // intentional `{NoAI:1b}` on summoned equines.
+                if super::ride::is_controlled(horse)
+                    || ferrite_entity::mob::state(&self.entities, key)
+                        .is_some_and(|s| s.ride_controlled)
+                {
                     super::ride::set_controlled(horse, false);
                     if let Some(state) = ferrite_entity::mob::state_mut(&mut self.entities, key) {
                         state.no_ai = false;
+                        state.ride_controlled = false;
                     }
                 }
                 continue;
@@ -15099,6 +15472,7 @@ impl Region {
                 super::ride::set_controlled(horse, true);
                 if let Some(state) = ferrite_entity::mob::state_mut(&mut self.entities, key) {
                     state.no_ai = true;
+                    state.ride_controlled = true;
                 }
             }
             let outcome = ferrite_entity::horse::tick_rider(
@@ -15112,6 +15486,7 @@ impl Region {
                 super::ride::set_controlled(horse, false);
                 if let Some(state) = ferrite_entity::mob::state_mut(&mut self.entities, key) {
                     state.no_ai = false;
+                    state.ride_controlled = false;
                 }
                 self.send_passengers(ctx, key);
                 // Entity events: 7 hearts when tamed, 6 smoke when the horse threw its rider.
@@ -15146,12 +15521,13 @@ impl Region {
             };
             let rider = super::ride::passengers_of(pig_uuid).into_iter().next();
             let Some(rider) = rider else {
-                if ferrite_entity::mob::state(&self.entities, key).is_some_and(|s| s.no_ai)
-                    && super::ride::is_controlled(pig_uuid)
-                {
+                if ferrite_entity::mob::state(&self.entities, key).is_some_and(|s| {
+                    s.ride_controlled || (s.no_ai && super::ride::is_controlled(pig_uuid))
+                }) {
                     super::ride::set_controlled(pig_uuid, false);
                     if let Some(state) = ferrite_entity::mob::state_mut(&mut self.entities, key) {
                         state.no_ai = false;
+                        state.ride_controlled = false;
                     }
                 }
                 continue;
@@ -15175,6 +15551,7 @@ impl Region {
                 let steer = ferrite_entity::pig::steer_velocity(true, rider_yaw, boost_active);
                 if let Some(state) = ferrite_entity::mob::state_mut(&mut self.entities, key) {
                     state.no_ai = true;
+                    state.ride_controlled = true;
                 }
                 super::ride::set_controlled(pig_uuid, true);
                 let mut vel = self.entities.vel(key).unwrap_or_default();
@@ -15190,6 +15567,7 @@ impl Region {
                 super::ride::set_controlled(pig_uuid, false);
                 if let Some(state) = ferrite_entity::mob::state_mut(&mut self.entities, key) {
                     state.no_ai = false;
+                    state.ride_controlled = false;
                 }
             }
         }
@@ -15210,12 +15588,13 @@ impl Region {
             };
             let rider = super::ride::passengers_of(strider_uuid).into_iter().next();
             let Some(rider) = rider else {
-                if ferrite_entity::mob::state(&self.entities, key).is_some_and(|s| s.no_ai)
-                    && super::ride::is_controlled(strider_uuid)
-                {
+                if ferrite_entity::mob::state(&self.entities, key).is_some_and(|s| {
+                    s.ride_controlled || (s.no_ai && super::ride::is_controlled(strider_uuid))
+                }) {
                     super::ride::set_controlled(strider_uuid, false);
                     if let Some(state) = ferrite_entity::mob::state_mut(&mut self.entities, key) {
                         state.no_ai = false;
+                        state.ride_controlled = false;
                     }
                 }
                 continue;
@@ -15239,6 +15618,7 @@ impl Region {
                 let steer = ferrite_entity::strider::steer_velocity(true, rider_yaw, boost_active);
                 if let Some(state) = ferrite_entity::mob::state_mut(&mut self.entities, key) {
                     state.no_ai = true;
+                    state.ride_controlled = true;
                 }
                 super::ride::set_controlled(strider_uuid, true);
                 let mut vel = self.entities.vel(key).unwrap_or_default();
@@ -15258,6 +15638,7 @@ impl Region {
                 super::ride::set_controlled(strider_uuid, false);
                 if let Some(state) = ferrite_entity::mob::state_mut(&mut self.entities, key) {
                     state.no_ai = false;
+                    state.ride_controlled = false;
                 }
             }
         }
@@ -16098,7 +16479,10 @@ impl Region {
                     );
                 }
                 if dismount_ok && let Some(mount) = self.entities.data(key).map(|data| data.uuid) {
-                    super::ride::dismount(mount);
+                    for passenger in super::ride::passengers_of(mount) {
+                        super::ride::dismount(passenger);
+                    }
+                    self.send_passengers(ctx, key);
                 }
                 if struck {
                     self.play_sound_near(target, "minecraft:item.spear.hit", 0.8, 1.0);
@@ -16958,9 +17342,7 @@ impl Region {
             self.play_sound_near(pos, "minecraft:item.shield.block", 1.0, 1.0);
         }
         self.strike_channeled(ctx);
-        for (owner, kind) in
-            std::mem::take(&mut *arrow::HURT.lock().unwrap_or_else(|e| e.into_inner()))
-        {
+        for (owner, kind) in arrow::take_hurt() {
             // `ServerPlayer.awardHit`-style `PLAYER_HURT_ENTITY`: the projectile is the damage's
             // direct entity, and every arrow and trident is a `#minecraft:is_projectile` source.
             super::recipe_unlock::push_plain(
@@ -16973,8 +17355,7 @@ impl Region {
                 },
             );
         }
-        let shot: Vec<(Uuid, &'static str)> =
-            std::mem::take(&mut *arrow::KILLS.lock().unwrap_or_else(|e| e.into_inner()));
+        let shot: Vec<(Uuid, &'static str)> = arrow::take_kills();
         let mut by_owner: BTreeMap<Uuid, Vec<&'static str>> = BTreeMap::new();
         for (owner, kind) in &shot {
             by_owner.entry(*owner).or_default().push(*kind);
@@ -17156,7 +17537,7 @@ impl Region {
                 landing.kind,
                 arrow::Kind::WindCharge | arrow::Kind::BreezeWindCharge
             ) {
-                self.wind_charge_burst(landing.pos, landing.owner, &players);
+                self.wind_charge_burst(ctx, landing.pos, landing.owner, &players);
             }
             if landing.kind == arrow::Kind::EnderPearl
                 && let Some(owner) = landing.owner
@@ -20236,24 +20617,23 @@ impl Region {
         self.explode_by_decay(center, power, breaks, None, decay, ctx);
     }
 
-    /// Vanilla `ServerExplosion` finalization sends `ClientboundExplodePacket`, whose client
-    /// handler plays `entity.generic.explode` at volume 4 and pitch
-    /// `(1 + (random - random) * 0.2) * 0.7` and spawns an `explosion_emitter` (power 2 or more)
-    /// or `explosion` particle at the centre. Ferrite has no explode packet, so the same two
-    /// effects go out as a sound and a particle packet to every player within 64 blocks.
-    /// (Level event 2000, used before, is the dispenser smoke puff, not an explosion.)
-    fn explosion_effects(&mut self, center: [f64; 3], power: f32) {
-        let sound = ferrite_data::registries::id(
-            "minecraft:sound_event",
-            "minecraft:entity.generic.explode",
-        );
+    /// Vanilla `ServerExplosion` finalization sends `ClientboundExplodePacket` (CB 36) to every
+    /// player within 64 blocks, carrying optional additive knockback per hit player, explosion
+    /// particle, and `entity.generic.explode` sound.
+    fn explosion_effects(
+        &mut self,
+        center: [f64; 3],
+        power: f32,
+        block_count: i32,
+        knockbacks: &[(Uuid, [f64; 3])],
+    ) {
         let particle_name = if power >= 2.0 {
             "minecraft:explosion_emitter"
         } else {
             "minecraft:explosion"
         };
-        let particle = ferrite_data::registries::id("minecraft:particle_type", particle_name);
-        let pitch = (1.0 + (self.rng.next_f32() - self.rng.next_f32()) * 0.2) * 0.7;
+        let particle =
+            ferrite_data::registries::id("minecraft:particle_type", particle_name).unwrap_or(0);
         for p in self.players.values() {
             let dx = p.pos[0] - center[0];
             let dy = p.pos[1] - center[1];
@@ -20261,43 +20641,23 @@ impl Region {
             if dx * dx + dy * dy + dz * dz > 64.0 * 64.0 {
                 continue;
             }
-            if let Some(sound) = sound {
-                send(
-                    p,
-                    &SoundEffect {
-                        sound: super::commands_extras::sound_holder(sound),
-                        source: VarInt(2), // SoundSource.BLOCKS
-                        x: (center[0] * 8.0) as i32,
-                        y: (center[1] * 8.0) as i32,
-                        z: (center[2] * 8.0) as i32,
-                        volume: 4.0,
-                        pitch,
-                        seed: 0,
-                    },
-                );
-            }
-            if let Some(particle) = particle {
-                send(
-                    p,
-                    &ferrite_protocol::packets::play::LevelParticles {
-                        particle: ferrite_protocol::types::ParticleOptions::new(particle),
-                        long_distance: true,
-                        always_show: true,
-                        x: center[0],
-                        y: center[1],
-                        z: center[2],
-                        // Count 0 spawns one particle whose velocity is the offset times `speed`.
-                        velocity_x: 1.0,
-                        velocity_y: 0.0,
-                        velocity_z: 0.0,
-                        speed: 1.0,
-                        speed_y: 1.0,
-                        speed_z: 1.0,
-                        count: VarInt(0),
-                        randomization: VarInt(0),
-                    },
-                );
-            }
+            let player_knockback = knockbacks
+                .iter()
+                .find_map(|&(uuid, kb)| (uuid == p.uuid).then_some(kb));
+            send(
+                p,
+                &ferrite_protocol::packets::play::ClientboundExplode {
+                    x: center[0],
+                    y: center[1],
+                    z: center[2],
+                    radius: power,
+                    block_count,
+                    player_knockback,
+                    particle_id: VarInt(particle),
+                    sound_name: "minecraft:entity.generic.explode".to_owned(),
+                    sound_range: None,
+                },
+            );
         }
     }
 
@@ -20358,6 +20718,7 @@ impl Region {
                 (impulse.is_some() || damage > 0.0).then_some((p.uuid, impulse, damage))
             })
             .collect();
+        let mut player_knockbacks = Vec::new();
         for (uuid, impulse, damage) in hits {
             // `Explosion.getDefaultDamageSource`: a mob's blast is `player_explosion`
             // ("was blown up by Creeper"), a bare blast `explosion` ("blew up").
@@ -20373,19 +20734,13 @@ impl Region {
                 };
                 Self::named_death_message(&victim.name, type_id, causing.clone(), causing)
             });
-            if let Some(p) = self.players.get_mut(&uuid) {
-                if damage > 0.0 {
-                    p.hurt_with_message(DamageKind::Explosion, damage, explosion_message);
-                }
-                if let Some(impulse) = impulse {
-                    send(
-                        p,
-                        &SetEntityMotion {
-                            id: VarInt(p.entity),
-                            velocity: ferrite_protocol::types::LpVec3(impulse),
-                        },
-                    );
-                }
+            if let Some(p) = self.players.get_mut(&uuid)
+                && damage > 0.0
+            {
+                p.hurt_with_message(DamageKind::Explosion, damage, explosion_message);
+            }
+            if let Some(impulse) = impulse {
+                player_knockbacks.push((uuid, impulse));
             }
         }
         // Entity push (vanilla `Entity.push`).
@@ -20447,10 +20802,8 @@ impl Region {
         for pos in chained {
             self.explode_by_decay([pos.x, pos.y + 1.0, pos.z], 6.0, true, killer, decay, ctx);
         }
-        // Vanilla `ServerExplosion` finalizes the explosion even when blocks are kept:
-        // the explosion sound and particle reach the clients either way.
-        self.explosion_effects(center, power);
         if !breaks {
+            self.explosion_effects(center, power, 0, &player_knockbacks);
             return;
         }
         // Destroyed blocks, with the state read before it turns into air.
@@ -20513,6 +20866,7 @@ impl Region {
                 removed.push((*pos, state));
             }
         }
+        self.explosion_effects(center, power, removed.len() as i32, &player_knockbacks);
         let block_drops = ctx
             .rules
             .lock()
@@ -20583,7 +20937,24 @@ impl Region {
         {
             let feet = ferrite_math::Vec3::new(p.pos[0], p.pos[1], p.pos[2]);
             let eye = combat::eye_position(feet);
-            let mut record = bobber::cast(p.uuid, p.entity, eye, p.yaw, p.pitch, 0, &mut self.rng);
+            let rod = [
+                p.inventory.selected_item(),
+                p.inventory.get(ferrite_inventory::OFFHAND),
+            ]
+            .into_iter()
+            .find(|s| matches!(s.name(), Some("minecraft:fishing_rod")));
+            let lure = rod
+                .and_then(|s| s.effective_component(ferrite_item::component_ids::ENCHANTMENTS))
+                .and_then(|c| match c {
+                    ferrite_item::Component::Enchantments(e) => e.level("minecraft:lure"),
+                    _ => None,
+                })
+                .unwrap_or(0);
+            let mut record =
+                bobber::cast(p.uuid, p.entity, eye, p.yaw, p.pitch, lure, &mut self.rng);
+            if let (Some(rod), Some(state)) = (rod, record.data.bobber.as_mut()) {
+                state.luck = super::drops::rod_luck_of_the_sea(rod).max(0);
+            }
             if let Some(entity) = entity {
                 record.data.uuid = entity;
             }
@@ -20789,8 +21160,94 @@ impl Region {
                 }
             }
         }
-        let mut viewers = Vec::with_capacity(self.players.len());
-        let mut outbound_senders = Vec::with_capacity(self.players.len());
+        // Publish local players' `(session, view_distance)` so adjacent regions can track
+        // border entities against them.
+        if !self.players.is_empty() {
+            let mut meta = CROSS_REGION_VIEWER_META
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            for p in self.players.values() {
+                if let Some(entry) = meta.get_mut(&p.uuid) {
+                    entry.0 = p.session;
+                    entry.1 = p.view;
+                } else {
+                    meta.insert(p.uuid, (p.session, p.view, p.name.clone()));
+                }
+            }
+        }
+        // Compute entity horizontal bounding box so we only pull in remote viewers near our
+        // region's entities (zero overhead when no remote players are within tracking reach).
+        let mut min_x = f64::INFINITY;
+        let mut max_x = f64::NEG_INFINITY;
+        let mut min_z = f64::INFINITY;
+        let mut max_z = f64::NEG_INFINITY;
+        for &pos in self.entities.tracking_slices_mut().0.iter() {
+            min_x = min_x.min(pos.x);
+            max_x = max_x.max(pos.x);
+            min_z = min_z.min(pos.z);
+            max_z = max_z.max(pos.z);
+        }
+        struct RemoteViewerOwned {
+            uuid: Uuid,
+            session: u64,
+            pos: ferrite_math::Vec3,
+            view_distance: i32,
+            chunks: ferrite_math::fx::FxSet<(i32, i32)>,
+            outbound: OutboundSender,
+        }
+        let mut remote_owned: Vec<RemoteViewerOwned> = Vec::new();
+        if min_x.is_finite() {
+            // Filter by position FIRST so we never copy `loaded` chunk sets for distant players.
+            let nearby: Vec<(Uuid, [f64; 3], u64, i32)> = {
+                let positions = ctx.positions.lock().unwrap_or_else(|e| e.into_inner());
+                if positions.len() > self.players.len() {
+                    let meta = CROSS_REGION_VIEWER_META
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner());
+                    positions
+                        .iter()
+                        .filter_map(|(&uuid, &p)| {
+                            if self.players.contains_key(&uuid) {
+                                return None;
+                            }
+                            let (session, view_distance) =
+                                meta.get(&uuid).map_or((0, 10), |&(s, vd, _)| (s, vd));
+                            let margin = f64::from(view_distance.max(1) * 16).max(160.0);
+                            if p[0] >= min_x - margin
+                                && p[0] <= max_x + margin
+                                && p[2] >= min_z - margin
+                                && p[2] <= max_z + margin
+                            {
+                                Some((uuid, p, session, view_distance))
+                            } else {
+                                None
+                            }
+                        })
+                        .collect()
+                } else {
+                    Vec::new()
+                }
+            };
+            if !nearby.is_empty() {
+                let tracking = ctx.tracking.lock().unwrap_or_else(|e| e.into_inner());
+                for (uuid, p, session, view_distance) in nearby {
+                    if let Some((world, loaded, outbound)) = tracking.get(&uuid)
+                        && *world == ctx.world_id
+                    {
+                        remote_owned.push(RemoteViewerOwned {
+                            uuid,
+                            session,
+                            pos: ferrite_math::Vec3::new(p[0], p[1], p[2]),
+                            view_distance,
+                            chunks: loaded.iter().copied().collect(),
+                            outbound: outbound.clone(),
+                        });
+                    }
+                }
+            }
+        }
+        let mut viewers = Vec::with_capacity(self.players.len() + remote_owned.len());
+        let mut outbound_senders = Vec::with_capacity(self.players.len() + remote_owned.len());
         for p in self.players.values() {
             viewers.push(Viewer {
                 key: (p.uuid, p.session),
@@ -20799,6 +21256,15 @@ impl Region {
                 chunks: &p.loaded,
             });
             outbound_senders.push(&p.outbound);
+        }
+        for r in &remote_owned {
+            viewers.push(Viewer {
+                key: (r.uuid, r.session),
+                pos: r.pos,
+                view_distance: r.view_distance,
+                chunks: &r.chunks,
+            });
+            outbound_senders.push(&r.outbound);
         }
         let players = &self.players;
         tracker::track_arc_batched(&mut self.entities, &viewers, &mut |vi, viewer, pkts| {
@@ -21179,6 +21645,7 @@ impl Region {
                 self.play_note_block(ctx, at, state, above_air);
             }
             if !updated {
+                forget_viewer_meta(p.uuid);
                 let held = p.loaded.iter().map(|(x, z)| ChunkPos(*x, *z)).collect();
                 let _ = p.signals.send(Signal::Leave {
                     world: p.world_id,

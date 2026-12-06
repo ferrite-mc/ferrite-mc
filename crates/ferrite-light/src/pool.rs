@@ -56,7 +56,6 @@ use crate::{LightBlockView, LightEngine, LightKind, NibbleArray};
 use parking_lot::{Mutex, MutexGuard};
 use std::{
     any::Any,
-    collections::HashMap,
     fmt,
     panic::{AssertUnwindSafe, catch_unwind},
     sync::{
@@ -262,7 +261,7 @@ struct ChunkCell {
 /// before any cell token is acquired, so it cannot participate in a lock cycle.
 #[derive(Default)]
 struct ChunkTable {
-    cells: Mutex<HashMap<ChunkPos, Arc<ChunkCell>>>,
+    cells: Mutex<ferrite_math::fx::FxMap<ChunkPos, Arc<ChunkCell>>>,
 }
 impl ChunkTable {
     fn neighbourhood(&self, center: ChunkPos) -> [(ChunkPos, Arc<ChunkCell>); 9] {

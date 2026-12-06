@@ -92,6 +92,10 @@ impl ferrite_loot::LootHost for ServerLootHost {
             .unwrap_or_default()
     }
 
+    fn biome_at(&self, pos: [i32; 3]) -> Option<String> {
+        self.world.as_ref()?.biome_name(pos[0], pos[1], pos[2])
+    }
+
     fn block_at(
         &self,
         pos: [i32; 3],

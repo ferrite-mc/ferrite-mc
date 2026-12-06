@@ -427,6 +427,9 @@ pub fn tick_thrown(
     blocks: &impl BlockGetter,
     players: &[(Uuid, AABB)],
 ) -> Vec<Landing> {
+    if !store.has_arrows() {
+        return Vec::new();
+    }
     let keys = store.keys().to_vec();
     let mut landings = Vec::new();
     for key in keys {
@@ -459,7 +462,7 @@ pub fn tick_thrown(
         // A fireball and a wind charge keep their speed and ignore gravity; a thrown bottle
         // falls faster than a snowball; the rest arc like thrown items.
         match kind {
-            Kind::SmallFireball => {
+            Kind::SmallFireball | Kind::Fireball | Kind::DragonFireball | Kind::WitherSkull => {
                 // `AbstractHurtingProjectile.applyInertia`: constant directional acceleration (0.1)
                 // damped by 0.95 in air or 0.8 in water.
                 let len_sq = vel.length_sqr();
@@ -476,7 +479,39 @@ pub fn tick_thrown(
                     vel = (vel + dir * SMALL_FIREBALL_ACCELERATION) * inertia;
                 }
             }
-            Kind::Fireball | Kind::DragonFireball | Kind::WitherSkull | Kind::ShulkerBullet => {}
+            Kind::ShulkerBullet => {
+                // Vanilla `ShulkerBullet.selectNextMoveDirection`: steer along the dominant axis
+                // toward the nearest target player within 24 blocks.
+                let pos = store.pos(key).unwrap_or_default();
+                let mut best: Option<(f64, Vec3)> = None;
+                for (_, aabb) in players {
+                    let center = Vec3::new(
+                        (aabb.min.x + aabb.max.x) * 0.5,
+                        (aabb.min.y + aabb.max.y) * 0.5,
+                        (aabb.min.z + aabb.max.z) * 0.5,
+                    );
+                    let d2 = pos.distance_to_sqr(center);
+                    if d2 <= 24.0 * 24.0 && best.is_none_or(|(bd, _)| d2 < bd) {
+                        best = Some((d2, center));
+                    }
+                }
+                if let Some((_, target)) = best {
+                    let delta = target - pos;
+                    let target_vel =
+                        if delta.x.abs() >= delta.y.abs() && delta.x.abs() >= delta.z.abs() {
+                            Vec3::new(delta.x.signum() * 0.45, 0.0, 0.0)
+                        } else if delta.y.abs() >= delta.z.abs() {
+                            Vec3::new(0.0, delta.y.signum() * 0.45, 0.0)
+                        } else {
+                            Vec3::new(0.0, 0.0, delta.z.signum() * 0.45)
+                        };
+                    vel = Vec3::new(
+                        vel.x + (target_vel.x - vel.x) * 0.25,
+                        vel.y + (target_vel.y - vel.y) * 0.25,
+                        vel.z + (target_vel.z - vel.z) * 0.25,
+                    );
+                }
+            }
             Kind::WindCharge | Kind::BreezeWindCharge => {
                 vel.x *= DRAG;
                 vel.z *= DRAG;
@@ -645,12 +680,24 @@ fn is_mob_uuid(store: &EntityStore, uuid: Uuid) -> bool {
     })
 }
 
-/// Mobs a player's arrow killed since the region last looked: shooter and entity type.
-pub static KILLS: std::sync::Mutex<Vec<(Uuid, &'static str)>> = std::sync::Mutex::new(Vec::new());
+thread_local! {
+    /// Mobs a player's arrow killed on this region worker thread since last drained.
+    static KILLS: std::cell::RefCell<Vec<(Uuid, &'static str)>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+    /// Mobs a player's projectile hurt on this region worker thread since last drained.
+    static HURT: std::cell::RefCell<Vec<(Uuid, &'static str)>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+}
 
-/// Mobs a player's projectile hurt (vanilla `player_hurt_entity` with the projectile as the direct
-/// entity) since the region last looked: shooter and the projectile's entity type name.
-pub static HURT: std::sync::Mutex<Vec<(Uuid, &'static str)>> = std::sync::Mutex::new(Vec::new());
+/// Drains arrow-kill credits recorded on the current region thread (race-free across regions).
+pub fn take_kills() -> Vec<(Uuid, &'static str)> {
+    KILLS.with(|cell| std::mem::take(&mut *cell.borrow_mut()))
+}
+
+/// Drains projectile-hurt credits recorded on the current region thread (race-free across regions).
+pub fn take_hurt() -> Vec<(Uuid, &'static str)> {
+    HURT.with(|cell| std::mem::take(&mut *cell.borrow_mut()))
+}
 
 fn remove(store: &mut EntityStore, key: EntityKey) {
     if let Some(flags) = store.flags_mut(key) {
@@ -728,6 +775,9 @@ pub fn tick_arrows_with_parts_blocks_and_anger(
     parts: &[(EntityKey, Vec<(crate::dragon::DragonPart, AABB)>)],
     universal_anger: bool,
 ) -> (Vec<PlayerHit>, Vec<BlockImpact>) {
+    if !store.has_arrows() {
+        return (Vec::new(), Vec::new());
+    }
     let player_centers: Vec<(Uuid, Vec3)> = players
         .iter()
         .map(|(uuid, aabb)| {
@@ -945,19 +995,14 @@ pub fn tick_arrows_with_parts_blocks_and_anger(
                 if hurt.is_some_and(|h| !matches!(h, mob::Hurt::Immune))
                     && let Some(kind) = store.data(key).and_then(kind_of)
                 {
-                    HURT.lock()
-                        .unwrap_or_else(|e| e.into_inner())
-                        .push((owner, kind.entity_name()));
+                    HURT.with(|cell| cell.borrow_mut().push((owner, kind.entity_name())));
                 }
                 mob::credit(store, target, owner);
                 mob::retaliate_with(store, target, owner, universal_anger, &player_centers);
                 if matches!(hurt, Some(mob::Hurt::Died))
                     && let Some(state) = mob::state(store, target)
                 {
-                    KILLS
-                        .lock()
-                        .unwrap_or_else(|e| e.into_inner())
-                        .push((owner, state.kind.name()));
+                    KILLS.with(|cell| cell.borrow_mut().push((owner, state.kind.name())));
                 }
             }
             if arrow.pierce_level > 0 {
@@ -1632,7 +1677,7 @@ mod tests {
             tick_arrows(&mut store, &world, &[]);
         }
         assert!(mob::state(&store, cow).is_some_and(|mob| mob.is_dead()));
-        let kills = KILLS.lock().unwrap();
+        let kills = take_kills();
         assert!(kills.contains(&(shooter, "minecraft:cow")));
     }
 
@@ -1659,7 +1704,7 @@ mod tests {
             for _ in 0..60 {
                 tick_arrows(&mut store, &world, &[]);
             }
-            assert!(HURT.lock().unwrap().contains(&(shooter, name)), "{name}");
+            assert!(take_hurt().contains(&(shooter, name)), "{name}");
         }
     }
 
@@ -1994,6 +2039,39 @@ mod tests {
             matches!(hit[0].hit, HitTarget::Block { adjacent } if adjacent[2] == 2),
             "block impact reports adjacent air cell before wall: {:?}",
             hit[0]
+        );
+    }
+
+    #[test]
+    fn fireball_applies_inertia_and_shulker_bullet_homes_toward_player() {
+        let mut store = EntityStore::default();
+        let world = TestWorld::flat(64);
+        let fireball = store.insert(new_thrown(
+            Kind::Fireball,
+            Vec3::new(0.5, 68.0, 0.5),
+            Vec3::new(0.0, 0.0, SMALL_FIREBALL_ACCELERATION),
+            None,
+        ));
+        let bullet = store.insert(new_thrown(
+            Kind::ShulkerBullet,
+            Vec3::new(0.5, 68.0, 0.5),
+            Vec3::ZERO,
+            None,
+        ));
+        let target_player = (
+            Uuid::from_u128(0x55),
+            AABB::new(8.0, 67.0, 0.0, 8.6, 68.8, 0.6),
+        );
+        let landed = tick_thrown(&mut store, &world, &[target_player]);
+        assert!(landed.is_empty());
+        let f_vel = store.vel(fireball).unwrap();
+        assert_eq!(f_vel.y, 0.0);
+        assert!(f_vel.z > SMALL_FIREBALL_ACCELERATION);
+
+        let b_vel = store.vel(bullet).unwrap();
+        assert!(
+            b_vel.x > 0.05 && b_vel.z.abs() < 1.0e-9,
+            "shulker bullet must steer along dominant +X axis toward player: {b_vel:?}"
         );
     }
 }

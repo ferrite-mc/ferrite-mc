@@ -377,6 +377,10 @@ impl RustGenerator {
                     air_pocket: false,
                     ruined_portal: false,
                     overgrown: false,
+                    cold: false,
+                    vines: false,
+                    replace_with_blackstone: false,
+                    in_nether: false,
                     feature_index: 0,
                 })
                 .collect()

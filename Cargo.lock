@@ -1246,6 +1246,7 @@ name = "ferrite-light"
 version = "0.5.0"
 dependencies = [
  "ferrite-data",
+ "ferrite-math",
  "ferrite-nbt",
  "parking_lot",
 ]
@@ -1269,6 +1270,7 @@ version = "0.5.0"
 dependencies = [
  "flate2",
  "indexmap 2.14.2",
+ "libdeflater",
  "serde",
  "serde-value",
  "thiserror 2.0.21",
@@ -1283,6 +1285,7 @@ dependencies = [
  "anyhow",
  "criterion 0.5.1",
  "ferrite-item",
+ "ferrite-math",
  "ferrite-nbt",
  "ferrite-protocol",
  "hmac",
@@ -1372,6 +1375,7 @@ dependencies = [
 name = "ferrite-region"
 version = "0.5.0"
 dependencies = [
+ "ferrite-math",
  "parking_lot",
  "proptest",
 ]

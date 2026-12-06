@@ -360,6 +360,9 @@ fn merge_with_neighbours(store: &mut EntityStore, key: EntityKey) {
 
 /// Ticks every item entity in the store (vanilla `ItemEntity.tick`).
 pub fn tick_items(store: &mut EntityStore, blocks: &impl BlockGetter, rng: &mut Rng) {
+    if !store.has_items() {
+        return;
+    }
     let kind = item_type();
     let keys = store.keys().to_vec();
     for key in keys {
@@ -395,13 +398,30 @@ fn tick_item(store: &mut EntityStore, key: EntityKey, blocks: &impl BlockGetter,
     let bbox = store.bbox(key).unwrap();
     let no_gravity = store.flags(key).unwrap().has(Flags::NO_GRAVITY);
     let mut vel = old_vel;
+    let in_lava = physics::fluid_height(blocks, bbox, true) > 0.1;
+    let at_block = blocks
+        .block_state(
+            old_pos.x.floor() as i32,
+            old_pos.y.floor() as i32,
+            old_pos.z.floor() as i32,
+        )
+        .and_then(ferrite_data::blocks::state)
+        .map(|(name, _)| name.strip_prefix("minecraft:").unwrap_or(name));
+    let in_fire = matches!(at_block, Some("fire" | "soul_fire"));
+    let in_cactus = matches!(at_block, Some("cactus"));
+    if in_cactus || ((in_lava || in_fire) && !is_fire_resistant(store.data(key).unwrap())) {
+        // Vanilla `ItemEntity.hurtServer`: cactus destroys all items; lava and fire burn
+        // non-fire-resistant items (Netherite gear, ancient debris, nether star, heavy core survive).
+        store.flags_mut(key).unwrap().set(Flags::REMOVED, true);
+        return;
+    }
     if physics::fluid_height(blocks, bbox, false) > 0.1 {
         vel = Vec3::new(
             vel.x * 0.99,
             vel.y + if vel.y < 0.06 { 5.0E-4 } else { 0.0 },
             vel.z * 0.99,
         );
-    } else if physics::fluid_height(blocks, bbox, true) > 0.1 {
+    } else if in_lava {
         vel = Vec3::new(
             vel.x * 0.95,
             vel.y + if vel.y < 0.06 { 5.0E-4 } else { 0.0 },
@@ -462,6 +482,17 @@ fn tick_item(store: &mut EntityStore, key: EntityKey, blocks: &impl BlockGetter,
     if expired {
         flags.set(Flags::REMOVED, true);
     }
+}
+
+/// Vanilla `Item.isFireResistant`: Netherite gear, ancient debris, nether star, and heavy core
+/// survive lava and fire (though cactus still destroys them).
+fn is_fire_resistant(data: &EntityData) -> bool {
+    let Some(name) = full_stack(data).name() else {
+        return false;
+    };
+    let short = name.strip_prefix("minecraft:").unwrap_or(name);
+    short.starts_with("netherite_")
+        || matches!(short, "ancient_debris" | "nether_star" | "heavy_core")
 }
 
 /// Maximum stack size of an item (64 for unknown ids).
@@ -920,5 +951,44 @@ mod tests {
         assert_eq!(full_stack(&thrown.data), marked(1, 8));
         let popped = pop_resource_stack([0, 64, 0], &marked(1, 9), &mut rng);
         assert_eq!(full_stack(&popped.data), marked(1, 9));
+    }
+
+    #[test]
+    fn items_burn_in_lava_and_cactus_while_netherite_survives_lava() {
+        let mut world = TestWorld::flat(64);
+        let lava = ferrite_data::blocks::default_state("minecraft:lava").unwrap();
+        let cactus = ferrite_data::blocks::default_state("minecraft:cactus").unwrap();
+        world.blocks.insert((0, 64, 0), lava);
+        world.blocks.insert((2, 64, 0), cactus);
+
+        let mut store = EntityStore::default();
+        let mut rng = Rng::new(7);
+        let cobble = ferrite_item::ItemStack::from_name("minecraft:cobblestone").unwrap();
+        let netherite = ferrite_item::ItemStack::from_name("minecraft:netherite_ingot").unwrap();
+
+        let k_cobble = store.insert(new_item_stack(
+            Vec3::new(0.5, 64.2, 0.5),
+            Vec3::ZERO,
+            &cobble,
+            &mut rng,
+        ));
+        let k_netherite = store.insert(new_item_stack(
+            Vec3::new(0.5, 64.2, 0.5),
+            Vec3::ZERO,
+            &netherite,
+            &mut rng,
+        ));
+        let k_cactus = store.insert(new_item_stack(
+            Vec3::new(2.5, 64.2, 0.5),
+            Vec3::ZERO,
+            &netherite,
+            &mut rng,
+        ));
+
+        tick_items(&mut store, &world, &mut rng);
+
+        assert!(store.flags(k_cobble).unwrap().has(Flags::REMOVED));
+        assert!(!store.flags(k_netherite).unwrap().has(Flags::REMOVED));
+        assert!(store.flags(k_cactus).unwrap().has(Flags::REMOVED));
     }
 }

@@ -262,6 +262,76 @@ struct Slot {
 
 const FREE: u32 = u32::MAX;
 
+/// Per-category entity counts maintained on `insert`/`remove` so per-tick subsystem passes
+/// (items, arrows, vehicles, TNT, lightning, etc.) can skip empty categories in O(1) with zero
+/// `keys().to_vec()` allocations.
+#[derive(Debug, Default, Clone, Copy)]
+struct CategoryCounts {
+    items: u32,
+    arrows: u32,
+    orbs: u32,
+    villagers: u32,
+    falling: u32,
+    tnt: u32,
+    fireworks: u32,
+    eyes: u32,
+    vehicles: u32,
+    lightning: u32,
+    fangs: u32,
+    dragons: u32,
+}
+
+impl CategoryCounts {
+    fn adjust(&mut self, data: &EntityData, delta: i32) {
+        let apply = |slot: &mut u32| {
+            if delta > 0 {
+                *slot = slot.saturating_add(delta as u32);
+            } else {
+                *slot = slot.saturating_sub((-delta) as u32);
+            }
+        };
+        if data.item.is_some() {
+            apply(&mut self.items);
+        }
+        if data.arrow.is_some() {
+            apply(&mut self.arrows);
+        }
+        if data.orb.is_some() {
+            apply(&mut self.orbs);
+        }
+        if data.villager.is_some() {
+            apply(&mut self.villagers);
+        }
+        if data.block_state.is_some() {
+            apply(&mut self.falling);
+        }
+        if data.fuse.is_some() {
+            apply(&mut self.tnt);
+        }
+        if data.firework.is_some() {
+            apply(&mut self.fireworks);
+        }
+        if data.eye.is_some() {
+            apply(&mut self.eyes);
+        }
+        if data.minecart.is_some()
+            || data.boat.is_some()
+            || crate::vehicle::is_vehicle_name(ferrite_data::entity_props::get(data.kind).key)
+        {
+            apply(&mut self.vehicles);
+        }
+        if data.kind == crate::lightning::lightning_type() {
+            apply(&mut self.lightning);
+        }
+        if data.kind == crate::fangs::fangs_type() {
+            apply(&mut self.fangs);
+        }
+        if data.mob.is_some_and(|m| m.kind == MobKind::EnderDragon) {
+            apply(&mut self.dragons);
+        }
+    }
+}
+
 /// The entities of one region; see the module documentation.
 #[derive(Debug)]
 pub struct EntityStore {
@@ -278,6 +348,7 @@ pub struct EntityStore {
     index: SectionIndex,
     /// Hurt and death sounds queued by `mob::hurt_with` for the owning region to play.
     mob_sounds: Vec<MobSound>,
+    categories: CategoryCounts,
 }
 
 /// A queued `LivingEntity` hurt or death sound (`getHurtSound` / `getDeathSound`).
@@ -314,7 +385,57 @@ impl EntityStore {
             by_id: HashMap::new(),
             index: SectionIndex::default(),
             mob_sounds: Vec::new(),
+            categories: CategoryCounts::default(),
         }
+    }
+
+    #[inline]
+    pub fn has_items(&self) -> bool {
+        self.categories.items > 0
+    }
+    #[inline]
+    pub fn has_arrows(&self) -> bool {
+        self.categories.arrows > 0
+    }
+    #[inline]
+    pub fn has_orbs(&self) -> bool {
+        self.categories.orbs > 0
+    }
+    #[inline]
+    pub fn has_villagers(&self) -> bool {
+        self.categories.villagers > 0
+    }
+    #[inline]
+    pub fn has_falling(&self) -> bool {
+        self.categories.falling > 0
+    }
+    #[inline]
+    pub fn has_tnt(&self) -> bool {
+        self.categories.tnt > 0
+    }
+    #[inline]
+    pub fn has_fireworks(&self) -> bool {
+        self.categories.fireworks > 0
+    }
+    #[inline]
+    pub fn has_eyes(&self) -> bool {
+        self.categories.eyes > 0
+    }
+    #[inline]
+    pub fn has_vehicles(&self) -> bool {
+        self.categories.vehicles > 0
+    }
+    #[inline]
+    pub fn has_lightning(&self) -> bool {
+        self.categories.lightning > 0
+    }
+    #[inline]
+    pub fn has_fangs(&self) -> bool {
+        self.categories.fangs > 0
+    }
+    #[inline]
+    pub fn has_dragons(&self) -> bool {
+        self.categories.dragons > 0
     }
 
     /// Queues a hurt or death sound; dropped when the queue is full.
@@ -380,6 +501,7 @@ impl EntityStore {
         self.pos.push(pos);
         self.vel.push(vel);
         self.flags.push(flags);
+        self.categories.adjust(&data, 1);
         self.data.push(data);
         key
     }
@@ -412,6 +534,7 @@ impl EntityStore {
         }
         self.bbox.swap_remove(dense);
         let data = self.data.swap_remove(dense);
+        self.categories.adjust(&data, -1);
         self.index.remove(data.cell, key);
         self.by_id.remove(&data.id);
         Some(EntityRecord {

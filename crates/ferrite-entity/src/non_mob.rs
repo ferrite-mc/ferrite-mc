@@ -36,22 +36,8 @@ pub fn is_non_mob_name(name: &str) -> bool {
 pub const ITEM_FRAME_ITEM_INDEX: u8 = 9;
 pub const ITEM_FRAME_ROTATION_INDEX: u8 = 10;
 
-/// Constructs a new non-mob 26.3 entity record at `pos` with its base metadata initialized.
-pub fn new_non_mob(name: &str, pos: Vec3, yaw: f32) -> Option<EntityRecord> {
-    let short = bare(name);
-    if !NON_MOB_TYPES.contains(&short) {
-        return None;
-    }
-    let props = ferrite_data::entity_props::by_name(short)?;
-    let mut data = EntityData::new(
-        allocate_id(),
-        random_uuid(),
-        props.id,
-        f64::from(props.width),
-        f64::from(props.height),
-    );
-    data.yaw = yaw;
-    data.head_yaw = yaw;
+/// Initializes type-specific synched metadata defaults for a non-mob entity on `data`.
+pub fn apply_metadata(data: &mut EntityData, short: &str) {
     match short {
         "item_frame" | "glow_item_frame" => {
             data.metadata.define(
@@ -69,8 +55,32 @@ pub fn new_non_mob(name: &str, pos: Vec3, yaw: f32) -> Option<EntityRecord> {
             data.metadata.define(10, MetaValue::Boolean(false));
             data.metadata.clear_dirty();
         }
+        "armor_stand" => {
+            // ArmorStand: index 15 = flags byte (0x01 small, 0x04 arms, 0x08 noBasePlate, 0x10 marker)
+            data.metadata.define(15, MetaValue::Byte(0));
+            data.metadata.clear_dirty();
+        }
         _ => {}
     }
+}
+
+/// Constructs a new non-mob 26.3 entity record at `pos` with its base metadata initialized.
+pub fn new_non_mob(name: &str, pos: Vec3, yaw: f32) -> Option<EntityRecord> {
+    let short = bare(name);
+    if !NON_MOB_TYPES.contains(&short) {
+        return None;
+    }
+    let props = ferrite_data::entity_props::by_name(short)?;
+    let mut data = EntityData::new(
+        allocate_id(),
+        random_uuid(),
+        props.id,
+        f64::from(props.width),
+        f64::from(props.height),
+    );
+    data.yaw = yaw;
+    data.head_yaw = yaw;
+    apply_metadata(&mut data, short);
     Some(EntityRecord {
         pos,
         vel: Vec3::ZERO,

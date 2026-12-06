@@ -54,6 +54,9 @@ pub enum FangsEvent {
 
 /// Ticks every fangs entity (vanilla `EvokerFangs.tick`) and removes the spent ones.
 pub fn tick_fangs(store: &mut EntityStore) -> Vec<FangsEvent> {
+    if !store.has_fangs() {
+        return Vec::new();
+    }
     let kind = fangs_type();
     let mut events = Vec::new();
     for key in store.keys().to_vec() {

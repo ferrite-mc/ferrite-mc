@@ -515,7 +515,22 @@ fn stonecutter_grindstone_enchanting_smithing_and_loom_work() {
         .set_slot(&mut f.inv, &StationCrafter, 0, item("white_banner", 1));
     f.menu
         .set_slot(&mut f.inv, &StationCrafter, 1, item("red_dye", 1));
-    assert_eq!(f.slot(3).name(), Some("minecraft:red_banner"));
+    assert_eq!(f.slot(3).name(), Some("minecraft:white_banner"));
+    assert!(
+        f.slot(3)
+            .effective_component(ferrite_item::component_ids::BANNER_PATTERNS)
+            .is_some()
+    );
+    // Pattern item in slot 2 is reusable and selects its pattern without being consumed.
+    f.menu.set_slot(
+        &mut f.inv,
+        &StationCrafter,
+        2,
+        item("creeper_banner_pattern", 1),
+    );
+    assert_eq!(f.slot(3).name(), Some("minecraft:white_banner"));
+    f.click(3, 0, Pickup);
+    assert_eq!(f.slot(2).name(), Some("minecraft:creeper_banner_pattern"));
 }
 
 #[test]

@@ -3,39 +3,10 @@
 //!
 //! Settings the client changes later in play are not tracked: only the configuration values.
 
+use ferrite_math::fx::FxMap as FastMap;
 use parking_lot::Mutex;
-use std::{
-    collections::HashMap,
-    hash::{BuildHasherDefault, Hasher},
-    sync::OnceLock,
-};
+use std::sync::OnceLock;
 use uuid::Uuid;
-
-#[derive(Default)]
-struct FxHasher(u64);
-
-impl Hasher for FxHasher {
-    #[inline]
-    fn finish(&self) -> u64 {
-        self.0
-    }
-    #[inline]
-    fn write(&mut self, bytes: &[u8]) {
-        let mut h = self.0;
-        for &b in bytes {
-            h = (h.rotate_left(5) ^ u64::from(b)).wrapping_mul(0x517c_c1b7_2722_0a95);
-        }
-        self.0 = h;
-    }
-    #[inline]
-    fn write_u128(&mut self, i: u128) {
-        let mut h = (self.0.rotate_left(5) ^ (i as u64)).wrapping_mul(0x517c_c1b7_2722_0a95);
-        h = (h.rotate_left(5) ^ ((i >> 64) as u64)).wrapping_mul(0x517c_c1b7_2722_0a95);
-        self.0 = h;
-    }
-}
-
-type FastMap<K, V> = HashMap<K, V, BuildHasherDefault<FxHasher>>;
 
 #[derive(Default)]
 struct SessionMeta {

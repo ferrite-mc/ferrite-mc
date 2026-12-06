@@ -97,6 +97,8 @@ pub enum ServerboundPlay {
     SetJigsawBlock(Box<ServerboundSetJigsawBlock>),
     /// Vanilla `ServerboundChangeDifficultyPacket` (id 4).
     ChangeDifficulty(ServerboundChangeDifficulty),
+    /// Vanilla `ServerboundCommandSuggestionPacket` (id 15): tab-completion request.
+    CommandSuggestion(ServerboundCommandSuggestion),
     /// Vanilla `ServerboundContainerSlotStateChangedPacket` (id 20): crafter slot toggle.
     ContainerSlotStateChanged(ServerboundContainerSlotStateChanged),
     /// Vanilla `ServerboundLockDifficultyPacket` (id 29).
@@ -536,6 +538,9 @@ pub fn decode_play(data: &[u8]) -> Result<Option<ServerboundPlay>, DecodeError> 
         ))),
         4 => Some(ServerboundPlay::ChangeDifficulty(
             ServerboundChangeDifficulty::decode(&mut b)?,
+        )),
+        15 => Some(ServerboundPlay::CommandSuggestion(
+            ServerboundCommandSuggestion::decode(&mut b)?,
         )),
         20 => Some(ServerboundPlay::ContainerSlotStateChanged(
             ServerboundContainerSlotStateChanged::decode(&mut b)?,

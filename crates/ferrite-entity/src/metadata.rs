@@ -470,6 +470,7 @@ struct Item {
 pub struct Metadata {
     items: Vec<Item>,
     dirty: bool,
+    revision: u64,
 }
 
 impl Default for Metadata {
@@ -479,6 +480,7 @@ impl Default for Metadata {
         let mut data = Self {
             items: Vec::new(),
             dirty: false,
+            revision: 0,
         };
         data.define(base::SHARED_FLAGS, MetaValue::Byte(0));
         data.define(base::AIR_SUPPLY, MetaValue::Int(300));
@@ -493,8 +495,15 @@ impl Default for Metadata {
 }
 
 impl Metadata {
+    /// Monotonically incremented whenever a metadata value changes (used to cache pairing packets).
+    #[inline]
+    pub fn revision(&self) -> u64 {
+        self.revision
+    }
+
     /// Defines an accessor with its default value; redefining an index replaces it.
     pub fn define(&mut self, index: u8, default: MetaValue) {
+        self.revision = self.revision.wrapping_add(1);
         let item = Item {
             index,
             value: default.clone(),
@@ -522,6 +531,7 @@ impl Metadata {
                 item.value = value;
                 item.dirty = true;
                 self.dirty = true;
+                self.revision = self.revision.wrapping_add(1);
             }
         }
     }
@@ -543,6 +553,7 @@ impl Metadata {
         self.items.retain(|item| item.index < min_index);
         if self.items.len() != before {
             self.dirty = true;
+            self.revision = self.revision.wrapping_add(1);
         }
     }
 

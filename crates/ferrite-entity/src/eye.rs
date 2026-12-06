@@ -139,6 +139,9 @@ pub fn set_target(store: &mut EntityStore, key: EntityKey, target: Option<Vec3>)
 }
 
 pub fn tick_eyes(store: &mut EntityStore) -> Vec<Ended> {
+    if !store.has_eyes() {
+        return Vec::new();
+    }
     let kind = eye_type();
     let mut ended = Vec::new();
     for key in store.keys().to_vec() {

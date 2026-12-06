@@ -5,6 +5,7 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+ferrite-math = { path = "../ferrite-math" }
 parking_lot.workspace = true
 [dev-dependencies]
 proptest = "1"

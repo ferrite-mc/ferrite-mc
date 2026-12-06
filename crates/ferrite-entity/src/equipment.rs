@@ -142,6 +142,7 @@ pub struct Equipment {
     slots: [Option<ItemStack>; SLOT_COUNT],
     drop_chances: [f32; SLOT_COUNT],
     dirty: u8,
+    revision: u64,
 }
 
 impl Default for Equipment {
@@ -150,6 +151,7 @@ impl Default for Equipment {
             slots: std::array::from_fn(|_| None),
             drop_chances: [DEFAULT_DROP_CHANCE; SLOT_COUNT],
             dirty: 0,
+            revision: 0,
         }
     }
 }
@@ -171,12 +173,19 @@ impl Equipment {
         self.slots[slot.as_index()].as_ref()
     }
 
+    /// Monotonically incremented whenever an equipment slot changes.
+    #[inline]
+    pub fn revision(&self) -> u64 {
+        self.revision
+    }
+
     /// Replaces `slot`, returning the previous stack. Passing an empty [`ItemStack`] clears it.
     pub fn set(&mut self, slot: EquipmentSlot, item: Option<ItemStack>) -> Option<ItemStack> {
         let normalized = item.filter(|stack| !stack.is_empty());
         let idx = slot.as_index();
         if self.slots[idx] != normalized {
             self.dirty |= 1 << idx;
+            self.revision = self.revision.wrapping_add(1);
         }
         std::mem::replace(&mut self.slots[idx], normalized)
     }
@@ -186,6 +195,7 @@ impl Equipment {
         for (idx, slot) in self.slots.iter_mut().enumerate() {
             if slot.is_some() {
                 self.dirty |= 1 << idx;
+                self.revision = self.revision.wrapping_add(1);
                 *slot = None;
             }
         }

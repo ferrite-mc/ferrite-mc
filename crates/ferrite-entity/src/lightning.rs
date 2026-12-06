@@ -105,7 +105,7 @@ pub fn strike(store: &mut EntityStore, pos: Vec3, rng: &mut Rng) -> Vec<&'static
 
 /// Advances all active `minecraft:lightning_bolt` entities and removes them after [`LIGHTNING_LIFETIME`] ticks.
 pub fn tick_lightning(store: &mut EntityStore) {
-    if store.is_empty() {
+    if !store.has_lightning() {
         return;
     }
     let bolt_kind = lightning_type();

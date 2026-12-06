@@ -38,10 +38,10 @@ fn ints(c: &Compound, name: &str) -> Result<i32, ChunkNbtError> {
         Err(ChunkNbtError::Invalid("expected integer"))
     }
 }
-fn state_id_from_tag(
-    tag: &Tag,
+fn state_id_from_tag<'a>(
+    tag: &'a Tag,
     registry: &impl BlockStateRegistry,
-    props: &mut BTreeMap<String, String>,
+    props: &mut Vec<(&'a str, &'a str)>,
 ) -> Result<u32, ChunkNbtError> {
     props.clear();
     let name = match tag {
@@ -53,7 +53,7 @@ fn state_id_from_tag(
             )?;
             if let Some(p) = c.get("properties") {
                 for (k, v) in compound(p)? {
-                    props.insert(k.clone(), string(v)?.to_owned());
+                    props.push((k.as_str(), string(v)?));
                 }
             }
             name
@@ -61,7 +61,7 @@ fn state_id_from_tag(
         _ => return Err(ChunkNbtError::Invalid("invalid state")),
     };
     registry
-        .block_id(name, props)
+        .block_id_slices(name, props)
         .ok_or_else(|| ChunkNbtError::Unknown(name.to_owned()))
 }
 fn decode_container(
@@ -80,9 +80,8 @@ fn decode_container(
             v.iter()
                 .map(|name| {
                     if kind == PaletteKind::Blocks {
-                        static EMPTY_PROPS: BTreeMap<String, String> = BTreeMap::new();
                         registry
-                            .block_id(name, &EMPTY_PROPS)
+                            .block_id_slices(name, &[])
                             .ok_or_else(|| ChunkNbtError::Unknown(name.clone()))
                     } else {
                         registry
@@ -96,7 +95,7 @@ fn decode_container(
             if v.is_empty() || v.len() > kind.len() {
                 return Err(ChunkNbtError::Invalid("palette size"));
             }
-            let mut props = BTreeMap::new();
+            let mut props: Vec<(&str, &str)> = Vec::new();
             let mut out = Vec::with_capacity(v.len());
             for entry in v {
                 if let Some(inner) = entry.get("") {
@@ -119,12 +118,12 @@ fn decode_container(
                     props.clear();
                     if let Some(p) = entry.get("properties") {
                         for (k, v) in compound(p)? {
-                            props.insert(k.clone(), string(v)?.to_owned());
+                            props.push((k.as_str(), string(v)?));
                         }
                     }
                     out.push(
                         registry
-                            .block_id(name, &props)
+                            .block_id_slices(name, &props)
                             .ok_or_else(|| ChunkNbtError::Unknown(name.to_owned()))?,
                     );
                 } else {
@@ -393,6 +392,425 @@ pub fn chunk_from_nbt(
     let min_sec = min_y.div_euclid(16);
     let max_sec = (min_y + height as i32).div_euclid(16);
     chunk.source = strip_source_nbt(root, min_sec, max_sec);
+    chunk.recompute_heightmaps(registry);
+    Ok(chunk)
+}
+
+fn decode_container_ref(
+    c: ferrite_nbt::binary::CompoundRef<'_>,
+    kind: PaletteKind,
+    registry: &impl BlockStateRegistry,
+) -> Result<PalettedContainer, ChunkNbtError> {
+    use ferrite_nbt::binary::TagRef;
+
+    let palette_tag = c
+        .get("palette")
+        .ok_or(ChunkNbtError::Invalid("missing palette"))?;
+    let mut ids: Vec<u32> = Vec::new();
+    match palette_tag {
+        TagRef::List {
+            elem_id: 8, len, ..
+        } => {
+            if len == 0 || len > kind.len() {
+                return Err(ChunkNbtError::Invalid("palette size"));
+            }
+            ids.reserve(len);
+            for item in palette_tag
+                .list_iter()
+                .ok_or(ChunkNbtError::Invalid("invalid palette"))?
+            {
+                let name = item
+                    .as_str()
+                    .ok_or(ChunkNbtError::Invalid("expected string"))?;
+                let resolved = if kind == PaletteKind::Blocks {
+                    registry
+                        .block_id_slices(name, &[])
+                        .ok_or_else(|| ChunkNbtError::Unknown(name.to_owned()))?
+                } else {
+                    registry
+                        .biome_id(name)
+                        .ok_or_else(|| ChunkNbtError::Unknown(name.to_owned()))?
+                };
+                ids.push(resolved);
+            }
+        }
+        TagRef::List {
+            elem_id: 10, len, ..
+        } => {
+            if len == 0 || len > kind.len() {
+                return Err(ChunkNbtError::Invalid("palette size"));
+            }
+            ids.reserve(len);
+            let mut prop_buf: Vec<(String, String)> = Vec::new();
+            for item in palette_tag
+                .list_iter()
+                .ok_or(ChunkNbtError::Invalid("invalid palette"))?
+            {
+                let TagRef::Compound(entry) = item else {
+                    return Err(ChunkNbtError::Invalid("expected compound"));
+                };
+                if let Some(inner) = entry.get("") {
+                    match inner {
+                        TagRef::String(name) => {
+                            let resolved = if kind == PaletteKind::Blocks {
+                                registry
+                                    .block_id_slices(name.as_ref(), &[])
+                                    .ok_or_else(|| ChunkNbtError::Unknown(name.into_owned()))?
+                            } else {
+                                registry
+                                    .biome_id(name.as_ref())
+                                    .ok_or_else(|| ChunkNbtError::Unknown(name.into_owned()))?
+                            };
+                            ids.push(resolved);
+                        }
+                        TagRef::Compound(state) if kind == PaletteKind::Blocks => {
+                            let name_tag = state
+                                .get("Name")
+                                .ok_or(ChunkNbtError::Invalid("missing state id"))?;
+                            let name = name_tag
+                                .as_str()
+                                .ok_or(ChunkNbtError::Invalid("expected string"))?;
+                            prop_buf.clear();
+                            if let Some(TagRef::Compound(p)) = state.get("Properties") {
+                                for (k, v) in p.iter() {
+                                    let val = v
+                                        .as_str()
+                                        .ok_or(ChunkNbtError::Invalid("expected string"))?;
+                                    prop_buf.push((k.into_owned(), val.to_owned()));
+                                }
+                            }
+                            let prop_slices: Vec<(&str, &str)> = prop_buf
+                                .iter()
+                                .map(|(k, v)| (k.as_str(), v.as_str()))
+                                .collect();
+                            ids.push(
+                                registry
+                                    .block_id_slices(name, &prop_slices)
+                                    .ok_or_else(|| ChunkNbtError::Unknown(name.to_owned()))?,
+                            );
+                        }
+                        _ => return Err(ChunkNbtError::Invalid("expected string")),
+                    }
+                } else if kind == PaletteKind::Blocks {
+                    let name_tag = entry
+                        .get("id")
+                        .ok_or(ChunkNbtError::Invalid("missing state id"))?;
+                    let name = name_tag
+                        .as_str()
+                        .ok_or(ChunkNbtError::Invalid("expected string"))?;
+                    prop_buf.clear();
+                    if let Some(TagRef::Compound(p)) = entry.get("properties") {
+                        for (k, v) in p.iter() {
+                            let val = v
+                                .as_str()
+                                .ok_or(ChunkNbtError::Invalid("expected string"))?;
+                            prop_buf.push((k.into_owned(), val.to_owned()));
+                        }
+                    }
+                    let prop_slices: Vec<(&str, &str)> = prop_buf
+                        .iter()
+                        .map(|(k, v)| (k.as_str(), v.as_str()))
+                        .collect();
+                    ids.push(
+                        registry
+                            .block_id_slices(name, &prop_slices)
+                            .ok_or_else(|| ChunkNbtError::Unknown(name.to_owned()))?,
+                    );
+                } else {
+                    return Err(ChunkNbtError::Invalid("expected string"));
+                }
+            }
+        }
+        _ => return Err(ChunkNbtError::Invalid("invalid palette")),
+    }
+    let global_bits = if kind == PaletteKind::Blocks {
+        registry.block_bits()
+    } else {
+        registry.biome_bits()
+    };
+    if global_bits <= kind.max_bits() || global_bits > 32 {
+        return Err(ChunkNbtError::Palette(crate::PaletteError::InvalidBits));
+    }
+    if ids.len() == 1 {
+        return Ok(PalettedContainer::new(kind, ids[0], global_bits)?);
+    }
+    let bits = ((usize::BITS - (ids.len() - 1).leading_zeros()) as usize)
+        .max(if kind == PaletteKind::Blocks { 4 } else { 1 });
+    let per = 64 / bits;
+    let Some(TagRef::LongArray(raw_words)) = c.get("data") else {
+        return Err(ChunkNbtError::Invalid("missing palette data"));
+    };
+    let expected_words = kind.len().div_ceil(per);
+    if raw_words.len() / 8 != expected_words {
+        return Err(ChunkNbtError::Invalid("palette data length"));
+    }
+    let long_words = || {
+        raw_words
+            .as_chunks::<8>()
+            .0
+            .iter()
+            .map(|c| i64::from_be_bytes(*c))
+    };
+    let max_val = 1u64 << global_bits;
+    if ids.iter().any(|&id| u64::from(id) >= max_val) {
+        return Err(ChunkNbtError::Palette(crate::PaletteError::Value));
+    }
+
+    let mask = (1u64 << bits) - 1;
+    let max_indirect = usize::from(kind.max_bits());
+    if bits <= max_indirect {
+        let unique_ids = {
+            let mut sorted = ids.clone();
+            sorted.sort_unstable();
+            sorted.windows(2).all(|w| w[0] != w[1])
+        };
+        if unique_ids {
+            let mut freq = vec![0u16; ids.len()];
+            let mut data_words = Vec::with_capacity(expected_words);
+            let mut rem = kind.len();
+            for word in long_words() {
+                let mut w = word as u64;
+                data_words.push(w);
+                let n = rem.min(per);
+                for _ in 0..n {
+                    let idx = (w & mask) as usize;
+                    let Some(slot) = freq.get_mut(idx) else {
+                        return Err(ChunkNbtError::Invalid("palette index"));
+                    };
+                    *slot += 1;
+                    w >>= bits;
+                }
+                rem -= n;
+            }
+            let mut counts: Vec<(u32, u16)> = ids
+                .iter()
+                .copied()
+                .zip(freq)
+                .filter(|&(_, c)| c > 0)
+                .collect();
+            counts.sort_unstable_by_key(|&(k, _)| k);
+            if counts.len() == 1 {
+                return Ok(PalettedContainer::new(kind, counts[0].0, global_bits)?);
+            }
+            let expected_bits = ((usize::BITS - (counts.len() - 1).leading_zeros()) as usize)
+                .max(if kind == PaletteKind::Blocks { 4 } else { 1 });
+            if expected_bits == bits {
+                return Ok(PalettedContainer::from_nbt_parts(
+                    kind,
+                    global_bits,
+                    bits as u8,
+                    ids,
+                    counts,
+                    data_words,
+                ));
+            }
+        }
+    }
+
+    let mut values = Vec::with_capacity(kind.len());
+    let mut rem = kind.len();
+    for word in long_words() {
+        let mut w = word as u64;
+        let n = rem.min(per);
+        for _ in 0..n {
+            let idx = (w & mask) as usize;
+            let id = *ids
+                .get(idx)
+                .ok_or(ChunkNbtError::Invalid("palette index"))?;
+            values.push(id);
+            w >>= bits;
+        }
+        rem -= n;
+    }
+    Ok(PalettedContainer::from_values_u32(
+        kind,
+        &values,
+        global_bits,
+    )?)
+}
+
+fn strip_source_nbt_ref(
+    root: ferrite_nbt::binary::CompoundRef<'_>,
+    min_sec: i32,
+    max_sec: i32,
+) -> Option<Compound> {
+    use ferrite_nbt::binary::TagRef;
+
+    let mut out = Compound::new();
+    for (k, v) in root.iter() {
+        match k.as_ref() {
+            "DataVersion" | "Heightmaps" | "block_entities" => {}
+            "sections" => {
+                if let TagRef::List { elem_id: 10, .. } = v
+                    && let Some(secs) = v.list_iter()
+                {
+                    let mut kept = Vec::new();
+                    for item in secs {
+                        let TagRef::Compound(s) = item else {
+                            continue;
+                        };
+                        let in_range = matches!(
+                            s.get("Y"),
+                            Some(TagRef::Byte(y))
+                                if i32::from(y) >= min_sec && i32::from(y) < max_sec
+                        );
+                        if !in_range {
+                            if let Ok(owned) = s.to_owned() {
+                                kept.push(owned);
+                            }
+                            continue;
+                        }
+                        let mut stripped = Compound::new();
+                        for (sk, sv) in s.iter() {
+                            if !matches!(sk.as_ref(), "block_states" | "biomes")
+                                && let Ok(owned_val) = sv.to_owned()
+                            {
+                                stripped.insert(sk.into_owned(), owned_val);
+                            }
+                        }
+                        if stripped.len() > 1 || !stripped.contains_key("Y") {
+                            kept.push(stripped);
+                        }
+                    }
+                    if !kept.is_empty() {
+                        out.insert(k.into_owned(), Tag::List(List::Compound(kept)));
+                    }
+                }
+            }
+            _ => {
+                if let Ok(owned) = v.to_owned() {
+                    out.insert(k.into_owned(), owned);
+                }
+            }
+        }
+    }
+    if out.is_empty() { None } else { Some(out) }
+}
+
+/// Zero-copy NBT chunk reader decoding serialized uncompressed NBT directly from `bytes` without
+/// materializing full owned `Tag` trees for every section palette and long array.
+pub fn chunk_from_nbt_bytes(
+    bytes: &[u8],
+    min_y: i32,
+    height: u32,
+    registry: &impl BlockStateRegistry,
+) -> Result<Chunk, ChunkNbtError> {
+    use ferrite_nbt::binary::TagRef;
+
+    let (_, root_tag) = ferrite_nbt::binary::read_named_ref(bytes)
+        .map_err(|_| ChunkNbtError::Invalid("malformed NBT"))?;
+    let TagRef::Compound(root) = root_tag else {
+        return Err(ChunkNbtError::Invalid("expected compound"));
+    };
+    match root.get("DataVersion") {
+        Some(TagRef::Int(v)) if v == DATA_VERSION => {}
+        _ => return Err(ChunkNbtError::Invalid("unsupported data version")),
+    }
+    let air = registry
+        .block_id("minecraft:air", &BTreeMap::new())
+        .ok_or(ChunkNbtError::Invalid("missing air"))?;
+    let biome = registry
+        .biome_id("minecraft:plains")
+        .ok_or(ChunkNbtError::Invalid("missing plains"))?;
+    let mut chunk = Chunk::new(
+        min_y,
+        height,
+        air,
+        biome,
+        registry.block_bits(),
+        registry.biome_bits(),
+    )?;
+    let Some(secs_tag @ TagRef::List { elem_id: 10, .. }) = root.get("sections") else {
+        return Err(ChunkNbtError::Invalid("missing sections"));
+    };
+    for sec_item in secs_tag
+        .list_iter()
+        .ok_or(ChunkNbtError::Invalid("missing sections"))?
+    {
+        let TagRef::Compound(section) = sec_item else {
+            return Err(ChunkNbtError::Invalid("expected compound"));
+        };
+        let sy = match section.get("Y") {
+            Some(TagRef::Byte(v)) => i32::from(v),
+            _ => return Err(ChunkNbtError::Invalid("section Y")),
+        };
+        let idx = sy - min_y.div_euclid(16);
+        if idx < 0 || idx >= chunk.sections.len() as i32 {
+            continue;
+        }
+        let Some(TagRef::Compound(bs)) = section.get("block_states") else {
+            return Err(ChunkNbtError::Invalid("missing block states"));
+        };
+        let blocks = decode_container_ref(bs, PaletteKind::Blocks, registry)?;
+        let Some(TagRef::Compound(bio)) = section.get("biomes") else {
+            return Err(ChunkNbtError::Invalid("missing biomes"));
+        };
+        let biomes = decode_container_ref(bio, PaletteKind::Biomes, registry)?;
+        let (mut count, mut fluid_count, mut random_blocks, mut random_fluids) =
+            (0u16, 0u16, 0u16, 0u16);
+        for (state, occurrences) in blocks.value_counts() {
+            let occurrences = occurrences as u16;
+            let flags = registry.flags(state);
+            if !flags.air {
+                count += occurrences;
+            }
+            if flags.fluid {
+                fluid_count += occurrences;
+            }
+            if registry.randomly_ticking(state) {
+                random_blocks += occurrences;
+            }
+            if registry.fluid_randomly_ticking(state) {
+                random_fluids += occurrences;
+            }
+        }
+        chunk.sections[idx as usize] = ChunkSection {
+            blocks,
+            biomes,
+            block_count: count,
+            fluid_count,
+            random_blocks,
+            random_fluids,
+        };
+    }
+    if let Some(entities_tag @ TagRef::List { elem_id: 10, .. }) = root.get("block_entities")
+        && let Some(entities) = entities_tag.list_iter()
+    {
+        for entity_item in entities {
+            let TagRef::Compound(entity_ref) = entity_item else {
+                continue;
+            };
+            let (Some(TagRef::Int(x)), Some(TagRef::Int(y)), Some(TagRef::Int(z))) = (
+                entity_ref.get("x"),
+                entity_ref.get("y"),
+                entity_ref.get("z"),
+            ) else {
+                continue;
+            };
+            let Some(name) = entity_ref
+                .get("id")
+                .and_then(|t| t.as_str().map(str::to_owned))
+            else {
+                continue;
+            };
+            let Some(type_id) = registry.entity_id(&name) else {
+                continue;
+            };
+            let Ok(owned) = entity_ref.to_owned() else {
+                continue;
+            };
+            chunk.block_entities.insert(
+                (x.rem_euclid(16) as u8, y, z.rem_euclid(16) as u8),
+                BlockEntity {
+                    type_id,
+                    data: owned,
+                },
+            );
+        }
+    }
+    let min_sec = min_y.div_euclid(16);
+    let max_sec = (min_y + height as i32).div_euclid(16);
+    chunk.source = strip_source_nbt_ref(root, min_sec, max_sec);
     chunk.recompute_heightmaps(registry);
     Ok(chunk)
 }
@@ -698,5 +1116,70 @@ mod tests {
             error,
             ChunkNbtError::Palette(PaletteError::InvalidBits)
         ));
+    }
+
+    #[test]
+    fn chunk_from_nbt_bytes_matches_owned_tag_loader() {
+        struct TinyReg([crate::BlockState; 2]);
+        impl TinyReg {
+            fn new() -> Self {
+                Self([
+                    crate::BlockState {
+                        name: "minecraft:air".into(),
+                        properties: BTreeMap::new(),
+                    },
+                    crate::BlockState {
+                        name: "minecraft:stone".into(),
+                        properties: BTreeMap::new(),
+                    },
+                ])
+            }
+        }
+        impl crate::BlockInfo for TinyReg {
+            fn flags(&self, state: u32) -> BlockFlags {
+                BlockFlags {
+                    air: state == 0,
+                    ..BlockFlags::default()
+                }
+            }
+        }
+        impl BlockStateRegistry for TinyReg {
+            fn block_id(&self, name: &str, _: &BTreeMap<String, String>) -> Option<u32> {
+                self.0
+                    .iter()
+                    .position(|s| s.name == name)
+                    .and_then(|i| u32::try_from(i).ok())
+            }
+            fn block_state(&self, id: u32) -> Option<&crate::BlockState> {
+                self.0.get(id as usize)
+            }
+            fn biome_id(&self, name: &str) -> Option<u32> {
+                (name == "minecraft:plains").then_some(0)
+            }
+            fn biome_name(&self, id: u32) -> Option<&str> {
+                (id == 0).then_some("minecraft:plains")
+            }
+            fn entity_id(&self, _name: &str) -> Option<u32> {
+                None
+            }
+            fn entity_name(&self, _id: u32) -> Option<&str> {
+                None
+            }
+            fn block_bits(&self) -> u8 {
+                15
+            }
+            fn biome_bits(&self) -> u8 {
+                6
+            }
+        }
+        let reg = TinyReg::new();
+        let mut orig = Chunk::new(0, 16, 0, 0, 15, 6).unwrap();
+        orig.set_block(1, 2, 3, 1, &reg).unwrap();
+        let tag = chunk_to_nbt(&orig, &reg).unwrap();
+        let owned = chunk_from_nbt(&tag, 0, 16, &reg).unwrap();
+        let bytes = ferrite_nbt::binary::write_named("", &tag).unwrap();
+        let zerocopy = chunk_from_nbt_bytes(&bytes, 0, 16, &reg).unwrap();
+        assert_eq!(zerocopy.block(1, 2, 3), owned.block(1, 2, 3));
+        assert_eq!(zerocopy.block(0, 0, 0), owned.block(0, 0, 0));
     }
 }

@@ -345,6 +345,11 @@ pub struct Survival {
     /// Bell blocks rung by this player this tick; drained by the region to illuminate raiders.
     pub rung_bells: Vec<[i32; 3]>,
     last_synced: (f32, i32, f32),
+    /// Cached `(inventory.revision(), effects.revision(), base_max_health.to_bits())` for O(1)
+    /// `refresh_attributes` fast-skip on unchanged ticks.
+    pub attr_cache: (u64, u64, u32),
+    /// Pending horse/camel riding jump power (`0..=100`, from `PlayerCommand` action 3).
+    pub ride_jump_power: i32,
 }
 
 /// `LivingEntity.useItem` progress for a food stack in an `Inventory` slot.
@@ -400,6 +405,8 @@ impl Default for Survival {
             spawn_protection: 16,
             rung_bells: Vec::new(),
             last_synced: (MAX_HEALTH, MAX_FOOD, 5.0),
+            attr_cache: (u64::MAX, u64::MAX, 0),
+            ride_jump_power: 0,
         }
     }
 }

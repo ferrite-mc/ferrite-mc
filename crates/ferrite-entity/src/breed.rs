@@ -37,6 +37,14 @@ impl MobKind {
                     | Self::Turtle
                     | Self::Bee
                     | Self::Mooshroom
+                    | Self::Hoglin
+                    | Self::Strider
+                    | Self::Axolotl
+                    | Self::Camel
+                    | Self::Sniffer
+                    | Self::Armadillo
+                    | Self::Panda
+                    | Self::Ocelot
             )
     }
 
@@ -71,16 +79,26 @@ pub fn is_food(kind: MobKind, item: &str) -> bool {
             ferrite_data::tags::contains("item", "bee_food", item)
                 || matches!(item, "dandelion" | "poppy" | "cornflower" | "torchflower")
         }
+        MobKind::Hoglin => item == "crimson_fungus",
+        MobKind::Strider => item == "warped_fungus",
+        MobKind::Axolotl => item == "tropical_fish_bucket",
+        MobKind::Camel => item == "cactus",
+        MobKind::Sniffer => item == "torchflower_seeds",
+        MobKind::Armadillo => item == "spider_eye",
+        MobKind::Panda => item == "bamboo",
+        MobKind::Ocelot => matches!(item, "cod" | "salmon"),
         MobKind::Wolf => crate::tame::is_wolf_food(item),
         MobKind::Cat => crate::tame::is_cat_food(item),
         _ => false,
     }
 }
 
-/// Vanilla `TemptGoal` item filter: `is_food(kind, item)` plus `carrot_on_a_stick` for pigs.
+/// Vanilla `TemptGoal` item filter: `is_food(kind, item)` plus boost sticks for pigs/striders.
 pub fn is_tempt_item(kind: MobKind, item: &str) -> bool {
     let item = item.strip_prefix("minecraft:").unwrap_or(item);
-    is_food(kind, item) || (kind == MobKind::Pig && item == "carrot_on_a_stick")
+    is_food(kind, item)
+        || (kind == MobKind::Pig && item == "carrot_on_a_stick")
+        || (kind == MobKind::Strider && item == "warped_fungus_on_a_stick")
 }
 
 /// Defines the baby and age-locked flags on an ageable mob's synched data.
@@ -199,7 +217,8 @@ pub fn mate_for(store: &EntityStore, key: EntityKey) -> Option<(EntityKey, Vec3)
         let Some(pos) = store.pos(other) else {
             continue;
         };
-        let distance = (pos.x - from.x).powi(2) + (pos.z - from.z).powi(2);
+        let distance =
+            (pos.x - from.x).powi(2) + (pos.y - from.y).powi(2) + (pos.z - from.z).powi(2);
         if distance <= MATE_RANGE * MATE_RANGE && best.is_none_or(|(d, ..)| distance < d) {
             best = Some((distance, other, pos));
         }
@@ -233,7 +252,10 @@ pub fn approach(
         return None;
     }
     let from = store.pos(key)?;
-    let close = (mate_pos.x - from.x).powi(2) + (mate_pos.z - from.z).powi(2) < BREED_DISTANCE_SQ;
+    let close = (mate_pos.x - from.x).powi(2)
+        + (mate_pos.y - from.y).powi(2)
+        + (mate_pos.z - from.z).powi(2)
+        < BREED_DISTANCE_SQ;
     let state = mob::state_mut(store, key)?;
     if !close {
         state.breed_timer = 0;

@@ -208,6 +208,10 @@ pub struct LootContext {
     /// Where the loot is rolled (vanilla `ORIGIN`), for `location_check`. Without it (or
     /// without a [`LootHost`]) location checks are satisfied.
     pub origin: Option<[f64; 3]>,
+    /// Scoreboard objectives keyed by name for `minecraft:entity_scores` checks.
+    pub scores: BTreeMap<String, i32>,
+    /// Enchantment activation state (`minecraft:enchantment_active_check`).
+    pub enchantment_active: Option<bool>,
 }
 
 /// What loot functions ask the embedding server about items and the world.
@@ -232,6 +236,18 @@ pub trait LootHost: std::fmt::Debug + Send + Sync {
     }
     /// The block id and state properties at a block position.
     fn block_at(&self, _pos: [i32; 3]) -> Option<(String, BTreeMap<String, String>)> {
+        None
+    }
+    /// Whether it is currently raining in the world, for `minecraft:weather_check`.
+    fn raining(&self) -> Option<bool> {
+        None
+    }
+    /// Whether it is currently thundering in the world, for `minecraft:weather_check`.
+    fn thundering(&self) -> Option<bool> {
+        None
+    }
+    /// Current day time in ticks, for `minecraft:time_check`.
+    fn day_time(&self) -> Option<i64> {
         None
     }
     /// Builds the map components (`minecraft:map_id`, decorations, ...) of an exploration map

@@ -263,7 +263,7 @@ pub fn tick_vehicles_full_with_speed(
     max_minecart_speed: f64,
 ) -> Vec<VehicleEvent> {
     let mut events = Vec::new();
-    if store.is_empty() {
+    if !store.has_vehicles() {
         return events;
     }
     let keys = store.keys().to_vec();
@@ -487,20 +487,29 @@ fn tick_minecart(
             } else {
                 vel.z = (vel.z + sign * 0.06).clamp(-0.4, 0.4);
             }
+        } else if name == "powered_rail" {
+            // Vanilla `AbstractMinecart.moveAlongTrack`: an unpowered powered rail acts as a brake.
+            if vel.horizontal_distance() < 0.03 {
+                vel.x = 0.0;
+                vel.z = 0.0;
+            } else {
+                vel.x *= 0.5;
+                vel.z *= 0.5;
+            }
         } else {
-            let drag = if name == "powered_rail" { 0.997 } else { 0.96 };
-            vel.x *= drag;
-            vel.z *= drag;
+            vel.x *= 0.96;
+            vel.z *= 0.96;
         }
-        // A curved rail turns the cart onto the cardinal edge it is about to leave through.
-        if let Some((turn_east_west, turn_sign)) = curve_exit(shape, pos) {
-            let speed = (vel.x.abs() + vel.z.abs()) * 0.5;
+        // A curved rail turns the cart onto the exiting cardinal edge without snapping it back
+        // to the block centre.
+        if let Some((turn_east_west, turn_sign)) = curve_exit(shape, vel) {
+            let speed = vel.horizontal_distance();
             if turn_east_west {
                 vel.x = turn_sign * speed;
-                vel.z *= 0.5;
+                vel.z = 0.0;
             } else {
                 vel.z = turn_sign * speed;
-                vel.x *= 0.5;
+                vel.x = 0.0;
             }
         }
     } else {
@@ -561,7 +570,13 @@ fn tick_minecart(
 /// cart's current heading once both are large enough to give a stable direction.
 fn calculate_furnace_push(push: Vec3, vel: Vec3) -> Vec3 {
     if push.horizontal_distance_sqr() > 1.0e-4 && vel.horizontal_distance_sqr() > 0.001 {
-        let projected = vel * (push.dot(vel) / vel.length_sqr());
+        let dot = push.dot(vel);
+        let projected = if dot.abs() > 1.0e-6 {
+            vel * (dot / vel.length_sqr())
+        } else {
+            // Perpendicular turn (e.g. 90-degree rail curve): keep propulsion along the new heading.
+            vel
+        };
         projected.normalize() * push.length()
     } else {
         push
@@ -576,42 +591,36 @@ fn rail_snap(pos: Vec3, shape: &str) -> Option<Vec3> {
     match base {
         "east" | "west" | "east_west" => snapped.z = pos.z.floor() + 0.5,
         "north" | "south" | "north_south" => snapped.x = pos.x.floor() + 0.5,
-        // Curved rails have no fixed axis, so a cart is held over the block's centre while the
-        // curve turns its velocity onto the exiting cardinal edge.
-        _ if base.contains('_') => {
-            snapped.x = pos.x.floor() + 0.5;
-            snapped.z = pos.z.floor() + 0.5;
-        }
         _ => return None,
     }
     Some(snapped)
 }
 
-/// The cardinally-connected edge a curved rail joins nearest to the cart: which axis the cart
+/// The exiting cardinal edge of a curved rail given the cart's velocity: which axis the cart
 /// should leave along, and the sign of that direction. Straight rails return `None`.
-fn curve_exit(shape: &str, pos: Vec3) -> Option<(bool, f64)> {
+fn curve_exit(shape: &str, vel: Vec3) -> Option<(bool, f64)> {
     let base = shape.strip_prefix("ascending_").unwrap_or(shape);
     let (a, b) = base.split_once('_')?;
     let edge = |name: &str| -> Option<(bool, f64, f64)> {
-        let fx = pos.x - pos.x.floor();
-        let fz = pos.z - pos.z.floor();
         match name {
-            "east" => Some((true, 1.0, 1.0 - fx)),
-            "west" => Some((true, -1.0, fx)),
-            "south" => Some((false, 1.0, 1.0 - fz)),
-            "north" => Some((false, -1.0, fz)),
+            "east" => Some((true, 1.0, vel.x)),
+            "west" => Some((true, -1.0, -vel.x)),
+            "south" => Some((false, 1.0, vel.z)),
+            "north" => Some((false, -1.0, -vel.z)),
             _ => None,
         }
     };
-    let (a_axis, a_sign, a_distance) = edge(a)?;
-    let (b_axis, b_sign, b_distance) = edge(b)?;
+    let (a_axis, a_sign, a_dot) = edge(a)?;
+    let (b_axis, b_sign, b_dot) = edge(b)?;
     if a_axis == b_axis {
         return None;
     }
-    Some(if a_distance <= b_distance {
-        (a_axis, a_sign)
-    } else {
+    // Entering from edge `a` means moving opposite its outward normal (`a_dot < 0`), so exit via `b`.
+    // Once aligned with `b`, `b_dot > 0 >= a_dot`, so `b` remains the exit edge.
+    Some(if a_dot <= b_dot {
         (b_axis, b_sign)
+    } else {
+        (a_axis, a_sign)
     })
 }
 
@@ -806,17 +815,24 @@ mod tests {
     }
 
     #[test]
-    fn a_curved_rail_holds_the_cart_over_the_block_centre() {
+    fn a_curved_rail_lets_a_cart_traverse_without_trapping_at_centre() {
         let mut world = TestWorld::flat(64);
         let rail =
             ferrite_data::blocks::state_id("minecraft:rail", &[("shape", "south_east")]).unwrap();
         world.blocks.insert((0, 63, 0), rail);
         let mut store = EntityStore::default();
         let cart =
-            store.insert(new_minecart("minecraft:minecart", Vec3::new(0.9, 64.0, 0.95)).unwrap());
-        tick_vehicles(&mut store, &world);
+            store.insert(new_minecart("minecraft:minecart", Vec3::new(0.9, 64.0, 0.5)).unwrap());
+        // Entering from the east (moving west): turns south and advances past z=0.5.
+        store.set_vel(cart, Vec3::new(-0.2, 0.0, 0.0));
+        for _ in 0..5 {
+            tick_vehicles(&mut store, &world);
+        }
         let pos = store.pos(cart).unwrap();
-        assert!((pos.x - 0.5).abs() < 1e-9 && (pos.z - 0.5).abs() < 1e-9);
+        assert!(
+            pos.z > 1.0,
+            "cart should exit south, not trap at centre: {pos:?}"
+        );
     }
 
     #[test]
@@ -842,14 +858,41 @@ mod tests {
         world.blocks.insert((0, 63, 0), rail);
         let mut store = EntityStore::default();
         let cart =
-            store.insert(new_minecart("minecraft:minecart", Vec3::new(0.9, 64.0, 0.95)).unwrap());
-        store.set_vel(cart, Vec3::new(0.1, 0.0, 0.0));
+            store.insert(new_minecart("minecraft:minecart", Vec3::new(0.9, 64.0, 0.5)).unwrap());
+        // Entering from the east (`vel.x < 0`) exits south (`vel.z > 0`).
+        store.set_vel(cart, Vec3::new(-0.1, 0.0, 0.0));
         tick_vehicles(&mut store, &world);
         assert!(
             store.vel(cart).unwrap().z > 0.0,
-            "the south edge turns the cart: {:?}",
+            "entering from east turns the cart south: {:?}",
             store.vel(cart)
         );
+    }
+
+    #[test]
+    fn an_unpowered_powered_rail_brakes_a_minecart() {
+        let mut world = TestWorld::flat(64);
+        let rail = ferrite_data::blocks::state_id(
+            "minecraft:powered_rail",
+            &[("shape", "east_west"), ("powered", "false")],
+        )
+        .unwrap();
+        world.blocks.insert((0, 63, 0), rail);
+        let mut store = EntityStore::default();
+        let cart =
+            store.insert(new_minecart("minecraft:minecart", Vec3::new(0.5, 64.0, 0.5)).unwrap());
+        store.set_vel(cart, Vec3::new(0.2, 0.0, 0.0));
+        tick_vehicles(&mut store, &world);
+        assert!((store.vel(cart).unwrap().x - 0.1).abs() < 1e-6);
+        store.set_vel(cart, Vec3::new(0.02, 0.0, 0.0));
+        tick_vehicles(&mut store, &world);
+        assert_eq!(store.vel(cart).unwrap().x, 0.0);
+    }
+
+    #[test]
+    fn furnace_push_survives_perpendicular_turn() {
+        let pushed = calculate_furnace_push(Vec3::new(0.2, 0.0, 0.0), Vec3::new(0.0, 0.0, 0.2));
+        assert!(pushed.z > 0.19 && pushed.x.abs() < 1e-6, "got {pushed:?}");
     }
 
     #[test]

@@ -11,6 +11,16 @@ pub struct BlockState {
 }
 pub trait BlockStateRegistry: BlockInfo {
     fn block_id(&self, name: &str, properties: &BTreeMap<String, String>) -> Option<u32>;
+    /// Allocation-free lookup by borrowed `(key, value)` property pairs (not required to be
+    /// pre-sorted). Defaults to building a `BTreeMap` for test mocks; [`RuntimeRegistry`]
+    /// overrides this with a zero-allocation lookup.
+    fn block_id_slices(&self, name: &str, properties: &[(&str, &str)]) -> Option<u32> {
+        let map: BTreeMap<String, String> = properties
+            .iter()
+            .map(|&(k, v)| (k.to_owned(), v.to_owned()))
+            .collect();
+        self.block_id(name, &map)
+    }
     fn block_state(&self, id: u32) -> Option<&BlockState>;
     fn biome_id(&self, name: &str) -> Option<u32>;
     fn biome_name(&self, id: u32) -> Option<&str>;
@@ -30,10 +40,12 @@ pub enum RegistryError {
     #[error("invalid registry data: {0}")]
     Invalid(&'static str),
 }
+type LookupByName = HashMap<String, Vec<(Box<[(String, String)]>, u32)>>;
+
 #[derive(Debug)]
 struct BlockTables {
     states: Vec<Option<Arc<BlockState>>>,
-    lookup: OnceLock<HashMap<Arc<BlockState>, u32>>,
+    lookup: OnceLock<LookupByName>,
     defaults: HashMap<String, u32>,
 }
 
@@ -84,13 +96,24 @@ impl BlockTables {
         })
     }
 
-    fn lookup_table(&self) -> &HashMap<Arc<BlockState>, u32> {
+    fn lookup_table(&self) -> &LookupByName {
         self.lookup.get_or_init(|| {
-            let mut map = HashMap::with_capacity(self.states.len());
+            let mut map: LookupByName = HashMap::with_capacity(self.defaults.len());
             for (id, entry) in self.states.iter().enumerate() {
                 if let Some(state) = entry {
-                    map.insert(Arc::clone(state), id as u32);
+                    // `BTreeMap` iterates in sorted key order, so `pairs` is pre-sorted by key.
+                    let pairs: Box<[(String, String)]> = state
+                        .properties
+                        .iter()
+                        .map(|(k, v)| (k.clone(), v.clone()))
+                        .collect();
+                    map.entry(state.name.clone())
+                        .or_default()
+                        .push((pairs, id as u32));
                 }
+            }
+            for list in map.values_mut() {
+                list.shrink_to_fit();
             }
             map.shrink_to_fit();
             map
@@ -182,16 +205,39 @@ impl BlockStateRegistry for RuntimeRegistry {
     fn block_id(&self, name: &str, properties: &BTreeMap<String, String>) -> Option<u32> {
         let tables = self.0.block_tables();
         if properties.is_empty() {
-            tables.defaults.get(name).copied()
-        } else {
-            tables
-                .lookup_table()
-                .get(&BlockState {
-                    name: name.into(),
-                    properties: properties.clone(),
-                })
-                .copied()
+            return tables.defaults.get(name).copied();
         }
+        let candidates = tables.lookup_table().get(name)?;
+        candidates.iter().find_map(|(pairs, id)| {
+            (pairs.len() == properties.len()
+                && pairs
+                    .iter()
+                    .zip(properties.iter())
+                    .all(|((ek, ev), (k, v))| ek == k && ev == v))
+            .then_some(*id)
+        })
+    }
+    fn block_id_slices(&self, name: &str, properties: &[(&str, &str)]) -> Option<u32> {
+        let tables = self.0.block_tables();
+        if properties.is_empty() {
+            return tables.defaults.get(name).copied();
+        }
+        let candidates = tables.lookup_table().get(name)?;
+        candidates.iter().find_map(|(pairs, id)| {
+            if pairs.len() != properties.len() {
+                return None;
+            }
+            // Fast path: properties in `pairs` are sorted by key; check linear match first,
+            // falling back to order-independent membership when input isn't sorted.
+            let matched = pairs
+                .iter()
+                .zip(properties.iter())
+                .all(|((ek, ev), &(k, v))| ek == k && ev == v)
+                || properties
+                    .iter()
+                    .all(|&(k, v)| pairs.iter().any(|(ek, ev)| ek == k && ev == v));
+            matched.then_some(*id)
+        })
     }
     fn block_state(&self, id: u32) -> Option<&BlockState> {
         self.0.block_tables().states.get(id as usize)?.as_deref()

@@ -286,7 +286,7 @@ fn encode_patch_parts(patch: &ComponentPatch) -> Result<PatchParts, WireError> {
                 id,
             });
         }
-        added.push((id, encode_component(component)?));
+        added.push((id, encode_component_for(id, component)?));
     }
     Ok((added, patch.removed().collect()))
 }
@@ -350,7 +350,7 @@ fn decode_patch(reader: &mut Reader<'_>, depth: u8) -> Result<ComponentPatch, Wi
 /// order) therefore stay raw and still round-trip byte for byte.
 fn decode_component_payload(id: u16, payload: &[u8]) -> Result<Component, WireError> {
     if let Some(component) = decode_typed(id, payload)
-        && encode_component(&component).is_ok_and(|encoded| encoded == payload)
+        && encode_component_for(id, &component).is_ok_and(|encoded| encoded == payload)
     {
         return Ok(component);
     }
@@ -473,6 +473,34 @@ fn decode_typed(id: u16, payload: &[u8]) -> Option<Component> {
                 })
                 .ok()?,
         }),
+        ids::TRIM => {
+            let material_id = reader.varint().ok()?;
+            let material = usize::try_from(material_id - 1)
+                .ok()
+                .and_then(registry_ids::trim_material_name)?
+                .to_owned();
+            let pattern_id = reader.varint().ok()?;
+            let pattern = usize::try_from(pattern_id - 1)
+                .ok()
+                .and_then(registry_ids::trim_pattern_name)?
+                .to_owned();
+            Component::Trim(crate::Trim { material, pattern })
+        }
+        ids::LODESTONE_TRACKER => {
+            let target = reader
+                .optional(|reader| {
+                    let dim = reader.string(32767)?.to_owned();
+                    let packed = reader.take(8)?;
+                    let v = i64::from_be_bytes(packed.try_into().unwrap());
+                    let x = (v >> 38) as i32;
+                    let z = (v << 26 >> 38) as i32;
+                    let y = (v << 52 >> 52) as i32;
+                    Ok((dim, [x, y, z]))
+                })
+                .ok()?;
+            let tracked = reader.bool().ok()?;
+            Component::LodestoneTracker(crate::LodestoneTracker { target, tracked })
+        }
         ids::CONTAINER => Component::Container(decode_container(&mut reader)?),
         ids::BUNDLE_CONTENTS => {
             let count = reader.count_len(MAX_LIST).ok()?;
@@ -668,7 +696,12 @@ fn decode_tool(reader: &mut Reader<'_>) -> Option<Tool> {
     })
 }
 
+#[cfg(test)]
 fn encode_component(component: &Component) -> Result<Vec<u8>, WireError> {
+    encode_component_for(component.type_id().unwrap_or(u16::MAX), component)
+}
+
+fn encode_component_for(id: u16, component: &Component) -> Result<Vec<u8>, WireError> {
     let mut out = Vec::new();
     match component {
         Component::CustomName(text) | Component::ItemName(text) => {
@@ -979,10 +1012,81 @@ fn encode_component(component: &Component) -> Result<Vec<u8>, WireError> {
             }
             out.push(u8::from(book.resolved));
         }
+        Component::Opaque(tag) if id == ids::BANNER_PATTERNS => {
+            encode_banner_patterns_nbt(tag, &mut out)?;
+        }
         Component::Opaque(_) => return Err(WireError::NotRepresentable(component.kind())),
         Component::Raw(bytes) => out.extend_from_slice(bytes),
     }
     Ok(out)
+}
+
+fn dye_color_id(name: &str) -> Option<i32> {
+    let short = name.strip_prefix("minecraft:").unwrap_or(name);
+    Some(match short {
+        "white" => 0,
+        "orange" => 1,
+        "magenta" => 2,
+        "light_blue" => 3,
+        "yellow" => 4,
+        "lime" => 5,
+        "pink" => 6,
+        "gray" => 7,
+        "light_gray" => 8,
+        "cyan" => 9,
+        "purple" => 10,
+        "blue" => 11,
+        "brown" => 12,
+        "green" => 13,
+        "red" => 14,
+        "black" => 15,
+        _ => return None,
+    })
+}
+
+fn encode_banner_patterns_nbt(tag: &Tag, out: &mut Vec<u8>) -> Result<(), WireError> {
+    use ferrite_nbt::List;
+    let layers = match tag {
+        Tag::List(List::Compound(layers)) => layers.as_slice(),
+        Tag::List(List::End) => &[],
+        _ => return Err(WireError::NotRepresentable("banner_patterns")),
+    };
+    check_len(layers.len(), MAX_LIST)?;
+    write_count(layers.len(), out)?;
+    for layer in layers {
+        let color = match layer.get("color") {
+            Some(Tag::String(s)) => dye_color_id(s),
+            _ => None,
+        }
+        .ok_or(WireError::NotRepresentable("banner_patterns"))?;
+        match layer.get("pattern") {
+            Some(Tag::String(pat)) => {
+                let short = pat.strip_prefix("minecraft:").unwrap_or(pat);
+                write_varint(0, out);
+                let asset = if pat.contains(':') {
+                    pat.clone()
+                } else {
+                    format!("minecraft:{pat}")
+                };
+                write_string_max(&asset, 32767, out)?;
+                write_string_max(&format!("block.minecraft.banner.{short}"), 32767, out)?;
+            }
+            Some(Tag::Compound(pat)) => {
+                let Some(Tag::String(asset)) = pat.get("asset_id") else {
+                    return Err(WireError::NotRepresentable("banner_patterns"));
+                };
+                let Some(Tag::String(key)) = pat.get("translation_key") else {
+                    return Err(WireError::NotRepresentable("banner_patterns"));
+                };
+                write_varint(0, out);
+                write_string_max(asset, 32767, out)?;
+                write_string_max(key, 32767, out)?;
+            }
+            _ => return Err(WireError::NotRepresentable("banner_patterns")),
+        }
+        write_varint(color, out);
+    }
+    Ok(())
 }
 
 fn operation_id(operation: AttributeOperation) -> i32 {
@@ -1646,6 +1750,11 @@ pub mod registry_ids {
         i32::try_from(index).ok()
     }
 
+    /// Registry name of a trim material by index.
+    pub fn trim_material_name(index: usize) -> Option<&'static str> {
+        TRIM_MATERIALS.get(index).copied()
+    }
+
     /// Registry id of a trim pattern, with or without the `minecraft:` prefix.
     pub fn trim_pattern_id(name: &str) -> Option<i32> {
         let wanted = key(name);
@@ -1653,6 +1762,11 @@ pub mod registry_ids {
             .binary_search_by(|candidate| key(candidate).cmp(wanted))
             .ok()?;
         i32::try_from(index).ok()
+    }
+
+    /// Registry name of a trim pattern by index.
+    pub fn trim_pattern_name(index: usize) -> Option<&'static str> {
+        TRIM_PATTERNS.get(index).copied()
     }
 
     /// Enchantment name of a registry id.

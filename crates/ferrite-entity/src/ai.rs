@@ -812,18 +812,26 @@ fn nearest_frog_prey(
 ) -> Option<(crate::EntityKey, Vec3, MobKind)> {
     let mut best: Option<(f64, crate::EntityKey, Vec3, MobKind)> = None;
     let max_sq = max_distance * max_distance;
-    for &key in store.keys() {
+    let query = ferrite_math::AABB::new(
+        from.x - max_distance,
+        from.y - max_distance,
+        from.z - max_distance,
+        from.x + max_distance,
+        from.y + max_distance,
+        from.z + max_distance,
+    );
+    store.query(query, |key| {
         if !mob::is_mob(store, key) {
-            continue;
+            return;
         }
         let Some(state) = mob::state(store, key) else {
-            continue;
+            return;
         };
         if state.is_dead() || !crate::frog::is_edible_cube(state.kind, state.cube_size) {
-            continue;
+            return;
         }
         let Some(pos) = store.pos(key) else {
-            continue;
+            return;
         };
         let dx = pos.x - from.x;
         let dy = pos.y - from.y;
@@ -832,7 +840,7 @@ fn nearest_frog_prey(
         if dist_sq <= max_sq && best.is_none_or(|(b, ..)| dist_sq < b) {
             best = Some((dist_sq, key, pos, state.kind));
         }
-    }
+    });
     best.map(|(_, key, pos, kind)| (key, pos, kind))
 }
 
@@ -845,21 +853,29 @@ fn nearest_mob_of(
 ) -> Option<(crate::EntityKey, Vec3)> {
     let max_sq = max_distance * max_distance;
     let mut best: Option<(f64, crate::EntityKey, Vec3)> = None;
-    for &key in store.keys() {
+    let query = ferrite_math::AABB::new(
+        from.x - max_distance,
+        from.y - max_distance,
+        from.z - max_distance,
+        from.x + max_distance,
+        from.y + max_distance,
+        from.z + max_distance,
+    );
+    store.query(query, |key| {
         let Some(state) = mob::state(store, key) else {
-            continue;
+            return;
         };
         if state.kind != kind || state.is_dead() || (adult_only && state.age < 0) {
-            continue;
+            return;
         }
         let Some(pos) = store.pos(key) else {
-            continue;
+            return;
         };
         let d2 = pos.distance_to_sqr(from);
         if d2 <= max_sq && best.is_none_or(|(b, ..)| d2 < b) {
             best = Some((d2, key, pos));
         }
-    }
+    });
     best.map(|(_, key, pos)| (key, pos))
 }
 
@@ -871,24 +887,32 @@ fn nearest_injured_raider(
 ) -> Option<(crate::EntityKey, Vec3)> {
     let max_sq = max_distance * max_distance;
     let mut best: Option<(f64, crate::EntityKey, Vec3)> = None;
-    for &key in store.keys() {
+    let query = ferrite_math::AABB::new(
+        from.x - max_distance,
+        from.y - max_distance,
+        from.z - max_distance,
+        from.x + max_distance,
+        from.y + max_distance,
+        from.z + max_distance,
+    );
+    store.query(query, |key| {
         if key == self_key {
-            continue;
+            return;
         }
         let Some(state) = mob::state(store, key) else {
-            continue;
+            return;
         };
         if !state.kind.is_raider() || state.is_dead() || state.health >= state.kind.max_health() {
-            continue;
+            return;
         }
         let Some(pos) = store.pos(key) else {
-            continue;
+            return;
         };
         let d2 = pos.distance_to_sqr(from);
         if d2 <= max_sq && best.is_none_or(|(b, ..)| d2 < b) {
             best = Some((d2, key, pos));
         }
-    }
+    });
     best.map(|(_, key, pos)| (key, pos))
 }
 
@@ -961,6 +985,79 @@ fn in_target_range(target: &Target, pos: Vec3, range: f64) -> bool {
     dx * dx + dz * dz <= range * range && (target.pos.y - pos.y).abs() <= 8.0
 }
 
+/// 16-block horizontal spatial grid + UUID index over a tick's `hostile_targets` slice,
+/// turning `O(M * P)` target selection into `O(M * local_players)` when player counts are high.
+#[derive(Debug, Default)]
+struct TargetGrid {
+    active: bool,
+    by_uuid: ferrite_math::fx::FxMap<Uuid, usize>,
+    cells: ferrite_math::fx::FxMap<(i32, i32), Vec<usize>>,
+}
+
+impl TargetGrid {
+    const THRESHOLD: usize = 24;
+
+    fn rebuild(&mut self, players: &[Target]) {
+        self.by_uuid.clear();
+        for list in self.cells.values_mut() {
+            list.clear();
+        }
+        if players.len() <= Self::THRESHOLD {
+            self.active = false;
+            return;
+        }
+        self.active = true;
+        for (idx, t) in players.iter().enumerate() {
+            self.by_uuid.insert(t.uuid, idx);
+            let cx = (t.pos.x.floor() as i32) >> 4;
+            let cz = (t.pos.z.floor() as i32) >> 4;
+            self.cells.entry((cx, cz)).or_default().push(idx);
+        }
+    }
+
+    fn select<'a>(
+        &self,
+        players: &'a [Target],
+        current: Option<Uuid>,
+        pos: Vec3,
+        range: f64,
+    ) -> Option<&'a Target> {
+        if !self.active {
+            return select_target(players, current, pos, range);
+        }
+        if let Some(uuid) = current
+            && let Some(&idx) = self.by_uuid.get(&uuid)
+            && let Some(target) = players.get(idx)
+            && in_target_range(target, pos, range)
+        {
+            return Some(target);
+        }
+        let min_cx = ((pos.x - range).floor() as i32) >> 4;
+        let max_cx = ((pos.x + range).floor() as i32) >> 4;
+        let min_cz = ((pos.z - range).floor() as i32) >> 4;
+        let max_cz = ((pos.z + range).floor() as i32) >> 4;
+        let mut best: Option<(f64, &'a Target)> = None;
+        for cx in min_cx..=max_cx {
+            for cz in min_cz..=max_cz {
+                let Some(indices) = self.cells.get(&(cx, cz)) else {
+                    continue;
+                };
+                for &idx in indices {
+                    let target = &players[idx];
+                    if !in_target_range(target, pos, range) {
+                        continue;
+                    }
+                    let d = (target.pos.x - pos.x).powi(2) + (target.pos.z - pos.z).powi(2);
+                    if best.is_none_or(|(bd, _)| d < bd) {
+                        best = Some((d, target));
+                    }
+                }
+            }
+        }
+        best.map(|(_, t)| t)
+    }
+}
+
 /// The player a hostile mob hunts: the current target while it stays in range (vanilla goals
 /// only re-select after the target is lost, so a mob that was hurt keeps chasing its attacker),
 /// otherwise the nearest player.
@@ -984,16 +1081,31 @@ fn follow_parent(store: &EntityStore, key: crate::EntityKey, start: Vec3) -> Opt
         return None;
     }
     let kind = me.kind;
-    let nearest = store
-        .keys()
-        .iter()
-        .copied()
-        .filter(|&other| other != key)
-        .filter(|&other| mob::state(store, other).is_some_and(|m| m.kind == kind && m.age >= 0))
-        .filter_map(|other| store.pos(other))
-        .map(|pos| (pos, (pos.x - start.x).powi(2) + (pos.z - start.z).powi(2)))
-        .filter(|(_, d)| *d <= 64.0)
-        .min_by(|a, b| a.1.total_cmp(&b.1))?;
+    let query = ferrite_math::AABB::new(
+        start.x - 8.0,
+        start.y - 8.0,
+        start.z - 8.0,
+        start.x + 8.0,
+        start.y + 8.0,
+        start.z + 8.0,
+    );
+    let mut nearest: Option<(Vec3, f64)> = None;
+    store.query(query, |other| {
+        if other == key {
+            return;
+        }
+        if !mob::state(store, other).is_some_and(|m| m.kind == kind && m.age >= 0) {
+            return;
+        }
+        let Some(pos) = store.pos(other) else {
+            return;
+        };
+        let d = (pos.x - start.x).powi(2) + (pos.z - start.z).powi(2);
+        if d <= 64.0 && nearest.is_none_or(|(_, bd)| d < bd) {
+            nearest = Some((pos, d));
+        }
+    });
+    let nearest = nearest?;
     (nearest.1 >= 9.0).then_some(nearest.0)
 }
 
@@ -1123,6 +1235,7 @@ pub struct AiScratch {
     villager_threats: Vec<Vec3>,
     stare_candidates: Vec<crate::enderman::Candidate>,
     piglin_candidates: Vec<Target>,
+    target_grid: TargetGrid,
 }
 
 /// [`tick_with_owner_attacks_and_holders`] where `hard` is the Hard difficulty (skeletons shoot
@@ -1194,6 +1307,7 @@ pub fn tick_full_with_scratch(
         villager_threats,
         stare_candidates,
         piglin_candidates,
+        target_grid,
     } = scratch;
     keys.clear();
     keys.extend_from_slice(store.keys());
@@ -1218,6 +1332,7 @@ pub fn tick_full_with_scratch(
         );
         hostile_scratch.as_slice()
     };
+    target_grid.rebuild(hostile_targets);
     // One walk over the dense columns collects every animal and threat position the goals below
     // read; nothing has moved yet, so dense order is the order of `keys`.
     for ((&k, data), &p) in store
@@ -1388,6 +1503,44 @@ pub fn tick_full_with_scratch(
         }
         if kind == MobKind::Shulker {
             tick_shulker_peek(store, key, rng);
+            // Vanilla `Shulker.hurtServer`: 25% chance to teleport away when hurt below half HP.
+            if mob::state(store, key).is_some_and(|s| {
+                s.hurt_time == mob::HURT_COOLDOWN - 1
+                    && s.health > 0.0
+                    && s.health < kind.max_health() * 0.5
+            }) && rng.next_int(4) == 0
+                && let Some(origin) = store.pos(key)
+            {
+                let bx = origin.x.floor() as i32;
+                let by = origin.y.floor() as i32;
+                let bz = origin.z.floor() as i32;
+                for _ in 0..5 {
+                    let tx = bx + rng.next_int(17) - 8;
+                    let ty = by + rng.next_int(17) - 8;
+                    let tz = bz + rng.next_int(17) - 8;
+                    let air_here = blocks
+                        .block_state(tx, ty, tz)
+                        .is_some_and(|s| ferrite_data::block_props::collision_shape(s).is_empty());
+                    let solid_below = blocks
+                        .block_state(tx, ty - 1, tz)
+                        .is_some_and(|s| !ferrite_data::block_props::collision_shape(s).is_empty());
+                    if air_here && solid_below {
+                        let dest =
+                            Vec3::new(f64::from(tx) + 0.5, f64::from(ty), f64::from(tz) + 0.5);
+                        store.set_pos(key, dest);
+                        if let Some(flags) = store.flags_mut(key) {
+                            flags.set(Flags::TELEPORTED, true);
+                        }
+                        events.push(MobEvent::Sound {
+                            at: origin,
+                            sound: "minecraft:entity.shulker.teleport",
+                            volume: 1.0,
+                            pitch: 1.0,
+                        });
+                        break;
+                    }
+                }
+            }
         }
         if kind == MobKind::ElderGuardian {
             tick_elder_curse(store, key, start_pos_of(store, key), players, &mut events);
@@ -1627,7 +1780,9 @@ pub fn tick_full_with_scratch(
                     )
                     .copied()
                 } else {
-                    select_target(hostile_targets, current, start, kind.follow_range()).copied()
+                    target_grid
+                        .select(hostile_targets, current, start, kind.follow_range())
+                        .copied()
                 };
                 // `Vex$VexCopyOwnerTargetGoal` (priority 2): attack whatever the summoning evoker
                 // targets, ahead of the nearest-player goal.
@@ -1832,6 +1987,95 @@ pub fn tick_full_with_scratch(
                         walking =
                             follow_path_with(store, key, blocks, start, victim_pos, &path_opts);
                         speed = chase_modifier(kind);
+                    }
+                } else if kind == MobKind::Wither && target.is_none() {
+                    // Vanilla `WitherBoss.customServerAiStep`: invulnerable charge-up countdown,
+                    // spawn explosion, damage-triggered block breaking, and passive +1 HP / 20t
+                    // regeneration run even when no survival/adventure player is in range.
+                    let invul = mob::state(store, key).map_or(0, |s| s.special_timer);
+                    if invul > 0 {
+                        directed = true;
+                        let next_invul = invul - 1;
+                        if let Some(state) = mob::state_mut(store, key) {
+                            state.special_timer = next_invul;
+                            if next_invul.is_multiple_of(10) {
+                                state.health = (state.health + 10.0).min(kind.max_health());
+                            }
+                        }
+                        if let Some(data) = store.data_mut(key) {
+                            mob::sync_state_metadata(data);
+                        }
+                        if next_invul == 0 {
+                            events.push(MobEvent::Explode {
+                                center: start,
+                                power: 7.0,
+                                by: store.data(key).map(|d| d.uuid),
+                            });
+                        }
+                    } else {
+                        if *griefing
+                            && mob::state(store, key)
+                                .is_some_and(|s| s.hurt_time == mob::HURT_COOLDOWN - 1)
+                        {
+                            events.push(MobEvent::WitherBreakBlocks { center: start });
+                        }
+                        if let Some(state) = mob::state_mut(store, key) {
+                            state.age = state.age.wrapping_add(1);
+                            if state.age.rem_euclid(20) == 0 && state.health < kind.max_health() {
+                                state.health = (state.health + 1.0).min(kind.max_health());
+                            }
+                        }
+                        // Vanilla `WitherBoss`: hovers ~5 blocks above its target and
+                        // flies toward it instead of walking on the ground.
+                        flying_to = Some(start.y);
+                        // Attack nearby non-undead living mobs when no player target is in range.
+                        if let Some((victim, victim_pos)) =
+                            crate::golem::nearest_living_mob(store, key, start, kind.follow_range())
+                            && mob::state(store, victim).is_some_and(|s| !s.kind.is_undead())
+                        {
+                            let vdx = victim_pos.x - start.x;
+                            let vdz = victim_pos.z - start.z;
+                            let vhoriz = (vdx * vdx + vdz * vdz).sqrt();
+                            directed = true;
+                            look = Some((yaw_towards(vdx, vdz), 0.0));
+                            flying_to = Some(victim_pos.y + 5.0);
+                            if vhoriz > 9.0 {
+                                walking = Some(yaw_towards(vdx, vdz));
+                                speed = 1.0;
+                            }
+                            let should_shoot = mob::state_mut(store, key).is_some_and(|s| {
+                                if s.special_cooldown > 0 {
+                                    s.special_cooldown -= 1;
+                                    false
+                                } else {
+                                    s.special_cooldown = 40;
+                                    true
+                                }
+                            });
+                            if should_shoot {
+                                let from = Vec3::new(
+                                    start.x,
+                                    start.y + f64::from(kind.props().eye_height),
+                                    start.z,
+                                );
+                                let aim = Vec3::new(
+                                    victim_pos.x - from.x,
+                                    (victim_pos.y + 1.0) - from.y,
+                                    victim_pos.z - from.z,
+                                );
+                                let dir = if aim.length_sqr() > 1e-6 {
+                                    aim.normalize()
+                                } else {
+                                    Vec3::new(1.0, 0.0, 0.0)
+                                };
+                                events.push(MobEvent::WitherSkull {
+                                    from,
+                                    velocity: dir * 0.9,
+                                    owner: store.data(key).map(|d| d.uuid),
+                                    dangerous: rng.next_int(10) == 0,
+                                });
+                            }
+                        }
                     }
                 } else if let Some(target) = target {
                     let dx = target.pos.x - start.x;
@@ -2698,8 +2942,24 @@ pub fn tick_full_with_scratch(
                         }
                         MobKind::Warden => {
                             directed = true;
+                            // Vanilla `Warden`: anger rises on hurt (+35) or close proximity,
+                            // decays 1 every 20 ticks, and syncs `warden::ANGER_LEVEL` (0..=150).
+                            if let Some(state) = mob::state_mut(store, key) {
+                                if state.hurt_time == mob::HURT_COOLDOWN - 1 {
+                                    state.anger = state.anger.saturating_add(35).min(150);
+                                } else if horizontal <= 16.0 && state.anger < 80 {
+                                    state.anger = 80;
+                                } else if state.age.rem_euclid(20) == 0 && state.anger > 0 {
+                                    state.anger -= 1;
+                                }
+                            }
+                            if let Some(data) = store.data_mut(key) {
+                                mob::sync_state_metadata(data);
+                            }
+                            let dy_abs = (target.pos.y - start.y).abs();
                             if in_melee_reach(kind, start, target.pos, horizontal)
                                 || horizontal > 15.0
+                                || dy_abs > 20.0
                             {
                                 if let Some(state) = mob::state_mut(store, key) {
                                     state.special_timer = 0;
@@ -2763,6 +3023,26 @@ pub fn tick_full_with_scratch(
                                     store, key, blocks, start, target.pos, &path_opts,
                                 );
                                 speed = 1.0;
+                            } else if horizontal > 4.0
+                                && store
+                                    .flags(key)
+                                    .is_some_and(|flags| flags.has(Flags::ON_GROUND))
+                                && rng.next_int(30) == 0
+                            {
+                                // Vanilla `Breeze.LongJump`: leap toward/around the target.
+                                let dir = if horizontal > 1e-4 {
+                                    (dx / horizontal, dz / horizontal)
+                                } else {
+                                    (0.0, 1.0)
+                                };
+                                let mut vel = store.vel(key).unwrap_or_default();
+                                vel.x = dir.0 * 0.65;
+                                vel.y = 0.6;
+                                vel.z = dir.1 * 0.65;
+                                store.set_vel(key, vel);
+                                if let Some(flags) = store.flags_mut(key) {
+                                    flags.set(Flags::NEEDS_SYNC, true);
+                                }
                             }
                             let should_shoot = if let Some(state) = mob::state_mut(store, key) {
                                 if state.special_cooldown > 0 {
@@ -2854,8 +3134,6 @@ pub fn tick_full_with_scratch(
                             directed = true;
                             let invul = mob::state(store, key).map_or(0, |s| s.special_timer);
                             if invul > 0 {
-                                // Vanilla `WitherBoss.customServerAiStep`: invulnerable charge-up
-                                // heals +10 HP every 10 ticks, then explodes with power 7 at 0.
                                 let next_invul = invul - 1;
                                 if let Some(state) = mob::state_mut(store, key) {
                                     state.special_timer = next_invul;
@@ -2874,15 +3152,12 @@ pub fn tick_full_with_scratch(
                                     });
                                 }
                             } else {
-                                // Vanilla Wither breaks blocks around itself after taking damage
-                                // (`destroyBlocksTick` when `mobGriefing` is enabled).
                                 if *griefing
                                     && mob::state(store, key)
                                         .is_some_and(|s| s.hurt_time == mob::HURT_COOLDOWN - 1)
                                 {
                                     events.push(MobEvent::WitherBreakBlocks { center: start });
                                 }
-                                // Passive Wither regeneration: +1 HP every 20 ticks.
                                 let (should_shoot, dangerous) = if let Some(state) =
                                     mob::state_mut(store, key)
                                 {
@@ -2903,10 +3178,11 @@ pub fn tick_full_with_scratch(
                                 } else {
                                     (false, false)
                                 };
-                                if horizontal > 14.0 {
-                                    walking = follow_path_with(
-                                        store, key, blocks, start, target.pos, &path_opts,
-                                    );
+                                // Vanilla `WitherBoss`: hovers ~5 blocks above its target and
+                                // flies toward it instead of walking on the ground.
+                                flying_to = Some(target.pos.y + 5.0);
+                                if horizontal > 9.0 {
+                                    walking = Some(yaw);
                                     speed = 1.0;
                                 }
                                 if should_shoot {
@@ -12696,5 +12972,76 @@ mod tests {
             "a mob touching the hot cube is burned too"
         );
         assert_eq!(mob::state(&store, far).unwrap().health, far_health);
+    }
+
+    #[test]
+    fn warden_respects_vertical_sonic_boom_limit_and_syncs_anger_metadata() {
+        let mut store = EntityStore::default();
+        let mut rng = Rng::new(79);
+        let world = TestWorld::flat(64);
+        let player_id = Uuid::from_u128(0x99b);
+        let warden = store.insert(new_mob(
+            MobKind::Warden,
+            Vec3::new(0.5, 64.0, 0.5),
+            &mut rng,
+        ));
+        // 1. Nearby target within follow range raises Warden anger to >= 80 and syncs metadata.
+        let near_targets = [Target {
+            uuid: player_id,
+            pos: Vec3::new(6.5, 64.0, 0.5),
+        }];
+        let _ = tick_full(
+            &mut store,
+            &world,
+            &near_targets,
+            &MobRules::default(),
+            &[],
+            &[],
+            &mut rng,
+        );
+        assert!(
+            mob::state(&store, warden).unwrap().anger >= 80,
+            "nearby target must raise warden anger to at least 80"
+        );
+        assert_eq!(
+            store
+                .data(warden)
+                .unwrap()
+                .metadata
+                .get(crate::metadata::warden::ANGER_LEVEL)
+                .cloned(),
+            Some(ferrite_protocol::packets::play::MetaValue::Int(i32::from(
+                mob::state(&store, warden).unwrap().anger
+            )))
+        );
+
+        // 2. Player pillars > 20 blocks above (while kept as target): SonicBoom must not fire.
+        let high_targets = [Target {
+            uuid: player_id,
+            pos: Vec3::new(6.5, 85.0, 0.5),
+        }];
+        let mut boomed = false;
+        for _ in 0..62 {
+            mob::state_mut(&mut store, warden).unwrap().target = Some(player_id);
+            let evs = tick_full(
+                &mut store,
+                &world,
+                &high_targets,
+                &MobRules::default(),
+                &[],
+                &[],
+                &mut rng,
+            );
+            if evs
+                .iter()
+                .any(|e| matches!(e, MobEvent::SonicBoom { player, .. } if *player == player_id))
+            {
+                boomed = true;
+            }
+        }
+        assert!(
+            !boomed,
+            "warden must not unleash SonicBoom when target dy > 20"
+        );
     }
 }

@@ -136,6 +136,9 @@ pub fn tick_orbs(
     players: &[Vec3],
     rng: &mut Rng,
 ) {
+    if !store.has_orbs() {
+        return;
+    }
     let kind = orb_type();
     let keys = store.keys().to_vec();
     for key in keys {

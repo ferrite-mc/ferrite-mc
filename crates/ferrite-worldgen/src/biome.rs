@@ -171,6 +171,50 @@ impl ClimateSampler {
         ]
     }
 
+    /// Evaluates up to 16 `(x, z)` columns at fixed `y` in one batched SIMD pass per channel.
+    pub fn sample_batch_2d_cached_16(
+        &self,
+        xs: &[i32; 16],
+        y: i32,
+        zs: &[i32; 16],
+        noises: &NoiseMap,
+        cache: &mut EvalCache,
+        include_depth: bool,
+    ) -> [[f32; 6]; 16] {
+        let mut t = [0.0f64; 16];
+        let mut h = [0.0f64; 16];
+        let mut c = [0.0f64; 16];
+        let mut e = [0.0f64; 16];
+        let mut d = [0.0f64; 16];
+        let mut w = [0.0f64; 16];
+        self.temperature
+            .compute_batch_xz(xs, y, zs, noises, cache, &mut t);
+        self.humidity
+            .compute_batch_xz(xs, y, zs, noises, cache, &mut h);
+        self.continentalness
+            .compute_batch_xz(xs, y, zs, noises, cache, &mut c);
+        self.erosion
+            .compute_batch_xz(xs, y, zs, noises, cache, &mut e);
+        if include_depth {
+            self.depth
+                .compute_batch_xz(xs, y, zs, noises, cache, &mut d);
+        }
+        self.weirdness
+            .compute_batch_xz(xs, y, zs, noises, cache, &mut w);
+        let mut out = [[0.0f32; 6]; 16];
+        for i in 0..16 {
+            out[i] = [
+                t[i] as f32,
+                h[i] as f32,
+                c[i] as f32,
+                e[i] as f32,
+                d[i] as f32,
+                w[i] as f32,
+            ];
+        }
+        out
+    }
+
     /// Evaluates `depth` at `ctx` and combines it with precomputed 2D channels.
     #[inline]
     pub fn sample_depth_with_2d(

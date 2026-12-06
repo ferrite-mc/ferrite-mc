@@ -1474,22 +1474,46 @@ async fn flush_bodies_with<W: wire::BatchWriter>(
     {
         // Every body is already wire-framed in the connection's own format: hand the
         // slices straight to `writev` instead of copying them into `batch_buf` first.
-        let slices: Vec<&[u8]> = bodies
-            .iter()
-            .filter_map(|body| match body {
-                QueuedBody::Shared(shared) => Some(&shared.framed[..]),
-                QueuedBody::Framed(bytes) => Some(&bytes[..]),
-                QueuedBody::Raw(_) => None,
-            })
-            .collect();
-        let res = match tokio::time::timeout(write_timeout, writer.write_vectored_slices(&slices))
+        // Avoid heap-allocating `Vec<&[u8]>` for typical small batches (<= 32 frames).
+        let res = if bodies.len() <= 32 {
+            let mut stack_slices: [&[u8]; 32] = [&[]; 32];
+            let mut count = 0usize;
+            for body in &*bodies {
+                let slice = match body {
+                    QueuedBody::Shared(shared) => Some(&shared.framed[..]),
+                    QueuedBody::Framed(bytes) => Some(&bytes[..]),
+                    QueuedBody::Raw(_) => None,
+                };
+                if let Some(s) = slice {
+                    stack_slices[count] = s;
+                    count += 1;
+                }
+            }
+            match tokio::time::timeout(
+                write_timeout,
+                writer.write_vectored_slices(&stack_slices[..count]),
+            )
             .await
-        {
-            Ok(Ok(())) => Ok(()),
-            Ok(Err(error)) => Err(error.into()),
-            Err(_) => bail!("client timed out while writing"),
+            {
+                Ok(Ok(())) => Ok(()),
+                Ok(Err(error)) => Err(error.into()),
+                Err(_) => bail!("client timed out while writing"),
+            }
+        } else {
+            let slices: Vec<&[u8]> = bodies
+                .iter()
+                .filter_map(|body| match body {
+                    QueuedBody::Shared(shared) => Some(&shared.framed[..]),
+                    QueuedBody::Framed(bytes) => Some(&bytes[..]),
+                    QueuedBody::Raw(_) => None,
+                })
+                .collect();
+            match tokio::time::timeout(write_timeout, writer.write_vectored_slices(&slices)).await {
+                Ok(Ok(())) => Ok(()),
+                Ok(Err(error)) => Err(error.into()),
+                Err(_) => bail!("client timed out while writing"),
+            }
         };
-        drop(slices);
         bodies.clear();
         res
     } else {

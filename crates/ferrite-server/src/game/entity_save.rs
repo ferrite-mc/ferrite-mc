@@ -690,6 +690,19 @@ pub(super) fn entity_to_nbt(record: &EntityRecord) -> Option<Compound> {
         c.insert("damage".into(), Tag::Double(f64::from(arrow.damage)));
         c.insert("crit".into(), Tag::Byte(arrow.critical as i8));
         c.insert("life".into(), Tag::Int(arrow.age as i32));
+        c.insert("inGround".into(), Tag::Byte(arrow.stuck as i8));
+        if arrow.flame {
+            c.insert("flame".into(), Tag::Byte(1));
+        }
+        if arrow.punch > 0 {
+            c.insert("punch".into(), Tag::Int(arrow.punch));
+        }
+        if arrow.pierce_level > 0 {
+            c.insert("PierceLevel".into(), Tag::Byte(arrow.pierce_level as i8));
+        }
+        if arrow.channeling {
+            c.insert("channeling".into(), Tag::Byte(1));
+        }
         if let Some(owner) = arrow.owner {
             c.insert("owner".into(), Tag::IntArray(uuid_words(owner)));
         }
@@ -700,6 +713,44 @@ pub(super) fn entity_to_nbt(record: &EntityRecord) -> Option<Compound> {
             eff.insert("amplifier".into(), Tag::Byte(effect.amplifier as i8));
             c.insert("ArrowEffect".into(), Tag::Compound(eff));
         }
+    }
+
+    let bare_kind = props.key.strip_prefix("minecraft:").unwrap_or(props.key);
+    if matches!(bare_kind, "item_frame" | "glow_item_frame") {
+        use ferrite_entity::non_mob::{ITEM_FRAME_ITEM_INDEX, ITEM_FRAME_ROTATION_INDEX};
+        use ferrite_protocol::packets::play::MetaValue;
+        if let Some(MetaValue::ItemStack(item)) = data.metadata.get(ITEM_FRAME_ITEM_INDEX)
+            && item.count > 0
+            && let Some(item_name) = ferrite_item::item_name(item.item_id as u16)
+        {
+            let mut item_nbt = Compound::new();
+            item_nbt.insert("id".into(), Tag::String(item_name.to_owned()));
+            item_nbt.insert("count".into(), Tag::Int(item.count));
+            c.insert("Item".into(), Tag::Compound(item_nbt));
+        }
+        if let Some(MetaValue::Int(rot)) = data.metadata.get(ITEM_FRAME_ROTATION_INDEX)
+            && *rot != 0
+        {
+            c.insert("ItemRotation".into(), Tag::Byte(*rot as i8));
+        }
+    } else if bare_kind == "interaction" {
+        use ferrite_protocol::packets::play::MetaValue;
+        if let Some(MetaValue::Float(w)) = data.metadata.get(8) {
+            c.insert("width".into(), Tag::Float(*w));
+        }
+        if let Some(MetaValue::Float(h)) = data.metadata.get(9) {
+            c.insert("height".into(), Tag::Float(*h));
+        }
+        if let Some(MetaValue::Boolean(r)) = data.metadata.get(10) {
+            c.insert("response".into(), Tag::Byte(*r as i8));
+        }
+    } else if bare_kind == "armor_stand"
+        && let Some(ferrite_protocol::packets::play::MetaValue::Byte(flags)) = data.metadata.get(15)
+    {
+        c.insert("Small".into(), Tag::Byte(i8::from(flags & 0x01 != 0)));
+        c.insert("ShowArms".into(), Tag::Byte(i8::from(flags & 0x04 != 0)));
+        c.insert("NoBasePlate".into(), Tag::Byte(i8::from(flags & 0x08 != 0)));
+        c.insert("Marker".into(), Tag::Byte(i8::from(flags & 0x10 != 0)));
     }
 
     if let Some(mob) = &data.mob {
@@ -1107,6 +1158,66 @@ pub fn entity_from_nbt(c: &Compound) -> Option<EntityRecord> {
             data.minecart = Some(ferrite_entity::vehicle::MinecartState::default());
         }
     }
+    let bare_kind = props.key.strip_prefix("minecraft:").unwrap_or(props.key);
+    if ferrite_entity::non_mob::is_non_mob_name(bare_kind) {
+        ferrite_entity::non_mob::apply_metadata(&mut data, bare_kind);
+        match bare_kind {
+            "item_frame" | "glow_item_frame" => {
+                use ferrite_entity::non_mob::{ITEM_FRAME_ITEM_INDEX, ITEM_FRAME_ROTATION_INDEX};
+                use ferrite_protocol::packets::play::{ItemStack as WireItem, MetaValue};
+                if let Some(Tag::Compound(item)) = c.get("Item")
+                    && let Ok(stack) = ferrite_item::ItemStack::from_nbt(item)
+                    && !stack.is_empty()
+                {
+                    data.metadata.set(
+                        ITEM_FRAME_ITEM_INDEX,
+                        MetaValue::ItemStack(WireItem {
+                            count: stack.count,
+                            item_id: i32::from(stack.item),
+                        }),
+                    );
+                }
+                if let Some(rot) = int(c, "ItemRotation").or_else(|| match c.get("ItemRotation") {
+                    Some(Tag::Byte(b)) => Some(i32::from(*b)),
+                    _ => None,
+                }) {
+                    data.metadata
+                        .set(ITEM_FRAME_ROTATION_INDEX, MetaValue::Int(rot.rem_euclid(8)));
+                }
+            }
+            "interaction" => {
+                use ferrite_protocol::packets::play::MetaValue;
+                if let Some(w) = float(c, "width") {
+                    data.metadata.set(8, MetaValue::Float(w));
+                }
+                if let Some(h) = float(c, "height") {
+                    data.metadata.set(9, MetaValue::Float(h));
+                }
+                data.metadata
+                    .set(10, MetaValue::Boolean(boolean(c, "response")));
+            }
+            "armor_stand" => {
+                let mut mask = 0i8;
+                if boolean(c, "Small") {
+                    mask |= 0x01;
+                }
+                if boolean(c, "ShowArms") {
+                    mask |= 0x04;
+                }
+                if boolean(c, "NoBasePlate") {
+                    mask |= 0x08;
+                }
+                if boolean(c, "Marker") {
+                    mask |= 0x10;
+                }
+                if mask != 0 {
+                    data.metadata
+                        .set(15, ferrite_protocol::packets::play::MetaValue::Byte(mask));
+                }
+            }
+            _ => {}
+        }
+    }
     let vel = vec3(c, "Motion").unwrap_or(Vec3::ZERO);
     let mut flags = Flags::default();
     flags.set(Flags::ON_GROUND, boolean(c, "OnGround"));
@@ -1124,6 +1235,7 @@ pub fn entity_from_nbt(c: &Compound) -> Option<EntityRecord> {
     }
     if let Some(Tag::String(name)) = c.get("CustomName") {
         data.custom_name = Some(name.clone());
+        data.metadata.set_custom_name(Some(name));
     }
 
     let item_stack = c
@@ -3377,6 +3489,68 @@ mod tests {
         assert_eq!(
             command.get("LastOutput"),
             Some(&Tag::String("ran 'say cart'".into()))
+        );
+    }
+
+    #[test]
+    fn non_mob_metadata_and_custom_name_round_trip() {
+        use ferrite_entity::metadata::base;
+        use ferrite_entity::non_mob::{
+            ITEM_FRAME_ITEM_INDEX, ITEM_FRAME_ROTATION_INDEX, new_non_mob,
+        };
+        use ferrite_protocol::packets::play::{ItemStack as WireItem, MetaValue};
+
+        let mut frame = new_non_mob("minecraft:glow_item_frame", Vec3::new(1.5, 65.0, 2.5), 0.0)
+            .expect("glow_item_frame must construct");
+        frame.data.custom_name = Some("Shiny".into());
+        frame.data.metadata.set(
+            ITEM_FRAME_ITEM_INDEX,
+            MetaValue::ItemStack(WireItem {
+                count: 1,
+                item_id: i32::from(ferrite_item::item_id("minecraft:diamond").unwrap()),
+            }),
+        );
+        frame
+            .data
+            .metadata
+            .set(ITEM_FRAME_ROTATION_INDEX, MetaValue::Int(3));
+
+        let mut interaction = new_non_mob("minecraft:interaction", Vec3::new(3.5, 65.0, 2.5), 0.0)
+            .expect("interaction must construct");
+        interaction.data.metadata.set(8, MetaValue::Float(2.5));
+        interaction.data.metadata.set(9, MetaValue::Float(1.25));
+        interaction.data.metadata.set(10, MetaValue::Boolean(true));
+
+        let mut stand = new_non_mob("minecraft:armor_stand", Vec3::new(5.5, 65.0, 2.5), 0.0)
+            .expect("armor_stand must construct");
+        stand
+            .data
+            .metadata
+            .set(15, MetaValue::Byte(0x01 | 0x04 | 0x08));
+
+        let loaded = from_nbt(&to_nbt(&[frame, interaction, stand]));
+        assert_eq!(loaded.len(), 3);
+        assert_eq!(
+            loaded[0].data.metadata.get(ITEM_FRAME_ROTATION_INDEX),
+            Some(&MetaValue::Int(3))
+        );
+        assert!(matches!(
+            loaded[0].data.metadata.get(ITEM_FRAME_ITEM_INDEX),
+            Some(MetaValue::ItemStack(stack)) if stack.count == 1
+        ));
+        assert!(loaded[0].data.metadata.get(base::CUSTOM_NAME).is_some());
+        assert_eq!(loaded[1].data.metadata.get(8), Some(&MetaValue::Float(2.5)));
+        assert_eq!(
+            loaded[1].data.metadata.get(9),
+            Some(&MetaValue::Float(1.25))
+        );
+        assert_eq!(
+            loaded[1].data.metadata.get(10),
+            Some(&MetaValue::Boolean(true))
+        );
+        assert_eq!(
+            loaded[2].data.metadata.get(15),
+            Some(&MetaValue::Byte(0x01 | 0x04 | 0x08))
         );
     }
 }

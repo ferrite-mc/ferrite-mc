@@ -59,6 +59,9 @@ pub fn new_primed_tnt_owned(pos: Vec3, fuse: i32, owner: Option<uuid::Uuid>) -> 
 /// Ticks every primed TNT in the store; returns the positions whose fuse ended, where the
 /// caller runs the vanilla `Explosion`.
 pub fn tick_tnt(store: &mut EntityStore, blocks: &impl BlockGetter) -> Vec<Vec3> {
+    if !store.has_tnt() {
+        return Vec::new();
+    }
     let kind = tnt_type();
     let keys = store.keys().to_vec();
     let mut explosions = Vec::new();
@@ -84,9 +87,12 @@ fn tick_primed_tnt(
     key: EntityKey,
     blocks: &impl BlockGetter,
 ) -> Option<Vec3> {
-    // Vanilla `PrimedTnt.tick`: gravity, `move(MoverType.SELF, delta)`, drag, ground friction.
+    // Vanilla `PrimedTnt.tick`: gravity (unless `NoGravity`), `move(MoverType.SELF, delta)`,
+    // drag, ground friction.
     let mut vel = store.vel(key).unwrap_or_default();
-    vel.y -= GRAVITY;
+    if !store.flags(key).unwrap_or_default().has(Flags::NO_GRAVITY) {
+        vel.y -= GRAVITY;
+    }
     store.set_vel(key, vel);
     physics::move_entity(store, key, vel, blocks);
     let mut vel = store.vel(key).unwrap_or_default();
@@ -99,6 +105,10 @@ fn tick_primed_tnt(
     data.tick_count += 1;
     let fuse = data.fuse.unwrap_or(0) - 1;
     data.fuse = Some(fuse);
+    data.metadata.set(
+        crate::metadata::tnt::FUSE,
+        ferrite_protocol::packets::play::MetaValue::Int(fuse),
+    );
     if fuse > 0 {
         return None;
     }
@@ -147,5 +157,27 @@ mod tests {
         // It fell for all 80 ticks and landed on the floor before exploding.
         assert!((explosions[0].y - 64.0).abs() < 0.01, "{}", explosions[0].y);
         assert!(store.flags(key).unwrap().has(Flags::REMOVED));
+    }
+
+    #[test]
+    fn tnt_syncs_fuse_metadata_and_respects_no_gravity() {
+        use ferrite_protocol::packets::play::MetaValue;
+        let mut store = EntityStore::default();
+        let key = store.insert(new_primed_tnt(Vec3::new(0.5, 80.0, 0.5), 10));
+        store.flags_mut(key).unwrap().set(Flags::NO_GRAVITY, true);
+        let blocks = Grid {
+            floor: 64,
+            blocks: HashMap::new(),
+        };
+        tick_tnt(&mut store, &blocks);
+        assert!((store.pos(key).unwrap().y - 80.0).abs() < 1e-9);
+        assert_eq!(
+            store
+                .data(key)
+                .unwrap()
+                .metadata
+                .get(crate::metadata::tnt::FUSE),
+            Some(&MetaValue::Int(9))
+        );
     }
 }

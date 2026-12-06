@@ -1896,7 +1896,8 @@ impl RustGenerator {
         height_blocks: u32,
         raw_blocks: &mut [u16],
         terrain_floors: Option<&[i32; 256]>,
-    ) {
+        collect_entities: bool,
+    ) -> Vec<((u8, i32, u8), BlockEntity)> {
         use super::structure_template::{Mirror, Rotation, Template, transform_state};
         type PiecesCache = std::sync::Mutex<
             HashMap<(u64, u8, &'static str, i32, i32), Option<Arc<Vec<pieces::TemplatePiece>>>>,
@@ -1905,6 +1906,7 @@ impl RustGenerator {
         static PIECES_CACHE: std::sync::OnceLock<PiecesCache> = std::sync::OnceLock::new();
         static TEMPLATE_CACHE: std::sync::OnceLock<TemplateCache> = std::sync::OnceLock::new();
 
+        let mut block_entities: Vec<((u8, i32, u8), BlockEntity)> = Vec::new();
         let max_y = min_y + height_blocks as i32 - 1;
         let (base_x, base_z) = (x * 16, z * 16);
         let structure_void = ferrite_data::blocks::default_state("minecraft:structure_void");
@@ -2045,7 +2047,7 @@ impl RustGenerator {
                             2 => Mirror::FrontBack,
                             _ => Mirror::None,
                         };
-                        for (rel, st, _) in tpl.raw_blocks() {
+                        for (rel, st, block_nbt) in tpl.raw_blocks() {
                             if Some(st) == structure_void || Some(st) == jigsaw_block {
                                 continue;
                             }
@@ -2075,7 +2077,16 @@ impl RustGenerator {
                             // to the processed state afterwards (vanilla `processBlockInfos`).
                             let mut placed = st;
                             if piece.ruined_portal {
-                                placed = pieces::apply_rules(placed, piece.ocean_floor, wx, wy, wz);
+                                placed = pieces::apply_rules_with(
+                                    placed,
+                                    piece.ocean_floor,
+                                    piece.cold,
+                                    piece.replace_with_blackstone,
+                                    piece.in_nether,
+                                    wx,
+                                    wy,
+                                    wz,
+                                );
                                 placed = pieces::age_block(placed, piece.mossiness, wx, wy, wz);
                                 if !piece.air_pocket
                                     && air_states.contains(&Some(placed))
@@ -2085,6 +2096,75 @@ impl RustGenerator {
                                 }
                             }
                             raw_blocks[idx] = transform_state(placed, rot, mirror);
+                            if collect_entities {
+                                let key = (lx as u8, wy, lz as u8);
+                                block_entities.retain(|(k, _)| *k != key);
+                                if let Some(nbt_ref) = block_nbt
+                                    && let Some(Tag::String(id)) = nbt_ref.get("id").cloned()
+                                    && let Some(type_id) = self.registry.entity_id(&id)
+                                {
+                                    let mut nbt = nbt_ref.clone();
+                                    for field in ["id", "x", "y", "z"] {
+                                        nbt.shift_remove(field);
+                                    }
+                                    block_entities.push((key, BlockEntity { type_id, data: nbt }));
+                                }
+                            }
+                        }
+                        if collect_entities {
+                            let mut spawned = Vec::new();
+                            for mut entity in tpl.place_entities(rot, mirror) {
+                                // `place_entities` transforms around origin `[0, 0, 0]`; adjust for
+                                // any non-zero piece pivot just like `pieces::transform`.
+                                let [px, pz] = piece.pivot;
+                                let shift = if px != 0 || pz != 0 {
+                                    let p0 = pieces::transform(
+                                        [0, 0, 0],
+                                        piece.mirror,
+                                        piece.rotation,
+                                        piece.pivot,
+                                    );
+                                    [f64::from(p0[0]), f64::from(p0[1]), f64::from(p0[2])]
+                                } else {
+                                    [0.0, 0.0, 0.0]
+                                };
+                                let wx = f64::from(piece.origin[0]) + entity.pos[0] + shift[0];
+                                let wy =
+                                    f64::from(piece.origin[1] + y_shift) + entity.pos[1] + shift[1];
+                                let wz = f64::from(piece.origin[2]) + entity.pos[2] + shift[2];
+                                if (wx.floor() as i32).div_euclid(16) == x
+                                    && (wz.floor() as i32).div_euclid(16) == z
+                                {
+                                    entity.nbt.insert(
+                                        "Pos".into(),
+                                        Tag::List(ferrite_nbt::List::Double(vec![wx, wy, wz])),
+                                    );
+                                    if let Some(bp) = entity.block_pos {
+                                        entity.nbt.insert(
+                                            "block_pos".into(),
+                                            Tag::IntArray(vec![
+                                                piece.origin[0] + bp[0] + shift[0] as i32,
+                                                piece.origin[1] + y_shift + bp[1] + shift[1] as i32,
+                                                piece.origin[2] + bp[2] + shift[2] as i32,
+                                            ]),
+                                        );
+                                    }
+                                    spawned.push(entity.nbt);
+                                }
+                            }
+                            if !spawned.is_empty() {
+                                let mut pending = self
+                                    .pending_entities
+                                    .lock()
+                                    .unwrap_or_else(|e| e.into_inner());
+                                if pending.len() > 4096 {
+                                    pending.clear();
+                                }
+                                pending
+                                    .entry((dimension as u8, x, z))
+                                    .or_default()
+                                    .extend(spawned);
+                            }
                         }
                         if piece.ruined_portal && pieces::portal_centre_chunk(piece) == (x, z) {
                             // Neighbour columns read that chunk's terrain-only `OCEAN_FLOOR_WG`
@@ -2138,14 +2218,12 @@ impl RustGenerator {
                 }
             }
         }
+        block_entities
     }
 
     /// The centre chunks of the ruined portal pieces in the 3x3 chunks around `(x, z)`, itself
     /// included.
     fn portal_centres_near(&self, dimension: Dimension, x: i32, z: i32) -> Vec<(i32, i32)> {
-        if dimension != Dimension::Overworld {
-            return Vec::new();
-        }
         let mut centres: Vec<(i32, i32)> = Vec::new();
         for spec in STRUCTURE_SPECS
             .iter()
@@ -2222,6 +2300,7 @@ impl RustGenerator {
                 height_blocks,
                 &mut blocks,
                 Some(&terrain.floors),
+                false,
             );
             let spill = self.portal_spills.lock().unwrap().get(&(nx, nz)).cloned();
             for (pos, state) in spill.iter().flat_map(|s| s.iter()) {
@@ -2260,6 +2339,7 @@ impl RustGenerator {
                     HEIGHT_BLOCKS,
                     &mut blocks,
                     Some(&raw.floors),
+                    false,
                 );
             }
             for (pos, state) in spills {
@@ -2299,6 +2379,7 @@ impl RustGenerator {
         if dimension != Dimension::Overworld {
             return Vec::new();
         }
+        let mut spawned_mobs: Vec<ferrite_nbt::Compound> = Vec::new();
         let mut chunk = stronghold_blocks::Chunk {
             blocks: &mut raw_blocks[..height_blocks as usize * 256],
             min_y,
@@ -2367,14 +2448,14 @@ impl RustGenerator {
                                 scz * 16 + 4,
                                 false,
                             );
-                            procedural_structures::place_swamp_hut(
+                            spawned_mobs.extend(procedural_structures::place_swamp_hut(
                                 &mut chunk,
                                 &mut random,
                                 self.seed,
                                 scx,
                                 scz,
                                 gy,
-                            );
+                            ));
                         }
                         "desert_pyramid" => {
                             let gy = self.base_height(
@@ -2409,18 +2490,31 @@ impl RustGenerator {
                             );
                         }
                         "monument" => {
-                            procedural_structures::place_ocean_monument(
+                            spawned_mobs.extend(procedural_structures::place_ocean_monument(
                                 &mut chunk,
                                 &mut random,
                                 self.seed,
                                 scx,
                                 scz,
-                            );
+                            ));
                         }
                         _ => {}
                     }
                 }
             }
+        }
+        if !spawned_mobs.is_empty() {
+            let mut pending = self
+                .pending_entities
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            if pending.len() > 4096 {
+                pending.clear();
+            }
+            pending
+                .entry((dimension as u8, x, z))
+                .or_default()
+                .extend(spawned_mobs);
         }
         chunk.entities
     }
@@ -3299,22 +3393,157 @@ fn apply_bubble_columns(blocks: &mut [u16]) {
     }
 }
 
+fn initial_block_light_from_u16(num_sec: usize, raw_blocks: &[u16]) -> Vec<LightSection> {
+    let count = num_sec + 2;
+    let total_cells = raw_blocks.len().min(num_sec * 4096);
+    if total_cells == 0 {
+        return vec![LightSection::Empty; count];
+    }
+
+    thread_local! {
+        static BLOCK_LIGHT_SCRATCH: std::cell::RefCell<(Vec<u8>, std::collections::VecDeque<u32>)> =
+            const { std::cell::RefCell::new((Vec::new(), std::collections::VecDeque::new())) };
+    }
+
+    BLOCK_LIGHT_SCRATCH.with(|cell| {
+        let mut guard = cell.borrow_mut();
+        let (light, queue) = &mut *guard;
+        queue.clear();
+
+        // Fast pre-scan: find emissive blocks with MRU cache; chunks with no emitters skip BFS.
+        let mut mru_state = 0u16;
+        let mut mru_emit = 0u8;
+        let mut has_emitter = false;
+        for (idx, &state) in raw_blocks[..total_cells].iter().enumerate() {
+            if state == 0 {
+                continue;
+            }
+            let emit = if state == mru_state {
+                mru_emit
+            } else {
+                let e = ferrite_light::vanilla_properties(state).emission;
+                mru_state = state;
+                mru_emit = e;
+                e
+            };
+            if emit > 0 {
+                if !has_emitter {
+                    light.clear();
+                    light.resize(total_cells, 0);
+                    has_emitter = true;
+                }
+                light[idx] = emit;
+                if emit > 1 {
+                    queue.push_back(idx as u32);
+                }
+            }
+        }
+
+        if !has_emitter {
+            return vec![LightSection::Empty; count];
+        }
+
+        let grid_h = total_cells / 256;
+        let mut mru_op_state = 0u16;
+        let mut mru_op = 0u8;
+        let mut opacity_of = |state: u16| -> u8 {
+            if state == 0 {
+                return 0;
+            }
+            if state == mru_op_state {
+                return mru_op;
+            }
+            let op = ferrite_light::vanilla_properties(state).opacity;
+            mru_op_state = state;
+            mru_op = op;
+            op
+        };
+
+        while let Some(idx_u32) = queue.pop_front() {
+            let idx = idx_u32 as usize;
+            let level = light[idx];
+            if level <= 1 {
+                continue;
+            }
+            let lx = idx & 15;
+            let lz = (idx >> 4) & 15;
+            let y_off = idx >> 8;
+
+            let mut visit = |nidx: usize| {
+                let op = opacity_of(raw_blocks[nidx]);
+                if op >= 15 {
+                    return;
+                }
+                let next = level.saturating_sub(op.max(1));
+                if next > light[nidx] {
+                    light[nidx] = next;
+                    if next > 1 {
+                        queue.push_back(nidx as u32);
+                    }
+                }
+            };
+
+            if lx > 0 {
+                visit(idx - 1);
+            }
+            if lx < 15 {
+                visit(idx + 1);
+            }
+            if lz > 0 {
+                visit(idx - 16);
+            }
+            if lz < 15 {
+                visit(idx + 16);
+            }
+            if y_off > 0 {
+                visit(idx - 256);
+            }
+            if y_off + 1 < grid_h {
+                visit(idx + 256);
+            }
+        }
+
+        let mut block = Vec::with_capacity(count);
+        block.push(LightSection::Empty); // below min_y
+        for sy in 0..num_sec {
+            let base = sy * 4096;
+            if base + 4096 > total_cells {
+                block.push(LightSection::Empty);
+                continue;
+            }
+            let slice = &light[base..base + 4096];
+            if slice.iter().all(|&v| v == 0) {
+                block.push(LightSection::Empty);
+            } else {
+                let mut nibbles = [0u8; 2048];
+                for (dst, pair) in nibbles.iter_mut().zip(slice.as_chunks::<2>().0) {
+                    *dst = (pair[0] & 0x0f) | ((pair[1] & 0x0f) << 4);
+                }
+                block.push(LightSection::Data(Arc::new(nibbles)));
+            }
+        }
+        block.push(LightSection::Empty); // above max_y
+        block
+    })
+}
+
 fn initial_light_from_u16(
     dimension: Dimension,
     chunk: &Chunk,
     raw_blocks: &[u16],
     registry: &RuntimeRegistry,
 ) -> LightData {
-    let count = chunk.sections().len() + 2;
+    let num_sec = chunk.sections().len();
+    let count = num_sec + 2;
+    let block = initial_block_light_from_u16(num_sec, raw_blocks);
     if dimension != Dimension::Overworld {
         return LightData {
             sky: vec![LightSection::Empty; count],
-            block: vec![LightSection::Empty; count],
+            block,
         };
     }
 
     let min_y = chunk.min_y();
-    let num_sec = chunk.sections().len();
     let max_y_idx = raw_blocks.len() / 256;
     let world_surface = chunk.heights(HeightmapKind::WorldSurface);
     let mut top_solid = [min_y - 1; 256];
@@ -3536,10 +3765,7 @@ fn initial_light_from_u16(
     });
     // Light section count - 1 is one section above max_y (open sky).
     sky.push(LightSection::full_sky());
-    LightData {
-        sky,
-        block: vec![LightSection::Empty; count],
-    }
+    LightData { sky, block }
 }
 
 fn tree_blocks_for_feature(feature: &str) -> (&'static str, &'static str, bool) {
@@ -3865,7 +4091,7 @@ impl ChunkGenerator for RustGenerator {
                 StructureSteps::Later,
             ),
         );
-        self.place_template_structures(
+        structure_entities.extend(self.place_template_structures(
             dimension,
             x,
             z,
@@ -3873,7 +4099,8 @@ impl ChunkGenerator for RustGenerator {
             height_blocks,
             &mut raw_blocks,
             terrain_floors.as_ref(),
-        );
+            true,
+        ));
         for (pos, state) in self.portal_spills_into(dimension, x, z, min_y, height_blocks) {
             let layer = (pos[1] - min_y) as usize;
             let idx = layer * 256 + (pos[2].rem_euclid(16) * 16 + pos[0].rem_euclid(16)) as usize;
@@ -4018,6 +4245,10 @@ impl ChunkGenerator for RustGenerator {
                 min_y,
                 seen: std::cell::RefCell::new(HashMap::new()),
             };
+            let frozen = ore_features::WorldgenHeights {
+                ocean_floor: self.ocean_floor_of(&raw_blocks[..active_sections * 4096], min_y),
+                world_surface: self.world_surface_of(&raw_blocks[..active_sections * 4096], min_y),
+            };
             // Vanilla Nether `noise_settings` has height 128 (0..127); `below_top` anchors are
             // relative to the 128-block Nether generation depth, not the 256-block chunk container.
             for step_feats in nf {
@@ -4028,7 +4259,7 @@ impl ChunkGenerator for RustGenerator {
                     128,
                     &mut raw_blocks,
                     &host,
-                    None,
+                    Some(&frozen),
                     &mut cross_chunk_overlay,
                 );
             }
@@ -4041,6 +4272,10 @@ impl ChunkGenerator for RustGenerator {
                 min_y,
                 seen: std::cell::RefCell::new(HashMap::new()),
             };
+            let frozen = ore_features::WorldgenHeights {
+                ocean_floor: self.ocean_floor_of(&raw_blocks[..active_sections * 4096], min_y),
+                world_surface: self.world_surface_of(&raw_blocks[..active_sections * 4096], min_y),
+            };
             for step_feats in ef {
                 step_feats.apply_with_overlay(
                     self.seed,
@@ -4049,7 +4284,7 @@ impl ChunkGenerator for RustGenerator {
                     height_blocks as i32,
                     &mut raw_blocks,
                     &host,
-                    None,
+                    Some(&frozen),
                     &mut cross_chunk_overlay,
                 );
             }
@@ -4441,26 +4676,46 @@ impl ChunkGenerator for RustGenerator {
         {
             let rx = cx.div_euclid(spec.spacing);
             let rz = cz.div_euclid(spec.spacing);
-            let Some((scx, scz)) = self.spec_start_chunk(spec, rx, rz) else {
-                continue;
+            let cell_reach = if spec.id == "minecraft:monument" {
+                1
+            } else {
+                0
             };
-            if let Some(boxes) = self.jigsaw_piece_boxes(dimension, spec.id, scx, scz) {
-                // A jigsaw structure is its pieces, not their encapsulating box.
-                if boxes.iter().any(|b| {
-                    (b[0]..=b[3]).contains(&x)
-                        && (b[1]..=b[4]).contains(&y)
-                        && (b[2]..=b[5]).contains(&z)
-                }) {
-                    return Ok(true);
+            for dz in -cell_reach..=cell_reach {
+                for dx in -cell_reach..=cell_reach {
+                    let Some((scx, scz)) = self.spec_start_chunk(spec, rx + dx, rz + dz) else {
+                        continue;
+                    };
+                    if let Some(boxes) = self.jigsaw_piece_boxes(dimension, spec.id, scx, scz) {
+                        // A jigsaw structure is its pieces, not their encapsulating box.
+                        if boxes.iter().any(|b| {
+                            (b[0]..=b[3]).contains(&x)
+                                && (b[1]..=b[4]).contains(&y)
+                                && (b[2]..=b[5]).contains(&z)
+                        }) {
+                            return Ok(true);
+                        }
+                        continue;
+                    }
+                    let mut bounds = structure_bounds(spec, scx, scz);
+                    if spec.id == "minecraft:swamp_hut" {
+                        let gy = self.base_height(
+                            Dimension::Overworld,
+                            scx * 16 + 3,
+                            scz * 16 + 4,
+                            false,
+                        );
+                        bounds[4] = bounds[4] - bounds[1] + gy;
+                        bounds[1] = gy;
+                    }
+                    let [min_x, min_y, min_z, max_x, max_y, max_z] = bounds;
+                    if (min_x..=max_x).contains(&x)
+                        && (min_y..=max_y).contains(&y)
+                        && (min_z..=max_z).contains(&z)
+                    {
+                        return Ok(true);
+                    }
                 }
-                continue;
-            }
-            let [min_x, min_y, min_z, max_x, max_y, max_z] = structure_bounds(spec, scx, scz);
-            if (min_x..=max_x).contains(&x)
-                && (min_y..=max_y).contains(&y)
-                && (min_z..=max_z).contains(&z)
-            {
-                return Ok(true);
             }
         }
         Ok(false)

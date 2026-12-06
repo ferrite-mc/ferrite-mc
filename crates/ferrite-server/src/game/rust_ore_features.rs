@@ -652,6 +652,7 @@ struct BlockBlob {
 
 struct MultifaceGrowth {
     block: u16,
+    #[allow(dead_code)]
     search_range: i32,
     can_place_on_floor: bool,
     can_place_on_ceiling: bool,
@@ -5425,11 +5426,6 @@ impl World<'_> {
         origin: [i32; 3],
     ) {
         let name = ferrite_data::blocks::state(cfg.block).map_or("", |(n, _)| n);
-        if name == "minecraft:sculk_vein" {
-            // `SculkVeinBlock` has its own spreader configuration; not ported.
-            self.place_multiface_growth_approx(cfg, random, origin);
-            return;
-        }
         let air_or_water = |s: u16| {
             ferrite_data::block_props::get(s).is_air
                 || ferrite_data::blocks::state(s).is_some_and(|(n, _)| n == "minecraft:water")
@@ -5625,62 +5621,6 @@ impl World<'_> {
             return true;
         }
         false
-    }
-
-    /// The approximation kept for `sculk_vein`.
-    fn place_multiface_growth_approx(
-        &mut self,
-        cfg: &MultifaceGrowth,
-        random: &mut WorldgenRandom,
-        origin: [i32; 3],
-    ) {
-        if !self
-            .block_at(origin[0], origin[1], origin[2])
-            .is_some_and(|s| {
-                ferrite_data::block_props::get(s).is_air
-                    || ferrite_data::blocks::state(s).is_some_and(|(n, _)| n == "minecraft:water")
-            })
-        {
-            return;
-        }
-        let mut dirs: Vec<([i32; 3], &str)> = Vec::new();
-        if cfg.can_place_on_floor {
-            dirs.push(([0, -1, 0], "down"));
-        }
-        if cfg.can_place_on_ceiling {
-            dirs.push(([0, 1, 0], "up"));
-        }
-        if cfg.can_place_on_wall {
-            dirs.extend_from_slice(&[
-                ([0, 0, -1], "north"),
-                ([0, 0, 1], "south"),
-                ([-1, 0, 0], "west"),
-                ([1, 0, 0], "east"),
-            ]);
-        }
-        if dirs.is_empty() {
-            return;
-        }
-        // Shuffle directions
-        for i in (1..dirs.len()).rev() {
-            let j = random.next_i32_bound((i + 1) as i32) as usize;
-            dirs.swap(i, j);
-        }
-        let mut placed = cfg.block;
-        let mut any = false;
-        for &(d, face) in &dirs {
-            if let Some(st) = self.block_at(origin[0] + d[0], origin[1] + d[1], origin[2] + d[2])
-                && let Some((name, _)) = ferrite_data::blocks::state(st)
-                && (cfg.can_be_placed_on.is_empty() || cfg.can_be_placed_on.contains(name))
-            {
-                placed = set_property(placed, face, "true");
-                any = true;
-            }
-        }
-        if any && let Some(at) = self.index(origin[0], origin[1], origin[2]) {
-            self.blocks[at] = placed;
-        }
-        let _ = (cfg.search_range, cfg.chance_of_spreading);
     }
 
     /// `SculkPatchFeature.place`: replaces nearby stone/deepslate with `sculk` around `origin`.

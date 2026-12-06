@@ -1442,6 +1442,9 @@ pub fn tick_breeding(
 
 /// Ticks every villager in one region. Called once per region tick before mob AI.
 pub fn tick_all(store: &mut EntityStore, blocks: &impl BlockGetter, day_time: i64, game_time: i64) {
+    if !store.has_villagers() {
+        return;
+    }
     for key in store.keys().to_vec() {
         tick(store, key, blocks, day_time, game_time);
     }

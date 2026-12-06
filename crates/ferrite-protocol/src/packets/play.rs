@@ -3464,10 +3464,446 @@ packet!(OpenSignEditor,61,Clientbound,{location:i64,is_front_text:bool});
 packet!(ServerboundBundleItemSelected,3,Serverbound,{slot:VarInt,selected_index:VarInt});
 packet!(ServerboundChangeDifficulty,4,Serverbound,{difficulty:u8});
 packet!(ServerboundChangeGameMode,5,Serverbound,{mode:VarInt});
+packet!(ServerboundCommandSuggestion,15,Serverbound,{id:VarInt,command:String});
 packet!(ServerboundContainerSlotStateChanged,20,Serverbound,{slot_id:VarInt,container_id:VarInt,new_state:bool});
 packet!(ServerboundLockDifficulty,29,Serverbound,{locked:bool});
 packet!(ServerboundPaddleBoat,35,Serverbound,{left:bool,right:bool});
 packet!(ServerboundTeleportToEntity,64,Serverbound,{target:Uuid});
+
+/// One completion entry in [`CommandSuggestions`].
+#[derive(Debug, Clone, PartialEq)]
+pub struct CommandSuggestionEntry {
+    pub text: String,
+    pub tooltip: Option<PlainText>,
+}
+
+impl Encode for CommandSuggestionEntry {
+    fn encode(&self, out: &mut Vec<u8>) {
+        self.text.encode(out);
+        self.tooltip.encode(out);
+    }
+}
+
+impl Decode for CommandSuggestionEntry {
+    fn decode(buf: &mut &[u8]) -> Result<Self, DecodeError> {
+        Ok(Self {
+            text: String::decode(buf)?,
+            tooltip: Option::<PlainText>::decode(buf)?,
+        })
+    }
+}
+
+/// Vanilla 26.3 `minecraft:command_suggestions` (CB 15): server-side tab completion response.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CommandSuggestions {
+    pub id: VarInt,
+    pub start: VarInt,
+    pub length: VarInt,
+    pub suggestions: Vec<CommandSuggestionEntry>,
+}
+
+impl Encode for CommandSuggestions {
+    fn encode(&self, out: &mut Vec<u8>) {
+        self.id.encode(out);
+        self.start.encode(out);
+        self.length.encode(out);
+        self.suggestions.encode(out);
+    }
+}
+
+impl Decode for CommandSuggestions {
+    fn decode(buf: &mut &[u8]) -> Result<Self, DecodeError> {
+        Ok(Self {
+            id: VarInt::decode(buf)?,
+            start: VarInt::decode(buf)?,
+            length: VarInt::decode(buf)?,
+            suggestions: Vec::<CommandSuggestionEntry>::decode(buf)?,
+        })
+    }
+}
+
+impl Packet for CommandSuggestions {
+    const ID: i32 = 15;
+    const STATE: State = State::Play;
+    const BOUND: Bound = Bound::Clientbound;
+}
+
+/// Vanilla 26.3 `minecraft:explode` (CB 36): explosion center, radius, affected block count,
+/// additive player knockback delta, particle, and sound.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ClientboundExplode {
+    pub x: f64,
+    pub y: f64,
+    pub z: f64,
+    pub radius: f32,
+    pub block_count: i32,
+    pub player_knockback: Option<[f64; 3]>,
+    pub particle_id: VarInt,
+    pub sound_name: String,
+    pub sound_range: Option<f32>,
+}
+
+impl Encode for ClientboundExplode {
+    fn encode(&self, out: &mut Vec<u8>) {
+        self.x.encode(out);
+        self.y.encode(out);
+        self.z.encode(out);
+        self.radius.encode(out);
+        self.block_count.encode(out);
+        match self.player_knockback {
+            Some([kx, ky, kz]) => {
+                true.encode(out);
+                kx.encode(out);
+                ky.encode(out);
+                kz.encode(out);
+            }
+            None => false.encode(out),
+        }
+        self.particle_id.encode(out);
+        // Holder<SoundEvent>: 0 = direct inline SoundEvent (location + optional fixed range).
+        VarInt(0).encode(out);
+        self.sound_name.encode(out);
+        self.sound_range.encode(out);
+        // WeightedList<ExplosionParticleInfo>: empty list (0 entries).
+        VarInt(0).encode(out);
+    }
+}
+
+impl Decode for ClientboundExplode {
+    fn decode(buf: &mut &[u8]) -> Result<Self, DecodeError> {
+        let x = f64::decode(buf)?;
+        let y = f64::decode(buf)?;
+        let z = f64::decode(buf)?;
+        let radius = f32::decode(buf)?;
+        let block_count = i32::decode(buf)?;
+        let player_knockback = if bool::decode(buf)? {
+            Some([f64::decode(buf)?, f64::decode(buf)?, f64::decode(buf)?])
+        } else {
+            None
+        };
+        let particle_id = VarInt::decode(buf)?;
+        let holder = VarInt::decode(buf)?.0;
+        if holder != 0 {
+            return Err(DecodeError::Invalid("expected direct sound holder"));
+        }
+        let sound_name = String::decode(buf)?;
+        let sound_range = Option::<f32>::decode(buf)?;
+        let _block_particles = VarInt::decode(buf)?.0;
+        Ok(Self {
+            x,
+            y,
+            z,
+            radius,
+            block_count,
+            player_knockback,
+            particle_id,
+            sound_name,
+            sound_range,
+        })
+    }
+}
+
+impl Packet for ClientboundExplode {
+    const ID: i32 = 36;
+    const STATE: State = State::Play;
+    const BOUND: Bound = Bound::Clientbound;
+}
+
+/// `minecraft:ping` (id 62, clientbound): play-phase ping probe.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ClientboundPing {
+    pub id: i32,
+}
+impl Encode for ClientboundPing {
+    fn encode(&self, out: &mut Vec<u8>) {
+        self.id.encode(out);
+    }
+}
+impl Decode for ClientboundPing {
+    fn decode(buf: &mut &[u8]) -> Result<Self, DecodeError> {
+        Ok(Self {
+            id: i32::decode(buf)?,
+        })
+    }
+}
+impl Packet for ClientboundPing {
+    const ID: i32 = 62;
+    const STATE: State = State::Play;
+    const BOUND: Bound = Bound::Clientbound;
+}
+
+/// `minecraft:pong` (id 45, serverbound): reply to `ClientboundPing`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ServerboundPong {
+    pub id: i32,
+}
+impl Encode for ServerboundPong {
+    fn encode(&self, out: &mut Vec<u8>) {
+        self.id.encode(out);
+    }
+}
+impl Decode for ServerboundPong {
+    fn decode(buf: &mut &[u8]) -> Result<Self, DecodeError> {
+        Ok(Self {
+            id: i32::decode(buf)?,
+        })
+    }
+}
+impl Packet for ServerboundPong {
+    const ID: i32 = 45;
+    const STATE: State = State::Play;
+    const BOUND: Bound = Bound::Serverbound;
+}
+
+/// `minecraft:ping_request` (id 38, serverbound): play-phase debug RTT ping.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PlayPingRequest {
+    pub time: i64,
+}
+impl Encode for PlayPingRequest {
+    fn encode(&self, out: &mut Vec<u8>) {
+        self.time.encode(out);
+    }
+}
+impl Decode for PlayPingRequest {
+    fn decode(buf: &mut &[u8]) -> Result<Self, DecodeError> {
+        Ok(Self {
+            time: i64::decode(buf)?,
+        })
+    }
+}
+impl Packet for PlayPingRequest {
+    const ID: i32 = 38;
+    const STATE: State = State::Play;
+    const BOUND: Bound = Bound::Serverbound;
+}
+
+/// `minecraft:pong_response` (id 63, clientbound): reply to `PlayPingRequest`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PlayPongResponse {
+    pub time: i64,
+}
+impl Encode for PlayPongResponse {
+    fn encode(&self, out: &mut Vec<u8>) {
+        self.time.encode(out);
+    }
+}
+impl Decode for PlayPongResponse {
+    fn decode(buf: &mut &[u8]) -> Result<Self, DecodeError> {
+        Ok(Self {
+            time: i64::decode(buf)?,
+        })
+    }
+}
+impl Packet for PlayPongResponse {
+    const ID: i32 = 63;
+    const STATE: State = State::Play;
+    const BOUND: Bound = Bound::Clientbound;
+}
+
+/// `minecraft:damage_event` (id 25, clientbound): directional entity hurt camera tilt & particles.
+#[derive(Debug, Clone, PartialEq)]
+pub struct DamageEvent {
+    pub entity_id: VarInt,
+    pub source_type: VarInt,
+    pub source_cause_id: VarInt,
+    pub source_direct_id: VarInt,
+    pub source_position: Option<[f64; 3]>,
+}
+impl Encode for DamageEvent {
+    fn encode(&self, out: &mut Vec<u8>) {
+        self.entity_id.encode(out);
+        self.source_type.encode(out);
+        self.source_cause_id.encode(out);
+        self.source_direct_id.encode(out);
+        match self.source_position {
+            Some([x, y, z]) => {
+                true.encode(out);
+                x.encode(out);
+                y.encode(out);
+                z.encode(out);
+            }
+            None => false.encode(out),
+        }
+    }
+}
+impl Decode for DamageEvent {
+    fn decode(buf: &mut &[u8]) -> Result<Self, DecodeError> {
+        let entity_id = VarInt::decode(buf)?;
+        let source_type = VarInt::decode(buf)?;
+        let source_cause_id = VarInt::decode(buf)?;
+        let source_direct_id = VarInt::decode(buf)?;
+        let has_pos = bool::decode(buf)?;
+        let source_position = if has_pos {
+            Some([f64::decode(buf)?, f64::decode(buf)?, f64::decode(buf)?])
+        } else {
+            None
+        };
+        Ok(Self {
+            entity_id,
+            source_type,
+            source_cause_id,
+            source_direct_id,
+            source_position,
+        })
+    }
+}
+impl Packet for DamageEvent {
+    const ID: i32 = 25;
+    const STATE: State = State::Play;
+    const BOUND: Bound = Bound::Clientbound;
+}
+
+/// `minecraft:swing_animation` (id 123, clientbound): weapon swing animation with duration/type.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SwingAnimation {
+    pub entity_id: VarInt,
+    pub hand: VarInt,
+    pub animation_type: VarInt,
+    pub duration: VarInt,
+}
+impl Encode for SwingAnimation {
+    fn encode(&self, out: &mut Vec<u8>) {
+        self.entity_id.encode(out);
+        self.hand.encode(out);
+        self.animation_type.encode(out);
+        self.duration.encode(out);
+    }
+}
+impl Decode for SwingAnimation {
+    fn decode(buf: &mut &[u8]) -> Result<Self, DecodeError> {
+        Ok(Self {
+            entity_id: VarInt::decode(buf)?,
+            hand: VarInt::decode(buf)?,
+            animation_type: VarInt::decode(buf)?,
+            duration: VarInt::decode(buf)?,
+        })
+    }
+}
+impl Packet for SwingAnimation {
+    const ID: i32 = 123;
+    const STATE: State = State::Play;
+    const BOUND: Bound = Bound::Clientbound;
+}
+
+/// `minecraft:player_look_at` (id 72, clientbound): forces camera orientation to a block or entity.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PlayerLookAt {
+    pub from_anchor: VarInt,
+    pub x: f64,
+    pub y: f64,
+    pub z: f64,
+    pub at_entity: Option<(VarInt, VarInt)>,
+}
+impl Encode for PlayerLookAt {
+    fn encode(&self, out: &mut Vec<u8>) {
+        self.from_anchor.encode(out);
+        self.x.encode(out);
+        self.y.encode(out);
+        self.z.encode(out);
+        match self.at_entity {
+            Some((entity_id, to_anchor)) => {
+                true.encode(out);
+                entity_id.encode(out);
+                to_anchor.encode(out);
+            }
+            None => false.encode(out),
+        }
+    }
+}
+impl Decode for PlayerLookAt {
+    fn decode(buf: &mut &[u8]) -> Result<Self, DecodeError> {
+        let from_anchor = VarInt::decode(buf)?;
+        let x = f64::decode(buf)?;
+        let y = f64::decode(buf)?;
+        let z = f64::decode(buf)?;
+        let has_entity = bool::decode(buf)?;
+        let at_entity = if has_entity {
+            Some((VarInt::decode(buf)?, VarInt::decode(buf)?))
+        } else {
+            None
+        };
+        Ok(Self {
+            from_anchor,
+            x,
+            y,
+            z,
+            at_entity,
+        })
+    }
+}
+impl Packet for PlayerLookAt {
+    const ID: i32 = 72;
+    const STATE: State = State::Play;
+    const BOUND: Bound = Bound::Clientbound;
+}
+
+/// `minecraft:game_rule_values` (id 40, clientbound): syncs modified/initial gamerule values.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GameRuleValues {
+    pub values: Vec<(String, String)>,
+}
+impl Encode for GameRuleValues {
+    fn encode(&self, out: &mut Vec<u8>) {
+        encode_string_pairs(&self.values, out);
+    }
+}
+impl Decode for GameRuleValues {
+    fn decode(buf: &mut &[u8]) -> Result<Self, DecodeError> {
+        Ok(Self {
+            values: decode_string_pairs(buf)?,
+        })
+    }
+}
+impl Packet for GameRuleValues {
+    const ID: i32 = 40;
+    const STATE: State = State::Play;
+    const BOUND: Bound = Bound::Clientbound;
+}
+
+/// `minecraft:set_game_rule` (id 58, serverbound): operator request to change gamerules.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SetGameRule {
+    pub entries: Vec<(String, String)>,
+}
+impl Encode for SetGameRule {
+    fn encode(&self, out: &mut Vec<u8>) {
+        encode_string_pairs(&self.entries, out);
+    }
+}
+impl Decode for SetGameRule {
+    fn decode(buf: &mut &[u8]) -> Result<Self, DecodeError> {
+        Ok(Self {
+            entries: decode_string_pairs(buf)?,
+        })
+    }
+}
+impl Packet for SetGameRule {
+    const ID: i32 = 58;
+    const STATE: State = State::Play;
+    const BOUND: Bound = Bound::Serverbound;
+}
+
+fn encode_string_pairs(pairs: &[(String, String)], out: &mut Vec<u8>) {
+    VarInt(pairs.len() as i32).encode(out);
+    for (k, v) in pairs {
+        k.encode(out);
+        v.encode(out);
+    }
+}
+
+fn decode_string_pairs(buf: &mut &[u8]) -> Result<Vec<(String, String)>, DecodeError> {
+    let count = usize::try_from(VarInt::decode(buf)?.0)
+        .map_err(|_| DecodeError::Invalid("negative list length"))?;
+    if count > 4096 {
+        return Err(DecodeError::Invalid("gamerule list too long"));
+    }
+    let mut out = Vec::with_capacity(count);
+    for _ in 0..count {
+        out.push((String::decode(buf)?, String::decode(buf)?));
+    }
+    Ok(out)
+}
 /// `minecraft:client_tick_end` (id 13, serverbound): marks end of client tick.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ServerboundClientTickEnd;
@@ -4131,6 +4567,97 @@ mod refusal_tests {
                 placement_priority: VarInt(2),
             },
             ServerboundSetJigsawBlock
+        );
+        check_rt!(
+            ServerboundCommandSuggestion {
+                id: VarInt(7),
+                command: "/tp ".into(),
+            },
+            ServerboundCommandSuggestion
+        );
+        check_rt!(
+            CommandSuggestions {
+                id: VarInt(7),
+                start: VarInt(4),
+                length: VarInt(0),
+                suggestions: vec![CommandSuggestionEntry {
+                    text: "Alex".into(),
+                    tooltip: Some(PlainText("Player".into())),
+                }],
+            },
+            CommandSuggestions
+        );
+        check_rt!(
+            ClientboundExplode {
+                x: 10.5,
+                y: 64.0,
+                z: -3.25,
+                radius: 4.0,
+                block_count: 12,
+                player_knockback: Some([0.5, 0.4, -0.25]),
+                particle_id: VarInt(22),
+                sound_name: "minecraft:entity.generic.explode".into(),
+                sound_range: None,
+            },
+            ClientboundExplode
+        );
+        check_rt!(ClientboundPing { id: 42 }, ClientboundPing);
+        check_rt!(ServerboundPong { id: 42 }, ServerboundPong);
+        check_rt!(
+            PlayPingRequest {
+                time: 1_700_000_000_123
+            },
+            PlayPingRequest
+        );
+        check_rt!(
+            PlayPongResponse {
+                time: 1_700_000_000_123
+            },
+            PlayPongResponse
+        );
+        check_rt!(
+            DamageEvent {
+                entity_id: VarInt(9),
+                source_type: VarInt(3),
+                source_cause_id: VarInt(0),
+                source_direct_id: VarInt(12),
+                source_position: Some([1.5, 64.0, -2.5]),
+            },
+            DamageEvent
+        );
+        check_rt!(
+            SwingAnimation {
+                entity_id: VarInt(9),
+                hand: VarInt(0),
+                animation_type: VarInt(1),
+                duration: VarInt(6),
+            },
+            SwingAnimation
+        );
+        check_rt!(
+            PlayerLookAt {
+                from_anchor: VarInt(1),
+                x: 10.0,
+                y: 65.5,
+                z: -4.0,
+                at_entity: Some((VarInt(9), VarInt(1))),
+            },
+            PlayerLookAt
+        );
+        check_rt!(
+            GameRuleValues {
+                values: vec![
+                    ("minecraft:keep_inventory".into(), "true".into()),
+                    ("minecraft:random_tick_speed".into(), "3".into()),
+                ],
+            },
+            GameRuleValues
+        );
+        check_rt!(
+            SetGameRule {
+                entries: vec![("minecraft:keep_inventory".into(), "true".into())],
+            },
+            SetGameRule
         );
     }
 }

@@ -1836,6 +1836,12 @@ fn place_overworld_biome_features(
     pal: &DecorationPalette,
     exact_lakes: bool,
 ) {
+    // When exact vanilla biome features are active, huge mushrooms, desert wells, and surface
+    // lakes are all placed by `rust_ore_features`; skip the synthetic fallbacks to avoid duplicates.
+    if exact_lakes {
+        return;
+    }
+
     let short = biome_name.strip_prefix("minecraft:").unwrap_or(biome_name);
 
     // 1. Mushroom Fields: huge red & brown mushrooms on mycelium.
@@ -1974,10 +1980,6 @@ fn place_overworld_biome_features(
             );
             return;
         }
-    }
-
-    if exact_lakes {
-        return;
     }
 
     // 3. Occasional natural surface water or lava pond (3x3 basin safely inside 5..=10).

@@ -25,6 +25,14 @@ pub(super) struct TemplatePiece {
     pub(super) ruined_portal: bool,
     /// `RuinedPortalPiece` overgrown property (jungle/swamp setups).
     pub(super) overgrown: bool,
+    /// `RuinedPortalPiece` cold property (coldEnoughToSnow when `can_be_cold` is set).
+    pub(super) cold: bool,
+    /// `RuinedPortalPiece` vines property (`ruined_portal_jungle` / `ruined_portal_swamp`).
+    pub(super) vines: bool,
+    /// `RuinedPortalPiece` blackstone property (`ruined_portal_nether`).
+    pub(super) replace_with_blackstone: bool,
+    /// Placement is `in_nether` (suppresses random lava -> magma_block conversion).
+    pub(super) in_nether: bool,
     /// Position of the structure id among `surface_structures` (registry order), for the
     /// feature-seeded post-process random.
     pub(super) feature_index: i64,
@@ -192,6 +200,10 @@ impl RustGenerator {
             air_pocket: false,
             ruined_portal: false,
             overgrown: false,
+            cold: false,
+            vines: false,
+            replace_with_blackstone: false,
+            in_nether: false,
             feature_index: 0,
         })
     }
@@ -222,6 +234,9 @@ impl RustGenerator {
             weight: f32,
             mossiness: f32,
             overgrown: bool,
+            can_be_cold: bool,
+            vines: bool,
+            replace_with_blackstone: bool,
         }
         let short = id.strip_prefix("minecraft:").unwrap_or(id);
         let json = self.assembly.structure_json(short)?;
@@ -237,6 +252,9 @@ impl RustGenerator {
                 weight: s["weight"].as_f64().unwrap_or(1.0) as f32,
                 mossiness: s["mossiness"].as_f64().unwrap_or(0.0) as f32,
                 overgrown: s["overgrown"].as_bool().unwrap_or(false),
+                can_be_cold: s["can_be_cold"].as_bool().unwrap_or(false),
+                vines: s["vines"].as_bool().unwrap_or(false),
+                replace_with_blackstone: s["replace_with_blackstone"].as_bool().unwrap_or(false),
             })
             .collect();
         let mut random = Legacy::large_feature_seed(self.seed as i64, cx, cz);
@@ -335,6 +353,16 @@ impl RustGenerator {
         let projected = found.unwrap_or(y);
         let origin = [base[0], projected, base[2]];
         let bounds = template_box(size, origin, rotation, mirror, pivot);
+        let in_nether = dimension == Dimension::Nether || setup.placement == "in_nether";
+        let cold = setup.can_be_cold
+            && !in_nether
+            && is_cold_portal_biome(
+                &self.biome_name_of(
+                    self.generator_for(dimension)
+                        .biome_id_at(origin[0], origin[1], origin[2]),
+                ),
+                origin[1],
+            );
         Some(TemplatePiece {
             location: template,
             origin,
@@ -348,6 +376,10 @@ impl RustGenerator {
             air_pocket,
             ruined_portal: true,
             overgrown: setup.overgrown,
+            cold,
+            vines: setup.vines,
+            replace_with_blackstone: setup.replace_with_blackstone,
+            in_nether,
             feature_index: match short {
                 "ruined_portal" => 28,
                 "ruined_portal_desert" => 29,
@@ -603,6 +635,10 @@ impl RustGenerator {
                 air_pocket: false,
                 ruined_portal: false,
                 overgrown: false,
+                cold: false,
+                vines: false,
+                replace_with_blackstone: false,
+                in_nether: false,
                 feature_index: 0,
             });
         }
@@ -672,6 +708,10 @@ impl RustGenerator {
             air_pocket: false,
             ruined_portal: false,
             overgrown: false,
+            cold: false,
+            vines: false,
+            replace_with_blackstone: false,
+            in_nether: false,
             feature_index: 0,
         })
     }
@@ -708,6 +748,10 @@ impl RustGenerator {
                 air_pocket: false,
                 ruined_portal: false,
                 overgrown: false,
+                cold: false,
+                vines: false,
+                replace_with_blackstone: false,
+                in_nether: false,
                 feature_index: 0,
             })
         };
@@ -834,43 +878,117 @@ pub(super) fn age_block(state: u16, mossiness: f32, x: i32, y: i32, z: i32) -> u
     }
 }
 
-/// `RuinedPortalPiece`'s `RuleProcessor` (gold gone 30%, lava to magma/netherrack, netherrack
-/// to magma 7% when not cold). Each rule tests the position-seeded random, matching vanilla's
-/// short-circuiting so only a matching block draws.
+/// `RuinedPortalPiece`'s `RuleProcessor` + optional `blackstone` swap for nether portals:
+/// gold gone 30%, lava to magma (unless `in_nether`), netherrack to magma 7% when not `cold`.
+#[cfg(test)]
 pub(super) fn apply_rules(state: u16, ocean_floor: bool, x: i32, y: i32, z: i32) -> u16 {
+    apply_rules_with(state, ocean_floor, false, false, false, x, y, z)
+}
+
+/// Full parameterised `RuinedPortalPiece` processor respecting `cold`, `replace_with_blackstone`,
+/// and `in_nether`.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn apply_rules_with(
+    state: u16,
+    ocean_floor: bool,
+    cold: bool,
+    replace_with_blackstone: bool,
+    in_nether: bool,
+    x: i32,
+    y: i32,
+    z: i32,
+) -> u16 {
     use ferrite_worldgen::random::{LegacyRandom, get_seed};
 
-    let Some((name, _)) = ferrite_data::blocks::state(state) else {
+    let Some((name, props)) = ferrite_data::blocks::state(state) else {
         return state;
     };
     let short = name.strip_prefix("minecraft:").unwrap_or(name);
     let default = |target: &str| ferrite_data::blocks::default_state(target).unwrap_or(state);
+    let mut state_after_blackstone = state;
+    let mut effective_short = short;
+    if replace_with_blackstone {
+        let replacement = match short {
+            "stone" | "cobblestone" => Some("minecraft:blackstone"),
+            "stone_bricks" | "mossy_stone_bricks" | "cracked_stone_bricks" => {
+                Some("minecraft:polished_blackstone_bricks")
+            }
+            "chiseled_stone_bricks" => Some("minecraft:chiseled_polished_blackstone"),
+            "stone_brick_stairs" => Some("minecraft:polished_blackstone_brick_stairs"),
+            "stone_brick_slab" | "mossy_stone_brick_slab" => {
+                Some("minecraft:polished_blackstone_brick_slab")
+            }
+            "stone_slab" | "smooth_stone_slab" => Some("minecraft:blackstone_slab"),
+            "stone_brick_wall" | "mossy_stone_brick_wall" => {
+                Some("minecraft:polished_blackstone_brick_wall")
+            }
+            "iron_bars" => Some("minecraft:gilded_blackstone"),
+            _ => None,
+        };
+        if let Some(target) = replacement {
+            state_after_blackstone = if props.is_empty() || target == "minecraft:gilded_blackstone"
+            {
+                default(target)
+            } else {
+                ferrite_data::blocks::state_id(target, props).unwrap_or_else(|| default(target))
+            };
+            effective_short = target.strip_prefix("minecraft:").unwrap_or(target);
+        }
+    }
     let mut random = LegacyRandom::new(get_seed(x, y, z));
     let mut next_float = || random.next(24) as f32 / (1u32 << 24) as f32;
-    match short {
+    match effective_short {
         "gold_block" => {
             if next_float() < 0.3 {
                 default("minecraft:air")
             } else {
-                state
+                state_after_blackstone
             }
         }
         "lava" => {
-            if ocean_floor || next_float() < 0.2 {
+            if !in_nether && (ocean_floor || next_float() < 0.2) {
                 default("minecraft:magma_block")
             } else {
-                state
+                state_after_blackstone
             }
         }
         "netherrack" => {
-            if next_float() < 0.07 {
+            if !cold && next_float() < 0.07 {
                 default("minecraft:magma_block")
             } else {
-                state
+                state_after_blackstone
             }
         }
-        _ => state,
+        _ => state_after_blackstone,
     }
+}
+
+fn is_cold_portal_biome(biome: &str, y: i32) -> bool {
+    let short = biome.strip_prefix("minecraft:").unwrap_or(biome);
+    matches!(
+        short,
+        "snowy_plains"
+            | "ice_spikes"
+            | "snowy_taiga"
+            | "snowy_beach"
+            | "snowy_slopes"
+            | "grove"
+            | "jagged_peaks"
+            | "frozen_peaks"
+            | "frozen_ocean"
+            | "deep_frozen_ocean"
+            | "frozen_river"
+    ) || (y >= 160
+        && matches!(
+            short,
+            "windswept_hills"
+                | "windswept_gravelly_hills"
+                | "windswept_forest"
+                | "old_growth_pine_taiga"
+                | "old_growth_spruce_taiga"
+                | "taiga"
+                | "stony_shore"
+        ))
 }
 
 /// The chunk that holds `BoundingBox.getCenter()` of a ruined portal piece: the only chunk whose
@@ -1005,7 +1123,7 @@ pub(super) fn spread_ruined_portal<F, G>(
                  y: i32,
                  z: i32| {
         if replaceable(blocks, x, y, z) {
-            let state = if random.next_f32() < 0.07 {
+            let state = if !piece.cold && random.next_f32() < 0.07 {
                 magma
             } else {
                 netherrack
@@ -1068,6 +1186,48 @@ pub(super) fn spread_ruined_portal<F, G>(
         for z in z0 + 1..z1 {
             if get(blocks, x, y0, z) == netherrack {
                 drip(blocks, &mut random, x, y0 - 1, z);
+            }
+        }
+    }
+
+    if piece.vines {
+        let min_vx = x0.min(x1);
+        let max_vx = x0.max(x1);
+        let min_vz = z0.min(z1);
+        let max_vz = z0.max(z1);
+        let [_, py0, _, _, py1, _] = piece.bounds;
+        for x in min_vx..=max_vx {
+            for z in min_vz..=max_vz {
+                for y in py0..=py1 {
+                    if get(blocks, x, y, z) != air {
+                        continue;
+                    }
+                    let face = [
+                        ("north", 0, -1),
+                        ("south", 0, 1),
+                        ("west", -1, 0),
+                        ("east", 1, 0),
+                    ]
+                    .into_iter()
+                    .find(|&(_, dx, dz)| {
+                        let st = get(blocks, x + dx, y, z + dz);
+                        st != air && ferrite_data::block_props::get(st).full_collision
+                    });
+                    if let Some((side, _, _)) = face
+                        && random.next_f32() < 0.25
+                        && let Some(vine) =
+                            ferrite_data::blocks::state_id("minecraft:vine", &[(side, "true")])
+                    {
+                        let len = random.next_i32_bound(4) + 1;
+                        for dy in 0..len {
+                            let vy = y - dy;
+                            if vy < min_y || get(blocks, x, vy, z) != air {
+                                break;
+                            }
+                            set(blocks, x, vy, z, vine);
+                        }
+                    }
+                }
             }
         }
     }
@@ -1169,8 +1329,69 @@ mod tests {
             air_pocket: false,
             ruined_portal: true,
             overgrown: false,
+            cold: false,
+            vines: false,
+            replace_with_blackstone: false,
+            in_nether: false,
             feature_index: 33,
         }
+    }
+
+    #[test]
+    fn ruined_portal_cold_blackstone_and_nether_rules_apply() {
+        use super::apply_rules_with;
+        assert_eq!(
+            name(apply_rules_with(
+                state("minecraft:lava"),
+                false,
+                false,
+                true,
+                true,
+                27,
+                42,
+                18
+            )),
+            "minecraft:lava"
+        );
+        assert_eq!(
+            name(apply_rules_with(
+                state("minecraft:stone_bricks"),
+                false,
+                false,
+                true,
+                true,
+                10,
+                50,
+                10
+            )),
+            "minecraft:polished_blackstone_bricks"
+        );
+        assert_eq!(
+            name(apply_rules_with(
+                state("minecraft:iron_bars"),
+                false,
+                false,
+                true,
+                true,
+                10,
+                50,
+                10
+            )),
+            "minecraft:gilded_blackstone"
+        );
+        assert_eq!(
+            name(apply_rules_with(
+                state("minecraft:netherrack"),
+                false,
+                true,
+                false,
+                false,
+                27,
+                41,
+                17
+            )),
+            "minecraft:netherrack"
+        );
     }
 
     /// Runs the spread over flat stone with the surface at `y = 37` and returns the chunk.

@@ -1690,22 +1690,37 @@ impl Menu {
     }
 
     fn update_loom(&mut self) {
+        use ferrite_item::{Component, component_ids};
+        use ferrite_nbt::{Compound, List, Tag};
         self.result = ItemStack::empty();
         let banner = &self.container[0];
         let dye = &self.container[1];
-        if !banner.is_empty() && !dye.is_empty() {
-            let color = dye.name().and_then(|name| {
+        let pattern_item = &self.container[2];
+        let selectable = loom_selectable_patterns(pattern_item);
+        if !banner.is_empty()
+            && !dye.is_empty()
+            && let Some(&pattern_id) = selectable.get(self.loom_pattern)
+            && let Some(color) = dye.name().and_then(|name| {
                 name.strip_prefix("minecraft:")
                     .and_then(|name| name.strip_suffix("_dye"))
-            });
-            if let Some(color) = color {
-                let target = format!("minecraft:{color}_banner");
-                if banner.name() != Some(target.as_str())
-                    && let Some(mut out) = ItemStack::from_name(&target)
-                {
-                    out.components = banner.components.clone();
-                    self.result = out;
-                }
+            })
+        {
+            let mut layers = match banner.effective_component(component_ids::BANNER_PATTERNS) {
+                Some(Component::Opaque(Tag::List(List::Compound(layers)))) => layers,
+                _ => Vec::new(),
+            };
+            // Vanilla `LoomMenu.MAX_BANNER_LAYERS = 6`.
+            if layers.len() < 6 {
+                let mut layer = Compound::new();
+                layer.insert("pattern".into(), Tag::String(pattern_id.to_owned()));
+                layer.insert("color".into(), Tag::String(color.to_owned()));
+                layers.push(layer);
+                let mut out = banner.copy_with_count(1);
+                out.components.insert(
+                    component_ids::BANNER_PATTERNS,
+                    Component::Opaque(Tag::List(List::Compound(layers))),
+                );
+                self.result = out;
             }
         }
         self.sync_data();
@@ -2457,14 +2472,12 @@ impl Menu {
                     self.container[0] = normalize(left);
                     self.result = ItemStack::empty();
                 }
-                MenuKind::Smithing | MenuKind::Loom => {
-                    if self.kind == MenuKind::Smithing
-                        && let Some(id) = p.crafter.smithing_recipe_id(
-                            &self.container[0],
-                            &self.container[1],
-                            &self.container[2],
-                        )
-                    {
+                MenuKind::Smithing => {
+                    if let Some(id) = p.crafter.smithing_recipe_id(
+                        &self.container[0],
+                        &self.container[1],
+                        &self.container[2],
+                    ) {
                         p.crafted.push(id);
                     }
                     for cell in self.container.iter_mut().take(3) {
@@ -2473,6 +2486,17 @@ impl Menu {
                         *cell = normalize(left);
                     }
                     self.result = ItemStack::empty();
+                }
+                MenuKind::Loom => {
+                    // Vanilla `LoomMenu`: only consumes banner (slot 0) and dye (slot 1);
+                    // the banner pattern item in slot 2 is reusable.
+                    for cell in self.container.iter_mut().take(2) {
+                        let mut left = cell.clone();
+                        left.count -= 1;
+                        *cell = normalize(left);
+                    }
+                    self.result = ItemStack::empty();
+                    self.update_loom();
                 }
                 MenuKind::Cartography => {
                     for cell in self.container.iter_mut().take(2) {
@@ -3156,6 +3180,16 @@ impl Menu {
                 }
             }
         }
+        // Vanilla `LoomMenu.removed`: returns banner, dye, and pattern item to the player.
+        if self.kind == MenuKind::Loom {
+            self.result = ItemStack::empty();
+            for cell in self.container.iter_mut().take(3) {
+                let stack = std::mem::take(cell);
+                if let Some(rest) = p.inventory.place_back(stack) {
+                    p.drop(rest);
+                }
+            }
+        }
         // Vanilla `MerchantMenu.removed` returns both input stacks to the player.
         if self.kind == MenuKind::Merchant {
             self.result = ItemStack::empty();
@@ -3310,8 +3344,11 @@ impl Menu {
                 None
             }
             MenuKind::Loom => {
-                self.loom_pattern = if button < 0 { 0 } else { button as usize };
-                self.update_loom();
+                let selectable = loom_selectable_patterns(&self.container[2]);
+                if button >= 0 && (button as usize) < selectable.len() {
+                    self.loom_pattern = button as usize;
+                    self.update_loom();
+                }
                 None
             }
             _ => None,
@@ -3657,4 +3694,80 @@ fn enchantable(stack: &ItemStack) -> bool {
         Some(Component::Enchantments(e)) if !e.is_empty()
     );
     has && !enchanted
+}
+
+/// Vanilla 26.3 `#minecraft:no_item_required` banner patterns available in the Loom without a
+/// pattern item (32 base patterns, in `LoomMenu` display order).
+const LOOM_BASE_PATTERNS: [&str; 32] = [
+    "minecraft:square_bottom_left",
+    "minecraft:square_bottom_right",
+    "minecraft:square_top_left",
+    "minecraft:square_top_right",
+    "minecraft:stripe_bottom",
+    "minecraft:stripe_top",
+    "minecraft:stripe_left",
+    "minecraft:stripe_right",
+    "minecraft:stripe_center",
+    "minecraft:stripe_middle",
+    "minecraft:stripe_downright",
+    "minecraft:stripe_downleft",
+    "minecraft:small_stripes",
+    "minecraft:cross",
+    "minecraft:straight_cross",
+    "minecraft:triangle_bottom",
+    "minecraft:triangle_top",
+    "minecraft:triangles_bottom",
+    "minecraft:triangles_top",
+    "minecraft:diagonal_left",
+    "minecraft:diagonal_up_right",
+    "minecraft:diagonal_up_left",
+    "minecraft:diagonal_right",
+    "minecraft:circle",
+    "minecraft:rhombus",
+    "minecraft:half_vertical",
+    "minecraft:half_horizontal",
+    "minecraft:half_vertical_right",
+    "minecraft:half_horizontal_bottom",
+    "minecraft:border",
+    "minecraft:gradient",
+    "minecraft:gradient_up",
+];
+
+fn loom_pattern_from_item(item: &ItemStack) -> Option<&'static str> {
+    let short = item.name()?.strip_prefix("minecraft:")?;
+    Some(match short {
+        "bordure_indented_banner_pattern" => "minecraft:curly_border",
+        "creeper_banner_pattern" => "minecraft:creeper",
+        "field_masoned_banner_pattern" => "minecraft:bricks",
+        "flow_banner_pattern" => "minecraft:flow",
+        "flower_banner_pattern" => "minecraft:flower",
+        "globe_banner_pattern" => "minecraft:globe",
+        "guster_banner_pattern" => "minecraft:guster",
+        "mojang_banner_pattern" => "minecraft:mojang",
+        "piglin_banner_pattern" => "minecraft:piglin",
+        "skull_banner_pattern" => "minecraft:skull",
+        _ => return None,
+    })
+}
+
+fn loom_selectable_patterns(pattern_item: &ItemStack) -> &'static [&'static str] {
+    if let Some(pat) = loom_pattern_from_item(pattern_item) {
+        match pat {
+            "minecraft:curly_border" => &["minecraft:curly_border"],
+            "minecraft:creeper" => &["minecraft:creeper"],
+            "minecraft:bricks" => &["minecraft:bricks"],
+            "minecraft:flow" => &["minecraft:flow"],
+            "minecraft:flower" => &["minecraft:flower"],
+            "minecraft:globe" => &["minecraft:globe"],
+            "minecraft:guster" => &["minecraft:guster"],
+            "minecraft:mojang" => &["minecraft:mojang"],
+            "minecraft:piglin" => &["minecraft:piglin"],
+            "minecraft:skull" => &["minecraft:skull"],
+            _ => &[],
+        }
+    } else if pattern_item.is_empty() {
+        &LOOM_BASE_PATTERNS
+    } else {
+        &[]
+    }
 }

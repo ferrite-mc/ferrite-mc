@@ -8,6 +8,7 @@ license.workspace = true
 indexmap = "2"
 thiserror.workspace = true
 flate2.workspace = true
+libdeflater = "1"
 unicode_names2 = "1"
 serde = { workspace = true, optional = true }
 serde-value = { version = "0.7", optional = true }

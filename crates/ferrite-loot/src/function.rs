@@ -223,6 +223,17 @@ pub enum FunctionKind {
     },
     /// Removes the stack.
     Discard,
+    /// Runs a sequence of child functions in order (`minecraft:sequence` or inline array).
+    Sequence(Vec<Function>),
+    /// Merges SNBT/JSON compound fields into `minecraft:custom_data`.
+    SetCustomData(ferrite_nbt::Compound),
+    /// Appends or replaces `minecraft:lore` entries.
+    SetLore { lore: Vec<Tag>, replace: bool },
+    /// Copies NBT paths between `minecraft:custom_data` and context sources.
+    CopyCustomData {
+        source: String,
+        ops: Vec<(String, String, String)>,
+    },
     /// A function this crate passes through untouched, retaining its JSON.
     Opaque {
         /// Vanilla function type.
@@ -291,13 +302,27 @@ pub(crate) fn parse_functions(value: &Value, definitions: &Definitions) -> Vec<F
 }
 
 pub(crate) fn parse(value: &Value, definitions: &Definitions) -> Option<Function> {
+    if let Value::Array(functions) = value {
+        let children = functions
+            .iter()
+            .filter_map(|child| parse(child, definitions))
+            .collect();
+        return Some(Function {
+            conditions: Vec::new(),
+            kind: FunctionKind::Sequence(children),
+        });
+    }
     let object = value.as_object()?;
     let conditions = ["condition", "conditions"]
         .iter()
         .filter_map(|key| object.get(*key))
         .flat_map(|value| condition::parse_list(value, definitions))
         .collect();
-    let kind_name = object.get("type").and_then(Value::as_str).unwrap_or("");
+    let kind_name = object
+        .get("type")
+        .or_else(|| object.get("function"))
+        .and_then(Value::as_str)
+        .unwrap_or("");
     let kind = match kind_name {
         "minecraft:set_count" => FunctionKind::SetCount {
             count: NumberProvider::parse(object.get("count")),
@@ -622,6 +647,64 @@ pub(crate) fn parse(value: &Value, definitions: &Definitions) -> Option<Function
             }
         }
         "minecraft:discard" => FunctionKind::Discard,
+        "minecraft:sequence" => FunctionKind::Sequence(
+            object
+                .get("functions")
+                .and_then(Value::as_array)
+                .map(|arr| {
+                    arr.iter()
+                        .filter_map(|child| parse(child, definitions))
+                        .collect()
+                })
+                .unwrap_or_default(),
+        ),
+        "minecraft:set_custom_data" => {
+            if let Some(Tag::Compound(tag)) = object.get("tag").and_then(json_to_tag) {
+                FunctionKind::SetCustomData(tag)
+            } else {
+                FunctionKind::Opaque {
+                    kind: "minecraft:set_custom_data".to_owned(),
+                    value: value.clone(),
+                }
+            }
+        }
+        "minecraft:set_lore" => {
+            let lore = object
+                .get("lore")
+                .and_then(Value::as_array)
+                .map(|entries| entries.iter().filter_map(json_to_tag).collect::<Vec<_>>())
+                .unwrap_or_default();
+            let replace = object
+                .get("mode")
+                .and_then(Value::as_str)
+                .is_none_or(|m| m == "replace_all");
+            FunctionKind::SetLore { lore, replace }
+        }
+        "minecraft:copy_custom_data" => FunctionKind::CopyCustomData {
+            source: object
+                .get("source")
+                .and_then(|s| s.as_str().or_else(|| s.get("type").and_then(Value::as_str)))
+                .unwrap_or("")
+                .to_owned(),
+            ops: object
+                .get("ops")
+                .and_then(Value::as_array)
+                .map(|arr| {
+                    arr.iter()
+                        .filter_map(|op| {
+                            Some((
+                                op.get("source").and_then(Value::as_str)?.to_owned(),
+                                op.get("target").and_then(Value::as_str)?.to_owned(),
+                                op.get("op")
+                                    .and_then(Value::as_str)
+                                    .unwrap_or("replace")
+                                    .to_owned(),
+                            ))
+                        })
+                        .collect()
+                })
+                .unwrap_or_default(),
+        },
         other => FunctionKind::Opaque {
             kind: other.to_owned(),
             value: value.clone(),
@@ -1263,6 +1346,84 @@ impl FunctionKind {
                 );
             }
             Self::Discard => stack.count = 0,
+            Self::Sequence(children) => {
+                apply(children, stack, context, rng);
+            }
+            Self::SetCustomData(tag) => {
+                let mut custom = match stack.components.remove("minecraft:custom_data") {
+                    Some(Tag::Compound(existing)) => existing,
+                    _ => ferrite_nbt::Compound::new(),
+                };
+                for (k, v) in tag {
+                    custom.insert(k.clone(), v.clone());
+                }
+                stack
+                    .components
+                    .insert("minecraft:custom_data".to_owned(), Tag::Compound(custom));
+            }
+            Self::SetLore { lore, replace } => {
+                let mut existing = if *replace {
+                    Vec::new()
+                } else {
+                    match stack.components.remove("minecraft:lore") {
+                        Some(Tag::List(ferrite_nbt::List::Compound(entries))) => {
+                            entries.into_iter().map(Tag::Compound).collect::<Vec<_>>()
+                        }
+                        Some(Tag::List(ferrite_nbt::List::String(entries))) => {
+                            entries.into_iter().map(Tag::String).collect::<Vec<_>>()
+                        }
+                        _ => Vec::new(),
+                    }
+                };
+                existing.extend(lore.iter().cloned());
+                let all_compounds = existing.iter().all(|t| matches!(t, Tag::Compound(_)));
+                if all_compounds {
+                    let compounds = existing
+                        .into_iter()
+                        .filter_map(|t| match t {
+                            Tag::Compound(c) => Some(c),
+                            _ => None,
+                        })
+                        .collect();
+                    stack.components.insert(
+                        "minecraft:lore".to_owned(),
+                        Tag::List(ferrite_nbt::List::Compound(compounds)),
+                    );
+                } else {
+                    let strings = existing
+                        .into_iter()
+                        .filter_map(|t| match t {
+                            Tag::String(s) => Some(s),
+                            _ => None,
+                        })
+                        .collect();
+                    stack.components.insert(
+                        "minecraft:lore".to_owned(),
+                        Tag::List(ferrite_nbt::List::String(strings)),
+                    );
+                }
+            }
+            Self::CopyCustomData { source, ops } => {
+                if source == "block_entity"
+                    && let Some(Tag::Compound(be_custom)) =
+                        context.block_entity_components.get("minecraft:custom_data")
+                {
+                    let mut custom = match stack.components.remove("minecraft:custom_data") {
+                        Some(Tag::Compound(existing)) => existing,
+                        _ => ferrite_nbt::Compound::new(),
+                    };
+                    for (src_key, dst_key, _) in ops {
+                        if let Some(val) = be_custom.get(src_key) {
+                            custom.insert(dst_key.clone(), val.clone());
+                        }
+                    }
+                    if !custom.is_empty() {
+                        stack
+                            .components
+                            .insert("minecraft:custom_data".to_owned(), Tag::Compound(custom));
+                    }
+                }
+            }
             Self::Opaque { .. } => {}
         }
     }
@@ -1390,5 +1551,52 @@ mod tests {
                 ..LootStack::new("minecraft:stick")
             }
         );
+    }
+
+    #[test]
+    fn sequence_set_custom_data_set_lore_and_copy_custom_data_work() {
+        let defs = crate::Definitions {
+            namespace: "minecraft".to_owned(),
+            predicates: Default::default(),
+            tags: Default::default(),
+            data: std::sync::Arc::new(crate::data::GameData::default()),
+        };
+        let seq = parse(
+            &serde_json::json!([
+                {
+                    "function": "minecraft:set_custom_data",
+                    "tag": { "tier": 2 }
+                },
+                {
+                    "function": "minecraft:set_lore",
+                    "mode": "replace_all",
+                    "lore": ["Relic"]
+                },
+                {
+                    "function": "minecraft:copy_custom_data",
+                    "source": "block_entity",
+                    "ops": [{ "source": "author", "target": "by", "op": "replace" }]
+                }
+            ]),
+            &defs,
+        )
+        .expect("sequence array parses cleanly");
+        let mut be = ferrite_nbt::Compound::new();
+        be.insert("author".into(), Tag::String("Ferrite".into()));
+        let mut ctx = LootContext::default();
+        ctx.block_entity_components
+            .insert("minecraft:custom_data".to_owned(), Tag::Compound(be));
+        let mut stack = LootStack::new("minecraft:diamond_sword");
+        apply(&[seq], &mut stack, &ctx, &mut Fixed(1));
+        assert!(matches!(
+            stack.components.get("minecraft:custom_data"),
+            Some(Tag::Compound(c))
+                if c.get("tier") == Some(&Tag::Int(2))
+                    && c.get("by") == Some(&Tag::String("Ferrite".into()))
+        ));
+        assert!(matches!(
+            stack.components.get("minecraft:lore"),
+            Some(Tag::List(ferrite_nbt::List::String(lines))) if lines == &["Relic".to_owned()]
+        ));
     }
 }

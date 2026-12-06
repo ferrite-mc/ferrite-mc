@@ -605,11 +605,19 @@ impl DensityFunction {
         }
     }
 
-    /// The number of `interpolated` nodes under `self` (see [`Self::pure_outer_interpolated`]).
+    /// The number of `interpolated` nodes under `self` (allocation-free recursive count).
     fn interpolated_count(&self) -> usize {
-        let mut nodes = Vec::new();
-        self.pure_outer_interpolated(&mut nodes);
-        nodes.len()
+        match self {
+            DensityFunction::Interpolated(_) => 1,
+            DensityFunction::Wrapper(inner)
+            | DensityFunction::Mapped { input: inner, .. }
+            | DensityFunction::Clamp { input: inner, .. }
+            | DensityFunction::Cached { input: inner, .. } => inner.interpolated_count(),
+            DensityFunction::Binary { arg1, arg2, .. } => {
+                arg1.interpolated_count() + arg2.interpolated_count()
+            }
+            _ => 0,
+        }
     }
 
     /// Evaluates a pure expression in vanilla's `f32` arithmetic with the pre-order `k`-th
@@ -675,6 +683,257 @@ impl DensityFunction {
                 }
             }
             _ => 0.0,
+        }
+    }
+
+    /// Evaluates a batch of `(xs[i], y, zs[i])` coordinates sharing `y`, writing results to `out`.
+    /// Uses stack-only scratch (`<= 32` columns) and batches `Noise`/`ShiftedNoise` calls onto
+    /// [`NormalNoise::get_batch_xz`] for AVX2 speed while staying bit-identical to [`Self::compute_cached`].
+    pub fn compute_batch_xz(
+        &self,
+        xs: &[i32],
+        y: i32,
+        zs: &[i32],
+        noises: &NoiseMap,
+        cache: &mut EvalCache,
+        out: &mut [f64],
+    ) {
+        let len = xs.len();
+        debug_assert_eq!(len, zs.len());
+        debug_assert_eq!(len, out.len());
+        if len == 0 {
+            return;
+        }
+        if len > 32 {
+            for ((x_ch, z_ch), o_ch) in xs.chunks(32).zip(zs.chunks(32)).zip(out.chunks_mut(32)) {
+                self.compute_batch_xz(x_ch, y, z_ch, noises, cache, o_ch);
+            }
+            return;
+        }
+        match self {
+            DensityFunction::Constant(v) => {
+                out.fill(*v);
+            }
+            DensityFunction::Gradient {
+                axis,
+                from_coordinate,
+                to_coordinate,
+                from_value,
+                to_value,
+            } => {
+                for i in 0..len {
+                    let coord = match axis {
+                        Axis::X => xs[i],
+                        Axis::Y => y,
+                        Axis::Z => zs[i],
+                    };
+                    out[i] = if coord <= *from_coordinate {
+                        *from_value
+                    } else if coord >= *to_coordinate {
+                        *to_value
+                    } else {
+                        let t = (coord - *from_coordinate) as f64
+                            / (*to_coordinate - *from_coordinate) as f64;
+                        from_value + t * (to_value - from_value)
+                    };
+                }
+            }
+            DensityFunction::Cached { id, is_2d, input } if *is_2d => {
+                let cur_gen = cache.generation;
+                let mut all_hit = true;
+                for i in 0..len {
+                    let col = (((xs[i] >> 2) as usize & 7) << 3) | ((zs[i] >> 2) as usize & 7);
+                    let slot_idx = *id * EVAL_CACHE_2D_COLS + col;
+                    if let Some(&(s_gen, cx, cz, val)) = cache.slots_2d.get(slot_idx)
+                        && s_gen == cur_gen
+                        && cx == xs[i]
+                        && cz == zs[i]
+                    {
+                        out[i] = val;
+                    } else {
+                        all_hit = false;
+                        break;
+                    }
+                }
+                if all_hit {
+                    return;
+                }
+                input.compute_batch_xz(xs, y, zs, noises, cache, out);
+                for i in 0..len {
+                    let col = (((xs[i] >> 2) as usize & 7) << 3) | ((zs[i] >> 2) as usize & 7);
+                    let slot_idx = *id * EVAL_CACHE_2D_COLS + col;
+                    if let Some(slot) = cache.slots_2d.get_mut(slot_idx) {
+                        *slot = (cur_gen, xs[i], zs[i], out[i]);
+                    }
+                }
+            }
+            DensityFunction::Wrapper(inner) | DensityFunction::Interpolated(inner) => {
+                inner.compute_batch_xz(xs, y, zs, noises, cache, out);
+            }
+            DensityFunction::Mapped { op, input } => {
+                input.compute_batch_xz(xs, y, zs, noises, cache, out);
+                for v in out.iter_mut() {
+                    let x = *v;
+                    *v = match op {
+                        MappedOp::Abs => x.abs(),
+                        MappedOp::Square => x * x,
+                        MappedOp::Cube => x * x * x,
+                        MappedOp::HalfNegative => {
+                            if x > 0.0 {
+                                x
+                            } else {
+                                x * 0.5
+                            }
+                        }
+                        MappedOp::QuarterNegative => {
+                            if x > 0.0 {
+                                x
+                            } else {
+                                x * 0.25
+                            }
+                        }
+                        MappedOp::Squeeze => {
+                            let c = x.clamp(-1.0, 1.0);
+                            c / 2.0 - c * c * c / 24.0
+                        }
+                        MappedOp::Negate => -x,
+                    };
+                }
+            }
+            DensityFunction::Binary { op, arg1, arg2 } => {
+                arg1.compute_batch_xz(xs, y, zs, noises, cache, out);
+                let mut rhs = [0.0f64; 32];
+                arg2.compute_batch_xz(xs, y, zs, noises, cache, &mut rhs[..len]);
+                for i in 0..len {
+                    let a = out[i];
+                    let b = rhs[i];
+                    out[i] = match op {
+                        BinaryOp::Add => a + b,
+                        BinaryOp::Sub => a - b,
+                        BinaryOp::Mul => a * b,
+                        BinaryOp::Div => {
+                            if b == 0.0 {
+                                0.0
+                            } else {
+                                a / b
+                            }
+                        }
+                        BinaryOp::Min => a.min(b),
+                        BinaryOp::Max => a.max(b),
+                    };
+                }
+            }
+            DensityFunction::Lerp {
+                alpha,
+                first,
+                second,
+            } => {
+                let mut t = [0.0f64; 32];
+                let mut b = [0.0f64; 32];
+                alpha.compute_batch_xz(xs, y, zs, noises, cache, &mut t[..len]);
+                first.compute_batch_xz(xs, y, zs, noises, cache, out);
+                second.compute_batch_xz(xs, y, zs, noises, cache, &mut b[..len]);
+                for i in 0..len {
+                    out[i] += t[i] * (b[i] - out[i]);
+                }
+            }
+            DensityFunction::Clamp { input, min, max } => {
+                input.compute_batch_xz(xs, y, zs, noises, cache, out);
+                for v in out.iter_mut() {
+                    *v = v.clamp(*min, *max);
+                }
+            }
+            DensityFunction::Noise {
+                noise_id,
+                noise,
+                xz_scale,
+                y_scale,
+                shift_x,
+                shift_z,
+            } => {
+                let Some(n) = noise
+                    .as_deref()
+                    .or_else(|| noises.get(noise_id).map(|n| &**n))
+                else {
+                    out.fill(0.0);
+                    return;
+                };
+                let mut nx = [0.0f64; 32];
+                let mut nz = [0.0f64; 32];
+                if let Some(sx) = shift_x {
+                    sx.compute_batch_xz(xs, y, zs, noises, cache, &mut nx[..len]);
+                }
+                if let Some(sz) = shift_z {
+                    sz.compute_batch_xz(xs, y, zs, noises, cache, &mut nz[..len]);
+                }
+                for i in 0..len {
+                    nx[i] += xs[i] as f64 * xz_scale;
+                    nz[i] += zs[i] as f64 * xz_scale;
+                }
+                n.get_batch_xz(&nx[..len], y as f64 * y_scale, &nz[..len], out);
+            }
+            DensityFunction::ShiftedNoise {
+                noise_id,
+                noise,
+                xz_scale,
+                y_scale,
+                shift_x,
+                shift_y,
+                shift_z,
+            } => {
+                let Some(n) = noise
+                    .as_deref()
+                    .or_else(|| noises.get(noise_id).map(|n| &**n))
+                else {
+                    out.fill(0.0);
+                    return;
+                };
+                let mut nx = [0.0f64; 32];
+                let mut nz = [0.0f64; 32];
+                shift_x.compute_batch_xz(xs, y, zs, noises, cache, &mut nx[..len]);
+                shift_z.compute_batch_xz(xs, y, zs, noises, cache, &mut nz[..len]);
+                for i in 0..len {
+                    nx[i] += xs[i] as f64 * xz_scale;
+                    nz[i] += zs[i] as f64 * xz_scale;
+                }
+                if let DensityFunction::Constant(sy) = shift_y.as_ref() {
+                    n.get_batch_xz(&nx[..len], y as f64 * y_scale + sy, &nz[..len], out);
+                } else {
+                    let mut ny = [0.0f64; 32];
+                    shift_y.compute_batch_xz(xs, y, zs, noises, cache, &mut ny[..len]);
+                    let first_y = y as f64 * y_scale + ny[0];
+                    if ny[..len].iter().all(|v| *v == ny[0]) {
+                        n.get_batch_xz(&nx[..len], first_y, &nz[..len], out);
+                    } else {
+                        for i in 0..len {
+                            out[i] = n.get_value(nx[i], y as f64 * y_scale + ny[i], nz[i]);
+                        }
+                    }
+                }
+            }
+            DensityFunction::Slice {
+                axis,
+                coordinate,
+                input,
+            } => match axis {
+                Axis::X => {
+                    let fx = [*coordinate; 32];
+                    input.compute_batch_xz(&fx[..len], y, zs, noises, cache, out);
+                }
+                Axis::Y => {
+                    input.compute_batch_xz(xs, *coordinate, zs, noises, cache, out);
+                }
+                Axis::Z => {
+                    let fz = [*coordinate; 32];
+                    input.compute_batch_xz(xs, y, &fz[..len], noises, cache, out);
+                }
+            },
+            _ => {
+                for i in 0..len {
+                    out[i] =
+                        self.compute_cached(FunctionContext::new(xs[i], y, zs[i]), noises, cache);
+                }
+            }
         }
     }
 
@@ -1388,5 +1647,240 @@ mod tests {
         assert_eq!(tree.eval_outer_multi_f32(&[-0.5, 1.0, 2.0, 3.0], 0), 64.0);
         // toggle >= 0: thickness + max(|ridge a|, |ridge b|) * 1.5.
         assert_eq!(tree.eval_outer_multi_f32(&[0.5, -0.25, -2.0, 1.0], 0), 2.75);
+
+        let prog = OuterProgram::compile(&tree).expect("outer tree must compile to RPN bytecode");
+        assert_eq!(prog.eval(&[-0.5, 1.0, 2.0, 3.0]), 64.0);
+        assert_eq!(prog.eval(&[0.5, -0.25, -2.0, 1.0]), 2.75);
+    }
+
+    #[test]
+    fn compute_batch_xz_matches_scalar_compute_cached() {
+        let mut rng = crate::random::XoroshiroRandom::from_seed(0xA55A_5AA5_1234_5678);
+        let noise = std::sync::Arc::new(crate::noise::NormalNoise::with_base_amplitude(
+            &mut rng,
+            -7,
+            &[1.0, 1.0, 1.0],
+            1.0,
+        ));
+        let mut noises = NoiseMap::new();
+        noises.insert("minecraft:test".to_owned(), noise.clone());
+        let df = DensityFunction::Cached {
+            id: 0,
+            is_2d: true,
+            input: Box::new(DensityFunction::Mapped {
+                op: MappedOp::Squeeze,
+                input: Box::new(DensityFunction::ShiftedNoise {
+                    noise_id: "minecraft:test".to_owned(),
+                    noise: Some(noise),
+                    xz_scale: 0.25,
+                    y_scale: 0.0,
+                    shift_x: Box::new(DensityFunction::Constant(1.5)),
+                    shift_y: Box::new(DensityFunction::Constant(0.0)),
+                    shift_z: Box::new(DensityFunction::Constant(-2.25)),
+                }),
+            }),
+        };
+        let mut xs = [0i32; 16];
+        let mut zs = [0i32; 16];
+        for i in 0..16 {
+            xs[i] = ((i % 4) as i32) * 4 + 32;
+            zs[i] = ((i / 4) as i32) * 4 - 48;
+        }
+        let mut cache_batch = EvalCache::new(1);
+        let mut batch_out = [0.0f64; 16];
+        df.compute_batch_xz(&xs, 64, &zs, &noises, &mut cache_batch, &mut batch_out);
+        let mut cache_scalar = EvalCache::new(1);
+        for i in 0..16 {
+            let scalar = df.compute_cached(
+                FunctionContext::new(xs[i], 64, zs[i]),
+                &noises,
+                &mut cache_scalar,
+            );
+            assert_eq!(batch_out[i].to_bits(), scalar.to_bits(), "lane {i}");
+        }
+    }
+}
+
+/// Flat stack-machine instruction for pure outer expressions around `interpolated` inputs.
+#[derive(Debug, Clone, Copy)]
+enum OuterOp {
+    Const(f32),
+    Input(u8),
+    Mapped(MappedOp),
+    Binary(BinaryOp),
+    JumpIfOutside {
+        min_inclusive: f64,
+        max_exclusive: f64,
+        target: u16,
+    },
+    Jump(u16),
+}
+
+/// Compiled flat RPN bytecode for `eval_outer_multi_f32` expressions, replacing per-block AST
+/// recursion with a branch-skipping stack VM.
+#[derive(Debug, Clone)]
+pub struct OuterProgram {
+    ops: Vec<OuterOp>,
+}
+
+impl OuterProgram {
+    pub fn compile(root: &DensityFunction) -> Option<Self> {
+        let mut ops = Vec::new();
+        let mut input_idx = 0usize;
+        if !Self::emit(root, &mut ops, &mut input_idx) {
+            return None;
+        }
+        Some(Self { ops })
+    }
+
+    fn emit(node: &DensityFunction, ops: &mut Vec<OuterOp>, input_idx: &mut usize) -> bool {
+        match node {
+            DensityFunction::Interpolated(_) => {
+                let Ok(idx) = u8::try_from(*input_idx) else {
+                    return false;
+                };
+                *input_idx += 1;
+                ops.push(OuterOp::Input(idx));
+                true
+            }
+            DensityFunction::Constant(c) => {
+                ops.push(OuterOp::Const(*c as f32));
+                true
+            }
+            DensityFunction::Wrapper(inner) => Self::emit(inner, ops, input_idx),
+            DensityFunction::Mapped { op, input } => {
+                if !Self::emit(input, ops, input_idx) {
+                    return false;
+                }
+                ops.push(OuterOp::Mapped(*op));
+                true
+            }
+            DensityFunction::Binary { op, arg1, arg2 } => {
+                if !Self::emit(arg1, ops, input_idx) || !Self::emit(arg2, ops, input_idx) {
+                    return false;
+                }
+                ops.push(OuterOp::Binary(*op));
+                true
+            }
+            DensityFunction::RangeChoice {
+                input,
+                min_inclusive,
+                max_exclusive,
+                when_in_range,
+                when_out_of_range,
+            } => {
+                if !Self::emit(input, ops, input_idx) {
+                    return false;
+                }
+                let jcc_idx = ops.len();
+                ops.push(OuterOp::JumpIfOutside {
+                    min_inclusive: *min_inclusive,
+                    max_exclusive: *max_exclusive,
+                    target: 0,
+                });
+                if !Self::emit(when_in_range, ops, input_idx) {
+                    return false;
+                }
+                let jmp_idx = ops.len();
+                ops.push(OuterOp::Jump(0));
+                let Ok(out_start) = u16::try_from(ops.len()) else {
+                    return false;
+                };
+                if !Self::emit(when_out_of_range, ops, input_idx) {
+                    return false;
+                }
+                let Ok(after_out) = u16::try_from(ops.len()) else {
+                    return false;
+                };
+                if let OuterOp::JumpIfOutside { target, .. } = &mut ops[jcc_idx] {
+                    *target = out_start;
+                }
+                if let OuterOp::Jump(target) = &mut ops[jmp_idx] {
+                    *target = after_out;
+                }
+                true
+            }
+            _ => false,
+        }
+    }
+
+    #[inline]
+    pub fn eval(&self, vals: &[f32]) -> f32 {
+        let mut stack = [0.0f32; 32];
+        let mut sp = 0usize;
+        let mut pc = 0usize;
+        while pc < self.ops.len() {
+            match self.ops[pc] {
+                OuterOp::Const(v) => {
+                    stack[sp] = v;
+                    sp += 1;
+                    pc += 1;
+                }
+                OuterOp::Input(idx) => {
+                    stack[sp] = vals[usize::from(idx)];
+                    sp += 1;
+                    pc += 1;
+                }
+                OuterOp::Mapped(op) => {
+                    let x = stack[sp - 1];
+                    stack[sp - 1] = match op {
+                        MappedOp::Abs => x.abs(),
+                        MappedOp::Square => x * x,
+                        MappedOp::Cube => x * x * x,
+                        MappedOp::HalfNegative => {
+                            if x > 0.0 {
+                                x
+                            } else {
+                                x * 0.5
+                            }
+                        }
+                        MappedOp::QuarterNegative => {
+                            if x > 0.0 {
+                                x
+                            } else {
+                                x * 0.25
+                            }
+                        }
+                        MappedOp::Squeeze => {
+                            let c = x.clamp(-1.0, 1.0);
+                            c / 2.0 - c * c * c / 24.0
+                        }
+                        MappedOp::Negate => -x,
+                    };
+                    pc += 1;
+                }
+                OuterOp::Binary(op) => {
+                    sp -= 1;
+                    let a = stack[sp - 1];
+                    let b = stack[sp];
+                    stack[sp - 1] = match op {
+                        BinaryOp::Add => a + b,
+                        BinaryOp::Sub => a - b,
+                        BinaryOp::Mul => a * b,
+                        BinaryOp::Div => a / b,
+                        BinaryOp::Min => a.min(b),
+                        BinaryOp::Max => a.max(b),
+                    };
+                    pc += 1;
+                }
+                OuterOp::JumpIfOutside {
+                    min_inclusive,
+                    max_exclusive,
+                    target,
+                } => {
+                    sp -= 1;
+                    let v = f64::from(stack[sp]);
+                    if v >= min_inclusive && v < max_exclusive {
+                        pc += 1;
+                    } else {
+                        pc = usize::from(target);
+                    }
+                }
+                OuterOp::Jump(target) => {
+                    pc = usize::from(target);
+                }
+            }
+        }
+        if sp > 0 { stack[0] } else { 0.0 }
     }
 }

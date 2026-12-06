@@ -162,12 +162,11 @@ pub struct PathOptions {
 /// `PathType.BIG_MOBS_CLOSE_TO_DANGER` malus (4.0 blocks).
 const BIG_MOB_COST: u32 = 40;
 
+#[inline]
 fn is_rail(state: u16) -> bool {
-    name_of_state(state).is_some_and(|name| ferrite_data::tags::contains("block", "rails", name))
-}
-
-fn name_of_state(state: u16) -> Option<&'static str> {
-    blocks::state(state).map(|(name, _)| name)
+    door_flags_table()
+        .get(usize::from(state))
+        .is_some_and(|&f| (f & DOOR_FLAG_RAIL) != 0)
 }
 
 fn state(blocks: &impl BlockGetter, x: i32, y: i32, z: i32) -> Option<u16> {
@@ -176,49 +175,67 @@ fn state(blocks: &impl BlockGetter, x: i32, y: i32, z: i32) -> Option<u16> {
         .filter(|state| usize::from(*state) < blocks::STATE_COUNT)
 }
 
+#[inline]
 fn is_water(state: u16) -> bool {
-    let props = block_props::get(state);
-    matches!(
-        props.fluid,
-        Some((FluidKind::Water | FluidKind::FlowingWater, _, _))
-    ) && block_props::collision_shape(state).is_empty()
+    door_flags_table()
+        .get(usize::from(state))
+        .is_some_and(|&f| (f & DOOR_FLAG_WATER) != 0)
 }
 
+#[inline]
 fn is_lava(state: u16) -> bool {
-    let props = block_props::get(state);
-    matches!(
-        props.fluid,
-        Some((FluidKind::Lava | FluidKind::FlowingLava, _, _))
-    )
+    door_flags_table()
+        .get(usize::from(state))
+        .is_some_and(|&f| (f & DOOR_FLAG_LAVA) != 0)
 }
 
 const DOOR_FLAG_OPEN: u8 = 1;
 const DOOR_FLAG_OPENABLE: u8 = 2;
 const DOOR_FLAG_CLOSED_OPENABLE: u8 = 4;
+const DOOR_FLAG_RAIL: u8 = 8;
+const DOOR_FLAG_WATER: u8 = 16;
+const DOOR_FLAG_LAVA: u8 = 32;
 
 fn door_flags_table() -> &'static [u8] {
     static TABLE: std::sync::OnceLock<Box<[u8]>> = std::sync::OnceLock::new();
     TABLE.get_or_init(|| {
         let mut table = vec![0u8; blocks::STATE_COUNT];
         for (id, slot) in table.iter_mut().enumerate() {
-            let Some((name, props)) = blocks::state(id as u16) else {
-                continue;
-            };
-            let is_door = ferrite_data::tags::contains("block", "doors", name);
-            let is_openable = ferrite_data::tags::contains("block", "mob_interactable_doors", name);
-            if !is_door && !is_openable {
-                continue;
-            }
-            let open = props.iter().any(|(k, v)| *k == "open" && *v == "true");
-            let closed = props.iter().any(|(k, v)| *k == "open" && *v == "false");
+            let state_id = id as u16;
             let mut flags = 0u8;
-            if is_door && open {
-                flags |= DOOR_FLAG_OPEN;
+            let bprops = block_props::get(state_id);
+            if matches!(
+                bprops.fluid,
+                Some((FluidKind::Water | FluidKind::FlowingWater, _, _))
+            ) && block_props::collision_shape(state_id).is_empty()
+            {
+                flags |= DOOR_FLAG_WATER;
             }
-            if is_openable {
-                flags |= DOOR_FLAG_OPENABLE;
-                if closed {
-                    flags |= DOOR_FLAG_CLOSED_OPENABLE;
+            if matches!(
+                bprops.fluid,
+                Some((FluidKind::Lava | FluidKind::FlowingLava, _, _))
+            ) {
+                flags |= DOOR_FLAG_LAVA;
+            }
+            if let Some((name, props)) = blocks::state(state_id) {
+                if ferrite_data::tags::contains("block", "rails", name) {
+                    flags |= DOOR_FLAG_RAIL;
+                }
+                let is_door = ferrite_data::tags::contains("block", "doors", name);
+                let is_openable =
+                    ferrite_data::tags::contains("block", "mob_interactable_doors", name);
+                if is_door || is_openable {
+                    let open = props.iter().any(|(k, v)| *k == "open" && *v == "true");
+                    let closed = props.iter().any(|(k, v)| *k == "open" && *v == "false");
+                    if is_door && open {
+                        flags |= DOOR_FLAG_OPEN;
+                    }
+                    if is_openable {
+                        flags |= DOOR_FLAG_OPENABLE;
+                        if closed {
+                            flags |= DOOR_FLAG_CLOSED_OPENABLE;
+                        }
+                    }
                 }
             }
             *slot = flags;

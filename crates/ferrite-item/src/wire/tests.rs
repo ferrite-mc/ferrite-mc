@@ -987,3 +987,36 @@ fn a_lodestone_tracker_is_a_global_pos_and_a_flag() {
     });
     assert_eq!(encode_component(&unbound).unwrap(), [0, 0]);
 }
+
+#[test]
+fn trim_and_lodestone_tracker_decode_typed_round_trip() {
+    let mut chestplate = ItemStack::from_name("minecraft:diamond_chestplate").unwrap();
+    chestplate.components.insert(
+        ids::TRIM,
+        Component::Trim(crate::Trim {
+            material: "minecraft:quartz".to_owned(),
+            pattern: "minecraft:bolt".to_owned(),
+        }),
+    );
+    let wire = chestplate.encode_network().unwrap();
+    let decoded = ItemStack::decode_network(&wire).unwrap();
+    assert_eq!(
+        decoded.components.get(ids::TRIM),
+        chestplate.components.get(ids::TRIM)
+    );
+
+    let mut compass = ItemStack::from_name("minecraft:compass").unwrap();
+    compass.components.insert(
+        ids::LODESTONE_TRACKER,
+        Component::LodestoneTracker(crate::LodestoneTracker {
+            target: Some(("minecraft:overworld".to_owned(), [-3, 64, 7])),
+            tracked: true,
+        }),
+    );
+    let wire_compass = compass.encode_network().unwrap();
+    let decoded_compass = ItemStack::decode_network(&wire_compass).unwrap();
+    assert_eq!(
+        decoded_compass.components.get(ids::LODESTONE_TRACKER),
+        compass.components.get(ids::LODESTONE_TRACKER)
+    );
+}
