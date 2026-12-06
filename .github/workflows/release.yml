@@ -37,10 +37,22 @@ jobs:
         include:
           - platform: ubuntu-x86_64
             os: ubuntu-latest
+            kind: unix
+            toolchain: stable
+            python: python3
+          - platform: ubuntu-aarch64
+            os: ubuntu-24.04-arm
+            kind: unix
+            toolchain: stable
+            python: python3
+          - platform: macos-aarch64
+            os: macos-14
+            kind: unix
             toolchain: stable
             python: python3
           - platform: windows-x86_64
             os: windows-latest
+            kind: windows
             toolchain: stable-x86_64-pc-windows-msvc
             python: python
 
@@ -84,8 +96,8 @@ jobs:
           RUSTUP_TOOLCHAIN: ${{ matrix.toolchain }}
         run: cargo build --release -p ferrite-server --example bots
 
-      - name: Build ferrite-server (PGO, Ubuntu)
-        if: matrix.platform == 'ubuntu-x86_64' && (github.event_name != 'workflow_dispatch' || github.event.inputs.enable_pgo != 'false')
+      - name: Build ferrite-server (PGO, Unix)
+        if: matrix.kind == 'unix' && (github.event_name != 'workflow_dispatch' || github.event.inputs.enable_pgo != 'false')
         shell: bash
         env:
           RUSTUP_TOOLCHAIN: ${{ matrix.toolchain }}
@@ -97,7 +109,7 @@ jobs:
           cp target/pgo-release/ferrite-server-pgo target/release/ferrite-server
 
       - name: Build ferrite-server (PGO, Windows)
-        if: matrix.platform == 'windows-x86_64' && (github.event_name != 'workflow_dispatch' || github.event.inputs.enable_pgo != 'false')
+        if: matrix.kind == 'windows' && (github.event_name != 'workflow_dispatch' || github.event.inputs.enable_pgo != 'false')
         shell: pwsh
         env:
           RUSTUP_TOOLCHAIN: ${{ matrix.toolchain }}
@@ -113,23 +125,24 @@ jobs:
           RUSTUP_TOOLCHAIN: ${{ matrix.toolchain }}
         run: cargo build --release -p ferrite-server --bin ferrite-server
 
-      - name: Package Ubuntu release
-        if: matrix.platform == 'ubuntu-x86_64'
+      - name: Package Unix release (${{ matrix.platform }})
+        if: matrix.kind == 'unix'
         shell: bash
         run: |
           TAG="${{ github.event.inputs.tag || github.ref_name }}"
+          PLATFORM="${{ matrix.platform }}"
           mkdir -p package/tools/extractor
           cp target/release/ferrite-server package/
           cp target/release/ferrite-fetch package/
           cp target/release/ferrite-convert package/
           cp target/release/ferrite-plugin-convert package/
           cp target/release/examples/bots package/ferrite-bench
-          cp target/release/ferrite-convert "ferrite-convert-${TAG}-ubuntu-x86_64"
-          cp target/release/examples/bots "ferrite-bench-${TAG}-ubuntu-x86_64"
+          cp target/release/ferrite-convert "ferrite-convert-${TAG}-${PLATFORM}"
+          cp target/release/examples/bots "ferrite-bench-${TAG}-${PLATFORM}"
           cp LICENSE NOTICE.md ferrite.toml.example package/
           cp tools/extractor/*.java package/tools/extractor/
-          cat > package/START-HERE.txt <<'EOF'
-          Ferrite — Ubuntu x86_64 portable build
+          cat > package/START-HERE.txt <<EOF
+          Ferrite — ${PLATFORM} portable build
 
           Run ./ferrite-server --headless from a Ferrite working directory.
           On first launch after setting eula=true, Ferrite automatically downloads
@@ -189,7 +202,7 @@ jobs:
 
           Ferrite is licensed under GPL-3.0-or-later. See LICENSE and NOTICE.md.
           EOF
-          tar -czf "Ferrite-${TAG}-ubuntu-x86_64.tar.gz" -C package .
+          tar -czf "Ferrite-${TAG}-${PLATFORM}.tar.gz" -C package .
 
       - name: Package Windows release
         if: matrix.platform == 'windows-x86_64'
@@ -314,10 +327,14 @@ jobs:
         run: |
           gh release view "$TAG" --repo "$REPO" --json body --jq .body > release-notes.md
           ubuntu_sha=$(sha256sum "packages/Ferrite-${TAG}-ubuntu-x86_64.tar.gz" | cut -d' ' -f1)
+          ubuntu_arm_sha=$(sha256sum "packages/Ferrite-${TAG}-ubuntu-aarch64.tar.gz" | cut -d' ' -f1)
+          macos_arm_sha=$(sha256sum "packages/Ferrite-${TAG}-macos-aarch64.tar.gz" | cut -d' ' -f1)
           windows_sha=$(sha256sum "packages/Ferrite-${TAG}-windows-x86_64.zip" | cut -d' ' -f1)
           bench_u_sha=$(sha256sum "packages/ferrite-bench-${TAG}-ubuntu-x86_64" | cut -d' ' -f1)
+          bench_u_arm_sha=$(sha256sum "packages/ferrite-bench-${TAG}-ubuntu-aarch64" | cut -d' ' -f1)
+          bench_m_arm_sha=$(sha256sum "packages/ferrite-bench-${TAG}-macos-aarch64" | cut -d' ' -f1)
           bench_w_sha=$(sha256sum "packages/ferrite-bench-${TAG}-windows-x86_64.exe" | cut -d' ' -f1)
-          export TAG ubuntu_sha windows_sha bench_u_sha bench_w_sha
+          export TAG ubuntu_sha ubuntu_arm_sha macos_arm_sha windows_sha bench_u_sha bench_u_arm_sha bench_m_arm_sha bench_w_sha
           python3 - <<'PY'
           import os
           from pathlib import Path
@@ -332,17 +349,25 @@ jobs:
           tag = os.environ["TAG"]
           body += f"""## Release packages
 
-          The portable packages contain the PGO-optimized Ferrite server binary, the
-          converters, the benchmark harness (`ferrite-bench` / `ferrite-bench.exe`),
+          The portable packages contain the PGO-optimized Ferrite server binary, `ferrite-fetch`,
+          the converters, the benchmark harness (`ferrite-bench` / `ferrite-bench.exe`),
           `LICENSE`, `NOTICE.md`, `BENCH-README.txt`, and `START-HERE.txt`. Vanilla-generated
           data is not bundled; follow `START-HERE.txt` to prepare it locally.
 
-          - **Ubuntu x86_64:** `Ferrite-{tag}-ubuntu-x86_64.tar.gz`
+          - **Linux x86_64:** `Ferrite-{tag}-ubuntu-x86_64.tar.gz`
             SHA-256: `{os.environ["ubuntu_sha"]}`
+          - **Linux ARM64 (aarch64):** `Ferrite-{tag}-ubuntu-aarch64.tar.gz`
+            SHA-256: `{os.environ["ubuntu_arm_sha"]}`
+          - **macOS Apple Silicon (aarch64):** `Ferrite-{tag}-macos-aarch64.tar.gz`
+            SHA-256: `{os.environ["macos_arm_sha"]}`
           - **Windows x86_64:** `Ferrite-{tag}-windows-x86_64.zip`
             SHA-256: `{os.environ["windows_sha"]}`
-          - **Benchmark harness, Ubuntu x86_64:** `ferrite-bench-{tag}-ubuntu-x86_64`
+          - **Benchmark harness, Linux x86_64:** `ferrite-bench-{tag}-ubuntu-x86_64`
             SHA-256: `{os.environ["bench_u_sha"]}`
+          - **Benchmark harness, Linux ARM64:** `ferrite-bench-{tag}-ubuntu-aarch64`
+            SHA-256: `{os.environ["bench_u_arm_sha"]}`
+          - **Benchmark harness, macOS ARM64:** `ferrite-bench-{tag}-macos-aarch64`
+            SHA-256: `{os.environ["bench_m_arm_sha"]}`
           - **Benchmark harness, Windows x86_64:** `ferrite-bench-{tag}-windows-x86_64.exe`
             SHA-256: `{os.environ["bench_w_sha"]}`
 
@@ -351,7 +376,7 @@ jobs:
           `vanilla/26.3/generated`; when that is missing and Java 25 is installed, the first
           run extracts it from the official server jar. See `BENCH-README.txt`.
 
-          The Windows desktop UI requires the WebView2 runtime. Ubuntu runs headless with
+          The Windows desktop UI requires the WebView2 runtime. Linux and macOS run headless with
           `./ferrite-server --headless`.
           """
           path.write_text(body)
