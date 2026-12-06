@@ -311,7 +311,9 @@ async fn run_world(path: Option<std::path::PathBuf>, n: usize) {
     });
     let world = if let Some(dir) = &_temp_fixture {
         let path = dir.path().to_path_buf();
-        let registry = ferrite_world::RuntimeRegistry::load("vanilla/26.3/generated").unwrap();
+        let registry =
+            ferrite_world::RuntimeRegistry::load(ferrite_protocol::vanilla_generated_dir(None))
+                .unwrap();
         let spawn = ferrite_server::game::load_spawn(&path).unwrap();
         initial = [
             spawn[0] as f64 + 0.5,
@@ -793,21 +795,33 @@ async fn main() {
         run_external(addr.parse().unwrap(), n).await;
         return;
     }
-    let fixture = std::path::PathBuf::from("vanilla/26.3/fixture-world/world");
+    // The stand-alone release binary must find vanilla data next to itself or in the working
+    // directory; a path baked in at build time only works on the build machine. With Java 25
+    // installed this extracts the official server jar on the first run, like ferrite-server does.
+    if let Err(err) = ferrite_server::vanilla_setup::ensure_vanilla_generated(None).await {
+        eprintln!("ferrite-bench: vanilla 26.3 data is required: {err:#}");
+        eprintln!(
+            "Place vanilla/26.3/generated next to this binary, set FERRITE_VANILLA_ROOT, \
+             or install Java 25 so the official server jar can be extracted on first run."
+        );
+        std::process::exit(2);
+    }
+    let fixture = std::env::var_os("BOTS_FIXTURE_WORLD")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| std::path::PathBuf::from("vanilla/26.3/fixture-world/world"));
+    let generated = ferrite_protocol::vanilla_generated_dir(None);
     let only_fixture = std::env::var("BOTS_ONLY_FIXTURE").is_ok_and(|v| v == "1");
     let only_superflat = std::env::var("BOTS_ONLY_SUPERFLAT").is_ok_and(|v| v == "1");
     if !only_fixture {
         run_world(None, n).await;
     }
-    if !only_superflat
-        && (only_fixture
-            || (fixture.exists() && std::path::Path::new("vanilla/26.3/generated").exists()))
-    {
+    if !only_superflat && (only_fixture || (fixture.exists() && generated.exists())) {
         run_world(Some(fixture), n).await;
     } else if !only_superflat {
         eprintln!(
-            "skipping fixture world benchmark ({} or vanilla/26.3/generated not found)",
-            fixture.display()
+            "skipping fixture world benchmark ({} or {} not found)",
+            fixture.display(),
+            generated.display()
         );
     }
 }

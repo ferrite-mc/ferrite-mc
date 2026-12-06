@@ -172,12 +172,16 @@ jobs:
             BOTS_STILL=1                  bots stand still instead of walking
             BOTS_ONLY_SUPERFLAT=1         skip the fixture world
             BOTS_ONLY_FIXTURE=1           run only the fixture world
+            BOTS_FIXTURE_WORLD=<path>     fixture world root used by that mode
             BOTS_FORCELOAD=n              n forceload add/remove cycles during the walk
             BOTS_PROBES=0                 disable the /list and timer probes
 
-          The default superflat run needs no Java and no vanilla data. Fixture runs
-          read vanilla/26.3/generated and vanilla/26.3/fixture-world from the working
-          directory. On Linux/macOS run `ulimit -n 65535` before large runs.
+          The harness needs vanilla/26.3/generated. It looks next to the binary and in
+          the working directory; when the data is missing and Java 25 is installed, the
+          first run extracts it from the official Minecraft server jar (a large download).
+          Fixture runs additionally need vanilla/26.3/fixture-world from the repository,
+          or BOTS_FIXTURE_WORLD pointing at one. On Linux/macOS run `ulimit -n 65535`
+          before large runs.
 
           800-bot example:
             BOTS_ONLY_FIXTURE=1 BOTS_SERVER_VIEW=10 BOTS_VIEW=10 \
@@ -247,13 +251,16 @@ jobs:
             BOTS_STILL=1                  bots stand still instead of walking
             BOTS_ONLY_SUPERFLAT=1         skip the fixture world
             BOTS_ONLY_FIXTURE=1           run only the fixture world
+            BOTS_FIXTURE_WORLD=<path>     fixture world root used by that mode
             BOTS_FORCELOAD=n              n forceload add/remove cycles during the walk
             BOTS_PROBES=0                 disable the /list and timer probes
 
-          The default superflat run needs no Java and no vanilla data. Fixture runs
-          read vanilla\26.3\generated and vanilla\26.3\fixture-world from the working
-          directory. Large loopback runs above a few hundred bots may need a
-          larger ephemeral port range.
+          The harness needs vanilla\26.3\generated. It looks next to the binary and in
+          the working directory; when the data is missing and Java 25 is installed, the
+          first run extracts it from the official Minecraft server jar (a large download).
+          Fixture runs additionally need vanilla\26.3\fixture-world from the repository,
+          or BOTS_FIXTURE_WORLD pointing at one. Large loopback runs above a few hundred
+          bots may need a larger ephemeral port range.
 
           800-bot example:
             set BOTS_ONLY_FIXTURE=1
@@ -341,7 +348,8 @@ jobs:
 
           `ferrite-bench` starts an in-process Ferrite server and drives it with protocol
           777 bots, printing join latency, region tick percentiles and throughput. It needs
-          no Java or vanilla data for the default superflat run; see `BENCH-README.txt`.
+          `vanilla/26.3/generated`; when that is missing and Java 25 is installed, the first
+          run extracts it from the official server jar. See `BENCH-README.txt`.
 
           The Windows desktop UI requires the WebView2 runtime. Ubuntu runs headless with
           `./ferrite-server --headless`.
