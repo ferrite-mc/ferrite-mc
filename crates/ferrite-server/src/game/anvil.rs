@@ -42,6 +42,9 @@ fn read_column(
     column_from_nbt_bytes(&data, dimension, registry).map(Some)
 }
 
+/// One ready or failed chunk frame returned by [`ChunkSource::get_frames_batch`].
+pub type BatchFrameEntry = (usize, i32, i32, Result<Arc<SharedFrame>, String>);
+
 /// Builds a column and its stored light from raw uncompressed Anvil chunk NBT bytes via the
 /// zero-copy NBT reader.
 pub(super) fn column_from_nbt_bytes(
@@ -2393,6 +2396,156 @@ impl AnvilChunkSource {
             Lookup::Failed(error) => Some(Err(error)),
             Lookup::Loading => None,
         }
+    }
+
+    /// Batched version of [`Self::get_frame`] for chunk streaming (`chunks_tick`).
+    ///
+    /// Groups `coords` by cache shard to acquire at most one shared read lock per non-empty
+    /// shard and performs a single atomic clock/stats update per batch instead of per chunk,
+    /// while preserving exact spiral order and `require_first` semantics.
+    pub fn get_frames_batch(
+        self: &Arc<Self>,
+        coords: &[(i32, i32)],
+        max_count: usize,
+        biome: i32,
+        require_first: bool,
+        out: &mut Vec<BatchFrameEntry>,
+    ) {
+        if coords.is_empty() || max_count == 0 {
+            return;
+        }
+        let flat_mode = self.terrain.is_none();
+        self.biome_hint.store(biome, Ordering::Relaxed);
+
+        enum FastSlot {
+            Slow,
+            Loading,
+            Ready(Arc<SharedFrame>),
+            Failed(String),
+        }
+
+        type BatchItem = (u32, (i32, i32));
+        thread_local! {
+            static FRAME_BUCKETS: std::cell::RefCell<[Vec<BatchItem>; CACHE_SHARDS]> =
+                std::cell::RefCell::new(std::array::from_fn(|_| Vec::new()));
+            static FRAME_SLOTS: std::cell::RefCell<Vec<FastSlot>> =
+                const { std::cell::RefCell::new(Vec::new()) };
+        }
+
+        let now = self.clock.fetch_add(1, Ordering::Relaxed) + 1;
+        let mut fast_lookups = 0u64;
+        let mut fast_hits = 0u64;
+
+        FRAME_BUCKETS.with(|b_cell| {
+            let mut buckets = b_cell.borrow_mut();
+            for b in buckets.iter_mut() {
+                b.clear();
+            }
+            for (idx, &(x, z)) in coords.iter().enumerate() {
+                buckets[shard_index(x, z)].push((idx as u32, (x, z)));
+            }
+
+            FRAME_SLOTS.with(|s_cell| {
+                let mut slots = s_cell.borrow_mut();
+                slots.clear();
+                slots.resize_with(coords.len(), || FastSlot::Slow);
+
+                for (si, bucket) in buckets.iter().enumerate() {
+                    if bucket.is_empty() {
+                        continue;
+                    }
+                    let shard = self.shards[si].read().unwrap();
+                    for &(ord, key) in bucket {
+                        let slot = &mut slots[ord as usize];
+                        if let Some(dirty) = shard.dirty.get(&key) {
+                            if let Some(frame) = &dirty.frame {
+                                *slot = FastSlot::Ready(Arc::clone(frame));
+                                fast_lookups += 1;
+                                fast_hits += 1;
+                            }
+                        } else if let Some(entry) = shard.entries.get(&key) {
+                            match entry {
+                                Entry::Pending { biome: b, .. } if !flat_mode || *b == biome => {
+                                    *slot = FastSlot::Loading;
+                                    fast_lookups += 1;
+                                }
+                                Entry::Ready(data, used) => match data {
+                                    Ok(column) if !flat_mode || column.biome == biome => {
+                                        used.store(now, Ordering::Relaxed);
+                                        *slot = FastSlot::Ready(Arc::clone(&column.frame));
+                                        fast_lookups += 1;
+                                        fast_hits += 1;
+                                    }
+                                    Ok(_) => {}
+                                    Err(error) => {
+                                        used.store(now, Ordering::Relaxed);
+                                        *slot = FastSlot::Failed(error.clone());
+                                        fast_lookups += 1;
+                                        fast_hits += 1;
+                                    }
+                                },
+                                _ => {}
+                            }
+                        }
+                    }
+                }
+
+                if fast_lookups > 0 {
+                    let prev = self
+                        .stats
+                        .lookups
+                        .fetch_add(fast_lookups, Ordering::Relaxed);
+                    if (prev + fast_lookups) / CACHE_LOG_INTERVAL > prev / CACHE_LOG_INTERVAL {
+                        let stats = self.cache_stats();
+                        tracing::debug!(
+                            lookups = stats.lookups,
+                            hits = stats.hits,
+                            hit_rate = stats.hit_rate(),
+                            encodes = stats.encodes,
+                            invalidations = stats.invalidations,
+                            "chunk packet cache"
+                        );
+                    }
+                }
+                if fast_hits > 0 {
+                    self.stats.hits.fetch_add(fast_hits, Ordering::Relaxed);
+                }
+
+                for (idx, slot) in slots.iter_mut().enumerate() {
+                    if out.len() >= max_count {
+                        break;
+                    }
+                    let (x, z) = coords[idx];
+                    match std::mem::replace(slot, FastSlot::Slow) {
+                        FastSlot::Ready(frame) => {
+                            out.push((idx, x, z, Ok(frame)));
+                        }
+                        FastSlot::Failed(error) => {
+                            out.push((idx, x, z, Err(error)));
+                            break;
+                        }
+                        FastSlot::Loading => {
+                            if idx == 0 && require_first {
+                                break;
+                            }
+                        }
+                        FastSlot::Slow => match self.lookup(x, z, biome) {
+                            Lookup::Ready(frame) => out.push((idx, x, z, Ok(frame))),
+                            Lookup::Failed(error) => {
+                                out.push((idx, x, z, Err(error)));
+                                break;
+                            }
+                            Lookup::Loading => {
+                                if idx == 0 && require_first {
+                                    break;
+                                }
+                            }
+                        },
+                    }
+                }
+                slots.clear();
+            });
+        });
     }
     /// Ensure `(x, z)` is being loaded without copying its packet. Prefetching
     /// must not go through [`Self::get`]: that copied the whole body for every

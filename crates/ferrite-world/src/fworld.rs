@@ -1065,12 +1065,18 @@ fn compress_payload(compression: BlobCompression, raw: &[u8]) -> Result<Vec<u8>,
         BlobCompression::None => Ok(raw.to_vec()),
         BlobCompression::Lz4 => Ok(lz4_flex::compress_prepend_size(raw)),
         BlobCompression::Zlib => {
-            let mut enc = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::fast());
+            let mut enc = flate2::write::ZlibEncoder::new(
+                Vec::with_capacity(raw.len() / 2 + 64),
+                flate2::Compression::fast(),
+            );
             enc.write_all(raw)?;
             Ok(enc.finish()?)
         }
         BlobCompression::Gzip => {
-            let mut enc = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+            let mut enc = flate2::write::GzEncoder::new(
+                Vec::with_capacity(raw.len() / 2 + 64),
+                flate2::Compression::fast(),
+            );
             enc.write_all(raw)?;
             Ok(enc.finish()?)
         }

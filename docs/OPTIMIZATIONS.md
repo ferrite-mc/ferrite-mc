@@ -574,3 +574,26 @@ Paper의 `0005-Optimize-Connection...`, `0008-Use-Velocity-compression-and-ciphe
 6. **FerriteCore/ModernFix** — 26.3 브랜치가 없으므로 구조만 참고(메모리 절감 효과는 큼).
 7. **Paper/Folia** — 26.3이고 GPL-3.0이므로, 청크/스케줄러/네트워킹 패치를 직접 참고.
 8. **Pufferfish/Starlight** — 26.x 코드가 없어 기법만 참고.
+
+
+---
+
+## 릴리스 최적화 엔지니어링 로그 (`v1.0.1 – v1.0.4`)
+
+### `v1.0.1` — 엔티티 트래커 · AI · 글로벌 플레이어 추적 핫패스
+- **엔티티 트래커 O(1) 인덱스 캐시 (`crates/ferrite-entity/src/tracker.rs`)**: `Pairing::viewer_hint: u32`를 추가하고 `seen_by` 해석과 `append_grid_candidates`를 단일 패스로 병합해 800봇 × 300엔티티 기준 틱당 약 72만 회의 `HashMap` 조회를 제거.
+- **엔티티 AI 32블록 고속 경로 (`crates/ferrite-entity/src/{ai,mob}.rs`)**: `TargetGrid::look_at_within` 및 `TargetGrid::nearest_despawn_dist_sqr` 32블록 안전 반경 고속 경로로 O(몹 × 플레이어) 선형 스캔 제거.
+- **글로벌 플레이어 추적 (`crates/ferrite-server/src/game/global.rs`)**: `framed_buf.reserve(reserve_hint)` 사전 할당 및 `WorkerScratch` 3×3 공간 셀 이웃 캐시(`last_cell`/`cell_near`)로 옵저버당 9회 `FxHashMap` 조회 절감.
+- **리전 유휴 가드 (`crates/ferrite-server/src/game/{region,dispenser}.rs`)**: 빈 디스펜서 조기 반환, 단일 리전 환경에서 `CROSS_REGION_VIEWER_META` 락 및 엔티티 바운딩 스캔 생략.
+
+### `v1.0.2 – v1.0.3` — 순수 Rust 추출기 · 보안 패치 · 샤딩 월드젠 캐시
+- **독립 크레이트 `ferrite-fetch`**: Python 의존성 없이 초기 클론에서 `cargo run -p ferrite-fetch`로 바닐라 26.3 데이터 추출, `ferrite-server` 중복 제거.
+- **Dependabot 취약점 4건 패치**: `rsa 0.10.0` (Marvin Attack 패치), `cookie 0.18.3`.
+- **16-way 샤딩 월드젠 캐시 (`crates/ferrite-server/src/game/rust_gen.rs`)**: `floors`를 `ShardedOnceCache`로, `portal_spills`/`portal_terrain`/`prebuilt`를 16-way `ShardedMap`(`RwLock<FxMap>`)으로 전환해 12스레드 전역 뮤텍스 경합 및 전체 캐시 `clear()` 스파이크 제거.
+- **네트워크 락 경합 및 할당 제거 (`crates/ferrite-net/src/{lib,wire}.rs`)**: `CONFIG_INIT_CACHE`, `CONFIG_WIRE_CACHE`, `StatusState`를 `parking_lot::RwLock`으로 전환, 암호화 short-write 시 `scratch` 버퍼 재사용으로 힙 할당 제거.
+
+### `v1.0.4` — 청크 스트리밍 배치 조회 · 언로드 락 분리 · `.fworld` 사전 할당
+- **배치 청크 프레임 조회 (`crates/ferrite-server/src/game/anvil.rs`, `region.rs`)**: `ChunkSource::get_frames_batch` 도입으로 `chunks_tick`에서 청크당 최대 64회 반복되던 샤드 락·원자적 `clock`/`stats` 카운터 바운싱을 배치당 1회로 통합.
+- **`refresh_chunks` 전역 락 분리 (`crates/ferrite-server/src/game/region.rs`)**: `ForgetChunk` 인코딩·채널 송신·플러그인 콜백을 `self.tracking` 락 밖으로 분리, `chunks_tick` 내 `plugins.clone()` 호이스팅 및 중복 `sent` 벡터 제거.
+- **`.fworld` Zlib/Gzip 버퍼 사전 예약 (`crates/ferrite-world/src/fworld.rs`)**: `Vec::with_capacity(raw.len() / 2 + 64)`로 청크 저장 재할당 제거 (`71.06 ms → 50.21 ms`, **-29.3%**).
+- **누적 성과 (`v0.5.0 → v1.0.4`)**: `400봇 view 6` **-18.1%** (`11.64 ms`), `800봇 view 6` **-17.7%** (`18.22 ms`, `p99 45.47 ms`), `800봇 view 2 p99` **-24.8%** (`23.87 ms`), `800봇 유휴` **-21.2%** (`3.90 ms`), 오버월드 12T **`94.5 ch/s`**, 네더 12T **`219.4 ch/s`** (**+11.0%**), 엔드 12T **`1,611.3 ch/s`**, 파이프라인 SLP **`12,240.5 req/s`** (**+12.2%**).

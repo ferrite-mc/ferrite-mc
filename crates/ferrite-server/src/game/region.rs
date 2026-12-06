@@ -2581,24 +2581,22 @@ impl Player {
         );
         if !forget.is_empty() {
             let mut released = Vec::with_capacity(forget.len());
+            let plugins = self.plugins.as_ref();
+            for (x, z) in forget {
+                send(self, &ForgetChunk { z, x });
+                self.loaded.remove(&(x, z));
+                if let Some(plugins) = plugins {
+                    let _ =
+                        plugins.chunk_unloaded(crate::game::plugin_types::default_world_id(), x, z);
+                }
+                released.push(ChunkPos(x, z));
+            }
             {
                 let mut tracking = self.tracking.lock().unwrap();
-                let entry = tracking.get_mut(&self.uuid);
-                let mut tracked_loaded = entry.map(|(_, loaded, _)| loaded);
-                for (x, z) in forget {
-                    send(self, &ForgetChunk { z, x });
-                    self.loaded.remove(&(x, z));
-                    if let Some(plugins) = self.plugins.clone() {
-                        let _ = plugins.chunk_unloaded(
-                            crate::game::plugin_types::default_world_id(),
-                            x,
-                            z,
-                        );
+                if let Some((_, loaded, _)) = tracking.get_mut(&self.uuid) {
+                    for chunk in &released {
+                        loaded.remove(&(chunk.0, chunk.1));
                     }
-                    if let Some(loaded) = tracked_loaded.as_deref_mut() {
-                        loaded.remove(&(x, z));
-                    }
-                    released.push(ChunkPos(x, z));
                 }
             }
             if self.batch_chunk_holders.load(Ordering::Relaxed) {
@@ -2723,44 +2721,46 @@ impl Player {
             0
         };
         let mut chunks = Vec::new();
-        let mut idx = 0usize;
         let mut sent_indices: Vec<usize> = Vec::new();
-        while chunks.len() < count && idx < check_limit {
-            let (x, z) = self.queue[idx];
-            let outbound = if let Some(source) = &self.source {
-                match source.get_frame(x, z, self.biome) {
-                    None => {
-                        if self.loaded.is_empty() && (x, z) == (self.chunk.0, self.chunk.1) {
-                            break;
+        if check_limit > 0 {
+            if let Some(source) = &self.source {
+                let slice = &self.queue.make_contiguous()[..check_limit];
+                let require_first = self.loaded.is_empty()
+                    && slice.first().copied() == Some((self.chunk.0, self.chunk.1));
+                let mut ready = Vec::with_capacity(count);
+                source.get_frames_batch(slice, count, self.biome, require_first, &mut ready);
+                if !ready.is_empty() {
+                    chunks.reserve(ready.len());
+                    sent_indices.reserve(ready.len());
+                }
+                for (idx, x, z, res) in ready {
+                    match res {
+                        Ok(frame) => {
+                            sent_indices.push(idx);
+                            chunks.push((x, z, Outbound::SharedFrame(frame)));
                         }
-                        idx += 1;
-                        continue;
-                    }
-                    // The cache shares one pre-compressed `SharedFrame` across all recipients,
-                    // avoiding both a region-thread `Vec` copy and redundant socket compression.
-                    Some(Ok(frame)) => Outbound::SharedFrame(frame),
-                    Some(Err(error)) => {
-                        tracing::error!(x, z, %error, "failed to load chunk");
-                        let _ = self
-                            .outbound
-                            .send(Outbound::Disconnect("Failed to load world chunk".into()));
-                        self.mailbox.lock().unwrap().push_back(Command::Leave);
-                        return;
+                        Err(error) => {
+                            tracing::error!(x, z, %error, "failed to load chunk");
+                            let _ = self
+                                .outbound
+                                .send(Outbound::Disconnect("Failed to load world chunk".into()));
+                            self.mailbox.lock().unwrap().push_back(Command::Leave);
+                            return;
+                        }
                     }
                 }
             } else {
-                let chunk = generator.get(x, z, self.biome);
-                let mut packet = Vec::new();
-                ferrite_protocol::encode_packet(&chunk, &mut packet);
-                Outbound::Packet(packet.into())
-            };
-            if chunks.is_empty() {
                 chunks.reserve(count);
                 sent_indices.reserve(count);
+                for idx in 0..count.min(check_limit) {
+                    let (x, z) = self.queue[idx];
+                    let chunk = generator.get(x, z, self.biome);
+                    let mut packet = Vec::new();
+                    ferrite_protocol::encode_packet(&chunk, &mut packet);
+                    sent_indices.push(idx);
+                    chunks.push((x, z, Outbound::Packet(packet.into())));
+                }
             }
-            sent_indices.push(idx);
-            chunks.push((x, z, outbound));
-            idx += 1;
         }
         if !sent_indices.is_empty() {
             // Single O(queue.len()) compaction instead of repeated O(queue.len()) shifts.
@@ -2801,18 +2801,27 @@ impl Player {
             .outbound
             .send(BATCH_START.get_or_init(|| packet(&ChunkBatchStart)).clone());
         let count = chunks.len();
-        let mut sent = Vec::with_capacity(count);
         let mut held = Vec::with_capacity(count);
+        let plugins = self.plugins.as_ref();
         for (x, z, outbound) in chunks {
             let _ = self.outbound.send(outbound);
             self.loaded.insert((x, z));
-            if let Some(plugins) = self.plugins.clone() {
+            if let Some(plugins) = plugins {
                 let _ =
                     plugins.chunk_loaded(crate::game::plugin_types::default_world_id(), x, z, true);
             }
-            sent.push((x, z));
             held.push(ChunkPos(x, z));
         }
+        // Held only for this insert: loading and encoding above must not serialize the regions.
+        if let Some((_, loaded, _)) = self.tracking.lock().unwrap().get_mut(&self.uuid) {
+            loaded.extend(held.iter().map(|c| (c.0, c.1)));
+        }
+        let replay = if moving_pistons.is_empty() {
+            Vec::new()
+        } else {
+            let sent: Vec<(i32, i32)> = held.iter().map(|c| (c.0, c.1)).collect();
+            moving_piston_replay(moving_pistons, &sent)
+        };
         if !held.is_empty() {
             if self.batch_chunk_holders.load(Ordering::Relaxed) {
                 let _ = self.signals.send(Signal::HoldBatch {
@@ -2830,10 +2839,6 @@ impl Player {
                 }
             }
         }
-        // Held only for this insert: loading and encoding above must not serialize the regions.
-        if let Some((_, loaded, _)) = self.tracking.lock().unwrap().get_mut(&self.uuid) {
-            loaded.extend(sent.iter().copied());
-        }
         send(
             self,
             &ChunkBatchFinished {
@@ -2843,7 +2848,7 @@ impl Player {
         // A player who starts tracking a chunk during the animation missed the original
         // broadcast. Replay the still-live overlay after the batch; the scheduled final update
         // will reach it through the normal tracked-chunk broadcast.
-        for (update, entity) in moving_piston_replay(moving_pistons, &sent) {
+        for (update, entity) in replay {
             send(self, &update);
             if let Some(entity) = entity {
                 send(self, &entity);

@@ -1,0 +1,32 @@
+Ferrite pure-Rust worldgen — detailed measurement
+logical CPUs: 12, seed: 12345, data: vanilla/26.3/generated
+work: full RustGenerator::generate (terrain + structures + decoration), no lighting/serialization
+
+=== Overworld thread scaling (256 chunks x 5 reps) ===
+threads   median cps           min–max   speedup    effic.    p50 ms    p99 ms
+      1         18.2     13.5–19.0         1.00x    100.0%     52.62     86.57
+      2         34.2     33.6–34.9         1.88x     93.9%     55.88     92.99
+      3         50.0     47.1–52.9         2.74x     91.4%     58.33     96.19
+      4         59.9     55.8–60.6         3.29x     82.2%     63.97    107.99
+      5         65.9     64.9–73.2         3.61x     72.2%     73.47    123.38
+      6         70.0     68.6–73.6         3.84x     64.0%     85.35    129.72
+      7         81.9     76.8–82.8         4.49x     64.2%     84.48    139.21
+      8         84.6     83.6–85.6         4.64x     58.0%     91.05    162.26
+      9         92.5     88.5–93.2         5.07x     56.4%     92.39    164.88
+     10         91.7     89.6–92.9         5.03x     50.3%     97.04    200.22
+     11         93.3     91.3–94.2         5.12x     46.5%    101.83    242.08
+     12         94.5     92.7–95.7         5.18x     43.2%    110.26    254.71
+
+=== Dimension throughput (128 chunks x 3 reps) ===
+ dimension threads   median cps           min–max     ms/chunk     p99 ms
+ Overworld       1         17.6     17.1–17.9           56.871      88.53
+ Overworld       4         55.5     55.0–56.5           18.003     114.39
+ Overworld      12         88.3     85.6–88.5           11.320     280.43
+    Nether       1         41.6     25.0–43.1           24.031      40.62
+    Nether       4        138.3    125.0–139.5           7.231      48.94
+    Nether      12        219.4    209.8–229.3           4.558     135.95
+       End       1        360.4    352.5–366.0           2.775       3.95
+       End       4       1331.0   1274.6–1361.7          0.751       4.21
+       End      12       1611.3   1577.5–1657.3          0.621      24.04
+
+CSV: --csv
