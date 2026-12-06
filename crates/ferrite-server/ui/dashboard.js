@@ -32,8 +32,10 @@
     const padL = 36, padB = 16, padT = 6, padR = 6;
     const pw = w - padL - padR, ph = h - padT - padB;
     let max = opts.fixedMax ?? 0;
-    if (!opts.fixedMax) for (const l of lines) for (const v of l.data) max = Math.max(max, v);
-    max = Math.max(max * 1.15, opts.minMax ?? 1);
+    if (!opts.fixedMax) {
+      for (const l of lines) for (const v of l.data) max = Math.max(max, v);
+      max = Math.max(max * 1.15, opts.minMax ?? 1);
+    }
     const grid = css('--glass-border', 'rgba(255,255,255,.12)');
     const ink = css('--ink-3', '#888');
     g.font = '10px ui-monospace, monospace';
@@ -98,7 +100,7 @@
     set('#kpiMspt', d.running ? `${d.msptAvg.toFixed(2)} ms` : '–');
     set('#kpiP95', d.running ? `${d.msptP95.toFixed(1)} / ${d.msptP99.toFixed(1)}` : '–');
     set('#kpiConns', String(d.connections));
-    set('#kpiNetRate', `${rx.toFixed(1)} / ${tx.toFixed(1)} KB/s`);
+    set('#kpiNetRate', `${Math.round(rx)} / ${Math.round(tx)} KB/s`);
     set('#kpiChunkRate', `${cps.toFixed(1)} 청크/s`);
     set('#statChunks', d.chunksGenerated.toLocaleString());
     set('#statGenAvg', `${genAvg.toFixed(1)} ms`);

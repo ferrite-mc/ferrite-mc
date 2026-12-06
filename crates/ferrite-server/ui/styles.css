@@ -599,6 +599,7 @@ kbd { font: 9px var(--mono); opacity: .65; }
 .bento-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: start;
   gap: 16px;
 }
 .bento-card {

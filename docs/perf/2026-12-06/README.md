@@ -242,11 +242,32 @@ claimed as a regression. `chunk_stages` region read improved from `46.032` to `3
 NBT parse stayed flat (`70.694 → 70.849 ms`), consistent with the storage/reader work in
 `2140fbf6`.
 
+## 8. Five-way server comparison (2026-12-01 snapshot)
+
+![Five-way comparison](bench-servers.png)
+
+The external harness is not part of this repository, so this panel was not rerun. It is the
+2026-12-01 run on the same 12-vCPU Xeon 8358 with Java 25; the Ferrite column is the older build
+from that run, not the `2140fbf6` binary used above. Read it as one like-for-like snapshot.
+
+| Metric | **Ferrite** | Folia 26.3 | Pumpkin 0.2.2 | Paper 26.3 | Vanilla 26.3 |
+|---|---:|---:|---:|---:|---:|
+| Cold boot to ready (3-run median) | **`69.0 ms`** | 11,645.8 ms | 145.6 ms | 13,331.4 ms | 9,106.0 ms |
+| Idle `VmRSS` / threads | **`44.0 MB`** / 52 | 2,254.8 MB / 75 | 65.6 MB | 2,209.9 MB | 1,735.9 MB |
+| 100-bot join `p50` | **`45.59 ms`** | 3,427.2 ms | 113.98 ms | 602.62 ms | 181.73 ms |
+| 100-bot peak `VmRSS` | **`142.8 MB`** | 2,526.9 MB | 625.0 MB | 2,585.6 MB | 2,095.3 MB |
+| Status listener, `c=64` (1 proc) | **`6,493.4 req/s`** | 5,531.1 | 6,241.0 | 4,917.3 | 5,131.0 |
+
+Pumpkin's 20-bot join `p50` (`28.6 ms`) was faster than Ferrite's (`53.1 ms`) in that run.
+Ferrite's join path changed afterwards — the 2026-12-06 harness measures `3.974 ms p50` at 400
+bots — but the external harness was not rerun, so the comparison keeps its original values. Full
+table and method: [2026-12-01 report](../2026-12-01/README.md) §2.
+
 ## Limitations
 
 - The five-way server comparison (Folia, Pumpkin, Paper, Vanilla) was not rerun: its harness is
-  not part of this repository. The historical columns stay in the
-  [2026-12-01 report](../2026-12-01/README.md) and must not be compared with this page.
+  not part of this repository. Its 2026-12-01 columns are reproduced in §8 and must not be read as
+  measurements of the `2140fbf6` build on this page.
 - 800 bots were not rerun; the latest 800-bot figures remain the 2026-11-29 run
   (`4.848 / 4.893 ms` average) in [`docs/BACKLOG.md`](../../BACKLOG.md) §6.
 - The host was shared (sampled 1-minute load `6.4–9.7`). Absolute numbers are indicative and
@@ -264,7 +285,7 @@ NBT parse stayed flat (`70.694 → 70.849 ms`), consistent with the storage/read
 `bots-*.txt` runs. [`metrics.json`](metrics.json) is the parsed aggregate used by the charts.
 
 Charts: `bench-overview.png`, `bench-bots.png`, `bench-worldgen.png`, `bench-storage.png`,
-`bench-micro.png` and `bench-hotpaths.png`, all regenerated from `raw/` with:
+`bench-micro.png` and `bench-servers.png`, all regenerated from `raw/` with:
 
 ```sh
 python tools/bench_charts_2026_12_06.py

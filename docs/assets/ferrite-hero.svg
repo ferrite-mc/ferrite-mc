@@ -1,56 +1,45 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="300" viewBox="0 0 1200 300" role="img" aria-label="Ferrite — pure-Rust Minecraft server">
-  <defs>
-    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0" stop-color="#0b1220"/>
-      <stop offset="1" stop-color="#111827"/>
-    </linearGradient>
-    <radialGradient id="glow" cx="0.82" cy="0.35" r="0.55">
-      <stop offset="0" stop-color="#ef4444" stop-opacity="0.30"/>
-      <stop offset="1" stop-color="#ef4444" stop-opacity="0"/>
-    </radialGradient>
-    <pattern id="grid" width="32" height="32" patternUnits="userSpaceOnUse">
-      <path d="M32 0H0V32" fill="none" stroke="#94a3b8" stroke-opacity="0.10" stroke-width="1"/>
-    </pattern>
-    <linearGradient id="rule" x1="0" y1="0" x2="1" y2="0">
-      <stop offset="0" stop-color="#ef4444"/>
-      <stop offset="1" stop-color="#f59e0b" stop-opacity="0"/>
-    </linearGradient>
-  </defs>
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="340" viewBox="0 0 1200 340" role="img" aria-label="Ferrite — a Minecraft server written in Rust">
+  <rect x="0.5" y="0.5" width="1199" height="339" rx="24" fill="#0a0a0b" stroke="#1e1e22"/>
+  <rect x="72" y="52" width="1056" height="1" fill="#1a1a1e"/>
 
-  <rect width="1200" height="300" rx="20" fill="url(#bg)"/>
-  <rect width="1200" height="300" rx="20" fill="url(#grid)"/>
-  <rect width="1200" height="300" rx="20" fill="url(#glow)"/>
+  <!-- Brand -->
+  <rect x="72" y="72" width="30" height="30" rx="9" fill="#f4f4f5"/>
+  <path d="M80.5 79h14v3.9h-9.3v2.9h7.5v3.9h-7.5V94h-4.7z" fill="#0a0a0b"/>
+  <text x="116" y="93" font-family="Inter, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif"
+        font-size="11.5" font-weight="700" letter-spacing="4.2" fill="#8b8b94">FERRITE</text>
+  <text x="1128" y="93" text-anchor="end" font-family="ui-monospace, 'Cascadia Mono', Consolas, monospace"
+        font-size="10.5" letter-spacing="1.4" fill="#6e6e77">MINECRAFT 26.3 · PROTOCOL 777</text>
 
+  <!-- Headline -->
+  <text x="70" y="190" font-family="Inter, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif"
+        font-size="58" font-weight="700" letter-spacing="-2.2" fill="#f4f4f5">A Minecraft server</text>
+  <text x="70" y="252" font-family="Inter, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif"
+        font-size="58" font-weight="700" letter-spacing="-2.2" fill="#f4f4f5">written in <tspan fill="#e11d48">Rust</tspan>.</text>
+  <text x="72" y="288" font-family="Inter, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif"
+        font-size="15" fill="#8b8b94">Folia-style region threading · native protocol · vanilla-true worldgen</text>
+
+  <!-- Spec block -->
   <g font-family="Inter, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif">
-    <text x="64" y="86" fill="#94a3b8" font-size="15" font-weight="600" letter-spacing="5">PURE-RUST MINECRAFT JAVA SERVER</text>
+    <text x="842" y="132" font-family="ui-monospace, 'Cascadia Mono', Consolas, monospace"
+          font-size="9" letter-spacing="1.6" fill="#5f5f68">REGIONS</text>
+    <text x="842" y="152" font-size="13" fill="#d8d8dd">Folia-style, in parallel</text>
+    <rect x="842" y="166" width="286" height="1" fill="#1c1c21"/>
 
-    <text x="60" y="170" fill="#f8fafc" font-size="86" font-weight="800" letter-spacing="13">FERRITE</text>
+    <text x="842" y="190" font-family="ui-monospace, 'Cascadia Mono', Consolas, monospace"
+          font-size="9" letter-spacing="1.6" fill="#5f5f68">RUNTIME</text>
+    <text x="842" y="210" font-size="13" fill="#d8d8dd">Pure Rust, no JVM</text>
+    <rect x="842" y="224" width="286" height="1" fill="#1c1c21"/>
 
-    <text x="64" y="210" fill="#cbd5e1" font-size="19" font-weight="400">Folia-style regionized multithreading · 26.3 / protocol 777</text>
-
-    <g font-size="13" font-weight="600">
-      <rect x="64" y="238" width="150" height="30" rx="15" fill="#ef4444" fill-opacity="0.14" stroke="#ef4444" stroke-opacity="0.35"/>
-      <text x="89" y="258" fill="#fca5a5">90/90 mobs</text>
-
-      <rect x="226" y="238" width="196" height="30" rx="15" fill="#22c55e" fill-opacity="0.10" stroke="#22c55e" stroke-opacity="0.30"/>
-      <text x="249" y="258" fill="#86efac">52/52 structures</text>
-
-      <rect x="434" y="238" width="176" height="30" rx="15" fill="#38bdf8" fill-opacity="0.10" stroke="#38bdf8" stroke-opacity="0.30"/>
-      <text x="458" y="258" fill="#7dd3fc">100% vanilla data</text>
-    </g>
+    <text x="842" y="248" font-family="ui-monospace, 'Cascadia Mono', Consolas, monospace"
+          font-size="9" letter-spacing="1.6" fill="#5f5f68">STORAGE</text>
+    <text x="842" y="268" font-size="13" fill="#d8d8dd">.fworld v3 · Anvil</text>
   </g>
 
-  <g transform="translate(925 82)" fill="none" stroke-linecap="round">
-    <circle cx="0" cy="0" r="76" stroke="#334155" stroke-width="1" stroke-dasharray="4 6"/>
-    <circle cx="0" cy="0" r="48" stroke="#475569" stroke-width="1"/>
-    <path d="M-74 0H74M0 -74V74" stroke="#1e293b" stroke-width="1"/>
-    <circle cx="48" cy="0" r="5" fill="#ef4444" stroke="none"/>
-    <circle cx="-24" cy="-42" r="4" fill="#f59e0b" stroke="none"/>
-    <circle cx="-30" cy="38" r="4" fill="#38bdf8" stroke="none"/>
-    <circle cx="0" cy="0" r="13" fill="#0b1220" stroke="#ef4444" stroke-width="2"/>
-    <circle cx="0" cy="0" r="4" fill="#ef4444" stroke="none"/>
-  </g>
+  <!-- Footer -->
+  <rect x="72" y="306" width="1056" height="1" fill="#1a1a1e"/>
+  <text x="72" y="329" font-family="ui-monospace, 'Cascadia Mono', Consolas, monospace"
+        font-size="10" letter-spacing="0.6" fill="#6e6e77">90/90 MOBS   ·   52/52 STRUCTURES   ·   94/94 COMMANDS   ·   161/161 ENTITIES</text>
+  <text x="1128" y="329" text-anchor="end" font-family="ui-monospace, 'Cascadia Mono', Consolas, monospace"
+        font-size="10" letter-spacing="0.6" fill="#6e6e77">GPL-3.0-OR-LATER</text>
 
-  <rect x="64" y="24" width="0.5" height="0" fill="none"/>
-  <rect x="64" y="286" width="420" height="2" rx="1" fill="url(#rule)"/>
 </svg>

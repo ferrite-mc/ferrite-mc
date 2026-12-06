@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 """Render the 2026-12-06 benchmark charts.
 
-Everything is parsed from the raw harness output in
-`docs/perf/2026-12-06/raw/` so the charts cannot drift from the report. Re-run:
+Numbers are parsed from the raw harness output in `docs/perf/2026-12-06/raw/`, so the
+charts cannot drift from the report. The five-way server comparison is a fixed
+snapshot of the 2026-12-01 run (the external harness is not part of this repo) and is
+labelled as such on the chart.
 
     python tools/bench_charts_2026_12_06.py
 """
@@ -17,23 +19,17 @@ import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 from matplotlib import ticker
-from matplotlib.patches import Circle, FancyBboxPatch
 
 ROOT = Path(__file__).resolve().parent.parent
 REPORT = ROOT / "docs" / "perf" / "2026-12-06"
 RAW = REPORT / "raw"
 
-INK = "#0b1220"
-MUTED = "#64748b"
-FAINT = "#94a3b8"
-GRID = "#e8edf5"
-PANEL = "#f8fafc"
-BORDER = "#e6ebf3"
-RED = "#e11d48"
-AMBER = "#f59e0b"
-SKY = "#0ea5e9"
-TEAL = "#14b8a6"
-SLATE = "#cbd5e1"
+INK = "#111113"
+MUTED = "#6b7280"
+FAINT = "#9ca3af"
+RULE = "#e7e7ea"
+WASH = "#f4f4f5"
+ACCENT = "#e11d48"
 DPI = 200
 
 plt.rcParams.update(
@@ -50,60 +46,51 @@ plt.rcParams.update(
     }
 )
 
+# Five-way run of 2026-12-01 (docs/perf/2026-12-01/README.md, section 2). Ferrite is
+# the v1.2.0 build measured in that same harness; it is intentionally not merged with
+# the 2026-12-06 numbers on this page.
+COMPARISON = {
+    "Ferrite": {"boot": 69.0, "rss": 44.0, "join100": 45.59, "join20": 53.1, "rss100": 142.8},
+    "Folia": {"boot": 11645.8, "rss": 2254.8, "join100": 3427.2, "join20": 2886.0, "rss100": 2526.9},
+    "Pumpkin": {"boot": 145.6, "rss": 65.6, "join100": 113.98, "join20": 28.6, "rss100": 625.0},
+    "Paper": {"boot": 13331.4, "rss": 2209.9, "join100": 602.62, "join20": 1491.6, "rss100": 2585.6},
+    "Vanilla": {"boot": 9106.0, "rss": 1735.9, "join100": 181.73, "join20": 1861.4, "rss100": 2095.3},
+}
+
 
 # --------------------------------------------------------------------------- helpers
 
 
-def bare(ax):
-    ax.set_xticks([])
-    ax.set_yticks([])
-    ax.minorticks_off()
-    ax.tick_params(which="both", length=0)
-    for spine in ax.spines.values():
-        spine.set_visible(False)
+def clean(ax):
+    for side in ("top", "right"):
+        ax.spines[side].set_visible(False)
+    for side in ("left", "bottom"):
+        ax.spines[side].set_color(RULE)
+        ax.spines[side].set_linewidth(0.8)
+    ax.tick_params(which="both", length=0, labelsize=7.2, colors=MUTED)
 
 
-def kicker(fig, x, y, text, accent=RED):
-    fig.text(x, y, text.upper(), fontsize=7.6, color=MUTED, fontweight="bold")
-    fig.add_artist(
-        Circle((x - 0.006, y + 0.004), 0.0035, transform=fig.transFigure, color=accent)
-    )
+def title(fig, left, heading, sub=None):
+    fig.text(left, 0.925, heading, fontsize=15, fontweight="bold", color=INK)
+    if sub:
+        fig.text(left, 0.885, sub, fontsize=7.8, color=MUTED)
 
 
-def subtitle(ax, text):
-    ax.set_title(text, loc="left", fontsize=9.6, color=INK, fontweight="bold", pad=10)
+def panel(ax, heading, note=None):
+    ax.set_title(heading, loc="left", fontsize=9.2, fontweight="bold", color=INK, pad=12)
+    if note:
+        ax.text(0, 1.015, note, transform=ax.transAxes, fontsize=6.8, color=FAINT, va="bottom")
+
+
+def footer(fig, text):
+    fig.text(0.012, 0.012, text, fontsize=6.3, color=FAINT)
 
 
 def save(fig, name):
     path = REPORT / name
-    fig.savefig(path, dpi=DPI, bbox_inches="tight", pad_inches=0.22)
+    fig.savefig(path, dpi=DPI, bbox_inches="tight", pad_inches=0.24)
     plt.close(fig)
     print(f"wrote {path.relative_to(ROOT)}")
-
-
-def card(fig, x, y, w, h, value, label, note, accent):
-    fig.add_artist(
-        FancyBboxPatch(
-            (x, y),
-            w,
-            h,
-            boxstyle="round,pad=0,rounding_size=0.014",
-            transform=fig.transFigure,
-            facecolor=PANEL,
-            edgecolor=BORDER,
-            linewidth=0.8,
-        )
-    )
-    fig.text(x + 0.021, y + h - 0.055, label.upper(), fontsize=6.4, color=MUTED, fontweight="bold")
-    fig.text(x + 0.021, y + h * 0.40, value, fontsize=18, color=INK, fontweight="bold")
-    fig.text(x + 0.021, y + 0.035, note, fontsize=6.4, color=FAINT)
-    fig.add_artist(
-        Circle((x + 0.011, y + h - 0.051), 0.0042, transform=fig.transFigure, color=accent)
-    )
-
-
-def footer(fig, text):
-    fig.text(0.012, 0.008, text, fontsize=6.3, color=FAINT)
 
 
 def human(scenario):
@@ -163,9 +150,10 @@ def parse_bots():
 
 def parse_flush():
     text = (RAW / "flush.txt").read_text()
-    anvil = {}
-    for label, ms in re.findall(r"- (Anvil [^:]+?)\s*:\s*([\d.]+) ms", text):
-        anvil[label.strip()] = float(ms)
+    anvil = {
+        label.strip(): float(ms)
+        for label, ms in re.findall(r"- (Anvil [^:]+?)\s*:\s*([\d.]+) ms", text)
+    }
     fworld = {}
     for mode, full, incr, cold, decode, size in re.findall(
         r"- \.fworld FWRD v3 \((\w+)\s*\) full save\s*:\s*([\d.]+) ms.*?"
@@ -188,7 +176,6 @@ def parse_flush():
         r"1,000x Chunk::recompute_heightmaps.*?: ([\d.]+) ms total \(([\d.]+) us/chunk\)", text
     )
     ray = re.search(r"50,000x Lazy DDA raycast_shapes.*?: ([\d.]+) ms total \(([\d.]+) ns/ray\)", text)
-    wg48 = re.search(r"- 12 thread\(s\):.*?\(([\d.]+)x speedup\)", text)
     if not (fanout and heightmap and ray):
         raise SystemExit("could not parse flush.txt")
     return {
@@ -202,7 +189,6 @@ def parse_flush():
         },
         "heightmap": {"total_ms": float(heightmap.group(1)), "us": float(heightmap.group(2))},
         "ray": {"total_ms": float(ray.group(1)), "ns": float(ray.group(2))},
-        "worldgen48_speedup": float(wg48.group(1)) if wg48 else None,
     }
 
 
@@ -211,11 +197,7 @@ def parse_status():
     for key, name in [("slp_seq.txt", "sequential"), ("slp_pipe.txt", "pipelined")]:
         text = (RAW / key).read_text()
         match = re.search(r"throughput=([\d.,]+)/s", text)
-        mean = re.search(r"mean[=: ]+([\d.]+) (?:ms|us|µs)", text)
-        out[name] = {
-            "req_s": float(match.group(1).replace(",", "")) if match else None,
-            "mean": float(mean.group(1)) if mean else None,
-        }
+        out[name] = float(match.group(1).replace(",", "")) if match else None
     return out
 
 
@@ -230,12 +212,10 @@ def worldgen_series():
     for row in rows:
         if row["section"] != "scaling":
             continue
-        threads = int(row["threads"])
-        scaling.setdefault(threads, []).append(row)
+        scaling.setdefault(int(row["threads"]), []).append(row)
     scaling = {
         threads: {
             "cps": sorted(float(r["cps"]) for r in group)[len(group) // 2],
-            "p50": sorted(float(r["p50_ms"]) for r in group)[len(group) // 2],
             "p99": sorted(float(r["p99_ms"]) for r in group)[len(group) // 2],
             "min": min(float(r["cps"]) for r in group),
             "max": max(float(r["cps"]) for r in group),
@@ -263,387 +243,393 @@ def worldgen_series():
 # --------------------------------------------------------------------------- charts
 
 
-def overview(bots, flush):
-    fig = plt.figure(figsize=(12.0, 3.4))
-    kicker(fig, 0.022, 0.93, "Ferrite 0.5.0 · benchmark snapshot", RED)
-    fig.text(0.022, 0.80, "Parallel by design.", fontsize=23, color=INK, fontweight="bold")
+def overview(bots, flush, scaling):
+    fig = plt.figure(figsize=(12.0, 4.6))
+    fig.text(0.012, 0.955, "FERRITE  ·  BENCHMARK SNAPSHOT  ·  2026-12-06", fontsize=7.4,
+             color=MUTED, fontweight="bold")
+    fig.text(0.012, 0.885, "Parallel by design.", fontsize=26, color=INK, fontweight="bold")
     fig.text(
-        0.022,
-        0.735,
-        "A vanilla-true 26.3 server whose tick cost stays flat as the player count grows.",
+        0.012,
+        0.828,
+        "400 players, 603 tick samples, and a worst tick of 30.9 ms. Vanilla-true 26.3, "
+        "ticked across independent regions.",
         fontsize=8.4,
         color=MUTED,
     )
-    fig.text(
-        0.022,
-        0.665,
-        "12 vCPU Xeon 8358 · load 6.4–9.7 · 2026-12-06",
-        fontsize=6.8,
-        color=FAINT,
-    )
 
-    run400f = next(r for r in bots if r["bots"] == 400 and r["world"] == "fixture")
-    run400s = next(r for r in bots if r["bots"] == 400 and r["world"] == "superflat")
-    cards = [
-        (0.400, "Avg MSPT · 400 bots", f"{run400f['mspt']:.2f} ms", "fixture · p99 "
-         f"{run400f['mspt_p99']:.1f} ms", RED),
-        (0.548, "Join p50 · 400 bots", f"{run400f['join_p50']:.2f} ms", "p99 "
-         f"{run400f['join_p99']:.1f} ms", AMBER),
-        (0.696, "Worldgen · 12T", f"{flush['_overworld_cps']:.1f}", "chunks/s · full 26.3 features", SKY),
-        (0.844, "Incremental flush", f"{flush['fworld']['LZ4']['incr']:.2f} ms", "4/64 dirty "
-         "chunks", TEAL),
+    run = next(r for r in bots if r["bots"] == 400 and r["world"] == "fixture")
+    metrics = [
+        (f"{run['mspt']:.2f} ms", "average MSPT at 400 bots", f"p99 {run['mspt_p99']:.1f} ms"),
+        (f"{run['join_p50']:.2f} ms", "join p50 at 400 bots", f"p99 {run['join_p99']:.1f} ms"),
+        (f"{scaling[max(scaling)]['cps']:.1f} ch/s", "Overworld worldgen at 12 threads",
+         f"{scaling[max(scaling)]['cps'] / scaling[1]['cps']:.2f}× vs one thread"),
     ]
-    for x, label, value, note, accent in cards:
-        card(fig, x, 0.47, 0.138, 0.34, value, label, note, accent)
+    x = 0.012
+    for i, (value, label, note) in enumerate(metrics):
+        fig.text(x, 0.67, value, fontsize=25, color=INK, fontweight="bold")
+        fig.text(x, 0.61, label, fontsize=7.8, color=MUTED)
+        fig.text(x, 0.567, note, fontsize=7.0, color=FAINT)
+        if i:
+            fig.add_artist(
+                plt.Line2D([x - 0.035, x - 0.035], [0.575, 0.70], transform=fig.transFigure,
+                           color=RULE, linewidth=1)
+            )
+        x += 0.245
 
-    # Mini MSPT strip, one bar per run, sorted by load.
-    ax = fig.add_axes([0.022, 0.12, 0.94, 0.24])
-    bare(ax)
-    values = [r["mspt"] for r in bots]
-    xs = range(len(values))
-    colors = [RED if r["bots"] == 400 else SLATE for r in bots]
-    ax.bar(xs, values, width=0.42, color=colors, zorder=2)
-    for i, (v, r) in enumerate(zip(values, bots)):
-        ax.text(i, v + 0.12, f"{v:.2f} ms", ha="center", fontsize=7.4, color=INK, fontweight="bold")
-    ax.set_xlim(-0.6, len(values) - 0.4)
-    ax.set_ylim(0, max(values) * 1.18)
-    ax.set_yticks([])
-    ax.set_xticks(
-        list(xs),
-        [f"{r['bots']} · {r['world']}\n{r['rss']:.0f} MiB · {r['cache']:.1f}%" for r in bots],
-    )
-    ax.tick_params(axis="x", length=0, labelsize=6.4, colors=MUTED, pad=4)
-    fig.text(0.022, 0.405, "AVERAGE MSPT ACROSS THE FOUR BOT RUNS", fontsize=6.8, color=MUTED, fontweight="bold")
+    ax = fig.add_axes([0.012, 0.12, 0.976, 0.34])
+    clean(ax)
+    order = sorted(bots, key=lambda r: r["mspt"])
+    labels = [f"{r['bots']} bots · {r['world']}" for r in order]
+    y = list(range(len(order)))[::-1]
+    for yi, r in zip(y, order):
+        ax.plot([0, r["mspt"]], [yi, yi], color=WASH, linewidth=10, solid_capstyle="round", zorder=1)
+        ax.plot([r["mspt"], r["mspt_p99"]], [yi, yi], color="#fbcfe8", linewidth=2.2, zorder=2)
+        ax.scatter(r["mspt"], yi, s=52, color=ACCENT, zorder=3, edgecolor="white", linewidth=1.4)
+        ax.text(r["mspt"] + 0.22, yi + 0.24, f"avg {r['mspt']:.2f}", fontsize=7.2,
+                color=INK, fontweight="bold")
+        ax.text(r["mspt_p99"] + 0.22, yi - 0.30, f"p99 {r['mspt_p99']:.1f}", fontsize=6.8,
+                color=MUTED)
+    ax.set_yticks(y, labels)
+    ax.tick_params(axis="y", labelsize=7.6, colors=INK)
+    ax.set_xlim(0, max(r["mspt_p99"] for r in bots) * 1.16)
+    ax.set_ylim(-0.7, len(order) - 0.3)
+    ax.set_xticks([0, 5, 10, 15, 20])
+    ax.xaxis.set_major_formatter(ticker.FuncFormatter(lambda v, _: f"{v:g} ms"))
+    ax.grid(axis="x", color=RULE, linewidth=0.7)
+    ax.set_axisbelow(True)
+    ax.spines["left"].set_visible(False)
+    ax.text(0, 1.14, "Tick time by load", transform=ax.transAxes, fontsize=9.2,
+            fontweight="bold", color=INK)
+    ax.text(0, 1.04, "dot = average · line = p99 · budget 50 ms", transform=ax.transAxes,
+            fontsize=6.8, color=FAINT)
+
     footer(
         fig,
-        "Ferrite @ 2140fbf6 · bots: 30 s walk, view=10, 100/100 and 400/400 joined and walked · "
-        "worldgen: 256 chunks × 5 reps · raw logs in docs/perf/2026-12-06/raw/",
+        "Ferrite @ 2140fbf6 · shared 12-vCPU Xeon 8358 · sampled 1-minute load 6.4–9.7 · "
+        "`bots` 30 s walk, view=10 · full tables in the 2026-12-06 report",
     )
     save(fig, "bench-overview.png")
 
 
 def bots_chart(bots):
-    fig = plt.figure(figsize=(12.0, 4.2))
-    kicker(fig, 0.022, 0.935, "Concurrency", RED)
-    fig.text(0.022, 0.875, "Tick cost scales with work, not with players", fontsize=13.5, fontweight="bold")
+    fig = plt.figure(figsize=(12.0, 4.4))
+    title(
+        fig,
+        0.012,
+        "Bot concurrency",
+        "100 and 400 bots, 30 s walk, view distance 10. Every run joined and walked to the deadline.",
+    )
+
+    ax = fig.add_axes([0.16, 0.20, 0.34, 0.58])
+    clean(ax)
+    order = sorted(bots, key=lambda r: r["mspt"])
+    labels = [f"{r['bots']} · {r['world']}" for r in order]
+    y = list(range(len(order)))[::-1]
+    for yi, r in zip(y, order):
+        ax.plot([0, r["mspt_p99"]], [yi, yi], color=WASH, linewidth=11, solid_capstyle="round", zorder=1)
+        ax.scatter(r["mspt"], yi, s=58, color=ACCENT, zorder=3, edgecolor="white", linewidth=1.4)
+        ax.text(r["mspt_p99"] + 0.35, yi, f"{r['mspt']:.2f} / {r['mspt_p99']:.1f}", va="center",
+                fontsize=7.2, color=INK, fontweight="bold")
+    ax.set_yticks(y, labels)
+    ax.tick_params(axis="y", labelsize=7.4, colors=INK)
+    ax.set_xlim(0, max(r["mspt_p99"] for r in bots) * 1.22)
+    ax.set_xticks([0, 5, 10, 15, 20])
+    ax.xaxis.set_major_formatter(ticker.FuncFormatter(lambda v, _: f"{v:g}"))
+    ax.grid(axis="x", color=RULE, linewidth=0.7)
+    ax.set_axisbelow(True)
+    ax.spines["left"].set_visible(False)
+    panel(ax, "MSPT · average / p99", "ms")
+
+    ax = fig.add_axes([0.585, 0.20, 0.30, 0.58])
+    clean(ax)
+    for yi, r in zip(y, order):
+        ax.plot([r["join_p50"], r["join_p99"]], [yi, yi], color=WASH, linewidth=6,
+                solid_capstyle="round", zorder=1)
+        ax.scatter(r["join_p50"], yi, s=52, color=INK, zorder=3, edgecolor="white", linewidth=1.3)
+        ax.text(r["join_p99"] + 0.7, yi, f"{r['join_p50']:.1f} → {r['join_p99']:.1f}", va="center",
+                fontsize=6.9, color=MUTED)
+    ax.set_yticks(y, [""] * len(y))
+    ax.set_xlim(0, max(r["join_p99"] for r in bots) * 1.30)
+    ax.set_ylim(-0.7, len(order) - 0.3)
+    ax.set_xticks([0, 5, 10, 15])
+    ax.xaxis.set_major_formatter(ticker.FuncFormatter(lambda v, _: f"{v:g}"))
+    ax.grid(axis="x", color=RULE, linewidth=0.7)
+    ax.set_axisbelow(True)
+    panel(ax, "Join latency · p50 → p99", "ms · n=400")
+
     fig.text(
-        0.022,
-        0.835,
-        "In-process bot clients; every run joined and walked to the 30 s deadline.",
-        fontsize=7.8,
+        0.012,
+        0.055,
+        f"Peak RSS {min(r['rss'] for r in bots):.0f}–{max(r['rss'] for r in bots):.0f} MiB  ·  "
+        f"process CPU {min(r['cpu'] for r in bots):.0f}–{max(r['cpu'] for r in bots):.0f}%  ·  "
+        f"chunk cache hit {min(r['cache'] for r in bots):.1f}–{max(r['cache'] for r in bots):.1f}%  ·  "
+        "fixture costs ~2.2× superflat at 400 bots",
+        fontsize=7.4,
         color=MUTED,
     )
-
-    labels = [f"{r['bots']} · {r['world']}" for r in bots]
-
-    ax = fig.add_axes([0.115, 0.47, 0.50, 0.29])
-    bare(ax)
-    y = list(range(len(bots)))[::-1]
-    avg = [r["mspt"] for r in bots]
-    p99 = [r["mspt_p99"] for r in bots]
-    ax.barh(y, avg, height=0.30, color=RED, zorder=2)
-    for yi, a, p in zip(y, avg, p99):
-        ax.text(a + 0.10, yi, f"avg {a:.2f}  ·  p99 {p:.1f} ms", va="center",
-                fontsize=6.4, color=INK, fontweight="bold")
-    ax.set_yticks(y, labels)
-    ax.tick_params(axis="y", length=0, labelsize=7.2)
-    ax.set_xlim(0, max(avg) * 2.0)
-    ax.set_xlabel("MSPT (ms)", fontsize=7, labelpad=2)
-    ax.xaxis.set_major_locator(ticker.MaxNLocator(4))
-    ax.tick_params(axis="x", labelsize=6.5, colors=FAINT, length=0)
-    ax.grid(axis="x", color=GRID, linewidth=0.7)
-    ax.set_axisbelow(True)
-    subtitle(ax, "Average tick time (p99 annotated)")
-
-    ax = fig.add_axes([0.693, 0.47, 0.29, 0.29])
-    bare(ax)
-    p50 = [r["join_p50"] for r in bots]
-    p99j = [r["join_p99"] for r in bots]
-    ax.hlines(y, p50, p99j, color=GRID, linewidth=5, zorder=1)
-    ax.scatter(p50, y, s=42, color=AMBER, zorder=3, edgecolor="white", linewidth=1.2)
-    ax.scatter(p99j, y, s=28, color=SLATE, zorder=3, edgecolor="white", linewidth=1.0)
-    for yi, a, b in zip(y, p50, p99j):
-        ax.text(a, yi + 0.22, f"{a:.1f}", ha="center", fontsize=6.2, color=AMBER, fontweight="bold")
-        ax.text(b, yi - 0.22, f"{b:.1f}", ha="center", fontsize=6.0, color=MUTED)
-    ax.set_yticks(y, [""] * len(y))
-    ax.tick_params(axis="y", length=0)
-    ax.set_xlim(0, max(p99j) * 1.25)
-    ax.set_xlabel("join latency (ms)", fontsize=7, labelpad=2)
-    ax.tick_params(axis="x", labelsize=6.5, colors=FAINT, length=0)
-    ax.grid(axis="x", color=GRID, linewidth=0.7)
-    ax.set_axisbelow(True)
-    subtitle(ax, "Join p50 → p99")
-
-    ax = fig.add_axes([0.115, 0.10, 0.50, 0.22])
-    bare(ax)
-    rss = [r["rss"] for r in bots]
-    ax.barh(y, rss, height=0.34, color=TEAL, alpha=0.9, zorder=2)
-    for yi, v in zip(y, rss):
-        ax.text(v + 6, yi, f"{v:.0f} MiB", va="center", fontsize=6.6, color=INK, fontweight="bold")
-    ax.set_yticks(y, labels)
-    ax.tick_params(axis="y", length=0, labelsize=7.2)
-    ax.set_xlim(0, max(rss) * 1.30)
-    ax.set_xticks([])
-    subtitle(ax, "Peak RSS")
-
-    ax = fig.add_axes([0.693, 0.10, 0.29, 0.22])
-    bare(ax)
-    cpu = [r["cpu"] for r in bots]
-    ax.barh(y, cpu, height=0.34, color=SKY, alpha=0.85, zorder=2)
-    ax.axvline(1200, color=SLATE, linewidth=1, linestyle=(0, (3, 3)), zorder=1)
-    ax.text(1200, len(y) - 0.35, "12 cores", ha="right", fontsize=5.8, color=FAINT)
-    for yi, v in zip(y, cpu):
-        ax.text(v + 15, yi, f"{v:.0f}%", va="center", fontsize=6.4, color=INK, fontweight="bold")
-    ax.set_yticks(y, [""] * len(y))
-    ax.set_xlim(0, 1350)
-    ax.set_xticks([])
-    subtitle(ax, "Process CPU")
-
-    footer(
-        fig,
-        "Ferrite @ 2140fbf6 · `bots` 100/400, 30 s walk, view=10, 1-min load 6.4–9.7 · "
-        "cache hit 98.0–99.9% · all runs 100/100 and 400/400 joined and walked",
-    )
+    footer(fig, "Ferrite @ 2140fbf6 · `bots` harness · shared host, 1-minute load 6.4–9.7")
     save(fig, "bench-bots.png")
 
 
 def worldgen_chart(scaling, dims):
     fig = plt.figure(figsize=(12.0, 4.3))
-    kicker(fig, 0.022, 0.94, "Worldgen", SKY)
-    fig.text(0.022, 0.878, "Terrain, structures and decoration in parallel", fontsize=13.5, fontweight="bold")
-    fig.text(
-        0.022,
-        0.838,
-        "Full pure-Rust 26.3 generation, seed 12345: 256 chunks × 5 reps for scaling, "
-        "128 chunks × 3 for dimensions.",
-        fontsize=7.6,
-        color=MUTED,
+    title(
+        fig,
+        0.012,
+        "Pure-Rust worldgen",
+        "Full 26.3 generation with structures and decoration, seed 12345. No lighting or serialization.",
     )
 
     threads = sorted(scaling)
     cps = [scaling[t]["cps"] for t in threads]
 
-    ax = fig.add_axes([0.062, 0.22, 0.47, 0.50])
-    bare(ax)
-    ax.fill_between(threads, cps, 0, color=RED, alpha=0.09, zorder=1)
-    ax.plot(threads, cps, color=RED, linewidth=2.4, marker="o", ms=4.6,
-            mfc="white", mew=1.6, zorder=3)
-    for t in (1, 8, 12):
-        ax.annotate(f"{scaling[t]['cps']:.0f}", (t, scaling[t]["cps"]), textcoords="offset points",
-                    xytext=(0, 9), ha="center", fontsize=7.2, color=RED, fontweight="bold")
+    ax = fig.add_axes([0.055, 0.20, 0.47, 0.58])
+    clean(ax)
+    ax.plot(threads, cps, color=ACCENT, linewidth=2.2, zorder=3)
+    ax.scatter(threads, cps, s=30, color=ACCENT, zorder=4, edgecolor="white", linewidth=1.2)
+    for t in (1, 6, 12):
+        ax.annotate(f"{scaling[t]['cps']:.1f}", (t, scaling[t]["cps"]), textcoords="offset points",
+                    xytext=(0, 10), ha="center", fontsize=7.2, color=INK, fontweight="bold")
     ax.set_xlim(0.4, 12.6)
-    ax.set_ylim(0, max(cps) * 1.22)
+    ax.set_ylim(0, max(cps) * 1.24)
     ax.set_xticks([1, 2, 4, 6, 8, 10, 12])
     ax.set_yticks([0, 25, 50, 75, 100])
-    ax.tick_params(labelsize=6.6, colors=FAINT, length=0)
-    ax.set_xlabel("worker threads", fontsize=7, labelpad=2)
-    ax.grid(axis="y", color=GRID, linewidth=0.7)
+    ax.set_xlabel("worker threads", fontsize=7, labelpad=4)
+    ax.grid(axis="y", color=RULE, linewidth=0.7)
     ax.set_axisbelow(True)
-    subtitle(ax, "Overworld throughput (chunks/s)")
-    ax.text(1.1, max(cps) * 1.08, f"{cps[-1] / cps[0]:.2f}× at 12T", fontsize=7.4,
-            color=INK, fontweight="bold")
-    ax.text(1.1, max(cps) * 0.99, f"{cps[-1] / cps[0] / 12 * 100:.0f}% parallel efficiency",
+    panel(ax, "Overworld throughput", "chunks/s · 256 chunks × 5 reps")
+    ax.text(6.2, max(cps) * 1.12, f"{cps[-1] / cps[0]:.2f}× at 12 threads",
+            fontsize=7.6, color=INK, fontweight="bold")
+    ax.text(6.2, max(cps) * 1.04, f"{cps[-1] / cps[0] / 12 * 100:.0f}% parallel efficiency",
             fontsize=6.8, color=MUTED)
 
-
-    ax = fig.add_axes([0.60, 0.22, 0.38, 0.50])
-    bare(ax)
+    ax = fig.add_axes([0.60, 0.20, 0.37, 0.58])
+    clean(ax)
     names = ["Overworld", "Nether", "End"]
-    colors = [RED, SKY, TEAL]
     vals = [dims[n][12]["cps"] for n in names]
     yy = list(range(len(names)))[::-1]
-    ax.hlines(yy, 1, vals, color=GRID, linewidth=7, zorder=1)
-    ax.scatter(vals, yy, s=90, color=colors, zorder=3, edgecolor="white", linewidth=1.6)
     for yi, v, n in zip(yy, vals, names):
-        ax.text(v * 1.18, yi, f"{v:,.0f} ch/s", va="center", fontsize=7.4, color=INK, fontweight="bold")
-        ax.text(1.05, yi + 0.30, "The End" if n == "End" else n, va="bottom", fontsize=7.2, color=MUTED)
-        ax.text(v * 1.10, yi - 0.30, f"{1000 / v:.2f} ms/chunk", va="top", fontsize=6.0, color=FAINT)
+        ax.plot([1, v], [yi, yi], color=WASH, linewidth=11, solid_capstyle="round", zorder=1)
+        ax.scatter(v, yi, s=34, color=INK, zorder=3, edgecolor="white", linewidth=1.2)
+        ax.text(v * 1.14, yi + 0.22, f"{v:,.0f} ch/s", va="center", fontsize=7.4,
+                color=INK, fontweight="bold")
+        ax.text(v * 1.14, yi - 0.28, f"{1000 / v:.2f} ms/chunk", va="center",
+                fontsize=6.4, color=FAINT)
     ax.set_xscale("log")
-    ax.set_xlim(1, max(vals) * 3.2)
-    ax.set_ylim(-0.55, 2.55)
+    ax.set_xlim(1, max(vals) * 3.4)
+    ax.set_ylim(-0.6, 2.6)
+    ax.set_yticks(yy, names)
+    ax.tick_params(axis="y", labelsize=7.6, colors=INK)
     ax.set_xticks([])
-    ax.set_yticks([])
-    subtitle(ax, "12-thread throughput (log)")
+    ax.spines["bottom"].set_visible(False)
+    panel(ax, "12-thread throughput", "log scale")
 
     footer(
         fig,
-        "Ferrite @ 2140fbf6 · `worldgen_bench` (full RustGenerator::generate, no lighting or "
-        "serialization) · shared host, 1-min load 6.4–9.7 · absolute values move with host load",
+        "Ferrite @ 2140fbf6 · `worldgen_bench` · 128 chunks × 3 reps per dimension · "
+        "shared host, 1-minute load 6.4–9.7",
     )
     save(fig, "bench-worldgen.png")
 
 
 def storage_chart(flush):
-    fig = plt.figure(figsize=(12.0, 4.0))
-    kicker(fig, 0.022, 0.94, "Storage", TEAL)
-    fig.text(0.022, 0.878, "Full saves, incremental flushes, cold loads", fontsize=13.5, fontweight="bold")
-    fig.text(0.022, 0.838, "64 dirty worldgen chunks over four Anvil regions · dots, top to bottom: "
-             "full save, incremental 4/64, cold load.", fontsize=7.4, color=MUTED)
+    fig = plt.figure(figsize=(12.0, 3.9))
+    title(
+        fig,
+        0.012,
+        "Storage",
+        "64 dirty worldgen chunks. An incremental flush rewrites only the records that changed.",
+    )
 
-    ax = fig.add_axes([0.16, 0.24, 0.33, 0.50])
-    bare(ax)
-    modes = ["LZ4", "Zlib", "Gzip", "None"]
-    labels = ["LZ4", "Zlib", "Gzip", "uncompressed"]
-    series = [("full save", "full", RED), ("incremental 4/64", "incr", AMBER), ("cold load", "cold", SKY)]
-    y = list(range(len(modes)))[::-1]
-    offset = {"full": 0.22, "incr": 0.0, "cold": -0.22}
-    for label, key, color in series:
-        vals = [flush["fworld"][m][key] for m in modes]
-        ax.scatter(vals, [yi + offset[key] for yi in y], s=38, color=color, label=label,
-                   zorder=3, edgecolor="white", linewidth=1.0)
-    for yi, m in zip(y, modes):
-        ax.hlines(yi, 0.05, flush["fworld"][m]["full"], color=GRID, linewidth=6, zorder=1)
-        ax.text(flush["fworld"][m]["full"] * 1.12, yi + offset["full"],
-                f"{flush['fworld'][m]['full']:.1f} ms", va="center", fontsize=6.2,
+    ax = fig.add_axes([0.145, 0.16, 0.39, 0.58])
+    clean(ax)
+    rows = [
+        (".fworld incremental", flush["fworld"]["LZ4"]["incr"], ACCENT),
+        (".fworld cold load", flush["fworld"]["LZ4"]["cold"], ACCENT),
+        (".fworld full save", flush["fworld"]["LZ4"]["full"], INK),
+        ("Anvil serial LZ4", flush["anvil"]["Anvil 1-region serial (LZ4)"], FAINT),
+        ("Anvil serial Zlib", flush["anvil"]["Anvil 1-region serial (Zlib)"], FAINT),
+    ]
+    labels = [r[0] for r in rows]
+    values = [r[1] for r in rows]
+    y = list(range(len(rows)))[::-1]
+    for yi, (label, value, color) in zip(y, rows):
+        ax.plot([0.05, value], [yi, yi], color=WASH, linewidth=10, solid_capstyle="round", zorder=1)
+        ax.scatter(value, yi, s=38, color=color, zorder=3, edgecolor="white", linewidth=1.2)
+        ax.text(value * 1.22, yi, f"{value:.2f} ms", va="center", fontsize=7.2,
                 color=INK, fontweight="bold")
     ax.set_xscale("log")
-    ax.set_xlim(0.05, 200)
+    ax.set_xlim(0.05, 300)
     ax.set_yticks(y, labels)
-    ax.tick_params(axis="y", length=0, labelsize=7)
+    ax.tick_params(axis="y", labelsize=7.4, colors=INK)
     ax.set_xticks([0.1, 1, 10, 100])
     ax.xaxis.set_major_formatter(ticker.FuncFormatter(lambda v, _: f"{v:g}"))
-    ax.tick_params(axis="x", labelsize=6.3, colors=FAINT, length=0)
-    ax.grid(axis="x", color=GRID, linewidth=0.7)
+    ax.grid(axis="x", color=RULE, linewidth=0.7)
     ax.set_axisbelow(True)
-    subtitle(ax, ".fworld v3 latency (ms, log)")
+    ax.spines["left"].set_visible(False)
+    ax.set_xlabel("latency (ms, log)", fontsize=7, labelpad=4)
+    panel(ax, "One save path, measured five ways")
 
-    ax = fig.add_axes([0.565, 0.24, 0.17, 0.50])
-    bare(ax)
-    pairs = [
-        ("Anvil serial Zlib", flush["anvil"]["Anvil 1-region serial (Zlib)"]),
-        ("Anvil serial LZ4", flush["anvil"]["Anvil 1-region serial (LZ4)"]),
-        ("Anvil 4-region Zlib", flush["anvil"]["Anvil 4-region parallel (Zlib)"]),
-        ("Anvil 4-region LZ4", flush["anvil"]["Anvil 4-region parallel (LZ4)"]),
-    ]
-    yy = list(range(len(pairs)))[::-1]
-    ax.barh(yy, [v for _, v in pairs], height=0.42,
-            color=[SLATE, SLATE, SKY, SKY], zorder=2)
-    for yi, (_, v) in zip(yy, pairs):
-        ax.text(v + 1.2, yi, f"{v:.1f}", va="center", fontsize=6.2, color=INK, fontweight="bold")
-    ax.set_yticks(yy, ["serial · Zlib", "serial · LZ4", "4-region · Zlib", "4-region · LZ4"])
-    ax.tick_params(axis="y", length=0, labelsize=6.2)
-    ax.set_xlim(0, max(v for _, v in pairs) * 1.30)
-    ax.set_xticks([])
-    subtitle(ax, "Anvil full save (ms)")
-
-    ax = fig.add_axes([0.80, 0.24, 0.17, 0.50])
-    bare(ax)
-    ax.set_xlim(0, 1)
-    ax.set_ylim(0, 1)
-    ax.text(0.02, 0.86, "SharedFrame", fontsize=7.4, color=MUTED, fontweight="bold")
-    ax.text(0.02, 0.60, f"{flush['fanout']['ratio']:.0f}×", fontsize=30, color=RED, fontweight="bold")
-    ax.text(0.02, 0.47, "chunk fan-out", fontsize=7, color=INK)
-    ax.text(0.02, 0.32, f"{flush['fanout']['before']:.1f} ms → {flush['fanout']['after']:.2f} ms",
-            fontsize=6.6, color=MUTED)
-    ax.text(0.02, 0.22, f"for 200 recipients ({flush['fanout']['bytes']:,} B packet)",
-            fontsize=6.0, color=FAINT)
-    ax.text(0.02, 0.08, f"incremental flush {flush['fworld']['LZ4']['incr']:.2f} ms · "
-            f"cold load {flush['fworld']['LZ4']['cold']:.2f} ms", fontsize=5.8, color=FAINT)
+    ax = fig.add_axes([0.60, 0.16, 0.37, 0.58])
+    clean(ax)
+    ax.set_axis_off()
+    ax.text(0, 0.86, "SharedFrame broadcast", fontsize=8.4, color=MUTED, fontweight="bold")
+    ax.text(0, 0.53, f"{flush['fanout']['ratio']:.0f}×", fontsize=48, color=ACCENT, fontweight="bold")
+    ax.text(0, 0.39, f"{flush['fanout']['before']:.1f} ms → {flush['fanout']['after']:.2f} ms",
+            fontsize=12, color=INK, fontweight="bold")
+    ax.text(0, 0.30, f"one compressed frame for {200} recipients", fontsize=8, color=MUTED)
+    ax.text(0, 0.24, f"{flush['fanout']['bytes']:,} byte chunk packet · v3 `FWRD` · xxh32",
+            fontsize=6.8, color=FAINT)
+    ax.text(0, 0.10, f"full LZ4 save {flush['fworld']['LZ4']['full']:.1f} ms  ·  "
+            f"incremental {flush['fworld']['LZ4']['incr']:.2f} ms  ·  "
+            f"cold load {flush['fworld']['LZ4']['cold']:.2f} ms", fontsize=6.8, color=FAINT)
 
     footer(
         fig,
-        "Ferrite @ 2140fbf6 · `flush_bench` · .fworld incremental saves 4 of 64 chunks; the other "
-        "60 stay pre-compressed · shared host, 1-min load 6.4–9.7",
+        "Ferrite @ 2140fbf6 · `flush_bench` · incremental saves 4 of 64 chunks; the other 60 stay "
+        "pre-compressed · shared host, 1-minute load 6.4–9.7",
     )
     save(fig, "bench-storage.png")
 
 
 def micro_chart(path_rows, palette_rows):
-    fig = plt.figure(figsize=(12.0, 4.2))
-    kicker(fig, 0.022, 0.94, "Hot paths", AMBER)
-    fig.text(0.022, 0.878, "Where the microseconds go", fontsize=13.5, fontweight="bold")
-    fig.text(0.022, 0.838, "A* navigation on a flat floor, palette access at every packing width, "
-             "and per-unit maintenance costs.", fontsize=7.6, color=MUTED)
+    fig = plt.figure(figsize=(12.0, 4.3))
+    title(
+        fig,
+        0.012,
+        "Hot paths",
+        "Pathfinding, palette access at every packing width, and the per-unit costs that repeat every tick.",
+    )
 
-    ax = fig.add_axes([0.175, 0.18, 0.31, 0.52])
-    bare(ax)
+    ax = fig.add_axes([0.175, 0.17, 0.30, 0.60])
+    clean(ax)
     rows = path_rows[::-1]
     y = list(range(len(rows)))
     p50 = [float(r["p50_us"]) for r in rows]
     p95 = [float(r["p95_us"]) for r in rows]
     for yi, (row, a, b) in zip(y, zip(rows, p50, p95)):
-        ax.hlines(yi, 20, b, color=GRID, linewidth=5, zorder=1)
-        ax.scatter(a, yi, s=55, color=RED, zorder=3, edgecolor="white", linewidth=1.3)
-        ax.text(b * 1.10, yi, f"{a:,.0f} µs", va="center", fontsize=6.6, color=INK, fontweight="bold")
-        wp = float(row["mean_waypoints"])
-        ax.text(b * 1.12, yi - 0.30, f"{wp:.0f} wp", fontsize=5.2, color=FAINT)
+        ax.plot([80, b], [yi, yi], color=WASH, linewidth=8, solid_capstyle="round", zorder=1)
+        ax.scatter(a, yi, s=34, color=INK, zorder=3, edgecolor="white", linewidth=1.2)
+        ax.text(b * 1.15, yi, f"{a:,.0f} µs", va="center", fontsize=6.9, color=INK,
+                fontweight="bold")
     ax.set_yticks(y, [human(r["scenario"]) for r in rows])
-    ax.tick_params(axis="y", length=0, labelsize=6.6)
+    ax.tick_params(axis="y", labelsize=6.8, colors=INK)
     ax.set_xscale("log")
-    ax.set_xlim(20, max(p95) * 7)
+    ax.set_xlim(80, max(p95) * 5.2)
     ax.set_xticks([100, 1000, 10000])
     ax.xaxis.set_major_formatter(ticker.FuncFormatter(lambda v, _: f"{v:,.0f}"))
-    ax.tick_params(axis="x", labelsize=6.2, colors=FAINT, length=0)
-    ax.grid(axis="x", color=GRID, linewidth=0.7)
+    ax.grid(axis="x", color=RULE, linewidth=0.7)
     ax.set_axisbelow(True)
-    subtitle(ax, "A* path time (µs, log) · dot = p50, bar = p95")
+    ax.spines["left"].set_visible(False)
+    panel(ax, "A* search", "µs, log · dot = p50, bar = p95")
 
-    ax = fig.add_axes([0.565, 0.18, 0.185, 0.52])
-    bare(ax)
+    ax = fig.add_axes([0.565, 0.17, 0.19, 0.60])
+    clean(ax)
     bits = sorted({int(r["bits"]) for r in palette_rows})
     series = [
-        ("read_seq", "sequential read", SKY),
-        ("read_random", "random read", AMBER),
-        ("read_hot", "hot read", TEAL),
-        ("write_flip", "write", RED),
+        ("read_seq", "sequential read", INK),
+        ("read_random", "random read", FAINT),
+        ("write_flip", "write", ACCENT),
     ]
     for key, label, color in series:
-        vals = [next(float(r["median_ns"]) for r in palette_rows if r["bench"] == key and int(r["bits"]) == b)
-                for b in bits]
-        ax.plot(bits, vals, color=color, marker="o", ms=3.8, linewidth=1.6, label=label)
+        vals = [
+            next(float(r["median_ns"]) for r in palette_rows if r["bench"] == key and int(r["bits"]) == b)
+            for b in bits
+        ]
+        ax.plot(bits, vals, color=color, marker="o", ms=3.4, linewidth=1.6, label=label)
     ax.set_yscale("log")
-    ax.set_ylim(2.6, 120)
+    ax.set_ylim(2.6, 140)
     ax.set_xticks(bits)
     ax.set_yticks([3, 4, 6, 10, 20, 40, 80])
     ax.yaxis.set_major_formatter(ticker.FuncFormatter(lambda v, _: f"{v:g}"))
-    ax.tick_params(labelsize=6.3, colors=FAINT, length=0)
-    ax.set_xlabel("bits per entry", fontsize=6.4, labelpad=1)
-    ax.grid(axis="y", color=GRID, linewidth=0.7)
+    ax.set_xlabel("bits per entry", fontsize=6.5, labelpad=2)
+    ax.grid(axis="y", color=RULE, linewidth=0.7)
     ax.set_axisbelow(True)
-    subtitle(ax, "Palette access (ns, log)")
-    ax.text(6.85, 95, "write", color=RED, fontsize=5.8, va="bottom")
-    ax.text(bits[0] + 0.05, 5.0, "reads 3–4.5 ns", color=MUTED, fontsize=5.6)
+    panel(ax, "Palette access", "ns, log")
+    ax.text(4.1, 3.6, "reads ≈ 3–4.5 ns", fontsize=6.0, color=MUTED)
+    ax.text(4.1, 60, "write", fontsize=6.2, color=ACCENT)
 
-    ax = fig.add_axes([0.805, 0.18, 0.17, 0.52])
-    bare(ax)
-    yy = list(range(len(bits)))[::-1]
-    pack = [next(float(r["median_ns"]) for r in palette_rows
-                 if r["bench"] == "pack_16x16x16" and int(r["bits"]) == b) / 1000 for b in bits]
-    ax.barh(yy, pack, height=0.42, color=[AMBER] * len(bits), zorder=2)
-    for yi, v in zip(yy, pack):
-        ax.text(v + 1.2, yi, f"{v:.1f} µs", va="center", fontsize=6.2, color=INK, fontweight="bold")
-    ax.set_yticks(yy, [f"{b} bits" for b in bits])
-    ax.tick_params(axis="y", length=0, labelsize=6.3)
-    ax.set_xlim(0, max(pack) * 1.55)
+    ax = fig.add_axes([0.80, 0.17, 0.17, 0.60])
+    clean(ax)
+    pack = [
+        next(float(r["median_ns"]) for r in palette_rows
+             if r["bench"] == "pack_16x16x16" and int(r["bits"]) == b) / 1000
+        for b in bits
+    ]
+    y = list(range(len(bits)))[::-1]
+    ax.barh(y, pack, height=0.42, color=INK, zorder=2)
+    for yi, v in zip(y, pack):
+        ax.text(v + 6, yi, f"{v:.0f} µs", va="center", fontsize=6.4, color=INK, fontweight="bold")
+    ax.set_yticks(y, [f"{b} bits" for b in bits])
+    ax.tick_params(axis="y", labelsize=6.6, colors=INK)
+    ax.set_xlim(0, max(pack) * 1.5)
     ax.set_xticks([])
-    subtitle(ax, "Bulk pack 16³ (µs)")
+    ax.spines["left"].set_visible(False)
+    panel(ax, "Bulk pack 16³")
 
     footer(
         fig,
-        "Ferrite @ 2140fbf6 · `path_bench` (budget 4096 nodes, weighted A*, 1.5× heuristic) and "
+        "Ferrite @ 2140fbf6 · `path_bench` (4,096-node cap, weighted A*, 1.5× heuristic) and "
         "`palette_bench` (4,096 entries, 4M ops × 5 trials, median) · shared host",
     )
     save(fig, "bench-micro.png")
 
 
-def hotpaths_cards(flush):
-    fig = plt.figure(figsize=(12.0, 2.2))
-    kicker(fig, 0.022, 0.85, "Engine hot paths", AMBER)
-    cards = [
-        (0.022, f"{flush['fanout']['ratio']:.0f}×", "chunk broadcast",
-         f"{flush['fanout']['before']:.1f} ms → {flush['fanout']['after']:.2f} ms · 200 players", RED),
-        (0.262, f"{flush['heightmap']['us']:.1f} µs", "heightmaps / chunk",
-         "6 kinds · 256 columns · 1,000 recomputes", SKY),
-        (0.502, f"{flush['ray']['ns']:.1f} ns", "lazy DDA ray",
-         "6-block range · 50,000 casts", TEAL),
-        (0.742, f"{flush['fworld']['LZ4']['incr']:.2f} ms", "incremental flush",
-         "4/64 dirty chunks · .fworld v3", AMBER),
+def servers_chart():
+    fig = plt.figure(figsize=(12.0, 4.0))
+    title(
+        fig,
+        0.012,
+        "Compared with other server software",
+        "Five-way harness, 2026-12-01, seed 0, view distance 8. The Ferrite column is the older "
+        "build from that same run — not the 2026-12-06 build above.",
+    )
+
+    panels = [
+        ("Cold boot to ready", "boot", "ms, log", "lower is better"),
+        ("Idle memory", "rss", "MiB, log", "lower is better"),
+        ("100-bot join p50", "join100", "ms, log", "lower is better"),
     ]
-    for x, value, label, note, accent in cards:
-        card(fig, x, 0.12, 0.22, 0.62, value, label, note, accent)
-    footer(fig, "Ferrite @ 2140fbf6 · `flush_bench` · shared host, 1-min load 6.4–9.7 · "
-           "SharedFrame reuses one compressed frame for every recipient")
-    save(fig, "bench-hotpaths.png")
+    width = 0.328
+    for i, (heading, key, unit, note) in enumerate(panels):
+        ax = fig.add_axes([0.012 + i * width, 0.19, width - 0.030, 0.55])
+        clean(ax)
+        rows = sorted(COMPARISON.items(), key=lambda item: item[1]["boot"])
+        y = list(range(len(rows)))[::-1]
+        for yi, (name, data) in zip(y, rows):
+            color = ACCENT if name == "Ferrite" else "#d4d4d8"
+            ax.barh(yi, data[key], height=0.5, color=color, zorder=2)
+            ax.text(data[key] * 1.16, yi, f"{data[key]:,.1f}", va="center", fontsize=6.6,
+                    color=INK if name == "Ferrite" else MUTED,
+                    fontweight="bold" if name == "Ferrite" else "normal")
+        ax.set_yticks(y, [name for name, _ in rows])
+        ax.tick_params(axis="y", labelsize=7.0, colors=INK)
+        ax.set_xscale("log")
+        ax.set_xlim(1, max(data[key] for _, data in rows) * 4.2)
+        ax.set_xticks([])
+        ax.spines["left"].set_visible(False)
+        ax.spines["bottom"].set_visible(False)
+        ax.set_title(heading, loc="left", fontsize=8.8, fontweight="bold", color=INK, pad=14)
+        ax.text(0, 1.035, f"{unit} · {note}", transform=ax.transAxes, fontsize=6.4, color=FAINT)
+
+    fig.text(
+        0.012,
+        0.075,
+        "Ferrite 69.0 ms boot · 44.0 MiB idle · 45.6 ms join p50   |   Pumpkin 145.6 · 65.6 · 114.0   "
+        "|   Vanilla 9,106 · 1,736 · 181.7",
+        fontsize=7.0,
+        color=MUTED,
+    )
+    fig.text(
+        0.012,
+        0.042,
+        "Same harness for every server; external server jars are not bundled, so this panel was not rerun "
+        "on 2026-12-06.",
+        fontsize=6.6,
+        color=FAINT,
+    )
+    footer(fig, "Source: docs/perf/2026-12-01/README.md §2 · 12-vCPU Xeon 8358 · Java 25 · 3-run median for boot")
+    save(fig, "bench-servers.png")
 
 
 # --------------------------------------------------------------------------- main
@@ -654,7 +640,6 @@ if __name__ == "__main__":
     bots = parse_bots()
     flush = parse_flush()
     scaling, dims = worldgen_series()
-    flush["_overworld_cps"] = scaling[max(scaling)]["cps"]
     path_rows = read_csv("path.csv")
     palette_rows = read_csv("palette.csv")
     metrics = {
@@ -665,12 +650,13 @@ if __name__ == "__main__":
         "worldgen_dimensions": dims,
         "path": path_rows,
         "palette": palette_rows,
+        "comparison_2026_12_01": COMPARISON,
     }
     (REPORT / "metrics.json").write_text(json.dumps(metrics, indent=2) + "\n")
     print(f"wrote {(REPORT / 'metrics.json').relative_to(ROOT)}")
-    overview(bots, flush)
+    overview(bots, flush, scaling)
     bots_chart(bots)
     worldgen_chart(scaling, dims)
     storage_chart(flush)
     micro_chart(path_rows, palette_rows)
-    hotpaths_cards(flush)
+    servers_chart()

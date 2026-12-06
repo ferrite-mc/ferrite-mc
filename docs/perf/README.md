@@ -5,7 +5,8 @@
 > path/palette harnesses now report per-scenario percentiles and CSV; the raw logs are committed
 > next to the report. The host was loaded and sampled in that report's `raw/env.txt`. The
 > 2026-12-05 rerun stays as the previous reference and the external five-way comparison was not
-> rerun and stays in the [2026-12-01 report](2026-12-01/README.md).
+> rerun; the 2026-12-06 report reproduces the 2026-12-01 snapshot as a dated panel, and the full
+> original stays in the [2026-12-01 report](2026-12-01/README.md).
 >
 > Historical cross-server results: [Ferrite vs Folia · Leaf · Paper · Purpur — full 100/200/400-bot
 > run](2026-11-23/server-comparison.md) and the [2026-11-25 comprehensive five-way

@@ -1,17 +1,18 @@
 <div align="center">
 
-<img src="docs/assets/ferrite-hero.svg" width="100%" alt="Ferrite — Folia 스타일 리전 멀티스레딩 기반 순수 Rust Minecraft 26.3 서버">
+<img src="docs/assets/ferrite-hero.svg" width="100%" alt="Ferrite — Rust로 작성한 Minecraft 서버">
 
 <p>
-  <a href="https://github.com/ferrite-mc/ferrite-mc/releases"><img src="https://img.shields.io/badge/release-v0.5.0%20pre--release-e11d48?style=flat-square" alt="v0.5.0 pre-release"></a>
-  <a href="https://www.rust-lang.org"><img src="https://img.shields.io/badge/Rust-2024%20edition-f97316?style=flat-square&logo=rust&logoColor=white" alt="Rust 2024"></a>
-  <a href="https://minecraft.net"><img src="https://img.shields.io/badge/Minecraft-26.3%20%C2%B7%20protocol%20777-22c55e?style=flat-square" alt="Minecraft 26.3, protocol 777"></a>
-  <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0--or--later-3b82f6?style=flat-square" alt="GPL-3.0-or-later"></a>
-  <a href="docs/README.md"><img src="https://img.shields.io/badge/docs-read-64748b?style=flat-square" alt="문서"></a>
+  <a href="https://github.com/ferrite-mc/ferrite-mc/releases"><img src="https://img.shields.io/badge/release-v0.5.0%20pre--release-e11d48?style=flat-square" alt="v0.5.0 프리릴리스"></a>
+  <a href="https://www.rust-lang.org"><img src="https://img.shields.io/badge/Rust-2024-3f3f46?style=flat-square&logo=rust&logoColor=white" alt="Rust 2024"></a>
+  <a href="https://minecraft.net"><img src="https://img.shields.io/badge/Minecraft-26.3%20%C2%B7%20777-3f3f46?style=flat-square" alt="Minecraft 26.3, 프로토콜 777"></a>
+  <a href="crates/ferrite-server/ui"><img src="https://img.shields.io/badge/Windows-Tauri%202-3f3f46?style=flat-square" alt="Windows 데스크톱 앱"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0--or--later-3f3f46?style=flat-square" alt="GPL-3.0-or-later"></a>
 </p>
 
 <p>
   <a href="#성능">성능</a> ·
+  <a href="#윈도우-앱">윈도우 앱</a> ·
   <a href="#동작-방식">동작 방식</a> ·
   <a href="#바닐라-패리티">바닐라 패리티</a> ·
   <a href="#빠른-시작">빠른 시작</a> ·
@@ -32,37 +33,36 @@
 
 | | |
 |---|---|
-| **기본이 병렬** | 세계를 소유권이 명확한 리전으로 분할합니다. 리전 분할·병합, 엔티티 이동, 레드스톤, 포탈은 전역 틱 락 대신 핸드오프 프로토콜로 경계를 넘습니다. |
+| **하나의 월드 루프가 아닌 리전** | 활성 청크는 엔티티와 블록 업데이트를 소유하는 리전에 속합니다. 각 리전은 자체 스케줄러 스레드에서 틱하며, 리전 간 이동·레드스톤·포탈은 전역 틱 락 대신 핸드오프 프로토콜로 경계를 넘습니다. |
 | **바닐라가 곧 명세** | 지형, 바이옴, 구조물, 전리품, 레시피, 블록 동작은 26.3 데이터 리포트에서 나옵니다. 월드젠은 바닐라 오라클과 블록 단위로 대조합니다. |
-| **처음부터 네이티브** | 프로토콜 코덱, 암호화, 청크 스토리지, 라이팅, 엔티티 AI, 명령 트리, Paper/Spigot 플러그인 호스트가 모두 프로세스 안의 Rust입니다. JVM 없이 단일 바이너리로 실행됩니다. |
+| **처음부터 네이티브** | 프로토콜 코덱, 암호화, 청크 스토리지, 라이팅, 엔티티 AI, Paper/Spigot 플러그인 호스트가 모두 프로세스 안에서 실행됩니다. JVM 없이 단일 바이너리입니다. |
 
 ## 성능
 
 `2140fbf6` (2026-12-06), 공유 12-vCPU Xeon 8358에서 측정했습니다. 저장소의 모든 하니스를 다시
-돌렸고, 원시 로그와 전체 방법은
+돌렸고, 원시 로그와 방법·한계는
 [**상세 벤치마크 리포트**](docs/perf/2026-12-06/README.md)에 있습니다.
 
 <p align="center">
-  <img src="docs/perf/2026-12-06/bench-overview.png" alt="Ferrite 벤치마크 개요: 봇 부하별 MSPT, 접속 지연, 월드젠, 증분 플러시" width="100%">
+  <img src="docs/perf/2026-12-06/bench-overview.png" alt="Ferrite 벤치마크 개요: 400봇 평균 MSPT 4.66 ms, 접속 p50 3.97 ms, 월드젠 92 chunks/s" width="100%">
 </p>
+
+400봇에서 fixture 월드는 틱당 평균 **4.661 ms**(`p99 18.243 ms`, 최악 30.889 ms), superflat 월드는
+**2.166 ms**입니다. 접속 `p50`은 **3.974 ms**이며 400/400 클라이언트가 모두 접속해 30초 주행을
+마쳤습니다.
 
 <p align="center">
-  <img src="docs/perf/2026-12-06/bench-bots.png" alt="Ferrite 봇 동시 접속: 100/400봇의 평균·p99 MSPT, 접속 지연, 피크 RSS, CPU" width="100%">
+  <img src="docs/perf/2026-12-06/bench-bots.png" alt="Ferrite 봇 동시 접속: 100/400봇의 평균·p99 MSPT와 접속 지연" width="100%">
 </p>
-
-400봇에서 fixture 월드는 틱당 평균 **4.661 ms**(`p99 18.243 ms`), superflat 월드는 **2.166 ms**이며
-접속 `p50`은 **3.974 ms**로 유지됩니다. 400/400 클라이언트가 모두 접속해 30초 주행을 마쳤습니다.
 
 <p align="center">
   <img src="docs/perf/2026-12-06/bench-worldgen.png" alt="12스레드까지 확장되는 순수 Rust 월드젠과 차원별 처리량" width="100%">
 </p>
 
 월드젠은 순수 Rust입니다. Overworld 전체 피처와 구조물 20종을 포함해 12스레드에서
-**92.0 chunks/s** (1스레드 대비 **5.26×**), Nether **202.8 chunks/s**, End **1,632 chunks/s**입니다.
-스토리지는 실행 중인 서버를 가볍게 유지합니다. `.fworld` v3 증분 플러시는 더티 청크 4개에
-**1.28 ms**, SharedFrame 브로드캐스트는 200명 청크 팬아웃을 **68.33 ms에서 0.36 ms**로 줄입니다.
-호스트가 부하 상태(1분 부하 샘플 6.4–9.7)였으므로 같은 실행 안의 행끼리 비교해야 하며, 리포트는 모든
-표에 부하를 함께 적습니다.
+**92.0 chunks/s**(1스레드 대비 **5.26×**), Nether **202.8 chunks/s**, End **1,632 chunks/s**입니다.
+`.fworld` v3 증분 플러시는 더티 청크 4개에 **1.28 ms**, `SharedFrame` 브로드캐스트는 200명 청크
+팬아웃을 **68.33 ms에서 0.36 ms**로 줄입니다(**189.8×**).
 
 <details>
 <summary><b>전체 벤치마크 표</b> — 봇, 스토리지, 마이크로벤치마크, 상태 리스너</summary>
@@ -84,9 +84,125 @@
 | 지연 DDA 레이캐스트 | **`40.1 ns/ray`** |
 | 상태 리스너, 순차 / 파이프라인 | `8,574.8` / **`10,909.6 req/s`** |
 
-전체 표와 그래프: [2026-12-06 벤치마크 리포트](docs/perf/2026-12-06/README.md).
+호스트가 공유 환경(1분 부하 샘플 `6.4–9.7`)이므로 같은 실행 안의 행끼리만 비교합니다.
+전체 표와 A*·팔레트 마이크로벤치마크: [2026-12-06 리포트](docs/perf/2026-12-06/README.md).
 
 </details>
+
+### 다른 서버 소프트웨어와 비교
+
+<p align="center">
+  <img src="docs/perf/2026-12-06/bench-servers.png" alt="Ferrite, Folia, Pumpkin, Paper, Vanilla 26.3의 콜드 부팅·유휴 메모리·100봇 접속 지연 비교" width="100%">
+</p>
+
+5종 비교는 **2026-12-01** 실행이며 위 수치를 위해 다시 돌린 것이 아닙니다. 외부 서버 jar와
+하니스는 이 저장소에 포함되어 있지 않습니다. Ferrite 열은 같은 하니스에서 측정한 이전
+빌드이므로, 이 패널은 동일 조건의 스냅샷 하나로 읽어야 하며 현재 빌드에 대한 주장이 아닙니다.
+
+| 지표 | **Ferrite** | Folia 26.3 | Pumpkin 0.2.2 | Paper 26.3 | Vanilla 26.3 |
+|---|---:|---:|---:|---:|---:|
+| 콜드 부팅 완료 | **`69 ms`** | 11,646 ms | 146 ms | 13,331 ms | 9,106 ms |
+| 유휴 `VmRSS` | **`44 MB`** | 2,255 MB | 66 MB | 2,210 MB | 1,736 MB |
+| 100봇 접속 `p50` | **`45.6 ms`** | 3,427 ms | 114 ms | 603 ms | 182 ms |
+| 100봇 피크 `VmRSS` | **`143 MB`** | 2,527 MB | 625 MB | 2,586 MB | 2,095 MB |
+| 상태 리스너, `c=64` (1 proc) | **`6,493 req/s`** | 5,531 | 6,241 | 4,917 | 5,131 |
+
+그 실행에서 20봇 접속은 Pumpkin이 Ferrite보다 빨랐습니다(`28.6` vs `53.1 ms`). 이후 Ferrite의
+접속 경로가 개선되어 저장소 하니스 기준 400봇 `p50 3.97 ms`를 기록했지만, 외부 하니스를 여기서
+재현할 수 없으므로 비교 표는 원래 값을 유지합니다.
+[전체 표와 방법](docs/perf/2026-12-01/README.md).
+
+## 윈도우 앱
+
+Ferrite는 Windows에서 **Tauri 2 데스크톱 창**으로 실행됩니다. 브라우저에 터미널을 띄운 것이
+아니라 1080×720 프레임리스 애플리케이션 셸이며, 웹뷰는 11개의 IPC 명령으로 Rust와 통신합니다.
+게임 루프는 자체 Tokio 런타임을 가진 별도 스레드에서 돌기 때문에 화면이 느려지거나 콘솔을
+닫아도 틱이 멈추지 않습니다.
+
+<p align="center">
+  <img src="docs/assets/ui/ui-console-dark.png" alt="Ferrite 윈도우 앱 콘솔: 실시간 로그, 상태 칩, 필터, 명령 독" width="100%">
+</p>
+
+<sub>스크린샷은 실제 [`crates/ferrite-server/ui`](crates/ferrite-server/ui) 프론트엔드를 헤드리스
+브라우저에서 데모 데이터로 렌더한 것이며, Windows 바탕화면에서 캡처한 화면이 아닙니다.</sub>
+
+### 콘솔
+
+로그 화면이 창 전체를 씁니다. 떠 있는 툴바에는 주소·프로토콜·버전과 실시간 TPS/MSPT가 항상
+보이고, 검색(`Ctrl+F`), 레벨 필터(`ALL` / `WARN+` / `ERROR`), 자동 스크롤, 표시 로그 복사,
+지우기(`Ctrl+L`)가 있습니다. 아래 독에는 `list`, `tps`, `save-all`, `plugins`, `help` 원클릭
+칩과 `↑`/`↓` 기록이 있는 명령줄, 줄 수 표시가 있습니다. 들어오는 로그는 ANSI 코드를 제거하고
+애니메이션 프레임 단위로 묶어 붙이며, 시끄러운 모드가 창을 무한히 키우지 않도록 2,500줄로
+제한합니다.
+
+### 실시간 대시보드
+
+<p align="center">
+  <img src="docs/assets/ui/ui-dashboard-dark.png" alt="Ferrite 실시간 대시보드: TPS, MSPT, 네트워크, 월드젠 차트와 누적 카운터" width="100%">
+</p>
+
+Rust 메트릭 모듈의 1Hz 스냅샷으로 6개의 KPI 카드 — 5초 TPS, 평균 MSPT, MSPT p95/p99, 접속자,
+네트워크 RX/TX, 월드젠 속도 — 를 채우고, 120초 기록을 가진 캔버스 차트 4개를 그립니다. TPS는
+20틱 목표선, MSPT는 평균/p95/p99, 네트워크는 수신/송신, 월드젠은 초당 청크와 청크당 생성
+시간입니다. 하단에는 누적 생성 청크, 평균·최근·최대 생성 시간, 총 송수신, 누적/차단 접속이
+계속 표시됩니다.
+
+### 서버와 경쟁하지 않는 설정
+
+<p align="center">
+  <img src="docs/assets/ui/ui-settings-dark.png" alt="Ferrite 윈도우 설정: 스토리지, 스레딩, 네트워크 파이프라인, 스냅샷" width="100%">
+</p>
+
+설정은 스토리지(`.fworld` 또는 Anvil), 압축, 워커 스레드(`0` = 하드웨어 병렬성), 병렬 라이팅
+풀, 압축 임계값·레벨, 비압축 패킷 폴백, 라이터 오프로드, 배칭 대기, 최대 연결을 담은 벤토
+그리드입니다. 서버가 실행 중이면 런타임 설정 컨트롤이 잠기고, **설정 저장**은 `ferrite.toml`로 쓰기
+전에 형식을 검증하며 `ferrite.toml.bak`을 남깁니다. **스냅샷 백업**은 타임스탬프가 붙은
+`.fworld`를 `backups/`에 즉시 만들고 최소 6개를 보관합니다.
+
+### 고급 편집기
+
+<p align="center">
+  <img src="docs/assets/ui/ui-config-dark.png" alt="Ferrite 고급 ferrite.toml 편집기와 검증 상태" width="100%">
+</p>
+
+**고급** 탭은 `ferrite.toml` 원문을 편집합니다. 시드, 시야 거리, 최대 인원, MOTD, 온라인 모드,
+RCON, 포워딩 등 모든 키를 다룹니다. `Ctrl+S`로 저장하고 `Tab`은 공백 두 칸을 넣으며, 저장 전에
+실제 `Config`로 파싱해 검증한 뒤 기존 파일을 교체하고 같은 `.bak`을 남깁니다.
+
+### 라이트 테마와 나머지 셸
+
+<p align="center">
+  <img src="docs/assets/ui/ui-console-light.png" alt="라이트 테마의 Ferrite 콘솔" width="100%">
+</p>
+
+- **5개 언어.** 한국어, 영어, 일본어, 중국어, 스페인어를 UI와 서버 로그에 함께 적용하며,
+  `set_log_language`로 재시작 없이 즉시 전환합니다.
+- **다크·라이트.** 양방향 중성 글래스 테마를 사용자별로 기억합니다.
+- **프레임리스 창.** 최소화·최대화·닫기 버튼을 직접 그린 타이틀바, 드래그 이동, 더블클릭
+  최대화를 지원합니다.
+- **안전한 종료.** 서버가 실행 중일 때 창을 닫으면 확인을 받고 월드를 저장한 뒤 종료합니다.
+  30초 워치독이 멈춘 서버 때문에 보이지 않는 창이 남는 것을 막습니다.
+- **첫 실행 EULA.** 첫 시작 시 `eula.txt`를 쓰고 종료하며, 창이 이 단계를 안내하고
+  `eula=true`를 기다립니다.
+
+| 단축키 | 동작 |
+|---|---|
+| `Ctrl+F` | 로그 검색으로 이동 |
+| `Ctrl+L` | 콘솔 지우기 |
+| `Ctrl+S` | 고급 편집기에서 `ferrite.toml` 저장 |
+| `↑` / `↓` | 명령 기록 이동 |
+| `Esc` | 검색을 지우고 명령줄로 복귀 |
+| `Tab` | TOML 편집기에 공백 두 칸 |
+
+**실행.** Windows 릴리스는 `ferrite-server.exe`(Tauri 창이 함께 빌드됨), 변환기, 도구가 든
+포터블 ZIP입니다. WebView2가 필요합니다. `ferrite-server.exe`를 `--headless` 없이 실행하면
+창이 열리고, `--headless`는 일반 콘솔로 실행하며 Linux에서는 항상 이 모드입니다.
+
+```powershell
+# Windows에서 소스로 실행
+cargo run --release -p ferrite-server
+cargo run --release -p ferrite-server -- --headless --storage fworld --lighting-pool
+```
 
 ## 동작 방식
 
@@ -138,7 +254,7 @@ flowchart LR
 ## 빠른 시작
 
 **Rust stable**, **Python 3**, 최초 1회 바닐라 데이터 추출용 **Java 25**가 필요합니다. Windows
-GUI는 WebView2 런타임이 추가로 필요합니다.
+앱은 WebView2 런타임이 추가로 필요합니다.
 
 ```sh
 source tools/env.sh                          # Linux / Git Bash  (PowerShell: . .\tools\env.ps1)
@@ -148,7 +264,7 @@ cargo run --release -p ferrite-server -- --headless --storage fworld --lighting-
 
 첫 실행 시 `eula.txt`를 생성하고 종료합니다. [Minecraft EULA](https://aka.ms/MinecraftEULA)에
 동의하면 `eula=true`로 수정 후 다시 실행하세요. Windows에서 `--headless` 없이 실행하면
-**Tauri 2 GUI**가 열립니다([설정 가이드](docs/CONFIG.md)).
+Tauri 창이 열립니다([설정 가이드](docs/CONFIG.md)).
 
 ```sh
 cargo test --workspace --release
@@ -175,7 +291,7 @@ bash tools/pgo-release.sh                    # PGO 빌드 (pwsh -File tools/pgo-
 | | |
 |---|---|
 | ✅ **검증 완료** | 프로토콜 26.3/777, 암호화, 서명 채팅, Velocity/Bungee, 리전 멀티스레딩, `.fworld`/Anvil IO, 병렬 라이팅, 전 차원 순수 Rust 월드젠(구조물 52/52), 몹 90/90, 엔티티 161/161, 블록 엔티티 49/49, 인챈트 43/43, 상태효과 40/40, 레드스톤·피스톤·호퍼·양조·비컨, 네더·엔드 전투, 명령 루트 94개, 비-NMS Paper/Bukkit API 커버, Ubuntu/Windows PGO 릴리스 |
-| ⛔ **수동 검증 대기** | 실제 Minecraft 26.3 클라이언트 화면/UI 검증([체크리스트](docs/manual-checklist.md))과 Windows Tauri GUI |
+| ⛔ **수동 검증 대기** | 실제 Minecraft 26.3 클라이언트 화면/UI 검증([체크리스트](docs/manual-checklist.md))과 실제 Windows 데스크톱에서의 Tauri 창 |
 
 전체 작업 이력은 [`docs/BACKLOG.md`](docs/BACKLOG.md), 명령 커버리지는
 [`docs/COMMANDS-STATUS.md`](docs/COMMANDS-STATUS.md)에서 관리합니다.
