@@ -823,6 +823,19 @@ impl MobKind {
     pub fn despawns_when_far(self) -> bool {
         self.is_hostile()
     }
+
+    /// Vanilla natural `Attributes.ARMOR` base value for mobs with innate armor.
+    pub const fn base_armor(self) -> f32 {
+        match self {
+            Self::Zombie
+            | Self::ZombieVillager
+            | Self::Husk
+            | Self::Drowned
+            | Self::ZombifiedPiglin => 2.0,
+            Self::Wither => 4.0,
+            _ => 0.0,
+        }
+    }
 }
 
 /// Vanilla `EquipmentSlot` values used by `set_equipment`.
@@ -1394,7 +1407,7 @@ impl MobState {
             leash: None,
             caravan: None,
             lifetime: 0,
-            armor_points: 0.0,
+            armor_points: kind.base_armor(),
             speed: 0.0,
             jump: 0.0,
             temper: 0,
@@ -2440,7 +2453,27 @@ pub fn hurt_with(
                 crate::combat::armor_stats(&stacks)
             })
             .unwrap_or_default();
-        let defense = state.armor_points + armor_stats.defense;
+        // Vanilla `Shulker.COVERED_ARMOR_MODIFIER`: a closed shulker (`PEEK == 0`) gains +20 armor.
+        let shulker_shell_armor = if state.kind == MobKind::Shulker {
+            let peek = store
+                .data(key)
+                .and_then(|d| d.metadata.get(crate::metadata::shulker::PEEK))
+                .and_then(|v| match v {
+                    ferrite_protocol::packets::play::MetaValue::Byte(b) => Some(*b),
+                    _ => None,
+                })
+                .unwrap_or(0);
+            if peek == 0 { 20.0 } else { 0.0 }
+        } else {
+            0.0
+        };
+        let magma_cube_armor = if state.kind == MobKind::MagmaCube {
+            f32::from(state.cube_size.max(1)) * 3.0
+        } else {
+            0.0
+        };
+        let defense =
+            state.armor_points + armor_stats.defense + shulker_shell_armor + magma_cube_armor;
         let after_armor = if defense > 0.0 {
             crate::combat::damage_after_armor(amount, defense, armor_stats.toughness)
         } else {
@@ -4120,5 +4153,37 @@ mod tests {
         // Full diamond armor (20 defense, 8 toughness) on a 10 HP hit leaves > 16 HP.
         hurt(&mut store, zombie, 10.0, None);
         assert!(state(&store, zombie).unwrap().health > 16.0);
+    }
+
+    #[test]
+    fn shulker_closed_shell_grants_20_armor_and_innate_mob_armor_applies() {
+        let mut store = EntityStore::default();
+        let mut rng = Rng::new(7);
+        let closed = store.insert(new_mob(MobKind::Shulker, Vec3::ZERO, &mut rng));
+        let open = store.insert(new_mob(MobKind::Shulker, Vec3::ZERO, &mut rng));
+        store.data_mut(open).unwrap().metadata.set(
+            crate::metadata::shulker::PEEK,
+            ferrite_protocol::packets::play::MetaValue::Byte(30),
+        );
+
+        let closed_before = state(&store, closed).unwrap().health;
+        let open_before = state(&store, open).unwrap().health;
+        hurt(&mut store, closed, 10.0, None);
+        hurt(&mut store, open, 10.0, None);
+        let closed_dmg = closed_before - state(&store, closed).unwrap().health;
+        let open_dmg = open_before - state(&store, open).unwrap().health;
+        assert!(
+            closed_dmg < open_dmg * 0.5,
+            "closed shulker ({closed_dmg}) should take far less damage than open ({open_dmg})"
+        );
+        assert!((open_dmg - 10.0).abs() < 0.01);
+
+        let zombie = store.insert(new_mob(MobKind::Zombie, Vec3::ZERO, &mut rng));
+        let z_before = state(&store, zombie).unwrap().health;
+        hurt(&mut store, zombie, 10.0, None);
+        assert!(
+            z_before - state(&store, zombie).unwrap().health < 10.0,
+            "zombie natural +2 armor should reduce incoming damage"
+        );
     }
 }

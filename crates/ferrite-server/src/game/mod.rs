@@ -1368,6 +1368,123 @@ impl From<Dimension> for WorldId {
     }
 }
 
+/// Deterministic vanilla-shaped tree placement for worlds without a worldgen host (e.g., superflat),
+/// so stage-1 saplings grow into real trees while respecting solid obstructions in `context`.
+fn fallback_place_tree(
+    feature: &str,
+    origin: [i32; 3],
+    is_mega: bool,
+    context: &generator::TreeContext,
+) -> generator::Placed {
+    let key = feature.strip_prefix("minecraft:").unwrap_or(feature);
+    let (log_name, leaves_name) = if key.contains("birch") {
+        ("minecraft:birch_log", "minecraft:birch_leaves")
+    } else if key.contains("spruce") || key.contains("pine") {
+        ("minecraft:spruce_log", "minecraft:spruce_leaves")
+    } else if key.contains("jungle") {
+        ("minecraft:jungle_log", "minecraft:jungle_leaves")
+    } else if key.contains("acacia") {
+        ("minecraft:acacia_log", "minecraft:acacia_leaves")
+    } else if key.contains("dark_oak") {
+        ("minecraft:dark_oak_log", "minecraft:dark_oak_leaves")
+    } else if key.contains("cherry") {
+        ("minecraft:cherry_log", "minecraft:cherry_leaves")
+    } else if key.contains("pale_oak") {
+        ("minecraft:pale_oak_log", "minecraft:pale_oak_leaves")
+    } else if key.contains("mangrove") {
+        ("minecraft:mangrove_log", "minecraft:mangrove_leaves")
+    } else if key.contains("azalea") {
+        ("minecraft:oak_log", "minecraft:azalea_leaves")
+    } else {
+        ("minecraft:oak_log", "minecraft:oak_leaves")
+    };
+    let Some(log_state) = ferrite_data::blocks::default_state(log_name) else {
+        return generator::Placed::default();
+    };
+    let Some(leaves_state) = ferrite_data::blocks::default_state(leaves_name) else {
+        return generator::Placed::default();
+    };
+    let can_replace = |pos: [i32; 3]| -> bool {
+        let rx = pos[0] - context.min[0];
+        let ry = pos[1] - context.min[1];
+        let rz = pos[2] - context.min[2];
+        if rx < 0 || ry < 0 || rz < 0 {
+            return false;
+        }
+        let (ux, uy, uz) = (rx as usize, ry as usize, rz as usize);
+        if ux >= context.size[0] || uy >= context.size[1] || uz >= context.size[2] {
+            return false;
+        }
+        let state = context.blocks[(uy * context.size[2] + uz) * context.size[0] + ux];
+        let Ok(id) = u16::try_from(state) else {
+            return false;
+        };
+        if ferrite_data::block_props::get(id).is_air {
+            return true;
+        }
+        ferrite_data::blocks::state(id)
+            .is_some_and(|(name, _)| name.ends_with("_leaves") || name.ends_with("_sapling"))
+    };
+
+    let trunk_height = if is_mega { 7 } else { 5 };
+    let trunk_span = if is_mega { 0..=1 } else { 0..=0 };
+    // Check trunk clearance first.
+    for dy in 0..trunk_height {
+        for dx in trunk_span.clone() {
+            for dz in trunk_span.clone() {
+                let p = [origin[0] + dx, origin[1] + dy, origin[2] + dz];
+                if !can_replace(p) {
+                    return generator::Placed::default();
+                }
+            }
+        }
+    }
+
+    let mut blocks = Vec::with_capacity(if is_mega { 96 } else { 48 });
+    // Canopy layers (leaves placed only in replaceable air/leaf cells).
+    let leaf_min_y = trunk_height - 2;
+    let leaf_max_y = trunk_height + 1;
+    let max_r = if is_mega { 3 } else { 2 };
+    for dy in leaf_min_y..=leaf_max_y {
+        let r = if dy == leaf_max_y {
+            1
+        } else if dy == leaf_max_y - 1 {
+            max_r - 1
+        } else {
+            max_r
+        };
+        for dx in -r..=(r + if is_mega { 1 } else { 0 }) {
+            for dz in -r..=(r + if is_mega { 1 } else { 0 }) {
+                let in_trunk =
+                    dy < trunk_height && trunk_span.contains(&dx) && trunk_span.contains(&dz);
+                if in_trunk {
+                    continue;
+                }
+                // Trim outer corners of the top layer for a natural vanilla silhouette.
+                if dy == leaf_max_y && dx.abs() == 1 && dz.abs() == 1 && !is_mega {
+                    continue;
+                }
+                let p = [origin[0] + dx, origin[1] + dy, origin[2] + dz];
+                if can_replace(p) {
+                    blocks.push((p, leaves_state));
+                }
+            }
+        }
+    }
+    // Trunk blocks.
+    for dy in 0..trunk_height {
+        for dx in trunk_span.clone() {
+            for dz in trunk_span.clone() {
+                blocks.push(([origin[0] + dx, origin[1] + dy, origin[2] + dz], log_state));
+            }
+        }
+    }
+    generator::Placed {
+        blocks,
+        entities: Vec::new(),
+    }
+}
+
 /// `/summon` from a player: spawns in the world the player stands in. False when the chunk is not loaded.
 #[cfg(test)]
 fn summon_for_player(
@@ -2957,10 +3074,13 @@ async fn run(
                         });
                       });
                     } else {
-                      let chunk = ChunkPos(origin[0].div_euclid(16), origin[2].div_euclid(16));
-                      if worlds.owner_world(world, chunk).is_some() {
-                        worlds.schedule_at_world_chunk(world, chunk, move |region| region.clear_pending_tree(origin));
-                      }
+                      let placed = fallback_place_tree(feature, origin, saplings.len() == 4, &context);
+                      let _ = signal_tx.send(Signal::ApplyTree {
+                        world,
+                        origin,
+                        saplings,
+                        placed: Ok(placed),
+                      });
                     }
                   },
                   Signal::ApplyTree{world,origin,saplings,placed}=>{
@@ -7995,4 +8115,37 @@ async fn max_players_rejects_excess_players_while_allowing_reconnect() {
     ));
 
     world.shutdown().await.unwrap();
+}
+
+#[test]
+fn fallback_place_tree_builds_oak_and_respects_solid_obstructions() {
+    let origin = [8, 64, 8];
+    let context = generator::TreeContext {
+        min: [4, 63, 4],
+        size: [9, 12, 9],
+        blocks: vec![0; 9 * 12 * 9],
+    };
+    let placed = fallback_place_tree("minecraft:oak", origin, false, &context);
+    assert!(
+        placed.blocks.len() >= 25,
+        "expected trunk + canopy blocks, got {}",
+        placed.blocks.len()
+    );
+    let oak_log = ferrite_data::blocks::default_state("minecraft:oak_log").unwrap();
+    let oak_leaves = ferrite_data::blocks::default_state("minecraft:oak_leaves").unwrap();
+    assert!(
+        placed
+            .blocks
+            .iter()
+            .any(|&(p, s)| p == origin && s == oak_log)
+    );
+    assert!(placed.blocks.iter().any(|&(_, s)| s == oak_leaves));
+
+    // Solid stone directly above the sapling blocks tree growth.
+    let mut blocked = context;
+    let stone = u32::from(ferrite_data::blocks::default_state("minecraft:stone").unwrap());
+    let (ux, uy, uz) = (4usize, 2usize, 4usize); // origin + (0, 1, 0)
+    blocked.blocks[(uy * blocked.size[2] + uz) * blocked.size[0] + ux] = stone;
+    let obstructed = fallback_place_tree("minecraft:oak", origin, false, &blocked);
+    assert!(obstructed.blocks.is_empty());
 }

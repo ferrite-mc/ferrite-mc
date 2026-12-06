@@ -8457,10 +8457,6 @@ impl Region {
         }
     }
 
-    pub fn clear_pending_tree(&mut self, origin: [i32; 3]) {
-        self.random_ticks.pending_trees.remove(&origin);
-    }
-
     /// Applies a tree placed by the worldgen feature host under region ownership: local chunks
     /// are written directly and foreign chunks are handed to their owning region via `TreePlaceChunk`.
     pub fn apply_tree(

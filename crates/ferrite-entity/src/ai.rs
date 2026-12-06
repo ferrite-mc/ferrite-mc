@@ -5280,7 +5280,8 @@ fn tick_sulfur_contact(
             if mob::state(store, victim).is_some_and(|state| state.is_dead()) {
                 continue;
             }
-            mob::hurt(store, victim, contact, None);
+            // Fire contact damage bypasses armor in vanilla (`DamageTypeTags.BYPASSES_ARMOR`).
+            mob::hurt_with(store, victim, contact, None, true);
         }
     }
 }

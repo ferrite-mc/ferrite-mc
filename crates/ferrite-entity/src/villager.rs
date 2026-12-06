@@ -16,14 +16,13 @@
 //!   so two regions can claim the same block near a boundary.
 //! - The pathfinder keeps 16 waypoints; a destination farther than that needs a shorter path or
 //!   the direct fallback, and can still be blocked by terrain.
-//! - Sleeping pose, profession-specific work goals (harvesting, fishing, bookshelf inspection)
-//!   and gossip decay are not modelled. Breeding (`tick_breeding`) is simplified: no walk to the
-//!   partner and the 275 to 325 tick wait before the birth.
+//! - Sleeping pose and some profession-specific work goals (fishing, bookshelf inspection) are
+//!   not modelled. Breeding (`tick_breeding`) is simplified: no walk to the partner and the
+//!   275 to 325 tick wait before the birth.
 //! - Offers with a `merchant_predicate` are skipped, and results whose data attaches item
 //!   modifiers keep their base item (see `ferrite_data::villager_trades`).
 //! - The villager type is always plains.
-//! - Gossip is only gained by trading. Attacking or killing villagers, curing them, gossip
-//!   sharing between villagers and gossip decay are not modelled.
+//! - Trading, hurt/kill negative gossip, gossip sharing and daily gossip decay are modelled.
 
 use crate::EntityKey;
 use crate::mob::MobKind;
