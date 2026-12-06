@@ -9354,71 +9354,13 @@ impl Region {
             self.tick_farmer_composters(ctx, game_time);
             self.tick_farmer_harvest(ctx, game_time);
         }
-        // Read immutable player snapshots across regions without taking another region's state.
-        // Publish every player's cross-region view directly via iterators (zero Vec allocations).
-        if !self.players.is_empty() {
-            super::targeting::publish_many(self.players.values().map(|p| (p.uuid, p.gamemode)));
-            super::targeting::publish_gazes(self.players.values().map(|p| {
-                (
-                    p.uuid,
-                    ferrite_entity::enderman::Gaze {
-                        look: ferrite_entity::combat::look_vector(p.yaw, p.pitch),
-                        pumpkin: p.inventory.get(ferrite_inventory::HEAD).name()
-                            == Some("minecraft:carved_pumpkin"),
-                    },
-                )
-            }));
-            super::targeting::publish_snapshots(
-                self.players
-                    .values()
-                    .map(|p| (p.uuid, Self::player_snapshot(p))),
-            );
-        }
+        // Check once whether any players exist in other regions; single-region worlds skip
+        // cross-region mutex publishing, global `tracking` locking, and redundant map copies.
+        let has_remote_players = {
+            let positions = ctx.positions.lock().unwrap();
+            positions.len() > self.players.len()
+        };
 
-        let mut players = std::mem::take(&mut self.scratch_mob_players);
-        players.clear();
-        {
-            let tracking = ctx.tracking.lock().unwrap();
-            players.extend(
-                ctx.positions
-                    .lock()
-                    .unwrap()
-                    .iter()
-                    .filter(|(uuid, _)| {
-                        tracking
-                            .get(uuid)
-                            .is_some_and(|(world, _, _)| *world == ctx.world_id)
-                    })
-                    .map(|(&uuid, pos)| (uuid, ferrite_math::Vec3::new(pos[0], pos[1], pos[2]))),
-            );
-        }
-        // The owner has the freshest position; test contexts may have no shared snapshot.
-        for p in self
-            .players
-            .values()
-            .filter(|p| p.dimension == ctx.dimension)
-        {
-            players.insert(
-                p.uuid,
-                ferrite_math::Vec3::new(p.pos[0], p.pos[1], p.pos[2]),
-            );
-        }
-        let mut held_items = std::mem::take(&mut self.scratch_mob_held);
-        held_items.clear();
-        held_items.extend(
-            self.players
-                .values()
-                .filter(|p| p.dimension == ctx.dimension)
-                .map(|p| {
-                    (
-                        p.uuid,
-                        [
-                            p.inventory.get(p.hand_slot(0)).name(),
-                            p.inventory.get(p.hand_slot(1)).name(),
-                        ],
-                    )
-                }),
-        );
         // One pass over the region's mobs gathers everything the steps below would each scan
         // for: which cross-region tables the AI reads, fall distances (captured before the AI
         // resets them on landing; the turtle-egg fall-on rule needs to know the mob fell this
@@ -9451,7 +9393,95 @@ impl Region {
                 falling.push((key, m.fall_distance));
             }
         }
-        // Only clone the global 400-player snapshot table when a mob in this region reads it.
+
+        // Publish cross-region player tables only when remote regions or local mobs need them.
+        let has_local_untargetable = self.players.values().any(|p| matches!(p.gamemode, 1 | 3));
+        if !self.players.is_empty() {
+            if has_remote_players || has_local_untargetable {
+                super::targeting::publish_many(self.players.values().map(|p| (p.uuid, p.gamemode)));
+            }
+            if has_remote_players || has_enderman {
+                super::targeting::publish_gazes(self.players.values().map(|p| {
+                    (
+                        p.uuid,
+                        ferrite_entity::enderman::Gaze {
+                            look: ferrite_entity::combat::look_vector(p.yaw, p.pitch),
+                            pumpkin: p.inventory.get(ferrite_inventory::HEAD).name()
+                                == Some("minecraft:carved_pumpkin"),
+                        },
+                    )
+                }));
+            }
+            if has_remote_players || needs_player_info {
+                super::targeting::publish_snapshots(
+                    self.players
+                        .values()
+                        .map(|p| (p.uuid, Self::player_snapshot(p))),
+                );
+            }
+        }
+
+        let mut targets = std::mem::take(&mut self.scratch_targets);
+        targets.clear();
+        if has_remote_players {
+            let mut players = std::mem::take(&mut self.scratch_mob_players);
+            players.clear();
+            {
+                let tracking = ctx.tracking.lock().unwrap();
+                players.extend(
+                    ctx.positions
+                        .lock()
+                        .unwrap()
+                        .iter()
+                        .filter(|(uuid, _)| {
+                            tracking
+                                .get(uuid)
+                                .is_some_and(|(world, _, _)| *world == ctx.world_id)
+                        })
+                        .map(|(&uuid, pos)| {
+                            (uuid, ferrite_math::Vec3::new(pos[0], pos[1], pos[2]))
+                        }),
+                );
+            }
+            // The owner has the freshest position; test contexts may have no shared snapshot.
+            for p in self
+                .players
+                .values()
+                .filter(|p| p.dimension == ctx.dimension)
+            {
+                players.insert(
+                    p.uuid,
+                    ferrite_math::Vec3::new(p.pos[0], p.pos[1], p.pos[2]),
+                );
+            }
+            targets.extend(players.iter().map(|(&uuid, &pos)| ai::Target { uuid, pos }));
+            self.scratch_mob_players = players;
+        } else {
+            targets.extend(
+                self.players
+                    .values()
+                    .filter(|p| p.dimension == ctx.dimension)
+                    .map(|p| ai::Target {
+                        uuid: p.uuid,
+                        pos: ferrite_math::Vec3::new(p.pos[0], p.pos[1], p.pos[2]),
+                    }),
+            );
+        }
+
+        let mut held_items = std::mem::take(&mut self.scratch_mob_held);
+        held_items.clear();
+        for p in self
+            .players
+            .values()
+            .filter(|p| p.dimension == ctx.dimension)
+        {
+            let main = p.inventory.get(p.hand_slot(0)).name();
+            let off = p.inventory.get(p.hand_slot(1)).name();
+            if main.is_some() || off.is_some() {
+                held_items.insert(p.uuid, [main, off]);
+            }
+        }
+        // Only clone the global player snapshot table when a mob in this region reads it.
         let player_info = if needs_player_info {
             super::targeting::snapshots()
         } else {
@@ -9467,8 +9497,21 @@ impl Region {
                 .filter(|(_, p)| p.sleeping.is_some())
                 .map(|(&id, _)| id),
         );
+        let untargetable = if has_remote_players {
+            super::targeting::untargetable()
+        } else if has_local_untargetable {
+            Arc::new(
+                self.players
+                    .values()
+                    .filter(|p| matches!(p.gamemode, 1 | 3))
+                    .map(|p| p.uuid)
+                    .collect(),
+            )
+        } else {
+            Default::default()
+        };
         let rules = ai::MobRules {
-            untargetable: super::targeting::untargetable(),
+            untargetable,
             player_info,
             // Vanilla `Difficulty.HARD` is 3, `PEACEFUL` is 0.
             hard,
@@ -9487,10 +9530,6 @@ impl Region {
             sleepers,
             griefing: mob_griefing,
         };
-        let mut targets = std::mem::take(&mut self.scratch_targets);
-        targets.clear();
-        targets.extend(players.iter().map(|(&uuid, &pos)| ai::Target { uuid, pos }));
-        self.scratch_mob_players = players;
         let trading = if has_trader {
             let trading = self.trading_traders();
             self.tick_trader_lifetimes(&trading, ctx);
@@ -22057,8 +22096,31 @@ impl Region {
             source: ctx.source.as_deref(),
             seen: Default::default(),
         };
+        // Single contiguous pass over `EntityData` computes which entity categories exist in this
+        // region so absent subsystems (`arrows`, `bobbers`, `vehicles`, `villagers`, `allays`,
+        // `items`, `effects`) skip their per-tick `keys().to_vec()` allocations and scans in O(1).
+        let (
+            mut has_item,
+            mut has_arrow,
+            mut has_bobber,
+            mut has_vehicle,
+            mut has_villager,
+            mut has_allay,
+            mut has_mob_effects,
+        ) = (false, false, false, false, false, false, false);
+        if entities_run && !self.entities.is_empty() {
+            for data in self.entities.tracking_slices_mut().3.iter() {
+                has_item |= data.item.is_some();
+                has_arrow |= data.arrow.is_some();
+                has_bobber |= data.bobber.is_some();
+                has_vehicle |= data.minecart.is_some() || data.boat.is_some();
+                has_villager |= data.villager.is_some();
+                has_allay |= data.allay.is_some();
+                has_mob_effects |= data.mob.is_some() && !data.effects.is_empty();
+            }
+        }
         // `/tick freeze` stops every entity but players (vanilla `TickRateManager.isEntityFrozen`).
-        if entities_run {
+        if entities_run && has_item {
             item::tick_items(&mut self.entities, &blocks, &mut self.rng);
         }
         stage!("entities");
@@ -22073,78 +22135,97 @@ impl Region {
             // End gateways and crystal respawns live in blocks, not the entity store.
             self.tick_dragon_effects(ctx);
             if !self.entities.is_empty() {
-                self.tick_arrows(ctx);
-                self.tick_bobbers(&blocks, ctx.raining);
-                ferrite_entity::lightning::tick_lightning(&mut self.entities);
-                for p in self.players.values_mut() {
-                    if let Some((left, right)) = p.boat_paddle.take()
-                        && let Some(vehicle) = super::ride::vehicle_of(p.uuid)
-                    {
-                        let _ = ferrite_entity::vehicle::set_boat_input(
-                            &mut self.entities,
-                            vehicle,
-                            left,
-                            right,
-                        );
-                    }
+                if has_arrow {
+                    self.tick_arrows(ctx);
                 }
-                let vehicle_events = ferrite_entity::vehicle::tick_vehicles_full_with_speed(
-                    &mut self.entities,
-                    &blocks,
-                    &|uuid| !super::ride::passengers_of(uuid).is_empty(),
-                    f64::from(rules.max_minecart_speed),
-                );
-                for event in vehicle_events {
-                    match event {
-                        ferrite_entity::vehicle::VehicleEvent::TntExplode { pos } => {
-                            if rules.tnt_explodes {
-                                self.explode_with_decay(
-                                    [pos.x, pos.y, pos.z],
-                                    super::explosion::TNT_POWER,
-                                    true,
-                                    rules.tnt_explosion_drop_decay,
-                                    ctx,
-                                );
-                            }
+                if has_bobber {
+                    self.tick_bobbers(&blocks, ctx.raining);
+                }
+                ferrite_entity::lightning::tick_lightning(&mut self.entities);
+                if has_vehicle {
+                    for p in self.players.values_mut() {
+                        if let Some((left, right)) = p.boat_paddle.take()
+                            && let Some(vehicle) = super::ride::vehicle_of(p.uuid)
+                        {
+                            let _ = ferrite_entity::vehicle::set_boat_input(
+                                &mut self.entities,
+                                vehicle,
+                                left,
+                                right,
+                            );
                         }
-                        ferrite_entity::vehicle::VehicleEvent::CommandBlockActivate {
-                            entity,
-                            pos,
-                        } => {
-                            self.run_minecart_command(ctx, entity, pos);
-                        }
-                        ferrite_entity::vehicle::VehicleEvent::HopperPickup { cart_uuid, item } => {
-                            let mut slots = super::equine_chest::load(cart_uuid, 5);
-                            let mut rem = item;
-                            for slot in &mut slots {
-                                if slot.is_empty() {
-                                    *slot = rem;
-                                    break;
-                                } else if slot.item == rem.item
-                                    && slot.components == rem.components
-                                    && slot.count < slot.max_stack_size()
-                                {
-                                    let space = slot.max_stack_size() - slot.count;
-                                    let take = rem.count.min(space);
-                                    slot.count += take;
-                                    rem.count -= take;
-                                    if rem.count <= 0 {
-                                        break;
-                                    }
+                    }
+                    let vehicle_events = ferrite_entity::vehicle::tick_vehicles_full_with_speed(
+                        &mut self.entities,
+                        &blocks,
+                        &|uuid| !super::ride::passengers_of(uuid).is_empty(),
+                        f64::from(rules.max_minecart_speed),
+                    );
+                    for event in vehicle_events {
+                        match event {
+                            ferrite_entity::vehicle::VehicleEvent::TntExplode { pos } => {
+                                if rules.tnt_explodes {
+                                    self.explode_with_decay(
+                                        [pos.x, pos.y, pos.z],
+                                        super::explosion::TNT_POWER,
+                                        true,
+                                        rules.tnt_explosion_drop_decay,
+                                        ctx,
+                                    );
                                 }
                             }
-                            super::equine_chest::store(cart_uuid, &slots);
+                            ferrite_entity::vehicle::VehicleEvent::CommandBlockActivate {
+                                entity,
+                                pos,
+                            } => {
+                                self.run_minecart_command(ctx, entity, pos);
+                            }
+                            ferrite_entity::vehicle::VehicleEvent::HopperPickup {
+                                cart_uuid,
+                                item,
+                            } => {
+                                let mut slots = super::equine_chest::load(cart_uuid, 5);
+                                let mut rem = item;
+                                for slot in &mut slots {
+                                    if slot.is_empty() {
+                                        *slot = rem;
+                                        break;
+                                    } else if slot.item == rem.item
+                                        && slot.components == rem.components
+                                        && slot.count < slot.max_stack_size()
+                                    {
+                                        let space = slot.max_stack_size() - slot.count;
+                                        let take = rem.count.min(space);
+                                        slot.count += take;
+                                        rem.count -= take;
+                                        if rem.count <= 0 {
+                                            break;
+                                        }
+                                    }
+                                }
+                                super::equine_chest::store(cart_uuid, &slots);
+                            }
                         }
                     }
                 }
                 self.tick_horses(ctx);
-                self.sync_trades();
-                self.land_tridents();
+                if has_villager {
+                    self.sync_trades();
+                }
+                if has_arrow {
+                    self.land_tridents();
+                }
                 self.tick_potion_clouds();
-                self.tick_mob_effects(ctx);
+                if has_mob_effects {
+                    self.tick_mob_effects(ctx);
+                }
                 self.tick_mobs_with_env(ctx, &blocks, &owner_attacks, &mob_env, &rules);
-                self.tick_allays(ctx, &blocks);
-                self.tick_mob_pickups(ctx);
+                if has_allay {
+                    self.tick_allays(ctx, &blocks);
+                }
+                if has_item {
+                    self.tick_mob_pickups(ctx);
+                }
             } else {
                 // The end fight starts from an empty entity store (it spawns the dragon).
                 self.tick_end_fight(ctx);
