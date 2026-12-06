@@ -1,0 +1,31 @@
+Ferrite PalettedContainer — detailed measurement
+4,096 entries (16³ section), 16-bit global palette, 4000000 ops x 5 trials
+
+bench        bits  per    median ns       min ns       max ns
+read_seq        4   16        3.013        2.939        3.061
+read_random     4   16        3.725        3.697        4.404
+read_hot        4   16        2.870        2.788        2.957
+write_flip      4   16       20.683       20.568       21.190
+pack_16x16x16    4   16    21841.850    21631.650    22186.550
+read_seq        5   12        3.131        3.067        3.170
+read_random     5   12        4.199        4.100        4.321
+read_hot        5   12        3.205        3.081        3.373
+write_flip      5   12       28.336       27.368       31.850
+pack_16x16x16    5   12    39509.400    39105.100    40518.550
+read_seq        6   10        3.436        3.426        3.626
+read_random     6   10        4.346        4.328        4.416
+read_hot        6   10        3.380        3.083        3.484
+write_flip      6   10       37.428       37.064       37.516
+pack_16x16x16    6   10    88421.350    87448.600    91301.800
+read_seq        7    9        3.072        3.064        3.140
+read_random     7    9        4.182        4.178        4.317
+read_hot        7    9        3.089        3.086        3.105
+write_flip      7    9       65.325       60.431       88.288
+pack_16x16x16    7    9   245513.400   242788.750   249101.500
+read_seq        8    8        6.731        5.730        6.886
+read_random     8    8        6.113        3.868        7.961
+read_hot        8    8        3.098        2.964        3.231
+write_flip      8    8       84.396       81.818       90.691
+pack_16x16x16    8    8   307882.600   273446.550   314605.050
+
+CSV: docs/perf/v1.0.0/raw/palette.csv

@@ -3,7 +3,7 @@
 <img src="docs/assets/ferrite-hero.svg" width="100%" alt="Ferrite — Rust로 작성한 Minecraft Java 26.3 서버">
 
 <p>
-  <a href="https://github.com/ferrite-mc/ferrite-mc/releases"><img src="https://img.shields.io/badge/release-v0.5.2-e11d48?style=flat-square" alt="v0.5.2"></a>
+  <a href="https://github.com/ferrite-mc/ferrite-mc/releases"><img src="https://img.shields.io/badge/release-v1.0.0-e11d48?style=flat-square" alt="v1.0.0"></a>
   <a href="https://www.rust-lang.org"><img src="https://img.shields.io/badge/Rust-Edition%202024-3f3f46?style=flat-square&logo=rust&logoColor=white" alt="Rust Edition 2024"></a>
   <a href="https://minecraft.net"><img src="https://img.shields.io/badge/Minecraft-26.3%20%C2%B7%20Proto%20777-3f3f46?style=flat-square" alt="Minecraft 26.3, 프로토콜 777"></a>
   <a href="#워크스페이스-27개-크레이트"><img src="https://img.shields.io/badge/workspace-27%20crates-3f3f46?style=flat-square" alt="27개 워크스페이스 크레이트"></a>
@@ -34,8 +34,8 @@
 
 | 틱 속도 (400봇) | 월드젠 (12스레드) | 바닐라 26.3 커버리지 | 리소스 (콜드 부트 / 유휴) |
 | :---: | :---: | :---: | :---: |
-| **`4.66 ms`** 평균 MSPT | **`92.0 ch/s`** 오버월드 | 몹 **`90/90`** · 엔티티 **`161/161`** | **`69 ms`** 콜드 부트 |
-| 접속 p50 `3.97 ms` · 400/400 완주 | 네더 `202.8` · 엔드 **`1,632`** | 구조물 **`52/52`** · 명령어 **`94/94`** | **`44 MB`** 유휴 RSS · 단일 바이너리 |
+| **`4.67 ms`** 평균 MSPT | **`92.2 ch/s`** 오버월드 | 몹 **`90/90`** · 엔티티 **`161/161`** | **`69 ms`** 콜드 부트 |
+| 평지 `2.07 ms` · SLP `12.0k/s` | 네더 `197.7` · 엔드 **`1,563`** | 구조물 **`52/52`** · 명령어 **`94/94`** | **`44 MB`** 유휴 RSS · 단일 바이너리 |
 
 </div>
 
@@ -55,87 +55,106 @@
 
 ## 성능
 
-`2140fbf6` (2026-12-06), 공유 12-vCPU Xeon 8358 환경에서 저장소의 모든 벤치마크 하니스를 재실행해
-측정했습니다. 원시 로그·측정 방법·제약 사항은 [**상세 벤치마크 리포트**](docs/perf/2026-12-06/README.md)에서
-확인할 수 있습니다.
+**`v1.0.0`** (`bcadb2e5`, 2026-12-06), 공유 12-vCPU Xeon 8358 (`--release`, `lto = "fat"`) 환경에서
+전체 벤치마크 하니스를 재실행해 측정했습니다. 원시 로그·`metrics.json`·상세 분석은
+[**v1.0.0 벤치마크 리포트**](docs/perf/v1.0.0/README.md)에 있습니다.
 
 <p align="center">
-  <img src="docs/perf/2026-12-06/bench-overview.png" alt="Ferrite 벤치마크 개요: 400봇 평균 MSPT 4.66 ms, 접속 p50 3.97 ms, 월드젠 92 chunks/s" width="100%">
+  <img src="docs/perf/v1.0.0/bench-overview.png" alt="Ferrite v1.0.0 벤치마크 개요: 400봇 평균 MSPT 4.67 ms, 월드젠 92.2 ch/s, 상태 리스너 12.05k/s, 200명 팬아웃 0.53 ms" width="100%">
 </p>
 
-- **400봇 동시 접속**: fixture 월드 평균 **`4.661 ms`** MSPT(`p99 18.243 ms`, 최대 `30.889 ms`), superflat 평균 **`2.166 ms`**. 접속 `p50`은 **`3.974 ms`**이며 400/400 클라이언트 전원이 30초 주행을 완주했습니다.
-- **순수 Rust 월드젠**: 오버월드 전체 피처 및 구조물 20종 포함 12스레드 **`92.0 chunks/s`**(1스레드 대비 **5.26×**), 네더 **`202.8 chunks/s`**, 엔드 **`1,632 chunks/s`**.
-- **스토리지 및 팬아웃**: `.fworld` v3 더티 청크 4개 증분 저장 **`1.28 ms`**(콜드 로드 `0.23 ms`), `SharedFrame` 제로카피 브로드캐스트로 200명 청크 팬아웃을 `68.33 ms`에서 **`0.36 ms`**로 단축(**189.8×**).
+- **400봇 동시 접속**: fixture 월드 평균 **`4.674 ms`** MSPT(`p99 18.351 ms`), superflat 평균 **`2.072 ms`**(`p99 9.645 ms`, `v0.5.0` 대비 **▼ `-16.8%`**). 400/400 클라이언트 전원이 30초 주행을 완주했습니다.
+- **순수 Rust 월드젠**: 오버월드 전체 피처 및 구조물 20종+ 포함 12스레드 **`92.2 chunks/s`**(48청크 버스트 `100.2 ch/s`), 4스레드 **`64.2 chunks/s`**(`v0.5.0` 대비 **▲ `+12.2%`**), 네더 **`197.7 chunks/s`**, 엔드 **`1,562.7 chunks/s`**.
+- **스토리지·팬아웃·상태 리스너**: `.fworld` v3 LZ4 증분 플러시 **`1.53 ms`**(콜드 로드 `0.24 ms`, Zlib 전체 저장 **`38.35 ms`** **▼ `-34.7%`**), `SharedFrame` 200명 팬아웃 `86.87 ms →` **`0.53 ms`**(**163.2×**), 파이프라인 SLP **`12,045.9 req/s`**(**▲ `+10.4%`**).
+
+### 버전별 성능 향상폭 (`v0.5.0 → v1.0.0`)
 
 <p align="center">
-  <img src="docs/perf/2026-12-06/bench-bots.png" alt="Ferrite 봇 동시 접속: 100/400봇의 평균·p99 MSPT와 접속 지연" width="100%">
+  <img src="docs/perf/v1.0.0/bench-version-delta.png" alt="Ferrite 버전별 성능 향상폭 v0.5.0 → v1.0.0: 처리량 및 지연/메모리 개선" width="100%">
+</p>
+
+| 지표 | `v0.5.0` (`2140fbf6`) | **`v1.0.0`** (`bcadb2e5`) | 변화 |
+|---|---:|---:|---:|
+| 오버월드 월드젠 (4T, 256청크 × 5) | `57.2 ch/s` | **`64.2 ch/s`** | **▲ `+12.2%`** |
+| 상태 리스너 — 파이프라인 / 순차 | `10,910 / 8,575 req/s` | **`12,046 / 9,348 req/s`** | **▲ `+10.4%` / `+9.0%`** |
+| 400봇 superflat 평균 / `p99` MSPT | `2.166 / 11.596 ms` | **`2.072 / 9.645 ms`** | **▼ `-4.3%` / `-16.8%`** |
+| 800봇 극한 view 2 평균 / `p99` MSPT | `9.29 / 31.75 ms` | **`7.71 / 25.35 ms`** | **▼ `-16.9%` / `-20.2%`** |
+| 800봇 극한 view 10 평균 / `p99` MSPT | `58.50 / 105.55 ms` | **`51.84 / 92.66 ms`** | **▼ `-11.4%` / `-12.2%`** |
+| 200봇 극한 view 16 평균 MSPT / RSS | `27.66 ms / 511 MiB` | **`25.36 ms / 447 MiB`** | **▼ `-8.3%` / `-12.5%`** |
+| 100봇 fixture 피크 RSS | `233.0 MiB` | **`201.7 MiB`** | **▼ `-13.4%`** |
+| `.fworld` v3 Zlib 전체 저장 (64청크) | `58.71 ms` | **`38.35 ms`** | **▼ `-34.7%`** |
+
+<p align="center">
+  <img src="docs/perf/v1.0.0/bench-bots.png" alt="Ferrite v1.0.0 봇 동시 접속: 100/400봇의 평균·p99 MSPT와 접속 지연" width="100%">
 </p>
 
 <p align="center">
-  <img src="docs/perf/2026-12-06/bench-worldgen.png" alt="12스레드까지 확장되는 순수 Rust 월드젠과 차원별 처리량" width="100%">
+  <img src="docs/perf/v1.0.0/bench-worldgen.png" alt="Ferrite v1.0.0 순수 Rust 월드젠 12스레드 확장성 및 차원별 처리량" width="100%">
 </p>
 
 <details>
-<summary><b>전체 벤치마크 표</b> — 봇 동시성, 스토리지, 네트워크 팬아웃, 마이크로벤치마크</summary>
+<summary><b>v1.0.0 전체 벤치마크 표</b> — 봇 동시성, 스토리지, 네트워크 팬아웃, 마이크로벤치마크</summary>
 
 <br>
 
 | 부하 | 월드 | 접속 `p50` / `p99` | 평균 MSPT | MSPT `p99` | 피크 RSS |
 |---|---|---:|---:|---:|---:|
-| 100봇 | superflat | `3.627 / 10.369 ms` | **`0.572 ms`** | `0.962 ms` | `146.8 MiB` |
-| 100봇 | fixture | `3.520 / 9.695 ms` | **`1.898 ms`** | `10.580 ms` | `233.0 MiB` |
-| 400봇 | superflat | `3.887 / 12.861 ms` | **`2.166 ms`** | `11.596 ms` | `288.8 MiB` |
-| 400봇 | fixture | `3.974 / 11.986 ms` | **`4.661 ms`** | `18.243 ms` | `446.2 MiB` |
+| 100봇 | superflat | `3.783 / 10.223 ms` | **`0.732 ms`** | `2.879 ms` | `131.2 MiB` |
+| 100봇 | fixture | `3.957 / 9.615 ms` | **`2.117 ms`** | `10.637 ms` | `201.7 MiB` |
+| 400봇 | superflat | `4.163 / 30.004 ms` | **`2.072 ms`** | `9.645 ms` | `283.6 MiB` |
+| 400봇 | fixture | `4.470 / 35.728 ms` | **`4.674 ms`** | `18.351 ms` | `444.3 MiB` |
 
-| 서브시스템 / 마이크로벤치마크 | 결과 |
+| 서브시스템 / 마이크로벤치마크 | `v1.0.0` 결과 |
 |---|---:|
-| `.fworld` v3 LZ4 전체 저장 / 증분(4청크) / 콜드 로드 | `55.01 ms` / **`1.28 ms`** / **`0.23 ms`** |
-| Anvil 직렬 Zlib / LZ4 (64청크) | `66.05 ms` / `54.52 ms` |
-| 200명 청크 팬아웃 (`SharedFrame`) | `68.33 ms` → **`0.36 ms`** (**189.8×**) |
-| Lazy DDA 레이캐스트 | **`40.1 ns/ray`** |
-| 상태 리스너, 순차 / 파이프라인 | `8,574.8` / **`10,909.6 req/s`** |
+| `.fworld` v3 LZ4 전체 저장 / 증분(4청크) / 콜드 로드 | `66.53 ms` / **`1.53 ms`** / **`0.24 ms`** |
+| `.fworld` v3 Zlib 전체 저장 / 증분(4청크) / 콜드 로드 | **`38.35 ms`** / `2.45 ms` / **`0.18 ms`** |
+| Anvil 4-리전 병렬 LZ4 / Zlib (64청크) | `54.83 ms` / `62.05 ms` |
+| 200명 청크 팬아웃 (`SharedFrame`) | `86.87 ms` → **`0.53 ms`** (**163.2×**) |
+| Lazy DDA 레이캐스트 | **`53.9 ns/ray`** |
+| 상태 리스너, 순차 / 파이프라인 | `9,347.8` / **`12,045.9 req/s`** |
 
-<sub>공유 호스트(1분 부하 `6.4–9.7`) 측정이므로 동일 실행 내 항목만 직접 비교합니다. A* 경로탐색 및 팔레트 마이크로벤치마크 포함 전체 리포트: [2026-12-06 리포트](docs/perf/2026-12-06/README.md).</sub>
+<sub>공유 호스트(1분 부하 `5.11–7.97`) 측정. 전체 리포트: [v1.0.0 리포트](docs/perf/v1.0.0/README.md) · 이전 기준선: [v0.5.0 리포트](docs/perf/2026-12-06/README.md).</sub>
 
 </details>
 
-### 극한 부하
+### 극한 부하 (`v1.0.0`)
 
-동일 빌드를 **1,000봇**, 서버 시야 거리 `2–16`(`BOTS_SERVER_VIEW`), **초당 595건 접속 폭주**까지
-밀어붙인 결과입니다. 상세 방법과 원시 로그: [**극한 부하 리포트**](docs/perf/2026-12-06-extreme/README.md).
+**1,000봇 주행**, 서버 시야 거리 `2–16`(`BOTS_SERVER_VIEW`), 1 ms 간격 **800봇 접속 폭주**까지 측정한
+결과입니다. 전체 표와 원시 로그: [**v1.0.0 극한 부하 리포트**](docs/perf/v1.0.0-extreme/README.md).
 
 <p align="center">
-  <img src="docs/perf/2026-12-06-extreme/extreme-scaling.png" alt="Ferrite 극한 부하: view 2에서 100~1,000봇 평균·p99 MSPT, 1,000봇 평균 9.48 ms / p99 36.5 ms" width="100%">
+  <img src="docs/perf/v1.0.0-extreme/extreme-scaling.png" alt="Ferrite v1.0.0 극한 부하: view 2에서 100~1,000봇 주행 확장성" width="100%">
 </p>
 
 <p align="center">
-  <img src="docs/perf/2026-12-06-extreme/extreme-views.png" alt="Ferrite 시야 거리 부하: view 10 800봇 평균 58.5 ms, view 6 2 MiB 큐에서 800명 중 592명 연결 종료" width="100%">
+  <img src="docs/perf/v1.0.0-extreme/extreme-views.png" alt="Ferrite v1.0.0 시야 거리 부하(view 2~16) 및 send-queue-bytes 느린 클라이언트 보호 정책" width="100%">
 </p>
 
 <p align="center">
-  <img src="docs/perf/2026-12-06-extreme/extreme-joins.png" alt="Ferrite 접속 폭주: 800봇 1.34초 및 1,000봇 5.96초 접속 완료 후 전원 주행" width="100%">
+  <img src="docs/perf/v1.0.0-extreme/extreme-joins.png" alt="Ferrite v1.0.0 800/1,000봇 접속 폭주 및 유휴 기준선" width="100%">
 </p>
 
 > [!TIP]
 > **고시야 거리 튜닝:** `view 6` 800봇 환경에서 기본 연결당 송신 큐(`send-queue-bytes = 2 MiB`)는
-> 느린 클라이언트 보호 정책으로 `592/800`을 차단합니다. `network.send-queue-bytes`를 `16–32 MiB`로
-> 올리면 800/800 전원이 유지되며(`view 6` 평균 `22.15 ms` MSPT) 정상 주행합니다.
+> 느린 클라이언트 보호 정책으로 `185/800`만 유지합니다. `network.send-queue-bytes`를 `16–32 MiB`로
+> 올리면 800/800 전원이 유지되며(`22.19 ms` 평균 MSPT, `p99 51.69 ms` — `v0.5.0` 대비 **▼ `-9.9%`**) 정상 주행합니다.
 
 <details>
-<summary><b>극한 부하 실행 표</b> — 1,000봇, view 6–16, 접속 폭주, 유휴</summary>
+<summary><b>극한 부하 실행 표 (<code>v1.0.0</code> vs <code>v0.5.0</code>)</b> — 1,000봇, view 6–16, 접속 폭주, 유휴</summary>
 
 <br>
 
-| 시나리오 | 평균 / `p99` MSPT | 접속 `p50` / `p99` | 피크 RSS | 결과 |
-|---|---:|---:|---:|---|
-| 1,000봇 · view 2 | **`9.48 / 36.53 ms`** | `13.2 / 895.8 ms` | `1,046 MiB` | 1,000/1,000 주행 완주 |
-| 800봇 · view 10 | `58.50 / 105.55 ms` | `48.7 / 728.3 ms` | `1,088 MiB` | 30초간 486틱 (16.2 TPS) |
-| 400봇 · view 10 | `38.48 / 67.00 ms` | `7.2 / 72.3 ms` | `659 MiB` | 400/400 주행 완주 |
-| 200봇 · view 16 | `27.66 / 47.98 ms` | `14.7 / 72.7 ms` | `511 MiB` | 200/200 주행 완주 |
-| 800봇 · view 6 · 2 MiB 큐 | `8.18 / 26.29 ms` | `3.9 / 11.1 ms` | `349 MiB` | **208/800** 생존 (느린 클라이언트 차단) |
-| 800봇 · view 6 · 16 MiB 큐 | `22.15 / 57.39 ms` | `28.2 / 666.7 ms` | `966 MiB` | 800/800 주행 완주 |
-| 800봇 · 1 ms 접속 폭주 | `8.37 / 30.07 ms` | `22.4 / 549.0 ms` | `867 MiB` | 800/800 완주 (595 joins/s) |
-| 800봇 · 유휴 | `4.95 / 21.77 ms` | `12.4 / 155.7 ms` | `578 MiB` | 800/800 접속 완료 |
+| 시나리오 | `v1.0.0` 평균 / `p99` MSPT | vs `v0.5.0` 평균 | 접속 `p50` / `p99` | 피크 RSS | 결과 |
+|---|---:|---:|---:|---:|---|
+| 800봇 · view 2 | **`7.71 / 25.35 ms`** | **▼ `-16.9%`** | `9.3 / 840.9 ms` | `917 MiB` | 800/800 주행 완주 |
+| 1,000봇 · view 2 | `10.63 / 39.19 ms` | ▲ `+12.1%` | `15.2 / 1,032 ms` | `1,052 MiB` | 1,000/1,000 주행 완주 |
+| 800봇 · view 10 | **`51.84 / 92.66 ms`** | **▼ `-11.4%`** | `45.4 / 1,280 ms` | `1,108 MiB` | 30초간 538틱 (**17.9 TPS**) |
+| 400봇 · view 10 | `38.83 / 71.15 ms` | ▲ `+0.9%` | `9.5 / 114.8 ms` | `653 MiB` | 400/400 주행 완주 |
+| 200봇 · view 16 | **`25.36 / 43.67 ms`** | **▼ `-8.3%`** | **`6.2 / 24.1 ms`** | **`447 MiB`** | 200/200 주행 완주 |
+| 800봇 · view 6 · 2 MiB 큐 | `8.37 / 25.83 ms` | ▲ `+2.4%` | `4.0 / 11.5 ms` | `338 MiB` | **185/800** 생존 (느린 클라이언트 차단) |
+| 800봇 · view 6 · 16 MiB 큐 | `22.19 / 51.69 ms` | ▲ `+0.2%` (`p99 -9.9%`) | `23.9 / 908.2 ms` | `942 MiB` | 800/800 주행 완주 |
+| 800봇 · 1 ms 접속 폭주 | `8.82 / 30.13 ms` | ▲ `+5.4%` | `25.0 / 524.9 ms` | `815 MiB` | 800/800 주행 완주 |
+| 800봇 · 유휴 | **`4.49 / 20.71 ms`** | **▼ `-9.3%`** | `13.0 / 193.0 ms` | `561 MiB` | 800/800 접속 완료 |
 
 <sub>봇이 서버와 같은 프로세스(동일 12 vCPU)에서 실행되므로 CPU와 RSS에 클라이언트 비용이 포함됩니다. 각 실행은 마지막 접속 후 30초 주행을 측정했습니다.</sub>
 
@@ -144,7 +163,7 @@
 ### 타 서버 소프트웨어와의 비교
 
 <p align="center">
-  <img src="docs/perf/2026-12-06/bench-servers.png" alt="Ferrite, Folia, Pumpkin, Paper, Vanilla 26.3 콜드 부트·유휴 메모리·100봇 접속 지연 비교" width="100%">
+  <img src="docs/perf/v1.0.0/bench-servers.png" alt="Ferrite, Folia, Pumpkin, Paper, Vanilla 26.3 콜드 부트·유휴 메모리·100봇 접속 지연 비교" width="100%">
 </p>
 
 | 지표 | **Ferrite** | Folia 26.3 | Pumpkin 0.2.2 | Paper 26.3 | Vanilla 26.3 |
@@ -377,7 +396,7 @@ Linux 서버용 보안 강화 유닛 파일은 [`deploy/ferrite.service`](deploy
 | [`docs/CONFIG.md`](docs/CONFIG.md) · [`docs/CONFIG-PAPER.md`](docs/CONFIG-PAPER.md) | `ferrite.toml` 및 Paper/Bukkit 설정 레퍼런스 |
 | [`docs/COMMANDS-STATUS.md`](docs/COMMANDS-STATUS.md) | 94개 명령어 루트 구현 현황 |
 | [`docs/OPTIMIZATIONS.md`](docs/OPTIMIZATIONS.md) | 성능 최적화 및 핫패스 개선 이력 |
-| [`docs/perf/2026-12-06/README.md`](docs/perf/2026-12-06/README.md) · [`2026-12-06-extreme`](docs/perf/2026-12-06-extreme/README.md) | 벤치마크 및 1,000봇 극한 부하 리포트 |
+| [`docs/perf/v1.0.0/README.md`](docs/perf/v1.0.0/README.md) · [`v1.0.0-extreme`](docs/perf/v1.0.0-extreme/README.md) | `v1.0.0` 벤치마크, 버전별 향상폭 및 1,000봇 극한 부하 리포트 |
 | [`docs/BACKLOG.md`](docs/BACKLOG.md) | 미완료 과제 및 마일스톤 기록 |
 
 ---

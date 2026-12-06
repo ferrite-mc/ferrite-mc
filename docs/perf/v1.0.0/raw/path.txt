@@ -1,0 +1,13 @@
+Ferrite A* pathfinding — detailed measurement
+budget: max_nodes capped at 4096, weighted A* (1.5x heuristic), flat floor y=64
+
+scenario                iters    p50 us    p95 us    p99 us   mean us       wp    found
+open_floor_8             2000     164.7     192.0     194.6     169.5      7.0 2000/2000
+open_floor_16            2000     308.2     353.9     358.2     314.0     15.0 2000/2000
+open_floor_32            1000     592.2     669.6     692.5     600.1     31.0 1000/1000
+open_floor_48             500     886.6    1031.2    1065.5     921.9     47.0  500/500 
+wall_detour              1000    2243.4    2333.2    2456.8    2252.9     29.0 1000/1000
+enclosed_goal             500    4662.4    4765.8    4830.3    4669.0      0.0    0/500 
+enclosed_best_effort      500    4650.3    4779.6    4923.5    4667.2     22.0  500/500 
+
+CSV: docs/perf/v1.0.0/raw/path.csv
