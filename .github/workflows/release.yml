@@ -84,6 +84,8 @@ jobs:
           key: vanilla-release-${{ runner.os }}-${{ hashFiles('crates/ferrite-fetch/**', 'tools/extractor/**') }}
 
       - name: Fetch vanilla data
+        env:
+          RUSTUP_TOOLCHAIN: ${{ matrix.toolchain }}
         run: cargo run -p ferrite-fetch
 
       - name: Build converters & fetcher

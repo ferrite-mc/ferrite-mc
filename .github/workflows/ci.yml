@@ -75,6 +75,8 @@ jobs:
           key: vanilla-${{ runner.os }}-${{ hashFiles('crates/ferrite-fetch/**', 'tools/make_fixture_world.py', 'tools/extractor/**') }}
 
       - name: Fetch vanilla data
+        env:
+          RUSTUP_TOOLCHAIN: ${{ matrix.toolchain }}
         run: cargo run -p ferrite-fetch
 
       - name: Test fixture generation helpers
