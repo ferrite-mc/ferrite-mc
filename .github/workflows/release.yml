@@ -79,6 +79,11 @@ jobs:
           RUSTUP_TOOLCHAIN: ${{ matrix.toolchain }}
         run: cargo build --release -p ferrite-world -p ferrite-plugin-convert --bin ferrite-convert --bin ferrite-plugin-convert
 
+      - name: Build benchmark harness
+        env:
+          RUSTUP_TOOLCHAIN: ${{ matrix.toolchain }}
+        run: cargo build --release -p ferrite-server --example bots
+
       - name: Build ferrite-server (PGO, Ubuntu)
         if: matrix.platform == 'ubuntu-x86_64' && (github.event_name != 'workflow_dispatch' || github.event.inputs.enable_pgo != 'false')
         shell: bash
@@ -117,7 +122,9 @@ jobs:
           cp target/release/ferrite-server package/
           cp target/release/ferrite-convert package/
           cp target/release/ferrite-plugin-convert package/
+          cp target/release/examples/bots package/ferrite-bench
           cp target/release/ferrite-convert "ferrite-convert-${TAG}-ubuntu-x86_64"
+          cp target/release/examples/bots "ferrite-bench-${TAG}-ubuntu-x86_64"
           cp LICENSE NOTICE.md ferrite.toml.example package/
           cp tools/fetch_vanilla.py package/tools/
           cp tools/extractor/*.java package/tools/extractor/
@@ -139,6 +146,43 @@ jobs:
           Plugin conversion (Paper/Spigot .jar -> C-ABI v2 native Rust plugin):
             ./ferrite-plugin-convert auto-build <plugin.jar> --out plugins/native
 
+          Benchmark harness (in-process server + protocol bots):
+            ./ferrite-bench 200
+            BOTS_SERVER_VIEW=10 BOTS_VIEW=10 BOTS_SEND_QUEUE_BYTES=33554432 ./ferrite-bench 800
+            See BENCH-README.txt for every environment variable.
+
+          Ferrite is licensed under GPL-3.0-or-later. See LICENSE and NOTICE.md.
+          EOF
+          cat > package/BENCH-README.txt <<'EOF'
+          Ferrite benchmark harness - ferrite-bench
+
+          Runs an in-process Ferrite server and N protocol-777 bots from one
+          executable, then prints region tick times, join latencies and throughput.
+
+          Usage:
+            ./ferrite-bench [bots]            default: 200 bots, superflat world
+            BOTS_ADDR=host:port ./ferrite-bench [bots]   drive an external server
+
+          Common environment variables:
+            BOTS_WALK_SECS=30             seconds every bot keeps walking after joining
+            BOTS_STAGGER_MS=5             delay between connects (0 = join storm)
+            BOTS_SERVER_VIEW=2            chunk radius the in-process server streams
+            BOTS_VIEW=8                   view distance each bot reports
+            BOTS_SEND_QUEUE_BYTES=2097152 per-connection outbound budget in bytes
+            BOTS_STILL=1                  bots stand still instead of walking
+            BOTS_ONLY_SUPERFLAT=1         skip the fixture world
+            BOTS_ONLY_FIXTURE=1           run only the fixture world
+            BOTS_FORCELOAD=n              n forceload add/remove cycles during the walk
+            BOTS_PROBES=0                 disable the /list and timer probes
+
+          The default superflat run needs no Java and no vanilla data. Fixture runs
+          read vanilla/26.3/generated and vanilla/26.3/fixture-world from the working
+          directory. On Linux/macOS run `ulimit -n 65535` before large runs.
+
+          800-bot example:
+            BOTS_ONLY_FIXTURE=1 BOTS_SERVER_VIEW=10 BOTS_VIEW=10 \
+              BOTS_SEND_QUEUE_BYTES=33554432 BOTS_STAGGER_MS=5 ./ferrite-bench 800
+
           Ferrite is licensed under GPL-3.0-or-later. See LICENSE and NOTICE.md.
           EOF
           tar -czf "Ferrite-${TAG}-ubuntu-x86_64.tar.gz" -C package .
@@ -152,7 +196,9 @@ jobs:
           Copy-Item target/release/ferrite-server.exe package/
           Copy-Item target/release/ferrite-convert.exe package/
           Copy-Item target/release/ferrite-plugin-convert.exe package/
+          Copy-Item target/release/examples/bots.exe package/ferrite-bench.exe
           Copy-Item target/release/ferrite-convert.exe "ferrite-convert-$tag-windows-x86_64.exe"
+          Copy-Item target/release/examples/bots.exe "ferrite-bench-$tag-windows-x86_64.exe"
           Copy-Item LICENSE, NOTICE.md, ferrite.toml.example package/
           Copy-Item tools/fetch_vanilla.py package/tools/
           Copy-Item tools/extractor/*.java package/tools/extractor/
@@ -175,9 +221,50 @@ jobs:
           Plugin conversion (Paper/Spigot .jar -> C-ABI v2 native Rust plugin):
             ferrite-plugin-convert.exe auto-build <plugin.jar> --out plugins\native
 
+          Benchmark harness (in-process server + protocol bots):
+            ferrite-bench.exe 200
+            See BENCH-README.txt for every environment variable.
+
           The desktop UI requires Microsoft Edge WebView2 Runtime.
           Ferrite is licensed under GPL-3.0-or-later. See LICENSE and NOTICE.md.
           "@ | Set-Content -Encoding utf8 package/START-HERE.txt
+          @"
+          Ferrite benchmark harness - ferrite-bench.exe
+
+          Runs an in-process Ferrite server and N protocol-777 bots from one
+          executable, then prints region tick times, join latencies and throughput.
+
+          Usage:
+            ferrite-bench.exe [bots]          default: 200 bots, superflat world
+            set BOTS_ADDR=host:port & ferrite-bench.exe [bots]   drive an external server
+
+          Common environment variables (set NAME=value before the run):
+            BOTS_WALK_SECS=30             seconds every bot keeps walking after joining
+            BOTS_STAGGER_MS=5             delay between connects (0 = join storm)
+            BOTS_SERVER_VIEW=2            chunk radius the in-process server streams
+            BOTS_VIEW=8                   view distance each bot reports
+            BOTS_SEND_QUEUE_BYTES=2097152 per-connection outbound budget in bytes
+            BOTS_STILL=1                  bots stand still instead of walking
+            BOTS_ONLY_SUPERFLAT=1         skip the fixture world
+            BOTS_ONLY_FIXTURE=1           run only the fixture world
+            BOTS_FORCELOAD=n              n forceload add/remove cycles during the walk
+            BOTS_PROBES=0                 disable the /list and timer probes
+
+          The default superflat run needs no Java and no vanilla data. Fixture runs
+          read vanilla\26.3\generated and vanilla\26.3\fixture-world from the working
+          directory. Large loopback runs above a few hundred bots may need a
+          larger ephemeral port range.
+
+          800-bot example:
+            set BOTS_ONLY_FIXTURE=1
+            set BOTS_SERVER_VIEW=10
+            set BOTS_VIEW=10
+            set BOTS_SEND_QUEUE_BYTES=33554432
+            set BOTS_STAGGER_MS=5
+            ferrite-bench.exe 800
+
+          Ferrite is licensed under GPL-3.0-or-later. See LICENSE and NOTICE.md.
+          "@ | Set-Content -Encoding utf8 package/BENCH-README.txt
           Compress-Archive -Path package/* -DestinationPath "Ferrite-$tag-windows-x86_64.zip"
 
       - name: Upload package
@@ -188,6 +275,7 @@ jobs:
             Ferrite-*.tar.gz
             Ferrite-*.zip
             ferrite-convert-*
+            ferrite-bench-*
           if-no-files-found: error
 
   publish:
@@ -209,7 +297,7 @@ jobs:
           if ! gh release view "$TAG" --repo "$REPO" >/dev/null 2>&1; then
             gh release create "$TAG" --repo "$REPO" --title "Ferrite ${TAG#v}" --generate-notes
           fi
-          gh release upload "$TAG" --repo "$REPO" packages/Ferrite-* packages/ferrite-convert-* --clobber
+          gh release upload "$TAG" --repo "$REPO" packages/Ferrite-* packages/ferrite-convert-* packages/ferrite-bench-* --clobber
 
       - name: Update package notes and checksums
         env:
@@ -220,7 +308,9 @@ jobs:
           gh release view "$TAG" --repo "$REPO" --json body --jq .body > release-notes.md
           ubuntu_sha=$(sha256sum "packages/Ferrite-${TAG}-ubuntu-x86_64.tar.gz" | cut -d' ' -f1)
           windows_sha=$(sha256sum "packages/Ferrite-${TAG}-windows-x86_64.zip" | cut -d' ' -f1)
-          export TAG ubuntu_sha windows_sha
+          bench_u_sha=$(sha256sum "packages/ferrite-bench-${TAG}-ubuntu-x86_64" | cut -d' ' -f1)
+          bench_w_sha=$(sha256sum "packages/ferrite-bench-${TAG}-windows-x86_64.exe" | cut -d' ' -f1)
+          export TAG ubuntu_sha windows_sha bench_u_sha bench_w_sha
           python3 - <<'PY'
           import os
           from pathlib import Path
@@ -235,14 +325,23 @@ jobs:
           tag = os.environ["TAG"]
           body += f"""## Release packages
 
-          The portable packages contain the PGO-optimized Ferrite server binary, `LICENSE`,
-          `NOTICE.md`, and `START-HERE.txt`. Vanilla-generated data is not bundled; follow
-          `START-HERE.txt` to prepare it locally.
+          The portable packages contain the PGO-optimized Ferrite server binary, the
+          converters, the benchmark harness (`ferrite-bench` / `ferrite-bench.exe`),
+          `LICENSE`, `NOTICE.md`, `BENCH-README.txt`, and `START-HERE.txt`. Vanilla-generated
+          data is not bundled; follow `START-HERE.txt` to prepare it locally.
 
           - **Ubuntu x86_64:** `Ferrite-{tag}-ubuntu-x86_64.tar.gz`
             SHA-256: `{os.environ["ubuntu_sha"]}`
           - **Windows x86_64:** `Ferrite-{tag}-windows-x86_64.zip`
             SHA-256: `{os.environ["windows_sha"]}`
+          - **Benchmark harness, Ubuntu x86_64:** `ferrite-bench-{tag}-ubuntu-x86_64`
+            SHA-256: `{os.environ["bench_u_sha"]}`
+          - **Benchmark harness, Windows x86_64:** `ferrite-bench-{tag}-windows-x86_64.exe`
+            SHA-256: `{os.environ["bench_w_sha"]}`
+
+          `ferrite-bench` starts an in-process Ferrite server and drives it with protocol
+          777 bots, printing join latency, region tick percentiles and throughput. It needs
+          no Java or vanilla data for the default superflat run; see `BENCH-README.txt`.
 
           The Windows desktop UI requires the WebView2 runtime. Ubuntu runs headless with
           `./ferrite-server --headless`.
