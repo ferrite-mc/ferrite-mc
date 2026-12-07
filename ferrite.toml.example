@@ -76,7 +76,7 @@ writer-offload-bytes = 4096
 # 소형 패킷을 하나의 TCP 쓰기로 모으는 대기 시간(ms, 0~100; 0이면 즉시 전송).
 batch-linger-ms = 2
 # 연결당 최대 미압축 송신 대기열 크기(바이트).
-send-queue-bytes = 2097152
+send-queue-bytes = 16777216
 # 최대 동시 TCP 연결 수 (0 = 무제한).
 max-connections = 4096
 # IP당 TCP 연결 허용 버스트 및 초당 리필 수 (루프백 제외, 0 = 비활성화).

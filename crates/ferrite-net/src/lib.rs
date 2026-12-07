@@ -222,7 +222,9 @@ impl Default for ServerConfig {
             writer_offload_bytes: WRITER_OFFLOAD_THRESHOLD_BYTES,
             batch_linger: Duration::from_millis(2),
             view_distance: 10,
-            send_queue_bytes: 8 * 1024 * 1024,
+            // Chunk frames are counted compressed; 16 MiB covers a view-distance-16 join
+            // burst while still bounding a client that stops reading.
+            send_queue_bytes: 16 * 1024 * 1024,
             socket_send_buffer_bytes: None,
             write_timeout: std::time::Duration::from_secs(30),
             keepalive_timeout: DEFAULT_KEEPALIVE_TIMEOUT,
@@ -1192,6 +1194,11 @@ async fn write_loop_with<W: wire::BatchWriter + Send + 'static>(
     keepalive.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     let mut batch_buf: Vec<u8> = Vec::with_capacity(8192);
     let mut bodies: Vec<QueuedBody> = Vec::with_capacity(64);
+    // A keepalive queued behind a large chunk burst has not reached the client yet; starting
+    // its timeout when it is flushed (not when it is queued) is what keeps a slow join from
+    // ending in a false "Timed out". While one is queued, later interval ticks do not stack
+    // another keepalive behind it.
+    let mut keepalive_in_flight = false;
     loop {
         bodies.clear();
         let mut close = None;
@@ -1205,8 +1212,8 @@ async fn write_loop_with<W: wire::BatchWriter + Send + 'static>(
                     .is_some_and(|age| age >= keepalive_timeout)
                 {
                     close = Some("Timed out".to_string());
-                } else {
-                    probe.sent();
+                } else if !keepalive_in_flight {
+                    keepalive_in_flight = true;
                     bodies.push(QueuedBody::Raw(Arc::clone(&keepalive_body)));
                 }
             }
@@ -1306,6 +1313,11 @@ async fn write_loop_with<W: wire::BatchWriter + Send + 'static>(
                 offload_bytes,
             )
             .await?;
+            if keepalive_in_flight {
+                // The keepalive is on the wire now; its unanswered age starts here.
+                probe.sent();
+                keepalive_in_flight = false;
+            }
         }
     }
 }
@@ -3090,6 +3102,58 @@ mod keepalive_tests {
         assert_eq!(
             PlayDisconnect::decode(&mut last).unwrap().reason.0,
             "Timed out"
+        );
+    }
+
+    /// A keepalive that is queued behind a slow batch must not age until it is actually
+    /// written. The writer sleeps longer than `keepalive_timeout` inside its first batch; a
+    /// client that would have answered immediately after the stall must not be disconnected.
+    #[tokio::test]
+    async fn keepalive_waiting_behind_a_slow_batch_does_not_time_out() {
+        struct SlowWriter(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
+        impl crate::wire::BatchWriter for SlowWriter {
+            async fn write_batch(&mut self, batch: &mut [u8]) -> std::io::Result<()> {
+                tokio::time::sleep(Duration::from_millis(60)).await;
+                self.0.lock().unwrap().extend_from_slice(batch);
+                Ok(())
+            }
+        }
+
+        let wire = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let (tx, rx) = game::OutboundSender::channel(4096);
+        let task = tokio::spawn(write_loop_with(
+            SlowWriter(std::sync::Arc::clone(&wire)),
+            settings::PingProbe::new(uuid::Uuid::nil()),
+            FrameEncoder::default(),
+            rx,
+            WriterOptions {
+                write_timeout: Duration::from_secs(5),
+                offload_bytes: usize::MAX,
+                batch_linger: Duration::ZERO,
+                keepalive_interval: Duration::from_millis(10),
+                keepalive_timeout: Duration::from_millis(25),
+            },
+        ));
+        // Let the first keepalive queue and sit in the slow write for 60 ms (> 25 ms).
+        tokio::time::sleep(Duration::from_millis(150)).await;
+        let bytes = wire.lock().unwrap().clone();
+        task.abort();
+        drop(tx);
+        let mut decoder = FrameDecoder::default();
+        decoder.feed(&bytes);
+        let frames: Vec<Vec<u8>> = std::iter::from_fn(|| decoder.next_frame().unwrap()).collect();
+        assert!(
+            frames
+                .iter()
+                .any(|frame| { VarInt::decode(&mut frame.as_slice()).is_ok_and(|id| id.0 == 45) }),
+            "the stalled batch must still carry a keepalive"
+        );
+        assert!(
+            !frames.iter().any(|frame| {
+                let mut body = frame.as_slice();
+                VarInt::decode(&mut body).is_ok_and(|id| id.0 == PlayDisconnect::ID)
+            }),
+            "a keepalive queued behind a slow batch must not time the client out"
         );
     }
 }

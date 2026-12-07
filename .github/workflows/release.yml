@@ -27,6 +27,12 @@ env:
   CARGO_TERM_COLOR: always
   RUST_BACKTRACE: 1
 
+# One release per tag. Re-running a workflow updates the same draft/published release
+# instead of racing two publishers over the same assets.
+concurrency:
+  group: release-${{ github.event.inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
 jobs:
   build:
     name: build (${{ matrix.platform }})
@@ -57,6 +63,17 @@ jobs:
           # A manually dispatched release may create a new tag, so the build
           # must check out its source ref rather than the not-yet-existing tag.
           ref: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.source_ref || github.ref_name }}
+
+      - name: Verify tag matches workspace version
+        shell: bash
+        run: |
+          TAG="${{ github.event.inputs.tag || github.ref_name }}"
+          VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          if [ "$TAG" != "v$VERSION" ]; then
+            echo "::error::release tag $TAG does not match workspace version $VERSION (expected v$VERSION)"
+            exit 1
+          fi
+          echo "Releasing $TAG from Cargo.toml version $VERSION"
 
       - name: Install Rust (${{ matrix.toolchain }})
         uses: dtolnay/rust-toolchain@stable
@@ -301,6 +318,10 @@ jobs:
     needs: build
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.inputs.source_ref || github.ref }}
+
       - uses: actions/download-artifact@v4
         with:
           path: packages
@@ -312,8 +333,17 @@ jobs:
           REPO: ${{ github.repository }}
           TAG: ${{ github.event.inputs.tag || github.ref_name }}
         run: |
+          NOTES="docs/release-notes-${TAG}.md"
           if ! gh release view "$TAG" --repo "$REPO" >/dev/null 2>&1; then
-            gh release create "$TAG" --repo "$REPO" --title "Ferrite ${TAG#v}" --generate-notes
+            if [ -f "$NOTES" ]; then
+              gh release create "$TAG" --repo "$REPO" --title "Ferrite ${TAG#v}" --notes-file "$NOTES" --latest
+            else
+              gh release create "$TAG" --repo "$REPO" --title "Ferrite ${TAG#v}" --generate-notes --latest
+            fi
+          elif [ -f "$NOTES" ]; then
+            gh release edit "$TAG" --repo "$REPO" --title "Ferrite ${TAG#v}" --notes-file "$NOTES" --latest
+          else
+            gh release edit "$TAG" --repo "$REPO" --title "Ferrite ${TAG#v}" --latest
           fi
           gh release upload "$TAG" --repo "$REPO" packages/Ferrite-* packages/ferrite-convert-* packages/ferrite-bench-* --clobber
 
@@ -373,4 +403,4 @@ jobs:
           """
           path.write_text(body)
           PY
-          gh release edit "$TAG" --repo "$REPO" --notes-file release-notes.md
+          gh release edit "$TAG" --repo "$REPO" --notes-file release-notes.md --latest

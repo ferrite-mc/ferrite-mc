@@ -908,23 +908,37 @@ impl AnvilChunkSource {
     }
     pub(super) fn sky_and_block(&self, x: i32, y: i32, z: i32) -> Option<(u8, u8)> {
         let key = (x.div_euclid(16), z.div_euclid(16));
-        let shard = self.shard(key.0, key.1).read().unwrap();
-        let light = if let Some(d) = shard.dirty.get(&key) {
-            &d.light
-        } else {
-            &shard.ready_column(key.0, key.1)?.light
+        // Empty sky sections carry no stored value. They are the flat test world and freshly
+        // generated chunks before lighting; without the open-sky fallback `light_level`
+        // answered 0 there, so crops such as pitcher plants could never see daylight.
+        let (stored_sky, block) = {
+            let shard = self.shard(key.0, key.1).read().unwrap();
+            let light = if let Some(d) = shard.dirty.get(&key) {
+                &d.light
+            } else {
+                &shard.ready_column(key.0, key.1)?.light
+            };
+            let section =
+                usize::try_from(y.div_euclid(16) - self.dimension.min_y().div_euclid(16) + 1)
+                    .ok()?;
+            let index = (y.rem_euclid(16) as usize * 256)
+                + (z.rem_euclid(16) as usize * 16)
+                + x.rem_euclid(16) as usize;
+            let read = |sections: &[LightSection]| match sections.get(section) {
+                Some(LightSection::Data(data)) => Some((data[index / 2] >> ((index % 2) * 4)) & 15),
+                Some(LightSection::Empty) => None,
+                _ => None,
+            };
+            (read(&light.sky), read(&light.block))
         };
-        let section =
-            usize::try_from(y.div_euclid(16) - self.dimension.min_y().div_euclid(16) + 1).ok()?;
-        let index = (y.rem_euclid(16) as usize * 256)
-            + (z.rem_euclid(16) as usize * 16)
-            + x.rem_euclid(16) as usize;
-        let read = |sections: &[LightSection]| match sections.get(section) {
-            Some(LightSection::Data(data)) => Some((data[index / 2] >> ((index % 2) * 4)) & 15),
-            Some(LightSection::Empty) => Some(0),
-            _ => None,
+        let sky = match stored_sky {
+            Some(sky) => sky,
+            // Dimensions without sky light (the Nether and the End) must stay dark above
+            // ground, so only the overworld falls back to the open-sky scan.
+            None if self.dimension.has_skylight() => self.open_sky_light(x, y, z)?,
+            None => 0,
         };
-        Some((read(&light.sky)?, read(&light.block).unwrap_or(0)))
+        Some((sky, block.unwrap_or(0)))
     }
     pub(super) fn brightness(&self, x: i32, y: i32, z: i32) -> Option<u8> {
         let (sky, block) = self.sky_and_block(x, y, z)?;
@@ -954,7 +968,9 @@ impl AnvilChunkSource {
             } else {
                 &shard.ready_column(key.0, key.1)?.light
             };
-            let section = usize::try_from(y.div_euclid(16) + 4).ok()?;
+            let section =
+                usize::try_from(y.div_euclid(16) - self.dimension.min_y().div_euclid(16) + 1)
+                    .ok()?;
             let index = (y.rem_euclid(16) as usize * 256)
                 + (z.rem_euclid(16) as usize * 16)
                 + x.rem_euclid(16) as usize;
@@ -966,7 +982,18 @@ impl AnvilChunkSource {
         if let Some(value) = stored {
             return Some(value);
         }
-        for scan in y.clamp(-64, 319)..=319 {
+        if !self.dimension.has_skylight() {
+            return Some(0);
+        }
+        self.open_sky_light(x, y, z)
+    }
+    /// Sky light for a chunk with no stored sky data: walk up from `y` to the build ceiling. A
+    /// column open to the sky is 15; a block above the sampled cell makes it 0. The scan clamps
+    /// to the dimension, so callers below the world still get the column's value.
+    fn open_sky_light(&self, x: i32, y: i32, z: i32) -> Option<u8> {
+        let min_y = self.dimension.min_y();
+        let max_y = min_y + self.dimension.height() - 1;
+        for scan in y.clamp(min_y, max_y)..=max_y {
             let state = self.block(x, scan, z)?;
             if !ferrite_data::block_props::get(u16::try_from(state).ok()?).is_air {
                 return Some(0);

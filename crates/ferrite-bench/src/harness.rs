@@ -494,10 +494,12 @@ async fn run_world(path: Option<std::path::PathBuf>, n: usize) {
         panic!("bots did not all join");
     }
     let walk_start = std::time::Instant::now();
-    let rtt_snapshot = tokio::spawn(async {
-        // Keepalives go out every 10 s; sample near the end of the 30 s walk, before the bots
-        // disconnect and the server forgets their pings.
-        tokio::time::sleep(std::time::Duration::from_secs(27)).await;
+    // Keepalives go out every 10 s; sample near the end of the walk, before the bots
+    // disconnect and the server forgets their pings. The old fixed 27 s sleep made a 5 s
+    // benchmark take at least 27 s after its walk had already finished.
+    let rtt_sample_secs = walk_secs.saturating_sub(3).clamp(1, 27);
+    let rtt_snapshot = tokio::spawn(async move {
+        tokio::time::sleep(std::time::Duration::from_secs(rtt_sample_secs)).await;
         ferrite_net::settings::ping_snapshot()
     });
     // Join storm figures first, then restart the samples so the walk is measured on its own.
@@ -808,6 +810,14 @@ async fn run_cli_async(n: usize) {
     let generated = ferrite_protocol::vanilla_generated_dir(None);
     let only_fixture = std::env::var("BOTS_ONLY_FIXTURE").is_ok_and(|v| v == "1");
     let only_superflat = std::env::var("BOTS_ONLY_SUPERFLAT").is_ok_and(|v| v == "1");
+    if only_fixture && !fixture.exists() {
+        eprintln!(
+            "ferrite-bench: fixture world not found at {}; set BOTS_FIXTURE_WORLD to a fixture \
+             world root or run a Superflat preset instead",
+            fixture.display()
+        );
+        std::process::exit(2);
+    }
     if !only_fixture {
         run_world(None, n).await;
     }

@@ -93,7 +93,7 @@ impl Default for NetworkSettings {
             skip_incompressible: true,
             writer_offload_bytes: 4096,
             batch_linger_ms: 2,
-            send_queue_bytes: 8 * 1024 * 1024,
+            send_queue_bytes: 16 * 1024 * 1024,
             max_connections: 4096,
             connection_burst: 20,
             connection_per_second: 5,
@@ -429,7 +429,7 @@ compression-level = 4
 skip-incompressible = true
 writer-offload-bytes = 4096
 batch-linger-ms = 2
-send-queue-bytes = 2097152
+send-queue-bytes = 16777216
 max-connections = 4096
 connection-burst = 20
 connection-per-second = 5

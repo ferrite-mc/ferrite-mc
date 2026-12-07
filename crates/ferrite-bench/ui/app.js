@@ -5,6 +5,7 @@
 
   // Official Ferrite Xeon 8358 (12 vCPU, --release, lto="fat") reference baselines
   const PRESETS = {
+    quick10:    { label: "50 Superflat · 빠른 점검", bots: 50, worldMode: "superflat", serverView: 2, clientView: 6, walkSecs: 8, staggerMs: 1, sendQueueMb: 16, still: false, forceload: false, ref: null },
     quick100:   { label: "100 Superflat",        bots: 100,  worldMode: "superflat", serverView: 2,  clientView: 10, walkSecs: 30, staggerMs: 2, sendQueueMb: 16, still: false, forceload: false, ref: { avg: 0.51,  p99: 0.76,  rss: 128.3 } },
     std400:     { label: "400 Superflat",        bots: 400,  worldMode: "superflat", serverView: 2,  clientView: 10, walkSecs: 30, staggerMs: 2, sendQueueMb: 16, still: false, forceload: false, ref: { avg: 1.96,  p99: 10.34, rss: 288.1 } },
     fix400v6:   { label: "400 Fixture · View 6", bots: 400,  worldMode: "fixture",   serverView: 6,  clientView: 6,  walkSecs: 30, staggerMs: 5, sendQueueMb: 16, still: false, forceload: false, ref: { avg: 11.21, p99: 32.62, rss: 558.5 } },
@@ -26,7 +27,7 @@
       officialTitle: "공식 기록 대비 성능 비교", cmpAvg: "평균 MSPT", cmpP99: "p99 MSPT", cmpRss: "피크 RSS",
       presetsTitle: "벤치마크 프리셋", presetsHint: "프리셋 선택 후 상단 실행 버튼을 누르세요",
       paramsTitle: "상세 파라미터 설정", profilerTitle: "프로파일러 상세 (상위 틱 구간)",
-      historyTitle: "실행 기록", copyJson: "JSON 복사",
+      historyTitle: "실행 기록", copyJson: "JSON 복사", exportJson: "JSON 저장",
     },
     en: {
       idle: "Idle", running: "Running", done: "Done", error: "Error",
@@ -38,7 +39,7 @@
       officialTitle: "vs Official Ferrite Baseline", cmpAvg: "Avg MSPT", cmpP99: "p99 MSPT", cmpRss: "Peak RSS",
       presetsTitle: "Benchmark Presets", presetsHint: "Select a preset and click Run",
       paramsTitle: "Detailed Parameters", profilerTitle: "Profiler Breakdown (Top Tick Stages)",
-      historyTitle: "Run History", copyJson: "Copy JSON",
+      historyTitle: "Run History", copyJson: "Copy JSON", exportJson: "Export JSON",
     },
   };
 
@@ -51,7 +52,14 @@
   let logLines = [];
   let currentRun = null;
   let profilerStages = [];
-  const history = [];
+  const HISTORY_KEY = "ferrite-bench-history-v1";
+  let history = [];
+  try {
+    history = JSON.parse(localStorage.getItem(HISTORY_KEY) || "[]");
+    if (!Array.isArray(history)) history = [];
+  } catch (_) {
+    history = [];
+  }
 
   const $ = (id) => document.getElementById(id);
 
@@ -66,7 +74,7 @@
     document.body.dataset.mode = mode;
     document.querySelectorAll(".mode-btn").forEach((b) => b.classList.toggle("active", b.dataset.mode === mode));
     // If switching back to basic while a detailed-only preset is active, fall back to quick100
-    if (mode === "basic" && !["quick100", "std400", "fix400v6", "fix800v6"].includes(activePresetKey)) {
+    if (mode === "basic" && !["quick10", "quick100", "std400", "fix400v6", "fix800v6"].includes(activePresetKey)) {
       applyPreset("quick100");
     }
   }
@@ -144,6 +152,20 @@
     }
   }
 
+  function estimatedSeconds(p) {
+    // Join storm + 3 s idle probes + walk. Two-world runs pay the walk twice.
+    const worlds = p.worldMode === "both" ? 2 : 1;
+    return Math.round(3 + worlds * (p.walkSecs + 8));
+  }
+
+  function updateEta() {
+    const p = {
+      worldMode: $("inpWorld").value,
+      walkSecs: Number($("inpWalkSecs").value) || 30,
+    };
+    $("etaValue").textContent = `~${estimatedSeconds(p)}s`;
+  }
+
   function applyPreset(key) {
     const p = PRESETS[key];
     if (!p) return;
@@ -158,6 +180,7 @@
     $("inpStill").checked = p.still;
     $("inpForceload").checked = p.forceload;
     document.querySelectorAll(".preset-card").forEach((c) => c.classList.toggle("active", c.dataset.preset === key));
+    updateEta();
     refreshComparison(null);
   }
 
@@ -233,6 +256,12 @@
       profilerStages.push({ name: m[1], ms: Number(m[2]) });
       renderProfiler();
     }
+  }
+
+  function persistHistory() {
+    try {
+      localStorage.setItem(HISTORY_KEY, JSON.stringify(history.slice(0, 50)));
+    } catch (_) {}
   }
 
   function renderHistory() {
@@ -335,8 +364,26 @@
   $("copyLogButton").addEventListener("click", () => navigator.clipboard?.writeText(logLines.join("\n")));
   $("clearLogButton").addEventListener("click", () => { logLines = []; renderLogs(); });
   $("copyJsonButton").addEventListener("click", () => navigator.clipboard?.writeText(JSON.stringify(history, null, 2)));
+  $("exportJsonButton").addEventListener("click", () => {
+    const blob = new Blob([JSON.stringify(history, null, 2)], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `ferrite-bench-${new Date().toISOString().slice(0, 10)}.json`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  });
+  ["inpWalkSecs", "inpWorld"].forEach((id) => $(id).addEventListener("input", updateEta));
+  document.addEventListener("keydown", (event) => {
+    if ((event.ctrlKey || event.metaKey) && event.key === "Enter") {
+      event.preventDefault();
+      startRun();
+    }
+    if (event.key === "Escape" && running) stopRun();
+  });
 
   window.addEventListener("resize", updateNavIndicator);
+  renderHistory();
   applyPreset("quick100");
   updateNavIndicator();
 
@@ -346,6 +393,12 @@
       $("protoValue").textContent = `#${info.protocol}`;
       $("cpuCountValue").textContent = `${info.cpus} Threads`;
       $("dataStatusValue").textContent = info.hasVanillaData ? (info.hasFixtureWorld ? "26.3 + Fixture" : "26.3 Ready") : "자동 추출 대기";
+      if (!info.hasFixtureWorld) {
+        $("presetHint").textContent = "Fixture 월드 없음 · Superflat 프리셋을 사용하세요 (BOTS_FIXTURE_WORLD로 지정 가능)";
+        document.querySelectorAll(".preset-card").forEach((card) => {
+          if (PRESETS[card.dataset.preset]?.worldMode !== "superflat") card.disabled = true;
+        });
+      }
     }).catch(() => {});
   }
 
@@ -364,6 +417,8 @@
       setPhase(stopped ? "idle" : ok ? "done" : "error");
       if (currentRun && currentRun.avgMspt != null) {
         history.unshift(currentRun);
+        history = history.slice(0, 50);
+        persistHistory();
         renderHistory();
       }
       logLines.push(`[Ferrite Bench] Finished (ok=${ok}, stopped=${stopped})`);

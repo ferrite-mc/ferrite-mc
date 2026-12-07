@@ -83,10 +83,11 @@
                 <button class="mode-btn active" type="button" data-mode="basic" data-i18n="modeBasic">기본 벤치</button>
                 <button class="mode-btn" type="button" data-mode="detailed" data-i18n="modeDetailed">상세 벤치</button>
               </div>
-              <span class="meta-chip"><span class="chip-k">VER</span><strong id="verValue">1.0.7</strong></span>
+              <span class="meta-chip"><span class="chip-k">VER</span><strong id="verValue">1.0.9</strong></span>
               <span class="meta-chip"><span class="chip-k">MC</span><strong>26.3</strong><span class="chip-dim" id="protoValue">#777</span></span>
               <span class="meta-chip"><span class="chip-k">CPU</span><strong id="cpuCountValue">-</strong></span>
               <span class="meta-chip"><span class="chip-k">DATA</span><strong id="dataStatusValue">확인중</strong></span>
+              <span class="meta-chip"><span class="chip-k">ETA</span><strong id="etaValue">—</strong></span>
             </div>
             <div class="budget-wrap">
               <span class="budget-label" data-i18n="tickBudget">틱 예산 (50 ms / 20 TPS)</span>
@@ -166,9 +167,13 @@
           <div class="panel glass">
             <div class="panel-head">
               <h2 data-i18n="presetsTitle">벤치마크 프리셋</h2>
-              <span class="panel-hint" id="presetHint" data-i18n="presetsHint">프리셋 선택 후 상단 실행 버튼을 누르세요</span>
+              <span class="panel-hint" id="presetHint" data-i18n="presetsHint">프리셋 선택 후 상단 실행 버튼을 누르세요 · Ctrl+Enter 실행</span>
             </div>
             <div class="preset-grid" id="presetGrid">
+              <button class="preset-card" type="button" data-preset="quick10">
+                <strong>50 Superflat · 빠른 점검</strong>
+                <span>약 10초 · 실제 월드 없이 동작 확인</span>
+              </button>
               <button class="preset-card active" type="button" data-preset="quick100">
                 <strong>100 Superflat</strong>
                 <span>기본 · view 2 · 공식 0.51 ms</span>
@@ -291,7 +296,10 @@
           <div class="panel glass">
             <div class="panel-head">
               <h2 data-i18n="historyTitle">실행 기록</h2>
-              <button id="copyJsonButton" class="ghost-pill" type="button" data-i18n="copyJson">JSON 복사</button>
+              <div class="history-actions">
+                <button id="copyJsonButton" class="ghost-pill" type="button" data-i18n="copyJson">JSON 복사</button>
+                <button id="exportJsonButton" class="ghost-pill" type="button" data-i18n="exportJson">JSON 저장</button>
+              </div>
             </div>
             <div class="table-wrap">
               <table class="history-table">

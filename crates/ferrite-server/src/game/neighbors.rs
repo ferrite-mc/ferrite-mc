@@ -331,6 +331,27 @@ fn tall_half_survives(world: &impl BlockWorld, pos: [i32; 3], state: u16) -> boo
     }
 }
 
+/// Vanilla `VegetationBlock`/`BushBlock` ground check: the block below is tagged
+/// `#minecraft:supports_vegetation` (grass block, dirt, farmland, moss, ...).
+fn vegetation_ground(world: &impl BlockWorld, pos: [i32; 3]) -> bool {
+    may_place_on(world, pos, "supports_vegetation")
+}
+
+/// Single-cell plants with no properties (`ShortGrassBlock`, `FernBlock`, dead/firefly bush,
+/// sweet berry bush). They are the common case behind a floating plant when the grass block
+/// beneath it is broken.
+fn is_single_vegetation(name: &str) -> bool {
+    matches!(
+        name,
+        "short_grass" | "fern" | "bush" | "firefly_bush" | "sweet_berry_bush"
+    )
+}
+
+/// Two-cell plants whose halves must stay stacked (`DoublePlantBlock`).
+fn is_double_vegetation(name: &str) -> bool {
+    matches!(name, "tall_grass" | "large_fern" | "pitcher_plant")
+}
+
 /// Vanilla `canSurvive` of one block state at `pos`.
 ///
 /// Unknown blocks survive: this framework only removes states whose vanilla class has an
@@ -365,9 +386,21 @@ pub fn can_survive(state: u16, pos: [i32; 3], world: &impl BlockWorld) -> bool {
             face_sturdy(world, pos, Direction::Down)
         };
     }
-    // TallFlowerBlock (sunflower, lilac, rose bush, peony).
-    if matches!(name, "sunflower" | "lilac" | "rose_bush" | "peony") {
+    // TallFlowerBlock and DoublePlantBlock (sunflower, lilac, rose bush, peony, tall grass,
+    // large fern, pitcher plant): the upper half needs the lower half below it, and the lower
+    // half needs `#supports_vegetation`.
+    if matches!(name, "sunflower" | "lilac" | "rose_bush" | "peony") || is_double_vegetation(name) {
         return tall_half_survives(world, pos, state);
+    }
+    // ShortGrassBlock / VegetationBlock / BushBlock (short grass, fern, dead bush, bush,
+    // firefly bush, sweet berry bush).
+    if is_single_vegetation(name) {
+        return vegetation_ground(world, pos);
+    }
+    // DeadBushBlock / ShortDryGrassBlock / TallDryGrassBlock: sand, terracotta or
+    // `#supports_vegetation` (`#minecraft:supports_dry_vegetation`).
+    if matches!(name, "dead_bush" | "short_dry_grass" | "tall_dry_grass") {
+        return may_place_on(world, pos, "supports_dry_vegetation");
     }
     // Hanging mangrove propagules attach to mangrove leaves above; planted ones use BushBlock.
     if name == "mangrove_propagule" && property(state, "hanging") == Some("true") {
@@ -636,6 +669,69 @@ mod tests {
         // The floor turns into air: the standing torch no longer survives.
         grid.set([0, 63, 0], "air");
         assert!(!can_survive(torch, [0, 64, 0], &grid));
+    }
+
+    #[test]
+    fn grass_and_tall_grass_fall_when_their_ground_is_broken() {
+        let mut grid = Grid::new();
+        grid.set([0, 63, 0], "grass_block");
+        let short = grid.set([0, 64, 0], "short_grass");
+        assert!(can_survive(short, [0, 64, 0], &grid));
+
+        // A plant on a block that is not `#supports_vegetation` (stone) is unsupported too.
+        grid.set([2, 63, 0], "stone");
+        let fern = grid.set([2, 64, 0], "fern");
+        assert!(!can_survive(fern, [2, 64, 0], &grid));
+
+        // Breaking the grass block removes the short grass above it.
+        grid.set([0, 63, 0], "air");
+        let mut updates = Updates::default();
+        updates.block_changed([0, 63, 0]);
+        let mut removed = Vec::new();
+        updates.apply(&mut grid, &mut removed);
+        assert_eq!(removed, vec![([0, 64, 0], short)]);
+        assert_eq!(grid.get([0, 64, 0]), state("air"));
+
+        // Tall grass is one plant in two cells: the lower half needs ground, the upper half
+        // needs the lower half. Breaking the ground removes both through the cascade.
+        grid.set([4, 63, 0], "grass_block");
+        let lower = state_with("tall_grass", &[("half", "lower")]);
+        let upper = state_with("tall_grass", &[("half", "upper")]);
+        grid.set_state([4, 64, 0], lower);
+        grid.set_state([4, 65, 0], upper);
+        assert!(can_survive(lower, [4, 64, 0], &grid));
+        assert!(can_survive(upper, [4, 65, 0], &grid));
+        grid.set([4, 63, 0], "air");
+        let mut updates = Updates::default();
+        updates.block_changed([4, 63, 0]);
+        let mut removed = Vec::new();
+        updates.apply(&mut grid, &mut removed);
+        assert!(removed.contains(&([4, 64, 0], lower)), "lower half removed");
+        assert!(removed.contains(&([4, 65, 0], upper)), "upper half removed");
+        assert_eq!(grid.get([4, 64, 0]), state("air"));
+        assert_eq!(grid.get([4, 65, 0]), state("air"));
+    }
+
+    #[test]
+    fn dry_grass_and_berry_bushes_need_their_own_ground_tags() {
+        let mut grid = Grid::new();
+        grid.set([0, 63, 0], "sand");
+        let dry = grid.set([0, 64, 0], "short_dry_grass");
+        assert!(can_survive(dry, [0, 64, 0], &grid));
+        // Dead bushes use the same dry ground tag and must stay on desert sand.
+        let dead = grid.set([1, 64, 0], "dead_bush");
+        grid.set([1, 63, 0], "sand");
+        assert!(can_survive(dead, [1, 64, 0], &grid));
+        grid.set([0, 63, 0], "stone");
+        assert!(!can_survive(dry, [0, 64, 0], &grid));
+        grid.set([1, 63, 0], "stone");
+        assert!(!can_survive(dead, [1, 64, 0], &grid));
+
+        grid.set([2, 63, 0], "grass_block");
+        let berries = grid.set([2, 64, 0], "sweet_berry_bush");
+        assert!(can_survive(berries, [2, 64, 0], &grid));
+        grid.set([2, 63, 0], "air");
+        assert!(!can_survive(berries, [2, 64, 0], &grid));
     }
 
     #[test]

@@ -2371,9 +2371,27 @@ mod tests {
         let unexpected: Vec<_> = removed_by
             .keys()
             .filter(|key| {
-                !["lantern\"", "door\"", "poppy\"", "wall_torch\""]
-                    .iter()
-                    .any(|name| key.split(" in ").next().unwrap_or("").ends_with(name))
+                ![
+                    "lantern\"",
+                    "door\"",
+                    "poppy\"",
+                    "wall_torch\"",
+                    // Vegetation at a template edge loses its support when the block
+                    // outside the template is air; vanilla's non-strict fix-up removes it.
+                    "short_grass\"",
+                    "fern\"",
+                    "dead_bush\"",
+                    "bush\"",
+                    "firefly_bush\"",
+                    "sweet_berry_bush\"",
+                    "tall_grass\"",
+                    "large_fern\"",
+                    "pitcher_plant\"",
+                    "short_dry_grass\"",
+                    "tall_dry_grass\"",
+                ]
+                .iter()
+                .any(|name| key.split(" in ").next().unwrap_or("").ends_with(name))
             })
             .collect();
         assert!(

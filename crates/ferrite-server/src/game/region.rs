@@ -2732,8 +2732,15 @@ impl Player {
             self.prefetched = scan_limit;
         }
         let count = (self.rate.clamp(1.0, 64.0) as usize).min(self.queue.len());
-        let check_limit = if any_newly_ready || old_prefetched > 0 || self.source.is_none() {
+        // Only the head of the spiral can be sent this tick: `get_frames_batch` collects at
+        // most `count` frames, but it looks every coordinate up before it does. Scanning all
+        // 1,200 prefetched chunks for every viewer every tick was millions of cache lookups a
+        // second during a join storm; a window of a few batches keeps the same order and finds
+        // ready frames without paying for the far tail.
+        let check_limit = if self.source.is_none() {
             scan_limit
+        } else if any_newly_ready || old_prefetched > 0 {
+            scan_limit.min(count.saturating_mul(4).max(32))
         } else {
             0
         };
