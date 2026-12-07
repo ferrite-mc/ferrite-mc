@@ -578,7 +578,7 @@ Paper의 `0005-Optimize-Connection...`, `0008-Use-Velocity-compression-and-ciphe
 
 ---
 
-## 릴리스 최적화 엔지니어링 로그 (`v1.0.1 – v1.0.5`)
+## 릴리스 최적화 엔지니어링 로그 (`v1.0.1 – v1.0.6`)
 
 ### `v1.0.1` — 엔티티 트래커 · AI · 글로벌 플레이어 추적 핫패스
 - **엔티티 트래커 O(1) 인덱스 캐시 (`crates/ferrite-entity/src/tracker.rs`)**: `Pairing::viewer_hint: u32`를 추가하고 `seen_by` 해석과 `append_grid_candidates`를 단일 패스로 병합해 800봇 × 300엔티티 기준 틱당 약 72만 회의 `HashMap` 조회를 제거.
@@ -605,3 +605,11 @@ Paper의 `0005-Optimize-Connection...`, `0008-Use-Velocity-compression-and-ciphe
 - **유체 경사 탐색 분기한정 & 무할당 전파 (`crates/ferrite-fluid/src/tick.rs`)**: `FluidTicks::slope`에 `limit.min(best)` / `max_depth.min(best - 1)` 분기한정 가지치기 및 `best == 0` 조기 스킵 추가, 4-원소 스택 배열로 힙 할당 제거, 용암 반응 블록 ID `OnceLock` 캐싱.
 - **16종 엔티티 존재 비트마스크 확장 & 유휴 가드 (`crates/ferrite-server/src/game/{region,command_block}.rs`)**: 단일 `EntityData` 패스로 `item_frame`/오브/낙하블록/TNT/송곳니/폭죽/엔더의 눈/번개/돌고래 등 16개 하위 시스템을 게이팅하고 빈 `command_blocks` 조기 반환 추가. `800v10 entities` **`21.81 → 18.21 ms/tick` (-16.5%)**.
 - **누적 성과 (`v0.5.0 → v1.0.5`)**: **`800봇 view 10` 사상 최초 50 ms(20 TPS) 미만 달성** (`58.50 → 47.62 ms`, **-18.6%**, `p99 105.59 → 79.24 ms`, **-25.0%**), **`1,000봇 view 2` 1 GiB 미만 달성** (`8.67 ms`, `p99 27.00 ms`, **`996 MiB`**), `800봇 view 6` **`16.87 / 40.60 ms`** (**-23.8% / -29.3%**), `800봇 유휴` **`3.43 ms / 392 MiB`** (**-30.7%**), 엔드 12T **`1,792.1 ch/s`** (**+17.1%**).
+
+
+### `v1.0.6` — 공유 `SHARED_VIS` · 단일 배치 병합 · Run-Coalescing · 무할당 장비 스냅샷 · 단일 락 조명/하이트맵
+- **공유 가시성 비트셋 `SHARED_VIS` & 옵저버당 단일 배치 병합 (`crates/ferrite-entity/src/tracker.rs`)**: 8개 워커 스레드가 중복 구축하던 `chunk_vis`(`v.chunks.contains`)를 병렬 디스패치 전 고유 엔티티 청크에 대해 1회 사전 계산해 읽기 전용 공유(**-87.5% 해시 조회**), 워커 출력을 `Vec::append`로 병합해 옵저버당 `on_batch` 채널 송신을 틱당 1회로 통합(**-87.5% 채널 송신/할당**). `800v10 track-entities` **`8.56 → 8.12 ms/tick` (-5.2%)**, `800v6 p99` **`40.60 → 36.54 ms` (-10.0%)**, `1,000v2` 피크 RSS **`995.7 → 922.8 MiB` (-73 MiB)**.
+- **Run-Coalesced `framed_moves_buf` 복사 & 무이탈 스킵 (`crates/ferrite-server/src/game/global.rs`)**: 인접 바이트 슬라이스를 1~2회 벌크 `AVX2/ERMS memcpy`로 병합하고, `kept_seen == prev_seen_len`일 때 `seen.words` 이탈 스캔 전체 생략.
+- **무할당 커맨드 스냅샷 장비 검사 (`crates/ferrite-server/src/game/entity_index.rs`, `crates/ferrite-entity/src/equipment.rs`)**: `Equipment::has_custom_drop_chances()` 무할당 검사 추가 및 빈 장비 엔티티의 `Equipment` 클론·임시 NBT `Compound` 할당 제거. `region-tick/finish` **`1.185 → 1.100 ms/tick` (-7.2%)** (`1,000v2` **`-11.8%`**).
+- **단일 락 `light_level` · `ChunkReadCache::heightmap_y` · `has_villager` 게이팅 (`anvil.rs`, `fluid.rs`, `random_tick.rs`, `region.rs`)**: `light_level` 이중 샤드 락을 단일 `brightness` 락으로 통합, 캐시된 `Arc<Chunk>`에서 무락 하이트맵 조회, 주민 없는 리전에서 주민 틱 6종 생략. `800v10 entities` **`18.21 → 17.35 ms/tick` (-4.7%)**.
+- **누적 성과 (`v0.5.0 → v1.0.6`)**: **`800봇 view 10` `46.43 ms`** (**-20.6%**), **`800봇 view 6` `16.31 / 36.54 ms`** (**-26.4% / -36.3%**), **`600봇 view 2` `5.66 / 19.86 ms`** (**-25.5%**), **`1,000봇 view 2` `923 MiB`** (**-14.0% RSS**), **`100봇 superflat` `0.51 / 0.76 ms`** (**-26.1% / -55.8%**), **Anvil 4-리전 병렬 LZ4 `34.12 ms`** (**-38.6%**).

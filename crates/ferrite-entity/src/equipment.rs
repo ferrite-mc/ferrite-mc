@@ -298,6 +298,13 @@ impl Equipment {
     }
 
     /// Serializes non-default drop chances to vanilla 26.3 `drop_chances` NBT compound.
+    #[inline]
+    pub fn has_custom_drop_chances(&self) -> bool {
+        self.drop_chances
+            .iter()
+            .any(|&chance| (chance - DEFAULT_DROP_CHANCE).abs() > f32::EPSILON)
+    }
+
     pub fn drop_chances_to_nbt(&self) -> Option<Compound> {
         let mut compound = Compound::new();
         for slot in EquipmentSlot::ALL {

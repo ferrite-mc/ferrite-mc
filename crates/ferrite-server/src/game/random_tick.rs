@@ -90,7 +90,6 @@ impl RandomWorld for RegionRandomWorld<'_> {
     }
     fn motion_blocking_top(&self, x: i32, z: i32) -> Option<i32> {
         self.fluid
-            .source
             .heightmap_y(x, z, ferrite_world::HeightmapKind::MotionBlocking)
             .map(|y| y + 1)
     }

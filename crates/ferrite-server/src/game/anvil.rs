@@ -1091,8 +1091,7 @@ impl AnvilChunkSource {
     }
     /// The brighter of sky and block light at a position in a loaded chunk.
     pub fn light_level(&self, x: i32, y: i32, z: i32) -> Option<u8> {
-        let sky = self.sky_light(x, y, z)?;
-        Some(sky.max(self.brightness(x, y, z).unwrap_or(0)))
+        self.brightness(x, y, z)
     }
     /// The highest non-air block in a loaded column.
     pub fn highest_block_y(&self, x: i32, z: i32) -> Option<i32> {

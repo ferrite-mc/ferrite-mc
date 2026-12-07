@@ -1449,7 +1449,12 @@ impl BlockGetter for TickBlocks<'_> {
         if sky < 15 {
             return Some(false);
         }
-        let top = source.heightmap_y(x, z, ferrite_world::HeightmapKind::MotionBlocking)? + 1;
+        let top = self.seen.borrow_mut().heightmap_y(
+            source,
+            x,
+            z,
+            ferrite_world::HeightmapKind::MotionBlocking,
+        )? + 1;
         if top > y {
             return Some(false);
         }
@@ -9324,7 +9329,7 @@ impl Region {
             difficulty,
             griefing,
         };
-        self.tick_mobs_with_env(ctx, blocks, owner_attacks, &env, &spawn_rules);
+        self.tick_mobs_with_env(ctx, blocks, owner_attacks, &env, &spawn_rules, true);
     }
 
     fn tick_mobs_with_env(
@@ -9334,6 +9339,7 @@ impl Region {
         owner_attacks: &[(Uuid, ferrite_entity::EntityKey)],
         env: &MobTickEnv,
         spawn_rules: &SurvivalRules,
+        has_villager: bool,
     ) {
         self.tick_inhabited();
         // The villager schedule runs before AI so each villager has this tick's activity and
@@ -9345,14 +9351,16 @@ impl Region {
             env.difficulty == 3,
             env.difficulty == 0,
         );
-        ferrite_entity::villager::tick_all(&mut self.entities, blocks, day_time, game_time);
-        // Breeding checks are cheap but pairwise, so run them on a slow cadence.
-        if game_time % 20 == 0 {
-            ferrite_entity::villager::tick_breeding(&mut self.entities, blocks, &mut self.rng);
-            ferrite_entity::villager::share_food(&mut self.entities);
-            self.tick_hero_gifts();
-            self.tick_farmer_composters(ctx, game_time);
-            self.tick_farmer_harvest(ctx, game_time);
+        if has_villager {
+            ferrite_entity::villager::tick_all(&mut self.entities, blocks, day_time, game_time);
+            // Breeding checks are cheap but pairwise, so run them on a slow cadence.
+            if game_time % 20 == 0 {
+                ferrite_entity::villager::tick_breeding(&mut self.entities, blocks, &mut self.rng);
+                ferrite_entity::villager::share_food(&mut self.entities);
+                self.tick_hero_gifts();
+                self.tick_farmer_composters(ctx, game_time);
+                self.tick_farmer_harvest(ctx, game_time);
+            }
         }
         // Check once whether any players exist in other regions; single-region worlds skip
         // cross-region mutex publishing, global `tracking` locking, and redundant map copies.
@@ -22260,7 +22268,14 @@ impl Region {
                 if has_mob_effects {
                     self.tick_mob_effects(ctx);
                 }
-                self.tick_mobs_with_env(ctx, &blocks, &owner_attacks, &mob_env, &rules);
+                self.tick_mobs_with_env(
+                    ctx,
+                    &blocks,
+                    &owner_attacks,
+                    &mob_env,
+                    &rules,
+                    has_villager,
+                );
                 if has_allay {
                     self.tick_allays(ctx, &blocks);
                 }

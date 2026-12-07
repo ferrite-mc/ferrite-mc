@@ -34,11 +34,6 @@ struct SeenSet {
 
 impl SeenSet {
     #[inline]
-    fn is_empty(&self) -> bool {
-        self.count == 0
-    }
-
-    #[inline]
     fn len(&self) -> usize {
         self.count
     }
@@ -411,22 +406,49 @@ fn cell_of(p: &TickPlayer) -> (WorldId, i32, i32) {
 }
 
 #[inline]
+fn flush_framed_run(
+    input: &TickInput,
+    run_start: &mut usize,
+    run_end: &mut usize,
+    reserve_hint: usize,
+    framed_buf: &mut Vec<u8>,
+) {
+    if *run_end > *run_start {
+        if framed_buf.is_empty() && reserve_hint > 0 {
+            framed_buf.reserve(reserve_hint.max(*run_end - *run_start));
+        }
+        framed_buf.extend_from_slice(&input.framed_moves_buf[*run_start..*run_end]);
+        *run_start = 0;
+        *run_end = 0;
+    }
+}
+
+#[inline]
+#[allow(clippy::too_many_arguments)]
 fn emit_move(
     input: &TickInput,
     has_framed: bool,
     ti: usize,
     reserve_hint: usize,
+    run_start: &mut usize,
+    run_end: &mut usize,
     framed_buf: &mut Vec<u8>,
     observer_outbound: &OutboundSender,
 ) {
     if has_framed {
         let (start, len) = input.framed_moves[ti];
         if len != 0 {
-            if framed_buf.is_empty() && reserve_hint > 0 {
-                framed_buf.reserve(reserve_hint);
-            }
             let s = start as usize;
-            framed_buf.extend_from_slice(&input.framed_moves_buf[s..s + len as usize]);
+            let e = s + len as usize;
+            // Coalesce adjacent byte spans in `framed_moves_buf` so dense clusters collapse
+            // ~999 tiny 18-byte `extend_from_slice` calls into 1-2 bulk AVX2/ERMS memcpys.
+            if *run_end == s {
+                *run_end = e;
+            } else {
+                flush_framed_run(input, run_start, run_end, reserve_hint, framed_buf);
+                *run_start = s;
+                *run_end = e;
+            }
         }
     } else {
         for packet in &input.shared_moves[ti] {
@@ -446,15 +468,20 @@ fn emit_move(
 }
 
 #[inline]
+#[allow(clippy::too_many_arguments)]
 fn emit_spawn(
+    input: &TickInput,
     spawns: &mut [Option<Outbound>],
     shared_encoder: Option<&FrameEncoder>,
     ti: usize,
     target: &TickPlayer,
     reserve_hint: usize,
+    run_start: &mut usize,
+    run_end: &mut usize,
     framed_buf: &mut Vec<u8>,
     observer_outbound: &OutboundSender,
 ) {
+    flush_framed_run(input, run_start, run_end, reserve_hint, framed_buf);
     let spawn_pkt = spawns[ti].get_or_insert_with(|| {
         encode_for_fanout(
             shared_encoder,
@@ -513,6 +540,8 @@ fn run_tracking_chunk(
             .as_ref()
             .expect("active observer slot has outbound sender");
         let mut framed_buf: Vec<u8> = Vec::new();
+        let mut run_start = 0usize;
+        let mut run_end = 0usize;
         let obs_uuid = observer.uuid;
         let obs_world = observer.world_id;
         let obs_x = observer.pos[0];
@@ -549,23 +578,35 @@ fn run_tracking_chunk(
                             has_framed,
                             ti,
                             reserve_hint,
+                            &mut run_start,
+                            &mut run_end,
                             &mut framed_buf,
                             observer_outbound,
                         );
                     }
                 } else if inside {
                     emit_spawn(
+                        input,
                         &mut scratch.spawns,
                         shared_encoder,
                         ti,
                         target,
                         reserve_hint,
+                        &mut run_start,
+                        &mut run_end,
                         &mut framed_buf,
                         observer_outbound,
                     );
                     seen.insert(target_slot);
                 }
             }
+            flush_framed_run(
+                input,
+                &mut run_start,
+                &mut run_end,
+                reserve_hint,
+                &mut framed_buf,
+            );
         } else {
             let cell_key = cell_of(observer);
             if scratch.last_cell != Some(cell_key) {
@@ -580,8 +621,10 @@ fn run_tracking_chunk(
                     }
                 }
             }
-            let reserve_hint = if shared_encoder.is_some() && seen.len() >= 8 {
-                seen.len().min(scratch.cell_near.len()) * 18
+            let prev_seen_len = seen.len();
+            let mut kept_seen = 0usize;
+            let reserve_hint = if shared_encoder.is_some() && prev_seen_len >= 8 {
+                prev_seen_len.min(scratch.cell_near.len()) * 18
             } else {
                 0
             };
@@ -613,28 +656,43 @@ fn run_tracking_chunk(
                 stamps[ti] = epoch;
                 let target_slot = target.slot as usize;
                 if seen.contains(target_slot) {
+                    kept_seen += 1;
                     emit_move(
                         input,
                         has_framed,
                         ti,
                         reserve_hint,
+                        &mut run_start,
+                        &mut run_end,
                         &mut framed_buf,
                         observer_outbound,
                     );
                 } else {
                     emit_spawn(
+                        input,
                         &mut scratch.spawns,
                         shared_encoder,
                         ti,
                         target,
                         reserve_hint,
+                        &mut run_start,
+                        &mut run_end,
                         &mut framed_buf,
                         observer_outbound,
                     );
                     seen.insert(target_slot);
                 }
             }
-            if !seen.is_empty() {
+            flush_framed_run(
+                input,
+                &mut run_start,
+                &mut run_end,
+                reserve_hint,
+                &mut framed_buf,
+            );
+            // If every previously-seen target was confirmed in-range above, zero targets left
+            // range and we can skip the entire `seen.words` departure scan.
+            if kept_seen < prev_seen_len {
                 for (w_idx, word) in seen.words.iter_mut().enumerate() {
                     let mut bits = *word;
                     while bits != 0 {

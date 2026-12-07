@@ -473,6 +473,7 @@ pub fn track_arc_batched<S: std::hash::BuildHasher + Sync>(
         len: usize,
         viewers: &'a [Viewer<'a, S>],
         grid: &'a ViewerGrid,
+        shared_vis: Option<&'a FastMap<(i32, i32), Vec<u64>>>,
     }
 
     unsafe fn run_task<S: std::hash::BuildHasher + Sync>(
@@ -502,6 +503,7 @@ pub fn track_arc_batched<S: std::hash::BuildHasher + Sync>(
             data_slice,
             task.viewers,
             task.grid,
+            task.shared_vis,
             scratch,
             &mut |vi, key, pkt| {
                 if let Some(vi) = vi {
@@ -513,103 +515,142 @@ pub fn track_arc_batched<S: std::hash::BuildHasher + Sync>(
         );
     }
 
-    let chunk_len = n_entities.div_ceil(threads);
-    let mut chunks: Vec<_> = pos
-        .chunks(chunk_len)
-        .zip(vel.chunks(chunk_len))
-        .zip(flags.chunks_mut(chunk_len).zip(data.chunks_mut(chunk_len)))
-        .map(|((p, v), (f, d))| (p, v, f, d))
-        .collect();
-    let (p0, v0, f0, d0) = chunks.remove(0);
-    let tasks: Vec<SliceTask<'_, S>> = chunks
-        .into_iter()
-        .map(|(p, v, f, d)| SliceTask {
-            pos: p,
-            vel: v,
-            flags: f.as_mut_ptr(),
-            data: d.as_mut_ptr(),
-            len: d.len(),
-            viewers,
-            grid: &grid,
-        })
-        .collect();
-
-    let (lock, work_cv, done_cv) = &*pool.state;
-    {
-        let mut st = lock.lock().unwrap_or_else(|e| e.into_inner());
-        st.done.clear();
-        st.panicked = false;
-        for task in &tasks {
-            st.pending.push(TrackerWorkItem {
-                ctx: (task as *const SliceTask<'_, S>) as usize,
-                run: run_task::<S>,
+    // Precompute per-chunk viewer visibility bitsets ONCE for the unique entity chunks so 8
+    // worker threads do not repeat the same `v.chunks.contains(&chunk)` lookups 8x.
+    SHARED_VIS.with(|vis_cell| {
+        let mut vis_cache = vis_cell.borrow_mut();
+        let (chunk_vis, vis_pool) = &mut *vis_cache;
+        for (_, mut bits) in chunk_vis.drain() {
+            bits.clear();
+            vis_pool.push(bits);
+        }
+        let vis_words = viewers.len().div_ceil(64);
+        for &p in pos {
+            let chunk = chunk_of(p);
+            chunk_vis.entry(chunk).or_insert_with(|| {
+                let mut words = vis_pool.pop().unwrap_or_default();
+                words.clear();
+                words.resize(vis_words, 0);
+                for (vi, v) in viewers.iter().enumerate() {
+                    if v.chunks.contains(&chunk) {
+                        words[vi >> 6] |= 1u64 << (vi & 63);
+                    }
+                }
+                words
             });
         }
-        for _ in 0..tasks.len() {
-            work_cv.notify_one();
-        }
-    }
+        let shared_vis_ref: &FastMap<(i32, i32), Vec<u64>> = chunk_vis;
 
-    // Calling thread processes chunk 0 concurrently with persistent workers.
-    SINGLE_BATCH.with(|cell| {
-        let mut batch = cell.borrow_mut();
-        let (per_viewer, offline) = &mut *batch;
-        if per_viewer.len() < viewers.len() {
-            per_viewer.resize_with(viewers.len(), Vec::new);
+        let chunk_len = n_entities.div_ceil(threads);
+        let mut chunks: Vec<_> = pos
+            .chunks(chunk_len)
+            .zip(vel.chunks(chunk_len))
+            .zip(flags.chunks_mut(chunk_len).zip(data.chunks_mut(chunk_len)))
+            .map(|((p, v), (f, d))| (p, v, f, d))
+            .collect();
+        let (p0, v0, f0, d0) = chunks.remove(0);
+        let tasks: Vec<SliceTask<'_, S>> = chunks
+            .into_iter()
+            .map(|(p, v, f, d)| SliceTask {
+                pos: p,
+                vel: v,
+                flags: f.as_mut_ptr(),
+                data: d.as_mut_ptr(),
+                len: d.len(),
+                viewers,
+                grid: &grid,
+                shared_vis: Some(shared_vis_ref),
+            })
+            .collect();
+
+        let (lock, work_cv, done_cv) = &*pool.state;
+        {
+            let mut st = lock.lock().unwrap_or_else(|e| e.into_inner());
+            st.done.clear();
+            st.panicked = false;
+            for task in &tasks {
+                st.pending.push(TrackerWorkItem {
+                    ctx: (task as *const SliceTask<'_, S>) as usize,
+                    run: run_task::<S>,
+                });
+            }
+            for _ in 0..tasks.len() {
+                work_cv.notify_one();
+            }
         }
-        for v in &mut per_viewer[..viewers.len()] {
-            v.clear();
-        }
-        offline.clear();
-        track_slice(p0, v0, f0, d0, viewers, &grid, &mut |vi, key, pkt| {
-            if let Some(vi) = vi {
-                per_viewer[vi].push(Arc::clone(pkt));
-            } else {
-                offline.push((key, Arc::clone(pkt)));
+
+        // Calling thread processes chunk 0 concurrently with persistent workers, then merges
+        // all worker batches so each viewer receives AT MOST ONE `on_batch` send per tick.
+        SINGLE_BATCH.with(|cell| {
+            let mut batch = cell.borrow_mut();
+            let (per_viewer, offline) = &mut *batch;
+            if per_viewer.len() < viewers.len() {
+                per_viewer.resize_with(viewers.len(), Vec::new);
+            }
+            for v in &mut per_viewer[..viewers.len()] {
+                v.clear();
+            }
+            offline.clear();
+            TRACK_SCRATCH.with(|sc| {
+                let mut scratch = sc.borrow_mut();
+                track_slice_with(
+                    p0,
+                    v0,
+                    f0,
+                    d0,
+                    viewers,
+                    &grid,
+                    Some(shared_vis_ref),
+                    &mut scratch,
+                    &mut |vi, key, pkt| {
+                        if let Some(vi) = vi {
+                            per_viewer[vi].push(Arc::clone(pkt));
+                        } else {
+                            offline.push((key, Arc::clone(pkt)));
+                        }
+                    },
+                );
+            });
+
+            // Wait for all workers before `tasks` (and borrowed slices) go out of scope.
+            let mut completed = {
+                let mut st = lock.lock().unwrap_or_else(|e| e.into_inner());
+                while !st.pending.is_empty() || st.active > 0 {
+                    st = done_cv.wait(st).unwrap_or_else(|e| e.into_inner());
+                }
+                let panicked = st.panicked;
+                let done = std::mem::take(&mut st.done);
+                if panicked {
+                    for b in done {
+                        st.recycled.push(b);
+                    }
+                    panic!("tracker worker panicked");
+                }
+                done
+            };
+            for (w_per_viewer, w_offline) in &mut completed {
+                for (vi, pkts) in w_per_viewer.iter_mut().take(viewers.len()).enumerate() {
+                    if !pkts.is_empty() {
+                        per_viewer[vi].append(pkts);
+                    }
+                }
+                offline.append(w_offline);
+            }
+            {
+                let mut st = lock.lock().unwrap_or_else(|e| e.into_inner());
+                st.recycled.extend(completed);
+            }
+            for (vi, pkts) in per_viewer[..viewers.len()].iter_mut().enumerate() {
+                if !pkts.is_empty() {
+                    on_batch(Some(vi), viewers[vi].key, pkts);
+                    pkts.clear();
+                }
+            }
+            for (key, pkt) in offline.drain(..) {
+                on_batch(None, key, std::slice::from_ref(&pkt));
             }
         });
-        for (vi, pkts) in per_viewer[..viewers.len()].iter_mut().enumerate() {
-            if !pkts.is_empty() {
-                on_batch(Some(vi), viewers[vi].key, pkts);
-                pkts.clear();
-            }
-        }
-        for (key, pkt) in offline.drain(..) {
-            on_batch(None, key, std::slice::from_ref(&pkt));
-        }
     });
-
-    // Wait for all workers before `tasks` (and borrowed slices) go out of scope.
-    let mut completed = {
-        let mut st = lock.lock().unwrap_or_else(|e| e.into_inner());
-        while !st.pending.is_empty() || st.active > 0 {
-            st = done_cv.wait(st).unwrap_or_else(|e| e.into_inner());
-        }
-        let panicked = st.panicked;
-        let done = std::mem::take(&mut st.done);
-        if panicked {
-            for b in done {
-                st.recycled.push(b);
-            }
-            panic!("tracker worker panicked");
-        }
-        done
-    };
-    for (per_viewer, offline) in &mut completed {
-        for (vi, pkts) in per_viewer.iter_mut().take(viewers.len()).enumerate() {
-            if !pkts.is_empty() {
-                on_batch(Some(vi), viewers[vi].key, pkts);
-                pkts.clear();
-            }
-        }
-        for (key, pkt) in offline.drain(..) {
-            on_batch(None, key, std::slice::from_ref(&pkt));
-        }
-    }
-    {
-        let mut st = lock.lock().unwrap_or_else(|e| e.into_inner());
-        st.recycled.extend(completed);
-    }
 }
 
 /// A stack of one `minecraft:saddle`, resolved once; `ItemStack::from_name` is a registry lookup.
@@ -812,12 +853,15 @@ struct TrackScratch {
 }
 
 type SingleBatchBuf = (Vec<Vec<Arc<[u8]>>>, Vec<(ViewerKey, Arc<[u8]>)>);
+type SharedVisCache = (FastMap<(i32, i32), Vec<u64>>, Vec<Vec<u64>>);
 
 thread_local! {
     static TRACK_SCRATCH: std::cell::RefCell<TrackScratch> =
         std::cell::RefCell::new(TrackScratch::default());
     static SINGLE_BATCH: std::cell::RefCell<SingleBatchBuf> =
         const { std::cell::RefCell::new((Vec::new(), Vec::new())) };
+    static SHARED_VIS: std::cell::RefCell<SharedVisCache> =
+        std::cell::RefCell::new((FastMap::default(), Vec::new()));
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -839,6 +883,7 @@ fn track_slice<S: std::hash::BuildHasher>(
             data_slice,
             viewers,
             grid,
+            None,
             &mut scratch,
             emit,
         );
@@ -853,6 +898,7 @@ fn track_slice_with<S: std::hash::BuildHasher>(
     data_slice: &mut [crate::store::EntityData],
     viewers: &[Viewer<'_, S>],
     grid: &ViewerGrid,
+    shared_vis: Option<&FastMap<(i32, i32), Vec<u64>>>,
     scratch: &mut TrackScratch,
     emit: &mut impl FnMut(Option<usize>, ViewerKey, &Arc<[u8]>),
 ) {
@@ -955,7 +1001,9 @@ fn track_slice_with<S: std::hash::BuildHasher>(
         grid.append_grid_candidates(pos, info.range, candidate_buf, candidate_stamp, stamp);
         let mut pairing_packets: Option<Vec<Arc<[u8]>>> = None;
         let mut remove_packet: Option<Arc<[u8]>> = None;
-        let vis_bits: Option<&[u64]> = if n_viewers >= GRID_MIN_VIEWERS {
+        let vis_bits: Option<&[u64]> = if let Some(shared) = shared_vis {
+            shared.get(&chunk).map(Vec::as_slice)
+        } else if n_viewers >= GRID_MIN_VIEWERS {
             let bits = chunk_vis.entry(chunk).or_insert_with(|| {
                 let mut words = vis_pool.pop().unwrap_or_default();
                 words.clear();

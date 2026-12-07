@@ -1,0 +1,3422 @@
+
+thread 'tokio-rt-worker' (3700636) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [8, 8, 8, 8, 78, 78, 78, 78, 78, 78, 124, 32]
+  left: 0
+ right: 0
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+thread 'tokio-rt-worker' (3700633) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700637) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700637) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700638) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700638) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700637) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700636) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700637) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700633) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700637) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700627) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700638) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700627) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700637) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700627) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700633) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700637) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [141, 141, 141, 141, 141, 141, 141, 141, 141, 133, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700636) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700627) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700627) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700627) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700638) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700637) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700637) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700638) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700627) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700636) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [141, 141, 141, 141, 141, 141, 141, 141, 141, 133, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700637) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700633) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700633) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700636) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700636) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700637) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700637) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700636) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700633) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700634) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [141, 141, 141, 141, 141, 141, 141, 141, 141, 133, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700627) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700636) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700636) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700627) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700627) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700633) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700627) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700627) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700627) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700627) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [134, 1, 134, 1, 134, 1, 134, 1, 101, 54, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700636) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700627) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700633) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700633) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700634) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700634) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700627) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700627) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700627) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700634) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [1, 134, 1, 134, 1, 134, 1, 134, 1, 134, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700634) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700627) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700636) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700638) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 46, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700636) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700638) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700638) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700636) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700638) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700633) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700638) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 11, 12, 46, 46, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700636) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700638) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700633) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700636) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700633) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700638) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 46, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700634) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [141, 141, 141, 141, 141, 141, 141, 141, 141, 141, 133, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700637) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700627) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700634) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700638) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700632) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700632) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700630) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [141, 141, 141, 141, 141, 141, 141, 141, 141, 133, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700630) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700633) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700630) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700634) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700636) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700630) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700636) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700630) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700634) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [141, 141, 141, 141, 141, 141, 141, 141, 141, 133, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700636) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700637) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700634) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700630) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700630) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700636) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700634) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700634) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700633) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [1, 134, 1, 134, 1, 134, 1, 134, 1, 134, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700633) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700630) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700633) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700633) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700630) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700627) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700633) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700633) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700633) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [1, 1, 1, 1, 1, 1, 1, 12, 46, 46, 46, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700633) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700627) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700627) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700633) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700627) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700636) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700636) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700629) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700637) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700636) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700629) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700633) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700630) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700636) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700633) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700630) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700628) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700637) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700634) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700627) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700635) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 46, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700637) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700635) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700628) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700637) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700638) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [1, 134, 1, 134, 1, 134, 1, 134, 85, 1, 134, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700629) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700631) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700638) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700632) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700632) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 46, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700631) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700629) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700632) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700632) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700636) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700634) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700632) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700637) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700632) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700634) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700632) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700632) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700636) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700632) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [1, 134, 1, 134, 1, 134, 1, 134, 1, 134, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700628) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700629) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700637) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700635) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700628) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700628) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700635) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700632) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [134, 1, 134, 85, 1, 134, 1, 134, 104, 54, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700634) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700636) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700631) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 46, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700634) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700636) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700627) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700631) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700627) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700637) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 11, 71, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700629) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700634) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700629) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700628) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700628) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 46, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700630) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700630) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700634) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700629) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700634) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700631) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700632) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700636) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700634) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700634) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700634) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700636) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700632) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [1, 1, 1, 1, 1, 1, 1, 12, 46, 46, 46, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700638) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [103, 55, 85, 1, 134, 104, 35, 85, 1, 134, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700629) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700632) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700632) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700632) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 46, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700638) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 46, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700627) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 46, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700627) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700632) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 11, 71, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700638) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [134, 54, 1, 134, 1, 134, 104, 1, 134, 54, 85, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700631) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700628) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700636) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700634) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700638) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700636) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700636) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700636) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700630) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [1, 134, 1, 134, 1, 134, 1, 134, 104, 1, 134, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700635) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [54, 1, 101, 54, 1, 101, 54, 8, 8, 8, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700630) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700628) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700632) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700630) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700630) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700630) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700630) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700627) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [1, 134, 103, 55, 85, 1, 134, 104, 85, 1, 134, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700630) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700637) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700628) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700627) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700633) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700637) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700627) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700637) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700627) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700629) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [54, 1, 134, 1, 134, 104, 1, 134, 54, 85, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700628) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700628) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700629) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700628) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 46, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700631) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700629) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700634) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700632) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700627) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [134, 1, 134, 1, 134, 1, 134, 104, 1, 134, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700635) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700638) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700635) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700629) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700630) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700629) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700637) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [134, 103, 54, 85, 1, 134, 104, 85, 1, 134, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700636) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [1, 101, 54, 8, 8, 8, 8, 8, 8, 8, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700636) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700633) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700628) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700628) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700628) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700636) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700628) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700636) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700638) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [54, 101, 85, 1, 134, 104, 1, 134, 54, 85, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700629) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700636) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 11, 12, 46, 46, 46, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700636) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700636) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700637) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700629) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700627) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700629) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700628) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700631) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [134, 1, 134, 1, 101, 134, 1, 134, 104, 1, 134, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700638) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700629) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700631) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700638) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700631) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700633) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [134, 103, 35, 85, 1, 134, 104, 85, 1, 134, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700637) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700638) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700638) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700629) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700631) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 46, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700631) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700629) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700631) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700629) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700637) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700638) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700630) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700634) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700637) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700635) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [1, 1, 1, 1, 1, 1, 1, 1, 136, 77, 75, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700628) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [54, 1, 101, 54, 8, 8, 8, 8, 8, 8, 8, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700636) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700636) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700629) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700629) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700628) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700638) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700632) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 46, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700629) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700628) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700633) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700629) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700629) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700628) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700631) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700633) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700633) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700638) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [1, 101, 134, 1, 134, 104, 1, 134, 54, 85, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700634) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700631) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700630) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700627) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700638) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700631) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700628) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700630) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700637) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700630) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700637) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700633) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700637) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700627) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700632) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [54, 1, 134, 104, 54, 1, 134, 54, 8, 8, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700634) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [1, 134, 1, 134, 103, 54, 1, 134, 104, 1, 134, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700638) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 46, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700638) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700628) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700628) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700637) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700638) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700638) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700630) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [54, 1, 134, 1, 134, 104, 1, 134, 54, 85, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700631) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700633) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700630) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700637) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700638) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700637) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700631) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700627) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700627) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700636) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700631) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700636) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700637) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700631) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700627) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700632) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700637) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700627) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 46, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700636) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700633) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700632) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700637) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700637) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700631) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700632) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [104, 1, 134, 54, 85, 1, 134, 103, 55, 85, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700635) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700635) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700634) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700634) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700632) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700634) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700635) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700635) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [134, 1, 134, 1, 134, 104, 1, 134, 1, 134, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700631) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700632) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700627) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700638) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700627) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700629) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700636) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700635) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700636) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700638) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700632) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700635) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700632) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700638) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700635) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700634) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [1, 1, 1, 1, 1, 1, 1, 1, 12, 46, 46, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700638) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700628) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700630) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700630) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700627) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700630) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 46, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700627) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 11, 12, 46, 46, 46, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700627) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700637) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700637) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700638) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700634) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 11, 12, 46, 46, 46, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700634) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700633) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700633) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700634) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700637) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700629) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700635) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700627) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700632) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700630) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700637) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700629) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700637) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700628) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700629) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700636) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700637) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700637) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700637) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [134, 1, 134, 1, 134, 104, 1, 134, 1, 134, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700638) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700638) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700632) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700627) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700632) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 46, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700630) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700630) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700627) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700627) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700631) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700631) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700629) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700630) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700628) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700629) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700634) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700633) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700628) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700638) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700630) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700628) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700627) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700630) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700628) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700638) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700638) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700638) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700637) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700636) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700637) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700633) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700633) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700638) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700627) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700627) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700627) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700627) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700627) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700627) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700635) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700634) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [134, 54, 1, 134, 103, 55, 85, 1, 134, 103, 55, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700629) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700627) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700636) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700637) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700629) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700634) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700637) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [1, 1, 1, 1, 1, 1, 1, 1, 136, 77, 75, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700638) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700629) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700632) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700628) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 46, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700634) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700628) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700634) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700628) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700628) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700632) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700627) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700632) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700637) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700637) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700637) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700638) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700631) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700631) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700638) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700627) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 11, 71, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700638) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700627) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700631) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700631) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700636) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 11, 12, 46, 46, 46, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700629) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700628) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [1, 1, 1, 1, 1, 1, 1, 136, 77, 75, 133, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700633) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700632) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700632) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700638) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700632) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700627) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [1, 101, 54, 8, 8, 8, 8, 8, 8, 8, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700627) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700631) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 11, 12, 46, 46, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700635) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700634) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700638) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700631) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700635) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700637) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700635) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700635) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700633) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700635) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700638) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700630) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 46, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700635) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700638) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700633) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700629) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700630) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700630) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700637) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700628) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700637) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700629) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700633) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700638) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700628) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700630) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700628) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [1, 134, 103, 54, 85, 1, 134, 104, 1, 134, 54, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700627) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700630) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700628) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 11, 12, 46, 46, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700628) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700628) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700637) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700627) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700634) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700634) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700628) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [134, 1, 134, 1, 134, 1, 134, 104, 1, 134, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700628) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 46, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700627) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 46, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700627) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700628) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 11, 12, 46, 46, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700634) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700630) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700627) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700627) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700633) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700629) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700635) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700636) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700629) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700628) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700629) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700633) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700636) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700634) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700634) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700634) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700627) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700629) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700632) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700627) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700632) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700627) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 46, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700636) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 11, 12, 46, 46, 46, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700636) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700627) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700633) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700633) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700629) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [103, 54, 1, 134, 1, 134, 1, 134, 104, 1, 134, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700634) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700634) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700634) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700636) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700638) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700628) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700628) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [85, 1, 134, 103, 54, 1, 134, 104, 1, 134, 54, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700629) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [134, 103, 54, 85, 1, 101, 1, 134, 1, 101, 8, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700627) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700630) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700629) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700630) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700630) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700627) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700629) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700627) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700628) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700636) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700632) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700638) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700638) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700632) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700636) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700636) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700632) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700638) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [134, 1, 134, 1, 101, 1, 134, 103, 54, 85, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700627) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700637) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700634) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700635) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700631) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700634) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700631) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700638) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700634) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700634) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700634) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700634) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 46, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700634) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700634) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700637) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700636) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700630) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700633) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700630) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 11, 12, 46, 46, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700630) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 46, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700630) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 11, 12, 46, 46, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700636) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700629) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [54, 85, 1, 134, 104, 1, 134, 1, 134, 1, 134, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700631) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700627) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700628) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700631) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700632) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700628) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700631) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700631) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700631) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700630) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 11, 12, 46, 46, 46, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700632) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700634) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700636) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700627) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 46, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700633) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700636) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700633) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [1, 134, 1, 134, 104, 1, 134, 1, 134, 1, 134, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700630) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700634) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700630) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700634) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700633) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700634) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 11, 12, 46, 46, 46, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700634) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700630) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700636) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [85, 1, 134, 104, 1, 134, 1, 134, 1, 134, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700635) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 11, 12, 46, 46, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700629) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700638) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700634) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700634) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 46, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700634) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700636) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700638) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700628) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [1, 134, 54, 1, 134, 103, 54, 1, 134, 103, 55, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700627) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700636) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700637) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700636) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700637) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700630) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700637) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700630) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700636) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700634) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [134, 1, 134, 104, 1, 134, 1, 134, 1, 134, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700632) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700633) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 11, 12, 46, 46, 46, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700632) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700628) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [134, 104, 54, 1, 134, 1, 134, 1, 134, 12, 46, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700629) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700632) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700633) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700632) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700632) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700638) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700633) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700632) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700638) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [1, 134, 54, 1, 134, 103, 55, 1, 134, 103, 54, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700638) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700629) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700637) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700629) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700628) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700631) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+fixture join phase: region ticks=140, p50=4.801 ms, p90=20.213 ms, p99=23.586 ms, max=32.39 ms
+fixture join phase duration: 4.01 s, 199.7 joins/s
+
+thread 'tokio-rt-worker' (3700628) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [54, 54, 54, 54, 54, 54, 54, 54, 54, 54, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700632) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [54, 54, 54, 54, 54, 54, 54, 54, 54, 54, 54, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (3700628) panicked at crates/ferrite-server/examples/bots.rs:85:17:
+assertion `left != right` failed: server closed the connection; last packet ids [54, 54, 54, 54, 54, 54, 54, 54, 54, 54, 54, 32]
+  left: 0
+ right: 0
+fixture workload: bots=800, joined=800/800, walked_to_deadline=126/800, host_cpus=12, process_threads=89, walk_s=30, stagger_ms=5, server_view=6, client_view=6, still=false, send_queue_mb=2.0, elapsed_s=34.0
+fixture bot join time: n=800, p50=3.899 ms, p90=5.150 ms, p99=7.256 ms, max=12.272 ms
+fixture mspt distribution: n=600, p50=4.661, p90=9.735, p99=21.246, max=36.645
+fixture throughput: 397.7 MiB received by the bots in 34.0 s = 11.70 MiB/s total, 15.0 KiB/s per bot
+fixture keepalive rtt (smoothed per player, server-measured): n=126, p50=0.000 ms, p90=1.000 ms, p99=2.000 ms, max=2.000 ms
+fixture runtime timer lateness, idle: n=5848, p50=1.069 ms, p90=1.086 ms, p99=1.331 ms, max=4.497 ms
+fixture runtime timer lateness, join storm: n=7703, p50=1.069 ms, p90=1.726 ms, p99=2.210 ms, max=3.952 ms
+fixture runtime timer lateness, walk: n=57250, p50=1.103 ms, p90=1.342 ms, p99=1.993 ms, max=6.164 ms
+fixture /list round trip, idle: n=2, p50=0.674 ms, p90=0.674 ms, p99=0.674 ms, max=3.300 ms
+fixture /list round trip, join storm: n=0
+fixture /list round trip, walk: n=0
+fixture: bots=800, avg_mspt=5.874, p99_mspt=21.246, rss_mb=276.2, cpu_percent=101.9, samples=600, cache_hit_rate=99.7%, encodes=4313, lookups=477436
+  coordinator events: runs=21135, total=241 ms (0.7% of the run), mean=0.0114 ms, p99=0.253 ms, max=2.00 ms
+  coordinator signals: runs=25204, total=483 ms (1.4% of the run), mean=0.0192 ms, p99=0.151 ms, max=8.12 ms
+  coordinator clock: runs=741, total=189 ms (0.6% of the run), mean=0.2547 ms, p99=3.691 ms, max=6.05 ms
+  coordinator   head (before game.tick): runs=741, total=3 ms (0.0% of the run), mean=0.0046 ms, p99=0.007 ms, max=0.02 ms
+  coordinator   locator: runs=741, total=33 ms (0.1% of the run), mean=0.0450 ms, p99=0.071 ms, max=0.17 ms
+  coordinator   advancements: runs=741, total=9 ms (0.0% of the run), mean=0.0117 ms, p99=0.090 ms, max=0.13 ms
+  coordinator   recipes: runs=741, total=3 ms (0.0% of the run), mean=0.0040 ms, p99=0.050 ms, max=0.07 ms
+  coordinator   scan: runs=741, total=28 ms (0.1% of the run), mean=0.0382 ms, p99=0.248 ms, max=5.90 ms
+  coordinator   ride: runs=741, total=12 ms (0.0% of the run), mean=0.0164 ms, p99=0.030 ms, max=0.60 ms
+  coordinator   rest: runs=741, total=1 ms (0.0% of the run), mean=0.0007 ms, p99=0.001 ms, max=0.02 ms
+Timings for all regions (tick 50.00 ms, 4946.856 ms scoped)
+region-tick                               4095.374 ms 8190.7% of tick      741 calls   131.102 ms self
+  region-tick/entities                      1365.390 ms 2730.8% of tick      741 calls  1365.390 ms self
+  region-tick/gravity-redstone               707.421 ms 1414.8% of tick      741 calls   707.421 ms self
+  region-tick/track-entities                 607.015 ms 1214.0% of tick      741 calls   607.015 ms self
+  region-tick/buttons-and-block-updates      458.280 ms 916.6% of tick      741 calls   458.280 ms self
+  region-tick/players                        409.196 ms 818.4% of tick      741 calls   149.004 ms self
+    region-tick/players/chunk-stream           219.026 ms 438.1% of tick    73849 calls   219.026 ms self
+    region-tick/players/player-update           41.165 ms  82.3% of tick    76488 calls    41.165 ms self
+  region-tick/finish                         376.130 ms 752.3% of tick      741 calls   376.130 ms self
+  region-tick/containers                      36.344 ms  72.7% of tick      741 calls    36.344 ms self
+  region-tick/vaults                           3.016 ms   6.0% of tick      741 calls     3.016 ms self
+  region-tick/hoppers                          0.760 ms   1.5% of tick      741 calls     0.760 ms self
+  region-tick/fire                             0.577 ms   1.2% of tick      741 calls     0.577 ms self
+  region-tick/explosions                       0.142 ms   0.3% of tick      741 calls     0.142 ms self
+region-random                              366.651 ms 733.3% of tick      741 calls   366.651 ms self
+global-tick                                287.460 ms 574.9% of tick      741 calls     0.672 ms self
+  global-tick/entity-tracking                286.789 ms 573.6% of tick      741 calls   286.789 ms self
+region-fluids                              197.371 ms 394.7% of tick      741 calls     7.752 ms self
+  region-fluids/advance                      187.894 ms 375.8% of tick      741 calls   187.894 ms self
+  region-fluids/updates                        1.725 ms   3.5% of tick      741 calls     1.725 ms self
+

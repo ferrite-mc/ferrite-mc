@@ -305,36 +305,49 @@ impl EntityIndex {
                 .as_ref()
                 .filter(|mob| mob.armor != 0)
                 .map(|mob| mob.armor);
-            let mut eq = data.equipment.clone();
-            if let Some(mob) = data.mob.as_ref() {
-                for slot in ferrite_entity::EquipmentSlot::ALL {
-                    if eq.get(slot).is_none() {
-                        let idx = slot.as_index();
-                        if idx < ferrite_entity::mob::EQUIPMENT_SLOTS {
-                            let item_id = mob.equipment[idx];
-                            if item_id != 0 {
-                                eq.set(slot, Some(ferrite_item::ItemStack::with_count(item_id, 1)));
+            let has_mob_eq = data.mob.as_ref().is_some_and(|mob| {
+                mob.equipment.iter().any(|&id| id != 0) || mob.armor != 0 || mob.saddled
+            });
+            let equipment = if !data.equipment.is_empty()
+                || has_mob_eq
+                || data.equipment.has_custom_drop_chances()
+            {
+                let mut eq = data.equipment.clone();
+                if let Some(mob) = data.mob.as_ref() {
+                    for slot in ferrite_entity::EquipmentSlot::ALL {
+                        if eq.get(slot).is_none() {
+                            let idx = slot.as_index();
+                            if idx < ferrite_entity::mob::EQUIPMENT_SLOTS {
+                                let item_id = mob.equipment[idx];
+                                if item_id != 0 {
+                                    eq.set(
+                                        slot,
+                                        Some(ferrite_item::ItemStack::with_count(item_id, 1)),
+                                    );
+                                }
+                            } else if slot == ferrite_entity::EquipmentSlot::Body
+                                && ferrite_entity::mob::can_use_equipment_slot(mob.kind, slot)
+                                && mob.armor != 0
+                            {
+                                eq.set(
+                                    slot,
+                                    Some(ferrite_item::ItemStack::with_count(mob.armor, 1)),
+                                );
+                            } else if slot == ferrite_entity::EquipmentSlot::Saddle
+                                && ferrite_entity::mob::can_use_equipment_slot(mob.kind, slot)
+                                && mob.saddled
+                                && let Some(saddle) = ferrite_entity::tracker::saddle_stack()
+                            {
+                                eq.set(slot, Some(saddle));
                             }
-                        } else if slot == ferrite_entity::EquipmentSlot::Body
-                            && ferrite_entity::mob::can_use_equipment_slot(mob.kind, slot)
-                            && mob.armor != 0
-                        {
-                            eq.set(
-                                slot,
-                                Some(ferrite_item::ItemStack::with_count(mob.armor, 1)),
-                            );
-                        } else if slot == ferrite_entity::EquipmentSlot::Saddle
-                            && ferrite_entity::mob::can_use_equipment_slot(mob.kind, slot)
-                            && mob.saddled
-                            && let Some(saddle) = ferrite_entity::tracker::saddle_stack()
-                        {
-                            eq.set(slot, Some(saddle));
                         }
                     }
                 }
-            }
-            let equipment = if !eq.is_empty() || eq.drop_chances_to_nbt().is_some() {
-                Some(eq)
+                if !eq.is_empty() || eq.has_custom_drop_chances() {
+                    Some(eq)
+                } else {
+                    None
+                }
             } else {
                 None
             };

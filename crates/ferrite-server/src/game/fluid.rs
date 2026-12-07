@@ -69,6 +69,23 @@ impl ChunkReadCache {
             .block(x.rem_euclid(16) as u8, y, z.rem_euclid(16) as u8)
     }
 
+    pub(super) fn heightmap_y(
+        &mut self,
+        source: &AnvilChunkSource,
+        x: i32,
+        z: i32,
+        kind: ferrite_world::HeightmapKind,
+    ) -> Option<i32> {
+        let cx = x.div_euclid(16);
+        let cz = z.div_euclid(16);
+        let stored = self.chunk_arc(source, cx, cz)?.height(
+            kind,
+            x.rem_euclid(16) as u8,
+            z.rem_euclid(16) as u8,
+        )?;
+        Some(i32::from(stored) + source.dimension().min_y() - 1)
+    }
+
     pub(super) fn invalidate(&mut self, cx: i32, cz: i32) {
         let idx = Self::slot_index(cx, cz);
         if self.slots[idx]
@@ -209,6 +226,16 @@ impl<'a> RegionFluidWorld<'a> {
     }
     pub(super) fn read_block_opt(&self, x: i32, y: i32, z: i32) -> Option<u32> {
         self.chunks.borrow_mut().block(self.source, x, y, z)
+    }
+    pub(super) fn heightmap_y(
+        &self,
+        x: i32,
+        z: i32,
+        kind: ferrite_world::HeightmapKind,
+    ) -> Option<i32> {
+        self.chunks
+            .borrow_mut()
+            .heightmap_y(self.source, x, z, kind)
     }
     pub(super) fn cached_chunk_arc(&self, cx: i32, cz: i32) -> Option<Arc<ferrite_world::Chunk>> {
         self.chunks
