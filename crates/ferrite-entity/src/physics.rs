@@ -186,10 +186,40 @@ pub fn landing_restitution(blocks: &impl BlockGetter, pos: Vec3, living: bool) -
     let Some(state) = blocks.block_state(x, y, z) else {
         return 0.0;
     };
-    let scale = if living { 1.0 } else { 0.8 };
-    match ferrite_data::blocks::state(state) {
-        Some(("minecraft:slime_block", _)) => scale,
-        Some((name, _)) if name.ends_with("_bed") => 0.66 * scale,
+    if state == 0 {
+        return 0.0;
+    }
+    // O(1) lookup table (0 = normal, 1 = slime_block, 2 = *_bed) avoids string lookups on every
+    // grounded mob on every tick.
+    static BOUNCE_TABLE: std::sync::OnceLock<Box<[u8]>> = std::sync::OnceLock::new();
+    let table = BOUNCE_TABLE.get_or_init(|| {
+        let mut t = vec![0u8; ferrite_data::blocks::STATE_COUNT];
+        for (id, slot) in t.iter_mut().enumerate() {
+            if let Some((name, _)) = ferrite_data::blocks::state(id as u16) {
+                if name == "minecraft:slime_block" {
+                    *slot = 1;
+                } else if name.ends_with("_bed") {
+                    *slot = 2;
+                }
+            }
+        }
+        t.into_boxed_slice()
+    });
+    match table.get(usize::from(state)).copied().unwrap_or(0) {
+        1 => {
+            if living {
+                1.0
+            } else {
+                0.8
+            }
+        }
+        2 => {
+            if living {
+                0.66
+            } else {
+                0.66 * 0.8
+            }
+        }
         _ => 0.0,
     }
 }

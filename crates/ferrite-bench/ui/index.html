@@ -1,0 +1,321 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark light">
+  <title>Ferrite Bench</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body data-phase="idle" data-theme="dark" data-view="bench" data-mode="basic">
+  <div class="app-shell">
+    <!-- Top Frameless Glass Bar (matches ferrite-server UI) -->
+    <header class="topbar" data-tauri-drag-region>
+      <div class="top-left" data-tauri-drag-region>
+        <div class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 32 32">
+            <rect x="1" y="1" width="30" height="30" rx="9" fill="currentColor"/>
+            <path d="M8.5 7.5h16v4.4H14v3.2h8.4v4.4H14v5H8.5z" fill="var(--brand-fg)"/>
+          </svg>
+        </div>
+        <span class="wordmark">Ferrite <span class="wordmark-sub">Bench</span></span>
+        <div class="live-pill" id="statusPill">
+          <span class="status-dot"></span>
+          <span id="statusLabel">대기중</span>
+          <span class="pill-sep"></span>
+          <span id="elapsedTime" class="uptime-mini">00:00</span>
+        </div>
+      </div>
+
+      <!-- Center Floating Segmented Navigation -->
+      <nav class="nav-dock" id="navDock" aria-label="화면 전환">
+        <span class="dock-indicator" id="navIndicator" aria-hidden="true"></span>
+        <button class="dock-tab active" type="button" data-view="bench" data-i18n="tabBench">벤치마크</button>
+        <button class="dock-tab" type="button" data-view="console" data-i18n="tabConsole">콘솔</button>
+        <button class="dock-tab" type="button" data-view="history" data-i18n="tabHistory">기록</button>
+      </nav>
+
+      <!-- Right Controls -->
+      <div class="top-right">
+        <div class="power-group">
+          <button id="runButton" class="power-btn start" type="button">
+            <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M5 3.6v8.8L12.8 8 5 3.6Z"/></svg>
+            <span data-i18n="btnRun">실행</span>
+          </button>
+          <button id="stopButton" class="power-btn stop" type="button" disabled>
+            <svg viewBox="0 0 16 16" aria-hidden="true"><rect x="4" y="4" width="8" height="8" rx="1.6"/></svg>
+            <span data-i18n="btnStop">중지</span>
+          </button>
+        </div>
+
+        <select id="langSelect" class="lang-select" aria-label="언어 선택">
+          <option value="ko" selected>KO</option>
+          <option value="en">EN</option>
+        </select>
+
+        <button id="themeButton" class="icon-pill" type="button" aria-label="테마 전환" title="다크/라이트 전환">
+          <svg class="icon-moon" viewBox="0 0 16 16" aria-hidden="true"><path d="M12.6 10.2A5.5 5.5 0 0 1 5.8 3.4a5.5 5.5 0 1 0 6.8 6.8Z"/></svg>
+          <svg class="icon-sun" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="3"/><path d="M8 1.5v1.6M8 12.9v1.6M1.5 8h1.6M12.9 8h1.6M3.4 3.4l1.1 1.1M11.5 11.5l1.1 1.1M12.6 3.4l-1.1 1.1M4.5 11.5l-1.1 1.1"/></svg>
+        </button>
+
+        <div class="window-actions">
+          <button id="minimizeButton" class="window-button" type="button" aria-label="최소화">
+            <svg viewBox="0 0 12 12"><path d="M2 6h8"/></svg>
+          </button>
+          <button id="maximizeButton" class="window-button" type="button" aria-label="최대화">
+            <svg viewBox="0 0 12 12"><rect x="2.2" y="2.2" width="7.6" height="7.6" rx="1.5"/></svg>
+          </button>
+          <button id="closeButton" class="window-button close-button" type="button" aria-label="닫기">
+            <svg viewBox="0 0 12 12"><path d="m2.2 2.2 7.6 7.6M9.8 2.2 2.2 9.8"/></svg>
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <main class="stage">
+      <!-- VIEW 1: BENCHMARK CONTROL (BASIC / DETAILED) + OFFICIAL COMPARISON -->
+      <section class="view view-bench active" id="viewBench">
+        <div class="bench-scroll">
+          <!-- Telemetry + Basic/Detailed Mode Switch -->
+          <div class="info-bar glass">
+            <div class="telemetry-strip">
+              <div class="mode-switch" id="modeSwitch" role="tablist" aria-label="벤치마크 모드">
+                <button class="mode-btn active" type="button" data-mode="basic" data-i18n="modeBasic">기본 벤치</button>
+                <button class="mode-btn" type="button" data-mode="detailed" data-i18n="modeDetailed">상세 벤치</button>
+              </div>
+              <span class="meta-chip"><span class="chip-k">VER</span><strong id="verValue">1.0.7</strong></span>
+              <span class="meta-chip"><span class="chip-k">MC</span><strong>26.3</strong><span class="chip-dim" id="protoValue">#777</span></span>
+              <span class="meta-chip"><span class="chip-k">CPU</span><strong id="cpuCountValue">-</strong></span>
+              <span class="meta-chip"><span class="chip-k">DATA</span><strong id="dataStatusValue">확인중</strong></span>
+            </div>
+            <div class="budget-wrap">
+              <span class="budget-label" data-i18n="tickBudget">틱 예산 (50 ms / 20 TPS)</span>
+              <div class="budget-track"><div class="budget-fill" id="budgetFill"></div></div>
+              <strong id="budgetText">—</strong>
+            </div>
+          </div>
+
+          <!-- Live KPI Cards -->
+          <div class="kpi-grid">
+            <div class="kpi-card glass">
+              <span class="kpi-label" data-i18n="kpiAvgMspt">평균 MSPT</span>
+              <strong class="kpi-value" id="kpiAvgMspt">—</strong>
+              <span class="kpi-sub" id="kpiTps">20.0 TPS 기준 50 ms</span>
+            </div>
+            <div class="kpi-card glass">
+              <span class="kpi-label" data-i18n="kpiP99Mspt">p99 MSPT</span>
+              <strong class="kpi-value" id="kpiP99Mspt">—</strong>
+              <span class="kpi-sub" id="kpiMaxMspt">max —</span>
+            </div>
+            <div class="kpi-card glass">
+              <span class="kpi-label" data-i18n="kpiRss">피크 메모리 (RSS)</span>
+              <strong class="kpi-value" id="kpiRss">—</strong>
+              <span class="kpi-sub" id="kpiCpu">CPU —</span>
+            </div>
+            <div class="kpi-card glass">
+              <span class="kpi-label" data-i18n="kpiJoin">접속 지연 (p50 / p99)</span>
+              <strong class="kpi-value" id="kpiJoin">—</strong>
+              <span class="kpi-sub" id="kpiWalked">완주 —</span>
+            </div>
+          </div>
+
+          <!-- Official Baseline Comparison Card -->
+          <div class="panel glass compare-panel" id="comparePanel">
+            <div class="panel-head">
+              <div class="compare-title-row">
+                <h2 data-i18n="officialTitle">공식 기록 대비 성능 비교</h2>
+                <span class="compare-badge neutral" id="officialBadge">벤치 실행 후 자동 비교</span>
+              </div>
+              <span class="panel-hint" id="officialRefLabel">기준: Ferrite 공식 (Xeon 8358 12vCPU)</span>
+            </div>
+            <div class="compare-grid">
+              <div class="compare-metric">
+                <div class="compare-row">
+                  <span class="compare-k" data-i18n="cmpAvg">평균 MSPT</span>
+                  <strong class="compare-delta" id="cmpAvgDelta">—</strong>
+                </div>
+                <div class="compare-bars">
+                  <div class="cbar-line"><span>내 PC</span><div class="cbar-track"><div class="cbar-fill mine" id="barMineAvg"></div></div><em id="valMineAvg">—</em></div>
+                  <div class="cbar-line"><span>공식</span><div class="cbar-track"><div class="cbar-fill ref" id="barRefAvg"></div></div><em id="valRefAvg">—</em></div>
+                </div>
+              </div>
+              <div class="compare-metric">
+                <div class="compare-row">
+                  <span class="compare-k" data-i18n="cmpP99">p99 MSPT</span>
+                  <strong class="compare-delta" id="cmpP99Delta">—</strong>
+                </div>
+                <div class="compare-bars">
+                  <div class="cbar-line"><span>내 PC</span><div class="cbar-track"><div class="cbar-fill mine" id="barMineP99"></div></div><em id="valMineP99">—</em></div>
+                  <div class="cbar-line"><span>공식</span><div class="cbar-track"><div class="cbar-fill ref" id="barRefP99"></div></div><em id="valRefP99">—</em></div>
+                </div>
+              </div>
+              <div class="compare-metric">
+                <div class="compare-row">
+                  <span class="compare-k" data-i18n="cmpRss">피크 RSS</span>
+                  <strong class="compare-delta" id="cmpRssDelta">—</strong>
+                </div>
+                <div class="compare-bars">
+                  <div class="cbar-line"><span>내 PC</span><div class="cbar-track"><div class="cbar-fill mine" id="barMineRss"></div></div><em id="valMineRss">—</em></div>
+                  <div class="cbar-line"><span>공식</span><div class="cbar-track"><div class="cbar-fill ref" id="barRefRss"></div></div><em id="valRefRss">—</em></div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Presets (Basic shows 4 core presets; Detailed shows all 8) -->
+          <div class="panel glass">
+            <div class="panel-head">
+              <h2 data-i18n="presetsTitle">벤치마크 프리셋</h2>
+              <span class="panel-hint" id="presetHint" data-i18n="presetsHint">프리셋 선택 후 상단 실행 버튼을 누르세요</span>
+            </div>
+            <div class="preset-grid" id="presetGrid">
+              <button class="preset-card active" type="button" data-preset="quick100">
+                <strong>100 Superflat</strong>
+                <span>기본 · view 2 · 공식 0.51 ms</span>
+              </button>
+              <button class="preset-card" type="button" data-preset="std400">
+                <strong>400 Superflat</strong>
+                <span>기본 · view 2 · 공식 1.96 ms</span>
+              </button>
+              <button class="preset-card" type="button" data-preset="fix400v6">
+                <strong>400 Fixture · View 6</strong>
+                <span>기본 · 실제 월드 · 공식 11.21 ms</span>
+              </button>
+              <button class="preset-card" type="button" data-preset="fix800v6">
+                <strong>800 Fixture · View 6</strong>
+                <span>기본 · 고부하 · 공식 16.31 ms</span>
+              </button>
+              <button class="preset-card detailed-only" type="button" data-preset="fix800v10">
+                <strong>800 Fixture · View 10</strong>
+                <span>극한 · 공식 46.43 ms</span>
+              </button>
+              <button class="preset-card detailed-only" type="button" data-preset="fix1000v2">
+                <strong>1,000 Fixture · View 2</strong>
+                <span>대규모 · 공식 8.71 ms</span>
+              </button>
+              <button class="preset-card detailed-only" type="button" data-preset="storm800">
+                <strong>800 Join Storm</strong>
+                <span>1 ms 폭주 · 공식 7.65 ms</span>
+              </button>
+              <button class="preset-card detailed-only" type="button" data-preset="fix200v16">
+                <strong>200 Fixture · View 16</strong>
+                <span>장거리 · 공식 25.23 ms</span>
+              </button>
+            </div>
+          </div>
+
+          <!-- Detailed Mode Only: Custom Parameters -->
+          <div class="panel glass detailed-only" id="paramsPanel">
+            <div class="panel-head">
+              <h2 data-i18n="paramsTitle">상세 파라미터 설정</h2>
+              <span class="panel-hint" id="throughputChip">처리량: —</span>
+            </div>
+            <div class="form-grid">
+              <label class="field">
+                <span data-i18n="lblBots">봇 수 (Bots)</span>
+                <input id="inpBots" type="number" min="1" max="5000" value="100">
+              </label>
+              <label class="field">
+                <span data-i18n="lblWorld">월드 모드</span>
+                <select id="inpWorld">
+                  <option value="superflat" selected>Superflat</option>
+                  <option value="fixture">Fixture (실제 월드)</option>
+                  <option value="both">Both (Superflat + Fixture)</option>
+                </select>
+              </label>
+              <label class="field">
+                <span data-i18n="lblServerView">서버 시야 (chunks)</span>
+                <input id="inpServerView" type="number" min="2" max="32" value="2">
+              </label>
+              <label class="field">
+                <span data-i18n="lblClientView">클라 시야 (chunks)</span>
+                <input id="inpClientView" type="number" min="2" max="32" value="10">
+              </label>
+              <label class="field">
+                <span data-i18n="lblWalkSecs">주행 시간 (초)</span>
+                <input id="inpWalkSecs" type="number" min="5" max="600" value="30">
+              </label>
+              <label class="field">
+                <span data-i18n="lblStagger">접속 간격 (ms)</span>
+                <input id="inpStagger" type="number" min="0" max="500" value="2">
+              </label>
+              <label class="field">
+                <span data-i18n="lblQueueMb">송신 큐 (MiB)</span>
+                <input id="inpQueueMb" type="number" min="1" max="256" value="16">
+              </label>
+              <label class="field">
+                <span data-i18n="lblExternal">외부 서버 주소 (선택)</span>
+                <input id="inpExternal" type="text" placeholder="비우면 내장 서버 실행">
+              </label>
+            </div>
+            <div class="toggles-row">
+              <label class="check-pill">
+                <input id="inpStill" type="checkbox">
+                <span data-i18n="lblStill">정지 모드 (BOTS_STILL=1)</span>
+              </label>
+              <label class="check-pill">
+                <input id="inpForceload" type="checkbox">
+                <span data-i18n="lblForceload">포스로드 10회 사이클</span>
+              </label>
+            </div>
+          </div>
+
+          <!-- Detailed Mode Only: Live Profiler Breakdown -->
+          <div class="panel glass detailed-only" id="profilerPanel">
+            <div class="panel-head">
+              <h2 data-i18n="profilerTitle">프로파일러 상세 (상위 틱 구간)</h2>
+              <span class="panel-hint" id="profilerTotal">—</span>
+            </div>
+            <div class="profiler-list" id="profilerList">
+              <div class="profiler-empty">상세 벤치 실행 완료 후 리전/글로벌 틱 구간별 소요 시간이 표시됩니다.</div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- VIEW 2: FULL-BLEED STREAMING CONSOLE -->
+      <section class="view view-console" id="viewConsole">
+        <div class="floating-toolbar glass">
+          <input id="logSearchInput" class="search-pill" type="search" placeholder="로그 검색 (Ctrl+F)" autocomplete="off" spellcheck="false">
+          <div class="spacer"></div>
+          <button id="autoScrollButton" class="ghost-pill active" type="button">자동 스크롤</button>
+          <button id="copyLogButton" class="ghost-pill" type="button">복사</button>
+          <button id="clearLogButton" class="ghost-pill" type="button">지우기</button>
+        </div>
+        <pre class="log-viewport" id="logViewport"></pre>
+      </section>
+
+      <!-- VIEW 3: RUN HISTORY -->
+      <section class="view view-history" id="viewHistory">
+        <div class="bench-scroll">
+          <div class="panel glass">
+            <div class="panel-head">
+              <h2 data-i18n="historyTitle">실행 기록</h2>
+              <button id="copyJsonButton" class="ghost-pill" type="button" data-i18n="copyJson">JSON 복사</button>
+            </div>
+            <div class="table-wrap">
+              <table class="history-table">
+                <thead>
+                  <tr>
+                    <th>시각</th>
+                    <th>구성</th>
+                    <th>평균 MSPT</th>
+                    <th>p99 MSPT</th>
+                    <th>공식 대비</th>
+                    <th>피크 RSS</th>
+                    <th>완주</th>
+                  </tr>
+                </thead>
+                <tbody id="historyBody">
+                  <tr class="empty-row"><td colspan="7">아직 완료된 벤치마크 기록이 없습니다.</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+  <script src="app.js"></script>
+</body>
+</html>

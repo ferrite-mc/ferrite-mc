@@ -91,7 +91,7 @@ jobs:
       - name: Build benchmark harness
         env:
           RUSTUP_TOOLCHAIN: ${{ matrix.toolchain }}
-        run: cargo build --release -p ferrite-server --example bots
+        run: cargo build --release -p ferrite-bench --bin ferrite-bench
 
       - name: Build ferrite-server (PGO, Unix)
         if: matrix.kind == 'unix' && (github.event_name != 'workflow_dispatch' || github.event.inputs.enable_pgo != 'false')
@@ -133,9 +133,9 @@ jobs:
           cp target/release/ferrite-fetch package/
           cp target/release/ferrite-convert package/
           cp target/release/ferrite-plugin-convert package/
-          cp target/release/examples/bots package/ferrite-bench
+          cp target/release/ferrite-bench package/ferrite-bench
           cp target/release/ferrite-convert "ferrite-convert-${TAG}-${PLATFORM}"
-          cp target/release/examples/bots "ferrite-bench-${TAG}-${PLATFORM}"
+          cp target/release/ferrite-bench "ferrite-bench-${TAG}-${PLATFORM}"
           cp LICENSE NOTICE.md ferrite.toml.example package/
           cp tools/extractor/*.java package/tools/extractor/
           cat > package/START-HERE.txt <<EOF
@@ -211,9 +211,9 @@ jobs:
           Copy-Item target/release/ferrite-fetch.exe package/
           Copy-Item target/release/ferrite-convert.exe package/
           Copy-Item target/release/ferrite-plugin-convert.exe package/
-          Copy-Item target/release/examples/bots.exe package/ferrite-bench.exe
+          Copy-Item target/release/ferrite-bench.exe package/ferrite-bench.exe
           Copy-Item target/release/ferrite-convert.exe "ferrite-convert-$tag-windows-x86_64.exe"
-          Copy-Item target/release/examples/bots.exe "ferrite-bench-$tag-windows-x86_64.exe"
+          Copy-Item target/release/ferrite-bench.exe "ferrite-bench-$tag-windows-x86_64.exe"
           Copy-Item LICENSE, NOTICE.md, ferrite.toml.example package/
           Copy-Item tools/extractor/*.java package/tools/extractor/
           @"
@@ -235,8 +235,9 @@ jobs:
           Plugin conversion (Paper/Spigot .jar -> C-ABI v2 native Rust plugin):
             ferrite-plugin-convert.exe auto-build <plugin.jar> --out plugins\native
 
-          Benchmark harness (in-process server + protocol bots):
-            ferrite-bench.exe 200
+          Benchmark harness (double-click ferrite-bench.exe for the Liquid Glass UI, or run CLI):
+            ferrite-bench.exe          (opens Tauri 2 desktop benchmark UI)
+            ferrite-bench.exe 200      (headless CLI mode)
             See BENCH-README.txt for every environment variable.
 
           The desktop UI requires Microsoft Edge WebView2 Runtime.

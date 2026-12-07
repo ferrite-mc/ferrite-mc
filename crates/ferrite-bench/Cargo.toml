@@ -1,0 +1,24 @@
+[package]
+name = "ferrite-bench"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+ferrite-net.workspace = true
+ferrite-protocol.workspace = true
+ferrite-server = { path = "../ferrite-server" }
+ferrite-world.workspace = true
+mimalloc = "0.1"
+serde.workspace = true
+serde_json.workspace = true
+tempfile = "3"
+tokio.workspace = true
+uuid.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+tauri = { version = "2", features = [] }
+
+[target.'cfg(windows)'.build-dependencies]
+tauri-build = { version = "2", features = [] }

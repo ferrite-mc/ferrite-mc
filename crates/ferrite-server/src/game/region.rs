@@ -5878,6 +5878,12 @@ impl Player {
         if let Some((_, loaded, _)) = self.tracking.lock().unwrap().get_mut(&self.uuid) {
             loaded.clear();
         }
+        // The client discards every chunk and resets its chunk-batch ack state on `Respawn`.
+        // Clearing `queue`/`prefetched`/`awaiting_batch` prevents chunk streaming from stalling
+        // forever waiting for a pre-respawn `ChunkBatchReceived` ("Loading terrain..." -> timeout).
+        self.queue.clear();
+        self.prefetched = 0;
+        self.awaiting_batch = false;
         self.clear_effects();
         // Respawning is vanilla's insomnia reset (death ends `TIME_SINCE_REST`), but the
         // configured Spigot movement multiplier must survive it.
@@ -5967,6 +5973,12 @@ impl Player {
                 value: 0.0,
             },
         );
+        // If the player respawned inside the same chunk they died in, `next != self.chunk` in the
+        // tick loop will be false — so re-queue the chunk window immediately here, otherwise zero
+        // chunks are sent after `GameEvent(13)` and the client hangs on "Loading terrain...".
+        if spawn_chunk == self.chunk {
+            self.refresh_chunks();
+        }
         send(
             self,
             &SetEntityData {
@@ -9431,6 +9443,11 @@ impl Region {
 
         let mut targets = std::mem::take(&mut self.scratch_targets);
         targets.clear();
+        let mut held_items = std::mem::take(&mut self.scratch_mob_held);
+        held_items.clear();
+        let mut sleepers = std::mem::take(&mut self.scratch_mob_sleepers);
+        sleepers.clear();
+        let mut local_untargetable: Vec<Uuid> = Vec::new();
         if has_remote_players {
             let mut players = std::mem::take(&mut self.scratch_mob_players);
             players.clear();
@@ -9451,42 +9468,46 @@ impl Region {
                         }),
                 );
             }
-            // The owner has the freshest position; test contexts may have no shared snapshot.
-            for p in self
-                .players
-                .values()
-                .filter(|p| p.dimension == ctx.dimension)
-            {
-                players.insert(
-                    p.uuid,
-                    ferrite_math::Vec3::new(p.pos[0], p.pos[1], p.pos[2]),
-                );
+            // Single pass over local players updates targets, held items, and sleepers together.
+            for p in self.players.values() {
+                if p.dimension == ctx.dimension {
+                    players.insert(
+                        p.uuid,
+                        ferrite_math::Vec3::new(p.pos[0], p.pos[1], p.pos[2]),
+                    );
+                    let main = p.inventory.get(p.hand_slot(0)).name();
+                    let off = p.inventory.get(p.hand_slot(1)).name();
+                    if main.is_some() || off.is_some() {
+                        held_items.insert(p.uuid, [main, off]);
+                    }
+                }
+                if p.sleeping.is_some() {
+                    sleepers.insert(p.uuid);
+                }
             }
             targets.extend(players.iter().map(|(&uuid, &pos)| ai::Target { uuid, pos }));
             self.scratch_mob_players = players;
         } else {
-            targets.extend(
-                self.players
-                    .values()
-                    .filter(|p| p.dimension == ctx.dimension)
-                    .map(|p| ai::Target {
+            // Single pass over local players builds targets, held items, sleepers, and
+            // untargetable UUIDs without four separate HashMap walks.
+            for p in self.players.values() {
+                if p.dimension == ctx.dimension {
+                    targets.push(ai::Target {
                         uuid: p.uuid,
                         pos: ferrite_math::Vec3::new(p.pos[0], p.pos[1], p.pos[2]),
-                    }),
-            );
-        }
-
-        let mut held_items = std::mem::take(&mut self.scratch_mob_held);
-        held_items.clear();
-        for p in self
-            .players
-            .values()
-            .filter(|p| p.dimension == ctx.dimension)
-        {
-            let main = p.inventory.get(p.hand_slot(0)).name();
-            let off = p.inventory.get(p.hand_slot(1)).name();
-            if main.is_some() || off.is_some() {
-                held_items.insert(p.uuid, [main, off]);
+                    });
+                    let main = p.inventory.get(p.hand_slot(0)).name();
+                    let off = p.inventory.get(p.hand_slot(1)).name();
+                    if main.is_some() || off.is_some() {
+                        held_items.insert(p.uuid, [main, off]);
+                    }
+                }
+                if p.sleeping.is_some() {
+                    sleepers.insert(p.uuid);
+                }
+                if has_local_untargetable && matches!(p.gamemode, 1 | 3) {
+                    local_untargetable.push(p.uuid);
+                }
             }
         }
         // Only clone the global player snapshot table when a mob in this region reads it.
@@ -9497,24 +9518,10 @@ impl Region {
         };
         let bright_outside = is_bright_outside(ctx.dimension, day_time);
         let mob_griefing = env.griefing;
-        let mut sleepers = std::mem::take(&mut self.scratch_mob_sleepers);
-        sleepers.clear();
-        sleepers.extend(
-            self.players
-                .iter()
-                .filter(|(_, p)| p.sleeping.is_some())
-                .map(|(&id, _)| id),
-        );
         let untargetable = if has_remote_players {
             super::targeting::untargetable()
-        } else if has_local_untargetable {
-            Arc::new(
-                self.players
-                    .values()
-                    .filter(|p| matches!(p.gamemode, 1 | 3))
-                    .map(|p| p.uuid)
-                    .collect(),
-            )
+        } else if !local_untargetable.is_empty() {
+            Arc::new(local_untargetable.into_iter().collect())
         } else {
             Default::default()
         };

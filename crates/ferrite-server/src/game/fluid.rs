@@ -56,6 +56,7 @@ impl ChunkReadCache {
         self.slots[idx].as_ref().map(|(_, c)| c)
     }
 
+    #[inline]
     pub(super) fn block(
         &mut self,
         source: &AnvilChunkSource,
@@ -63,12 +64,13 @@ impl ChunkReadCache {
         y: i32,
         z: i32,
     ) -> Option<u32> {
-        let cx = x.div_euclid(16);
-        let cz = z.div_euclid(16);
+        let cx = x >> 4;
+        let cz = z >> 4;
         self.chunk_arc(source, cx, cz)?
-            .block(x.rem_euclid(16) as u8, y, z.rem_euclid(16) as u8)
+            .block((x & 15) as u8, y, (z & 15) as u8)
     }
 
+    #[inline]
     pub(super) fn heightmap_y(
         &mut self,
         source: &AnvilChunkSource,
@@ -76,13 +78,11 @@ impl ChunkReadCache {
         z: i32,
         kind: ferrite_world::HeightmapKind,
     ) -> Option<i32> {
-        let cx = x.div_euclid(16);
-        let cz = z.div_euclid(16);
-        let stored = self.chunk_arc(source, cx, cz)?.height(
-            kind,
-            x.rem_euclid(16) as u8,
-            z.rem_euclid(16) as u8,
-        )?;
+        let cx = x >> 4;
+        let cz = z >> 4;
+        let stored =
+            self.chunk_arc(source, cx, cz)?
+                .height(kind, (x & 15) as u8, (z & 15) as u8)?;
         Some(i32::from(stored) + source.dimension().min_y() - 1)
     }
 
@@ -211,8 +211,8 @@ impl<'a> RegionFluidWorld<'a> {
     }
     #[inline]
     pub(super) fn owns(&self, x: i32, z: i32) -> bool {
-        let cx = x.div_euclid(16);
-        let cz = z.div_euclid(16);
+        let cx = x >> 4;
+        let cz = z >> 4;
         let (lx, lz, owned) = self.last_owned.get();
         if lx == cx && lz == cz {
             return owned;
@@ -252,7 +252,10 @@ impl FluidWorld for RegionFluidWorld<'_> {
         if let Some(state) = self.read_block_opt(x, y, z) {
             return state;
         }
-        u32::from(ferrite_data::blocks::default_state("stone").expect("vanilla stone"))
+        static STONE: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
+        *STONE.get_or_init(|| {
+            u32::from(ferrite_data::blocks::default_state("stone").expect("vanilla stone"))
+        })
     }
     fn set_block(&mut self, x: i32, y: i32, z: i32, state: u32) {
         if !self.owns(x, z) {
@@ -276,8 +279,12 @@ impl FluidWorld for RegionFluidWorld<'_> {
         if old == state {
             return;
         }
-        let cx = x.div_euclid(16);
-        let cz = z.div_euclid(16);
+        let cx = x >> 4;
+        let cz = z >> 4;
+        // Release our cached `Arc<Chunk>` BEFORE mutating so `Arc::make_mut` inside
+        // `compare_set_block*` sees `strong_count == 1` and mutates the dirty chunk in place
+        // instead of deep-cloning all 24 chunk sections on every fluid write.
+        self.chunks.get_mut().invalidate(cx, cz);
         let write_res = if self.batch_updates {
             self.source
                 .compare_set_block_deferred(x, y, z, Some(old), state)
@@ -291,7 +298,6 @@ impl FluidWorld for RegionFluidWorld<'_> {
         if self.batch_updates {
             self.dirty_chunks.insert((cx, cz));
         }
-        self.chunks.get_mut().invalidate(cx, cz);
         self.write_gen = self.write_gen.wrapping_add(1);
         // `WaterFluid.beforeDestroyingBlock`: water that takes the place of a plant, torch,
         // button or similar block drops what it would have dropped when broken. Lava only

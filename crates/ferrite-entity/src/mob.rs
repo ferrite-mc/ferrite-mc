@@ -2019,12 +2019,18 @@ pub fn sync_state_metadata(data: &mut EntityData) {
                 MetaValue::Boolean(state.dancing),
             );
         }
+        MobKind::Wolf => {
+            // Vanilla 26.3 `Wolf.DATA_ANGER_END_TIME` (Long): client renders angry face when
+            // `endTime > level.getGameTime()`, calm when `-1`. Using `i64::MAX` while angry keeps
+            // the angry texture active regardless of server uptime and reverts immediately at 0.
+            let anger = if state.anger > 0 { i64::MAX } else { -1 };
+            data.metadata.set(
+                crate::tame::WOLF_ANGER_END_TIME_INDEX,
+                MetaValue::Long(anger),
+            );
+        }
         MobKind::Bee => {
-            let anger = if state.anger > 0 {
-                i64::from(state.anger)
-            } else {
-                -1
-            };
+            let anger = if state.anger > 0 { i64::MAX } else { -1 };
             data.metadata
                 .set(crate::metadata::bee::ANGER_END_TIME, MetaValue::Long(anger));
         }

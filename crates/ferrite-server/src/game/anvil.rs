@@ -1323,35 +1323,43 @@ impl AnvilChunkSource {
         expected: Option<u32>,
         state: u32,
     ) -> anyhow::Result<()> {
-        let key = (x.div_euclid(16), z.div_euclid(16));
+        let key = (x >> 4, z >> 4);
+        let lx = (x & 15) as u8;
+        let lz = (z & 15) as u8;
         let mut shard = self.shard(key.0, key.1).write().unwrap();
-        let (mut chunk, light) = if let Some(d) = shard.dirty.get(&key) {
-            (Arc::clone(&d.chunk), d.light.clone())
-        } else {
+        // Fast path: mutate an already-dirty chunk in place so `Arc::make_mut` avoids deep-cloning
+        // the 24-section `Chunk` and `Light` arrays when no external reader holds an `Arc`.
+        if let Some(d) = shard.dirty.get_mut(&key) {
+            if let Some(expected) = expected {
+                anyhow::ensure!(d.chunk.block(lx, y, lz) == Some(expected), "block changed");
+            }
+            Arc::make_mut(&mut d.chunk).set_block(lx, y, lz, state, &*self.registry)?;
+            self.stats.encodes.fetch_add(1, Ordering::Relaxed);
+            let encoder = Arc::clone(&self.shared_encoder.read().unwrap());
+            let frame = encode_column_packet(key.0, key.1, &d.chunk, &d.light, &encoder)?;
+            let version = self.clock.fetch_add(1, Ordering::Relaxed) + 1;
+            d.frame = Some(frame);
+            d.version = version;
+            invalidate(&mut shard, &self.pending, &self.stats, key.0, key.1);
+            if self.lighting_pool.load(Ordering::Relaxed) {
+                shard.pending_relight.insert(key);
+            }
+            return Ok(());
+        }
+        anyhow::ensure!(
+            self.path.is_none() || shard.dirty.len() < SHARD_CACHE_LIMIT,
+            "dirty chunk cache is full"
+        );
+        let (mut chunk, light) = {
             let column = shard
                 .ready_column(key.0, key.1)
                 .ok_or_else(|| anyhow::anyhow!("chunk not loaded"))?;
             (Arc::clone(&column.chunk), column.light.clone())
         };
-        anyhow::ensure!(
-            self.path.is_none()
-                || shard.dirty.contains_key(&key)
-                || shard.dirty.len() < SHARD_CACHE_LIMIT,
-            "dirty chunk cache is full"
-        );
         if let Some(expected) = expected {
-            anyhow::ensure!(
-                chunk.block(x.rem_euclid(16) as u8, y, z.rem_euclid(16) as u8) == Some(expected),
-                "block changed"
-            );
+            anyhow::ensure!(chunk.block(lx, y, lz) == Some(expected), "block changed");
         }
-        Arc::make_mut(&mut chunk).set_block(
-            x.rem_euclid(16) as u8,
-            y,
-            z.rem_euclid(16) as u8,
-            state,
-            &*self.registry,
-        )?;
+        Arc::make_mut(&mut chunk).set_block(lx, y, lz, state, &*self.registry)?;
         self.stats.encodes.fetch_add(1, Ordering::Relaxed);
         let encoder = Arc::clone(&self.shared_encoder.read().unwrap());
         let frame = encode_column_packet(key.0, key.1, &chunk, &light, &encoder)?;
@@ -1382,35 +1390,40 @@ impl AnvilChunkSource {
         expected: Option<u32>,
         state: u32,
     ) -> anyhow::Result<()> {
-        let key = (x.div_euclid(16), z.div_euclid(16));
+        let key = (x >> 4, z >> 4);
+        let lx = (x & 15) as u8;
+        let lz = (z & 15) as u8;
         let mut shard = self.shard(key.0, key.1).write().unwrap();
-        let (mut chunk, light) = if let Some(d) = shard.dirty.get(&key) {
-            (Arc::clone(&d.chunk), d.light.clone())
-        } else {
+        // Fast path: mutate an already-dirty chunk in place so repeated fluid/random/redstone
+        // writes avoid deep-cloning the 24-section `Chunk` and `Light` arrays on every block.
+        if let Some(d) = shard.dirty.get_mut(&key) {
+            if let Some(expected) = expected {
+                anyhow::ensure!(d.chunk.block(lx, y, lz) == Some(expected), "block changed");
+            }
+            Arc::make_mut(&mut d.chunk).set_block(lx, y, lz, state, &*self.registry)?;
+            let version = self.clock.fetch_add(1, Ordering::Relaxed) + 1;
+            d.frame = None;
+            d.version = version;
+            shard.mutations += 1;
+            if self.lighting_pool.load(Ordering::Relaxed) {
+                shard.pending_relight.insert(key);
+            }
+            return Ok(());
+        }
+        anyhow::ensure!(
+            self.path.is_none() || shard.dirty.len() < SHARD_CACHE_LIMIT,
+            "dirty chunk cache is full"
+        );
+        let (mut chunk, light) = {
             let column = shard
                 .ready_column(key.0, key.1)
                 .ok_or_else(|| anyhow::anyhow!("chunk not loaded"))?;
             (Arc::clone(&column.chunk), column.light.clone())
         };
-        anyhow::ensure!(
-            self.path.is_none()
-                || shard.dirty.contains_key(&key)
-                || shard.dirty.len() < SHARD_CACHE_LIMIT,
-            "dirty chunk cache is full"
-        );
         if let Some(expected) = expected {
-            anyhow::ensure!(
-                chunk.block(x.rem_euclid(16) as u8, y, z.rem_euclid(16) as u8) == Some(expected),
-                "block changed"
-            );
+            anyhow::ensure!(chunk.block(lx, y, lz) == Some(expected), "block changed");
         }
-        Arc::make_mut(&mut chunk).set_block(
-            x.rem_euclid(16) as u8,
-            y,
-            z.rem_euclid(16) as u8,
-            state,
-            &*self.registry,
-        )?;
+        Arc::make_mut(&mut chunk).set_block(lx, y, lz, state, &*self.registry)?;
         shard.mutations += 1;
         let version = self.clock.fetch_add(1, Ordering::Relaxed) + 1;
         shard.dirty.insert(
