@@ -2892,8 +2892,52 @@ impl Features {
         if active_entries.is_empty() {
             return Vec::new();
         }
-        for (ox, oz) in replay_order(chunk) {
-            {
+        if self.step == VEGETAL_DECORATION_STEP {
+            let base_blocks = blocks.to_vec();
+            let base_overlay = overlay.clone();
+            let mut merged_blocks = base_blocks.clone();
+            let mut merged_overlay = base_overlay.clone();
+            for (ox, oz) in replay_order(chunk) {
+                let mut origin_blocks = base_blocks.clone();
+                let mut origin_overlay = base_overlay.clone();
+                for &entry in &active_entries {
+                    if entry.local_only && (ox, oz) != chunk {
+                        continue;
+                    }
+                    let mut random =
+                        decoration_random(seed, ox, oz, entry.index as i64, self.step as i64);
+                    let mut world = World {
+                        seed,
+                        chunk,
+                        origin: (ox, oz),
+                        min_y,
+                        depth,
+                        blocks: &mut origin_blocks,
+                        host,
+                        frozen,
+                        scratch: &mut scratch,
+                        climates: &self.climates,
+                        overlay: &mut origin_overlay,
+                    };
+                    world.run(entry, &mut random, 0, [ox * 16, min_y, oz * 16]);
+                }
+                for (idx, (&new_st, &old_st)) in
+                    origin_blocks.iter().zip(base_blocks.iter()).enumerate()
+                {
+                    if new_st != old_st {
+                        merged_blocks[idx] = new_st;
+                    }
+                }
+                for (pos, st) in origin_overlay {
+                    if base_overlay.get(&pos) != Some(&st) {
+                        merged_overlay.insert(pos, st);
+                    }
+                }
+            }
+            blocks.copy_from_slice(&merged_blocks);
+            *overlay = merged_overlay;
+        } else {
+            for (ox, oz) in replay_order(chunk) {
                 for &entry in &active_entries {
                     if entry.local_only && (ox, oz) != chunk {
                         continue;
@@ -4238,9 +4282,7 @@ impl World<'_> {
                         placed_any = i != 0;
                         break;
                     }
-                    if let Some(at) = self.index(gpos[0], gpos[1], gpos[2]) {
-                        self.blocks[at] = gstate;
-                    }
+                    self.set_world_block(gpos[0], gpos[1], gpos[2], gstate);
                     gpos[1] += dir;
                     placed_any = true;
                 }
@@ -4266,9 +4308,7 @@ impl World<'_> {
             }
             let water = ferrite_data::blocks::default_state("minecraft:water").unwrap_or(0);
             for &pos in &enclosed {
-                if let Some(at) = self.index(pos[0], pos[1], pos[2]) {
-                    self.blocks[at] = water;
-                }
+                self.set_world_block(pos[0], pos[1], pos[2], water);
             }
             enclosed
         } else {
@@ -4654,10 +4694,8 @@ impl World<'_> {
             [([0, -1], "z"), ([1, 0], "x"), ([0, 1], "z"), ([-1, 0], "x")];
         // Stump first (matches vanilla RNG order)
         let stump_st = self.sample_provider(&fallen.trunk_provider, random, origin);
-        if self.tree_valid_pos(origin)
-            && let Some(at) = self.index(origin[0], origin[1], origin[2])
-        {
-            self.blocks[at] = stump_st;
+        if self.tree_valid_pos(origin) {
+            self.set_world_block(origin[0], origin[1], origin[2], stump_st);
         }
         let (dir, axis) = DIRS[random.next_i32_bound(4) as usize];
         let len = fallen.log_length.sample(random) - 2;
@@ -4706,9 +4744,7 @@ impl World<'_> {
                 "axis",
                 axis,
             );
-            if let Some(at) = self.index(p[0], p[1], p[2]) {
-                self.blocks[at] = st;
-            }
+            self.set_world_block(p[0], p[1], p[2], st);
         }
     }
 
@@ -5447,9 +5483,12 @@ impl World<'_> {
                 .block_at(origin[0] + d[0], origin[1] + d[1], origin[2] + d[2])
                 .is_some_and(|s| ferrite_data::block_props::get(s).can_occlude)
             {
-                if let Some(at) = self.index(origin[0], origin[1], origin[2]) {
-                    self.blocks[at] = set_property(vine, face, "true");
-                }
+                self.set_world_block(
+                    origin[0],
+                    origin[1],
+                    origin[2],
+                    set_property(vine, face, "true"),
+                );
                 return;
             }
         }
@@ -8057,10 +8096,13 @@ impl World<'_> {
                         ] {
                             if random.next_i32_bound(3) > 0 {
                                 let t = [p[0] + dx, p[1], p[2] + dz];
-                                if self.is_air(t[0], t[1], t[2])
-                                    && let Some(at) = self.index(t[0], t[1], t[2])
-                                {
-                                    self.blocks[at] = set_property(vine, prop, "true");
+                                if self.is_air(t[0], t[1], t[2]) {
+                                    self.set_world_block(
+                                        t[0],
+                                        t[1],
+                                        t[2],
+                                        set_property(vine, prop, "true"),
+                                    );
                                 }
                             }
                         }
@@ -8092,9 +8134,7 @@ impl World<'_> {
                                             "age",
                                             &age,
                                         );
-                                        if let Some(at) = self.index(t[0], t[1], t[2]) {
-                                            self.blocks[at] = st;
-                                        }
+                                        self.set_world_block(t[0], t[1], t[2], st);
                                     }
                                 }
                             }
@@ -8118,9 +8158,7 @@ impl World<'_> {
                                         .is_some_and(|s| Self::tag_has("minecraft:dirt", s))
                                     {
                                         let st = self.sample_provider(provider, random, p);
-                                        if let Some(at) = self.index(p[0], p[1], p[2]) {
-                                            self.blocks[at] = st;
-                                        }
+                                        self.set_world_block(p[0], p[1], p[2], st);
                                         break;
                                     }
                                     if !self.is_air(p[0], p[1], p[2]) && dy < 0 {
@@ -8159,9 +8197,7 @@ impl World<'_> {
                                 .is_some_and(|s| ferrite_data::block_props::get(s).full_collision)
                         {
                             let st = self.sample_provider(provider, random, [px, py, pz]);
-                            if let Some(at) = self.index(px, py, pz) {
-                                self.blocks[at] = st;
-                            }
+                            self.set_world_block(px, py, pz, st);
                         }
                     }
                 }
@@ -8178,10 +8214,13 @@ impl World<'_> {
                     for &p in logs {
                         if p[1] == target_y {
                             let nest_pos = [p[0], p[1], p[2] + 1];
-                            if self.is_air(nest_pos[0], nest_pos[1], nest_pos[2])
-                                && let Some(at) = self.index(nest_pos[0], nest_pos[1], nest_pos[2])
-                            {
-                                self.blocks[at] = set_property(nest, "facing", "south");
+                            if self.is_air(nest_pos[0], nest_pos[1], nest_pos[2]) {
+                                self.set_world_block(
+                                    nest_pos[0],
+                                    nest_pos[1],
+                                    nest_pos[2],
+                                    set_property(nest, "facing", "south"),
+                                );
                                 break;
                             }
                         }
@@ -8197,9 +8236,7 @@ impl World<'_> {
                         continue;
                     };
                     let pick = logs[random.next_i32_bound(logs.len() as i32) as usize];
-                    if let Some(at) = self.index(pick[0], pick[1], pick[2]) {
-                        self.blocks[at] = heart;
-                    }
+                    self.set_world_block(pick[0], pick[1], pick[2], heart);
                 }
             }
         }

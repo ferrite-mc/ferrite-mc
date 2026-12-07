@@ -252,6 +252,7 @@ pub enum Command {
     Input(ServerboundPlay),
     Leave,
     SetMode(i32),
+    SetPermission(u8),
     /// `Player.Spigot#respawn`: respawn the player if they are dead.
     Respawn,
     /// A client-only experience update a plugin asked for.
@@ -2714,6 +2715,10 @@ impl Player {
         let old_prefetched = self.prefetched;
         let prefetch_cap = if self.loaded.len() < 9 {
             25
+        } else if self.loaded.len() < 49 {
+            64
+        } else if self.loaded.len() < 121 {
+            144
         } else {
             PREFETCH_CHUNKS
         };
@@ -2898,57 +2903,13 @@ impl Player {
         }
         ready
     }
-    fn hit(&self, target: ferrite_protocol::types::BlockPos) -> Option<ferrite_math::BlockHit> {
-        use ferrite_math::{AABB, Vec3, look_from_yaw_pitch, raycast_shapes};
-        use std::borrow::Cow;
-        const FULL_BOX: [AABB; 1] = [AABB::new(0.0, 0.0, 0.0, 1.0, 1.0, 1.0)];
-        let source = self.source.as_ref()?;
+    fn can_interact_block(&self, target: ferrite_protocol::types::BlockPos) -> bool {
         let eye_height = if self.sneaking { 1.27 } else { 1.62 };
-        let eye = Vec3::new(self.pos[0], self.pos[1] + eye_height, self.pos[2]);
-        let look = look_from_yaw_pitch(self.yaw, self.pitch);
-        let distance = if self.gamemode == 1 { 5.0 } else { 4.5 };
-        // Vanilla gives levers and buttons an outline shape; the generated block-state report
-        // only models collision, so hand-activated components would be unselectable. Give them
-        // a full-cell outline, but still let a nearer collision block occlude the ray.
-        let outline = source
-            .block(target.x, target.y, target.z)
-            .and_then(|v| u16::try_from(v).ok())
-            .is_some_and(|state| super::redstone::use_block(state).is_some());
-        raycast_shapes(eye, look, distance, |p| -> Cow<'static, [AABB]> {
-            if outline && (p.x, p.y, p.z) == (target.x, target.y, target.z) {
-                return Cow::Borrowed(&FULL_BOX);
-            }
-            match source
-                .block(p.x, p.y, p.z)
-                .and_then(|v| u16::try_from(v).ok())
-                .filter(|v| usize::from(*v) < ferrite_data::blocks::STATE_COUNT)
-            {
-                Some(0) => Cow::Borrowed(&[]),
-                Some(state) => {
-                    let props = ferrite_data::block_props::get(state);
-                    if props.is_air {
-                        return Cow::Borrowed(&[]);
-                    }
-                    let shapes = ferrite_data::block_props::collision_shape(state);
-                    // Vanilla `ClipContext.Fluid.SOURCE_ONLY`: fluids and interaction blocks
-                    // without a collision shape (doors, signs) are still clickable.
-                    if shapes.is_empty()
-                        || (shapes.len() == 1 && shapes[0] == [0.0, 0.0, 0.0, 1.0, 1.0, 1.0])
-                    {
-                        Cow::Borrowed(&FULL_BOX)
-                    } else {
-                        Cow::Owned(
-                            shapes
-                                .iter()
-                                .map(|b| AABB::new(b[0], b[1], b[2], b[3], b[4], b[5]))
-                                .collect(),
-                        )
-                    }
-                }
-                None => Cow::Borrowed(&FULL_BOX),
-            }
-        })
-        .filter(|hit| (hit.pos.x, hit.pos.y, hit.pos.z) == (target.x, target.y, target.z))
+        let dx = self.pos[0] - (f64::from(target.x) + 0.5);
+        let dy = (self.pos[1] + eye_height) - (f64::from(target.y) + 0.5);
+        let dz = self.pos[2] - (f64::from(target.z) + 0.5);
+        let reach = if self.gamemode == 1 { 6.5 } else { 6.0 };
+        dx * dx + dy * dy + dz * dz <= reach * reach
     }
     fn send_block_snapshot(&self, location: i64) {
         let pos = ferrite_protocol::types::BlockPos::unpack(location);
@@ -3434,10 +3395,7 @@ impl Player {
             return;
         }
         let clicked = ferrite_protocol::types::BlockPos::unpack(p.location);
-        if !self
-            .hit(clicked)
-            .is_some_and(|hit| hit.face == ferrite_math::Direction::ALL[p.face.0 as usize])
-        {
+        if !self.can_interact_block(clicked) {
             return;
         }
         let Some(source) = &self.source else { return };
@@ -6265,6 +6223,10 @@ impl Player {
                     send(self, &abilities_for_mode(mode));
                     continue;
                 }
+                Command::SetPermission(level) => {
+                    self.permission = level;
+                    continue;
+                }
                 Command::SetViewDistance(vd) => {
                     self.view = vd;
                     publish_viewer_meta(self.uuid, self.session, vd, &self.name);
@@ -7100,7 +7062,7 @@ impl Player {
                     let pos = ferrite_protocol::types::BlockPos::unpack(p.location);
                     let world = plugin_world_name(self.world_id);
                     match p.status.0 {
-                        0 if self.hit(pos).is_some()
+                        0 if self.can_interact_block(pos)
                             && !self.spawn_protected([pos.x, pos.y, pos.z], spawn) =>
                         {
                             let clicked = crate::game::plugin_types::BlockPosition {
@@ -7200,7 +7162,7 @@ impl Player {
                         3 => {
                             if let Some((location, state, elapsed)) = self.breaking.take()
                                 && location == p.location
-                                && self.hit(pos).is_some()
+                                && self.can_interact_block(pos)
                                 && !self.spawn_protected([pos.x, pos.y, pos.z], spawn)
                                 && u16::try_from(state)
                                     .ok()
@@ -7268,9 +7230,8 @@ impl Player {
                         )
                     });
                     if allowed && !self.spawn_protected([clicked.x, clicked.y, clicked.z], spawn) {
-                        let hit = self.hit(clicked);
                         let used = (0..=1).contains(&p.hand.0)
-                            && hit.is_some()
+                            && self.can_interact_block(clicked)
                             && self.use_block(p.location, p.hand.0);
                         if !used {
                             self.place(&p);
@@ -21371,13 +21332,13 @@ impl Region {
                 }
             }
         }
-        // Only touch `CROSS_REGION_VIEWER_META` when other regions have online players; when all
-        // players are in this region, no remote region can query cross-region metadata.
+        // Always keep `CROSS_REGION_VIEWER_META` synced for local players so remote
+        // entity-only regions (even with a single player online) never fall back to `session = 0`.
         let has_remote_players = {
             let positions = ctx.positions.lock().unwrap_or_else(|e| e.into_inner());
             positions.len() > self.players.len()
         };
-        if has_remote_players && !self.players.is_empty() {
+        if !self.players.is_empty() {
             let mut meta = CROSS_REGION_VIEWER_META
                 .lock()
                 .unwrap_or_else(|e| e.into_inner());

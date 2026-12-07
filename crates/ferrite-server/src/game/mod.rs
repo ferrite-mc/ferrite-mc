@@ -3632,6 +3632,9 @@ async fn run(
                           catalog: &runtime_world_catalog,
                           tracking: &tracking,
                           batch_chunk_holders: &batch_chunk_holders,
+                          command_tree: &command_tree,
+                          parser_registry: &parser_registry,
+                          state_provider: settings.state_provider.as_ref(),
                       };
                       while let Ok(action) = received.try_recv() { match action {
                           commands::Action::GameMode { mode, targets } => {
@@ -3907,6 +3910,9 @@ async fn run(
                           catalog: &runtime_world_catalog,
                           tracking: &tracking,
                           batch_chunk_holders: &batch_chunk_holders,
+                          command_tree: &command_tree,
+                          parser_registry: &parser_registry,
+                          state_provider: settings.state_provider.as_ref(),
                       };
                       while let Ok(action) = received.try_recv() { match action {
                           commands::Action::DefaultGameMode(mode) => tracing::info!(mode, "default game mode changed"),
@@ -5665,6 +5671,9 @@ struct CommandRuntime<'a> {
     catalog: &'a RuntimeWorldCatalog,
     tracking: &'a region::Tracking,
     batch_chunk_holders: &'a AtomicBool,
+    command_tree: &'a Arc<ferrite_command::CommandDispatcher<commands::Source>>,
+    parser_registry: &'a Option<ferrite_command::ParserRegistry>,
+    state_provider: Option<&'a Arc<crate::plugin_host::WorldStateProvider>>,
 }
 
 fn flush_admin(admin: &AdminLists) {
@@ -6242,6 +6251,55 @@ impl CommandRuntime<'_> {
                 "commands.teleport.success.location.multiple",
                 &[&count, &x, &y, &z],
             );
+        }
+    }
+
+    fn sync_player_permission(&mut self, uuid: Uuid, level: u8) {
+        if self.online.contains_key(&uuid) {
+            self.permissions.insert(uuid, level);
+        }
+        if let Some((_, mailbox, _)) = self.mailboxes.get(&uuid) {
+            mailbox
+                .lock()
+                .unwrap()
+                .push_back(Command::SetPermission(level));
+        }
+        if let Some(provider) = self.state_provider {
+            provider.set_player_op(uuid, level >= 2);
+        }
+        if let Some(op) = self.online.get(&uuid) {
+            emit(
+                &op.outbound,
+                &ferrite_protocol::packets::play::EntityEvent {
+                    entity_id: op.entity,
+                    status: 24 + level.min(4),
+                },
+            );
+            if let Some(registry) = self.parser_registry {
+                let (actions, _) = mpsc::unbounded_channel();
+                let source_for = commands::Source {
+                    permission: level,
+                    origin: op.pos,
+                    yaw: op.yaw,
+                    pitch: op.pitch,
+                    uuid: Some(uuid),
+                    name: Some(op.name.clone()),
+                    anchor: ferrite_command::EntityAnchor::Feet,
+                    dimension: op.dimension,
+                    world: self.source.clone(),
+                    admin: self.admin.clone(),
+                    state: self.state.clone(),
+                    actions,
+                    tree: Some(Arc::clone(self.command_tree)),
+                    function_depth: 0,
+                };
+                if let Ok(tree) = self.command_tree.serialize_commands(&source_for, registry) {
+                    let mut packet = Vec::with_capacity(tree.body.len() + 2);
+                    VarInt(16).encode(&mut packet);
+                    packet.extend(tree.body);
+                    let _ = op.outbound.send(Outbound::Packet(packet.into()));
+                }
+            }
         }
     }
 
@@ -7179,9 +7237,7 @@ impl CommandRuntime<'_> {
                         continue;
                     }
                     lists.ops.add_op(player.uuid, &player.name, 4, false);
-                    if let Some(level) = self.permissions.get_mut(&player.uuid) {
-                        *level = 4;
-                    }
+                    self.sync_player_permission(player.uuid, 4);
                     self.reply.key("commands.op.success", &[&player.name]);
                     changed = true;
                 }
@@ -7208,9 +7264,7 @@ impl CommandRuntime<'_> {
                         self.reply.key("commands.deop.failed", &[]);
                         continue;
                     }
-                    if let Some(level) = self.permissions.get_mut(&player.uuid) {
-                        *level = 0;
-                    }
+                    self.sync_player_permission(player.uuid, 0);
                     self.reply.key("commands.deop.success", &[&player.name]);
                     changed = true;
                 }

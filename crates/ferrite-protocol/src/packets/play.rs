@@ -1134,8 +1134,8 @@ item_packet!(SetPlayerInventory<I = ItemStack>,110,Clientbound,{slot:VarInt,item
 packet!(ServerboundContainerClose,19,Serverbound,{window:VarInt});
 packet!(ClientboundContainerClose,17,Clientbound,{window:VarInt});
 // Vanilla `ClientboundBlockEventPacket`: a block entity's `triggerEvent` (a beacon's beam
-// height, a chest lid). `block` is the block registry id, then the two event bytes.
-packet!(BlockEvent,7,Clientbound,{pos:crate::types::BlockPos,block:VarInt,param_a:u8,param_b:u8});
+// height, a chest lid). Two event bytes precede `block` (the block registry id).
+packet!(BlockEvent,7,Clientbound,{pos:crate::types::BlockPos,param_a:u8,param_b:u8,block:VarInt});
 packet!(SetHeldSlot,107,Clientbound,{slot:VarInt});
 packet!(OpenScreen,60,Clientbound,{window:VarInt,menu:VarInt,title:crate::types::Translatable});
 // `mount_screen_open`: the horse inventory screen for entity `entity` with `columns` chest columns.

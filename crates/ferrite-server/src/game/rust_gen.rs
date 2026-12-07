@@ -6273,4 +6273,27 @@ mod tests {
         let far = g.terrain_of(40, 40);
         assert!(Arc::ptr_eq(&far, &g.terrain_for_features(40, 40)));
     }
+
+    #[test]
+    fn border_trees_continue_across_chunk_boundary() {
+        let base = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../vanilla/26.3/generated");
+        let Ok(registry) = RuntimeRegistry::load(&base) else {
+            return;
+        };
+        let g = RustGenerator::with_vanilla_data(0, Arc::new(registry), &base);
+        let c_m2 = g.generate(Dimension::Overworld, -2, 0).unwrap().chunk;
+        let c_m1 = g.generate(Dimension::Overworld, -1, 0).unwrap().chunk;
+        let name_at = |chunk: &Chunk, wx: i32, y: i32, lz: u8| -> &'static str {
+            let lx = wx.rem_euclid(16) as u8;
+            let sid = chunk.block(lx, y, lz).unwrap_or(0) as u16;
+            ferrite_data::blocks::state(sid)
+                .map(|(n, _)| n)
+                .unwrap_or("")
+        };
+        // Tree trunk at (-17, 65..=71, 10) in chunk (-2, 0) must extend its canopy into (-1, 0).
+        assert_eq!(name_at(&c_m2, -17, 71, 10), "minecraft:oak_log");
+        assert_eq!(name_at(&c_m1, -16, 71, 10), "minecraft:oak_leaves");
+        assert_eq!(name_at(&c_m1, -15, 71, 10), "minecraft:oak_leaves");
+        assert_eq!(name_at(&c_m1, -16, 74, 10), "minecraft:oak_leaves");
+    }
 }
