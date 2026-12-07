@@ -182,6 +182,15 @@
 
 </details>
 
+### 대규모 로케이터 바 (`2026-12-07`)
+
+`bd3443d8`에서 로케이터 바의 `O(players²)` 동기화를 코디네이터 임계 경로에서 분리했습니다.
+페어 상태를 수신자별 샤드로 나눠 512명 미만은 병렬 동기화하고, 뷰어별로 프레임을 배치하며,
+256~512명 서버는 바를 10 Hz로 샘플링합니다. 400봇 superflat 페어 실행에서 틱 `p99`가
+`11.79` → `9.06 ms`, 로케이터 CPU 점유율이 `21.4%` → `14.2%`로 줄었고 평균 MSPT는 그대로,
+RSS는 약 `47 MiB` 늘었습니다(후속 과제: 상주 샤드 풀). 800봇은 실행 간 편차 안입니다.
+방법·원시 로그·한계: [**2026-12-07 로케이터 A/B 리포트**](docs/perf/2026-12-07/README.md).
+
 ---
 
 ## 윈도우 앱
@@ -400,6 +409,7 @@ Linux 서버용 보안 강화 유닛 파일은 [`deploy/ferrite.service`](deploy
 | [`docs/COMMANDS-STATUS.md`](docs/COMMANDS-STATUS.md) | 94개 명령어 루트 구현 현황 |
 | [`docs/OPTIMIZATIONS.md`](docs/OPTIMIZATIONS.md) | 성능 최적화 및 핫패스 개선 이력 |
 | [`docs/perf/v1.0.6/README.md`](docs/perf/v1.0.6/README.md) · [`v1.0.6-extreme`](docs/perf/v1.0.6-extreme/README.md) | `v1.0.6` 벤치마크, 4개 버전 성능 추이 및 1,000봇 극한 부하 리포트 |
+| [`docs/perf/2026-12-07/README.md`](docs/perf/2026-12-07/README.md) | 로케이터 바 샤딩 A/B (400/800봇, 교차 실행, 원시 로그) |
 | [`docs/BACKLOG.md`](docs/BACKLOG.md) | 미완료 과제 및 마일스톤 기록 |
 
 ---

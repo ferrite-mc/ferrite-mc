@@ -19,6 +19,7 @@ Current as of **2026-12-05 (`v0.5.0` pre-release)**.
 | [`perf/2026-12-02/README.md`](perf/2026-12-02/README.md) | 1.0.0 benchmark rerun: bots, worldgen scaling, storage, hot paths, status and criterion (commit `076d766b`). |
 | [`perf/2026-12-05/README.md`](perf/2026-12-05/README.md) | 0.5.0 full rerun: bots, worldgen, storage, hot paths, status and criterion, plus the memoised worldgen data parse (96.6 s → 5.4 s). |
 | [`perf/2026-11-28/800-bots.md`](perf/2026-11-28/800-bots.md) | 800-bot regression repair and per-stage breakdown. |
+| [`perf/2026-12-07/README.md`](perf/2026-12-07/README.md) | Locator-bar sharding A/B: paired 400/800-bot superflat runs against `v1.0.9`, with raw logs. |
 | [`handoff/2026-12-03-remaining-work.md`](handoff/2026-12-03-remaining-work.md) | Everything still open after 2026-12-03: worldgen oracle gaps, mob/villager approximations, protocol, plugins, perf candidates. |
 | [`handoff/2026-12-01-worldgen-complete.md`](handoff/2026-12-01-worldgen-complete.md) | Worldgen oracle parity: Overworld, Nether, End and 52 structures. |
 | [`handoff/2026-11-29-current-state.md`](handoff/2026-11-29-current-state.md) | 800-bot baseline, mimalloc and PGO measurements. |

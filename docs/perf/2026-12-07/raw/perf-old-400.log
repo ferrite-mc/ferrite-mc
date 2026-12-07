@@ -1,0 +1,62 @@
+WARNING: Kernel address maps (/proc/{kallsyms,modules}) are restricted,
+check /proc/sys/kernel/kptr_restrict and /proc/sys/kernel/perf_event_paranoid.
+
+Samples in kernel functions may not be resolved if a suitable vmlinux
+file is not found in the buildid cache or in the vmlinux path.
+
+Samples in kernel modules won't be resolved at all.
+
+If some relocation was applied (e.g. kexec) symbols may be misresolved
+even with a suitable vmlinux or kallsyms file.
+
+Couldn't record kernel reference relocation symbol
+Symbol resolution may be skewed if relocation was used (e.g. kexec).
+Check /proc/kallsyms permission or run as root.
+superflat join phase: region ticks=8, p50=1.406 ms, p90=2.216 ms, p99=2.216 ms, max=2.78 ms
+superflat join phase duration: 0.41 s, 963.9 joins/s
+superflat workload: bots=400, joined=400/400, walked_to_deadline=400/400, host_cpus=12, process_threads=130, walk_s=20, stagger_ms=1, server_view=2, client_view=8, still=false, send_queue_mb=2.0, elapsed_s=20.4
+superflat bot join time: n=400, p50=8.849 ms, p90=24.011 ms, p99=41.719 ms, max=46.429 ms
+superflat mspt distribution: n=400, p50=1.587, p90=2.088, p99=9.635, max=50.340
+superflat throughput: 686.8 MiB received by the bots in 20.4 s = 33.64 MiB/s total, 86.1 KiB/s per bot
+superflat keepalive rtt (smoothed per player, server-measured): n=400, p50=0.000 ms, p90=3.000 ms, p99=9.000 ms, max=18.000 ms
+superflat runtime timer lateness, idle: n=0
+superflat runtime timer lateness, join storm: n=0
+superflat runtime timer lateness, walk: n=0
+superflat /list round trip, idle: n=0
+superflat /list round trip, join storm: n=0
+superflat /list round trip, walk: n=0
+superflat: bots=400, avg_mspt=2.054, p99_mspt=9.635, rss_mb=284.7, cpu_percent=408.1, samples=400, cache_hit_rate=90.7%, encodes=60, lookups=73673
+  coordinator events: runs=38302, total=241 ms (1.2% of the run), mean=0.0063 ms, p99=0.093 ms, max=8.73 ms
+  coordinator signals: runs=45739, total=809 ms (4.0% of the run), mean=0.0177 ms, p99=0.176 ms, max=4.66 ms
+  coordinator clock: runs=408, total=348 ms (1.7% of the run), mean=0.8535 ms, p99=11.661 ms, max=50.55 ms
+  coordinator   head (before game.tick): runs=408, total=2 ms (0.0% of the run), mean=0.0051 ms, p99=0.032 ms, max=0.04 ms
+  coordinator   locator: runs=408, total=53 ms (0.3% of the run), mean=0.1289 ms, p99=0.324 ms, max=1.79 ms
+  coordinator   advancements: runs=408, total=6 ms (0.0% of the run), mean=0.0156 ms, p99=0.167 ms, max=3.85 ms
+  coordinator   recipes: runs=408, total=1 ms (0.0% of the run), mean=0.0025 ms, p99=0.052 ms, max=0.17 ms
+  coordinator   scan: runs=408, total=60 ms (0.3% of the run), mean=0.1464 ms, p99=0.445 ms, max=50.40 ms
+  coordinator   ride: runs=408, total=0 ms (0.0% of the run), mean=0.0011 ms, p99=0.002 ms, max=0.03 ms
+  coordinator   rest: runs=408, total=0 ms (0.0% of the run), mean=0.0007 ms, p99=0.001 ms, max=0.03 ms
+Timings for all regions (tick 50.00 ms, 1884.503 ms scoped)
+global-tick                               1052.895 ms 2105.8% of tick      409 calls     0.535 ms self
+  global-tick/entity-tracking               1052.360 ms 2104.7% of tick      409 calls  1052.360 ms self
+region-tick                                761.947 ms 1523.9% of tick      408 calls   197.760 ms self
+  region-tick/players                        416.191 ms 832.4% of tick      408 calls   306.607 ms self
+    region-tick/players/player-update           76.860 ms 153.7% of tick   160366 calls    76.860 ms self
+    region-tick/players/chunk-stream            32.725 ms  65.4% of tick   155801 calls    32.725 ms self
+  region-tick/entities                        80.435 ms 160.9% of tick      408 calls    80.435 ms self
+  region-tick/containers                      29.675 ms  59.4% of tick      408 calls    29.675 ms self
+  region-tick/gravity-redstone                20.976 ms  42.0% of tick      408 calls    20.976 ms self
+  region-tick/buttons-and-block-updates        9.781 ms  19.6% of tick      408 calls     9.781 ms self
+  region-tick/vaults                           3.630 ms   7.3% of tick      408 calls     3.630 ms self
+  region-tick/finish                           2.014 ms   4.0% of tick      408 calls     2.014 ms self
+  region-tick/hoppers                          0.637 ms   1.3% of tick      408 calls     0.637 ms self
+  region-tick/track-entities                   0.408 ms   0.8% of tick      408 calls     0.408 ms self
+  region-tick/fire                             0.322 ms   0.6% of tick      408 calls     0.322 ms self
+  region-tick/explosions                       0.118 ms   0.2% of tick      408 calls     0.118 ms self
+region-random                               67.104 ms 134.2% of tick      408 calls    67.104 ms self
+region-fluids                                2.556 ms   5.1% of tick      408 calls     1.044 ms self
+  region-fluids/updates                        1.417 ms   2.8% of tick      408 calls     1.417 ms self
+  region-fluids/advance                        0.095 ms   0.2% of tick      408 calls     0.095 ms self
+
+[ perf record: Woken up 33 times to write data ]
+[ perf record: Captured and wrote 8.958 MB /tmp/perf-old.data (92600 samples) ]

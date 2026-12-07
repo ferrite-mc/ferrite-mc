@@ -184,6 +184,16 @@ Stressed up to **1,000 walking bots**, server view distances `2–16` (`BOTS_SER
 
 </details>
 
+### Locator bar at scale (`2026-12-07`)
+
+The locator bar's `O(players²)` sync left the coordinator's critical path in `bd3443d8`: per-pair
+state is sharded by receiver and synced in parallel below 512 players, frames are batched per
+viewer, and 256–512-player servers sample the bar at 10 Hz. In paired 400-bot superflat runs the
+tick `p99` fell from `11.79` to `9.06 ms` and the locator's share of CPU from `21.4%` to `14.2%`;
+average MSPT stayed flat and RSS grew about `47 MiB`, with a persistent shard pool as the
+follow-up. 800 bots stayed inside the run-to-run spread. Method, raw logs and caveats:
+[**2026-12-07 locator A/B report**](docs/perf/2026-12-07/README.md).
+
 ---
 
 ## The Windows App
@@ -405,6 +415,7 @@ Copy [`ferrite.toml.example`](ferrite.toml.example) to `ferrite.toml` in your wo
 | [`docs/COMMANDS-STATUS.md`](docs/COMMANDS-STATUS.md) | Full 94-root command coverage tracker |
 | [`docs/OPTIMIZATIONS.md`](docs/OPTIMIZATIONS.md) | Performance engineering & hot-path optimization log |
 | [`docs/perf/v1.0.6/README.md`](docs/perf/v1.0.6/README.md) · [`v1.0.6-extreme`](docs/perf/v1.0.6-extreme/README.md) | `v1.0.6` benchmark, 4-version progression & 1,000-bot extreme-load reports |
+| [`docs/perf/2026-12-07/README.md`](docs/perf/2026-12-07/README.md) | Locator-bar sharding A/B (400/800 bots, paired runs, raw logs) |
 | [`docs/BACKLOG.md`](docs/BACKLOG.md) | Open work and milestone history |
 
 ---
