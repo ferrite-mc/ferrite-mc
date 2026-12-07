@@ -2804,6 +2804,9 @@ async fn run(
     let mut online_membership_rev: u64 = 1;
     let mut last_locator_state: Option<(u64, u64, std::collections::BTreeSet<Uuid>, bool, bool)> =
         None;
+    // The locator bar is an O(players²) offload. Between 256 and 512 players it is sampled at
+    // 10 Hz to keep CPU flat; outside that band it stays at 20 Hz (see waypoints::update_interval).
+    let mut locator_ticks: u64 = 0;
     let mut last_adv_state: Option<(u64, u64)> = None;
     let mut last_rec_state: Option<(u64, u64)> = None;
     let mut player_worlds: HashMap<Uuid, WorldId> = HashMap::new();
@@ -2846,9 +2849,23 @@ async fn run(
             )| {
                 locator.ranges = ranges;
                 locator.disabled = disabled;
-                for (receiver, bytes) in locator.sync(&online, &styles, &spectators, &extra) {
-                    if let Some(player) = online.get(&receiver) {
-                        let _ = player.outbound.send(Outbound::Packet(bytes.into()));
+                let packets = locator.sync(&online, &styles, &spectators, &extra);
+                if online.len() >= 512 {
+                    // At this size the per-viewer batches are large enough that writers fall
+                    // behind and the 16 MiB outbound queues fill; keep individual sends so the
+                    // writer drains continuously instead of in 100k-packet bursts.
+                    for (receiver, bytes) in packets {
+                        if let Some(player) = online.get(&receiver) {
+                            let _ = player.outbound.send(Outbound::Packet(bytes));
+                        }
+                    }
+                } else {
+                    // The locator emits packets in sender order; collect them per receiver so a
+                    // crowded sync sends one channel message per viewer instead of ~85.
+                    for (receiver, batch) in waypoints::group_by_receiver(packets) {
+                        if let Some(player) = online.get(&receiver) {
+                            let _ = player.outbound.send(Outbound::Batch(batch));
+                        }
                     }
                 }
             },
@@ -4039,6 +4056,7 @@ async fn run(
                     let _=complete.send(result);break;}
                  }},
                  _tick = clock.tick() => {
+                     locator_ticks = locator_ticks.wrapping_add(1);
                      let _timer = CoordinatorTimer::new(2);
                              let mut laps = Laps(std::time::Instant::now());
                      let _head = CoordinatorTimer::new(3);
@@ -4114,7 +4132,9 @@ async fn run(
                              };
                              (dirty, wp_rev)
                          };
-                         if locator_dirty {
+                         if locator_dirty
+                             && locator_ticks.is_multiple_of(waypoints::update_interval(online.len()))
+                         {
                              let hidden = waypoints::HEAD_HIDDEN.lock().unwrap_or_else(|e| e.into_inner()).clone();
                              let (styles, spectators, ranges, extra) = {
                                  let game = command_state.lock().unwrap();

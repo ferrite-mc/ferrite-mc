@@ -336,47 +336,51 @@ impl TrackingWorkers {
             Condvar::new(),
         ));
         let mut handles = Vec::with_capacity(threads);
-        for _ in 0..threads {
+        for index in 0..threads {
             let s = Arc::clone(&state);
-            handles.push(std::thread::spawn(move || {
-                let (lock, work_cv, done_cv) = &*s;
-                let mut scratch = WorkerScratch::default();
-                loop {
-                    let (first, mut chunk, input, shared_encoder) = {
+            let worker = std::thread::Builder::new()
+                .name(format!("ferrite-tracking-{index}"))
+                .spawn(move || {
+                    let (lock, work_cv, done_cv) = &*s;
+                    let mut scratch = WorkerScratch::default();
+                    loop {
+                        let (first, mut chunk, input, shared_encoder) = {
+                            let mut job = lock.lock();
+                            loop {
+                                if let Some((first, chunk)) = job.pending_chunks.pop() {
+                                    job.active_workers += 1;
+                                    break (
+                                        first,
+                                        chunk,
+                                        Arc::clone(&job.input),
+                                        job.shared_encoder.clone(),
+                                    );
+                                }
+                                if job.stopping {
+                                    return;
+                                }
+                                work_cv.wait(&mut job);
+                            }
+                        };
+                        run_tracking_chunk(
+                            &input,
+                            shared_encoder.as_deref(),
+                            first,
+                            &mut chunk,
+                            &mut scratch,
+                        );
+                        drop(input);
+                        drop(shared_encoder);
                         let mut job = lock.lock();
-                        loop {
-                            if let Some((first, chunk)) = job.pending_chunks.pop() {
-                                job.active_workers += 1;
-                                break (
-                                    first,
-                                    chunk,
-                                    Arc::clone(&job.input),
-                                    job.shared_encoder.clone(),
-                                );
-                            }
-                            if job.stopping {
-                                return;
-                            }
-                            work_cv.wait(&mut job);
+                        job.done_chunks.push((first, chunk));
+                        job.active_workers -= 1;
+                        if job.pending_chunks.is_empty() && job.active_workers == 0 {
+                            done_cv.notify_one();
                         }
-                    };
-                    run_tracking_chunk(
-                        &input,
-                        shared_encoder.as_deref(),
-                        first,
-                        &mut chunk,
-                        &mut scratch,
-                    );
-                    drop(input);
-                    drop(shared_encoder);
-                    let mut job = lock.lock();
-                    job.done_chunks.push((first, chunk));
-                    job.active_workers -= 1;
-                    if job.pending_chunks.is_empty() && job.active_workers == 0 {
-                        done_cv.notify_one();
                     }
-                }
-            }));
+                })
+                .expect("spawning a tracking worker");
+            handles.push(worker);
         }
         Self { state, handles }
     }
