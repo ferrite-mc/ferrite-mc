@@ -401,12 +401,11 @@ impl FluidTicks {
                 .and_then(ferrite_data::blocks::state)
                 .is_some_and(|(name, _)| name == "minecraft:water" || name == "water");
             if standalone {
-                world.set_block(
-                    down.0,
-                    down.1,
-                    down.2,
-                    u32::from(ferrite_data::blocks::default_state("stone").unwrap()),
-                );
+                static STONE: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
+                let stone = *STONE.get_or_init(|| {
+                    u32::from(ferrite_data::blocks::default_state("stone").unwrap())
+                });
+                world.set_block(down.0, down.1, down.2, stone);
                 self.changed(world, down, FluidKind::Empty);
             }
             return;
@@ -457,9 +456,15 @@ impl FluidTicks {
         } else {
             2
         };
-        let mut choices = Vec::new();
+        let mut choices = [(0i32, 0i32, 0i32); 4];
+        let mut spreads = [FluidState {
+            kind: FluidKind::Empty,
+            amount: 0,
+            falling: false,
+            source: false,
+        }; 4];
+        let mut choice_len = 0usize;
         let mut best = u32::MAX;
-        let mut spreads = Vec::new();
         for d in SIDES {
             let Some(n) = offset(pos, d) else { continue };
             let next = get_new_liquid_with_rules(
@@ -478,24 +483,28 @@ impl FluidTicks {
             }
             let score = if self.hole(world, n, current.kind) {
                 0
+            } else if best == 0 {
+                // A depth-0 hole already won; any slope search returns >= 1 and cannot tie or beat 0.
+                continue;
             } else {
-                self.slope(world, n, pos, current.kind, 1, limit)
+                // Any slope distance > `best` cannot tie or beat `best`, so cap DFS at `limit.min(best)`.
+                self.slope(world, n, pos, current.kind, 1, limit.min(best))
             };
             if score < best {
-                choices.clear();
-                spreads.clear();
+                choice_len = 0;
                 best = score;
             }
             if score == best
                 && next.kind != FluidKind::Empty
                 && self.can_enter(world, pos, n, current.kind, next.source)
             {
-                choices.push(n);
-                spreads.push(next);
+                choices[choice_len] = n;
+                spreads[choice_len] = next;
+                choice_len += 1;
             }
         }
-        for (n, next) in choices.into_iter().zip(spreads) {
-            self.put(world, n, next);
+        for i in 0..choice_len {
+            self.put(world, choices[i], spreads[i]);
         }
     }
     fn lava_reaction(
@@ -504,32 +513,34 @@ impl FluidTicks {
         pos: Position,
         current: FluidState,
     ) -> bool {
-        let soul = offset(pos, (0, -1, 0)).is_some_and(|p| {
-            block(w, p) == u32::from(ferrite_data::blocks::default_state("soul_soil").unwrap())
+        static LAVA_BLOCKS: std::sync::OnceLock<(u32, u32, u32, u32, u32)> =
+            std::sync::OnceLock::new();
+        let &(soul_soil, blue_ice, obsidian, cobblestone, basalt) = LAVA_BLOCKS.get_or_init(|| {
+            (
+                u32::from(ferrite_data::blocks::default_state("soul_soil").unwrap()),
+                u32::from(ferrite_data::blocks::default_state("blue_ice").unwrap()),
+                u32::from(ferrite_data::blocks::default_state("obsidian").unwrap()),
+                u32::from(ferrite_data::blocks::default_state("cobblestone").unwrap()),
+                u32::from(ferrite_data::blocks::default_state("basalt").unwrap()),
+            )
         });
+        let soul = offset(pos, (0, -1, 0)).is_some_and(|p| block(w, p) == soul_soil);
         for d in [(0, 1, 0), (0, 0, -1), (0, 0, 1), (-1, 0, 0), (1, 0, 0)] {
             let Some(n) = offset(pos, d) else { continue };
             let neighbor = block(w, n);
             let result = if fluid_state(neighbor).kind == FluidKind::Water {
                 Some(if current.source {
-                    "obsidian"
+                    obsidian
                 } else {
-                    "cobblestone"
+                    cobblestone
                 })
-            } else if soul
-                && neighbor == u32::from(ferrite_data::blocks::default_state("blue_ice").unwrap())
-            {
-                Some("basalt")
+            } else if soul && neighbor == blue_ice {
+                Some(basalt)
             } else {
                 None
             };
             if let Some(result) = result {
-                w.set_block(
-                    pos.0,
-                    pos.1,
-                    pos.2,
-                    u32::from(ferrite_data::blocks::default_state(result).unwrap()),
-                );
+                w.set_block(pos.0, pos.1, pos.2, result);
                 self.changed(w, pos, FluidKind::Empty);
                 return true;
             }
@@ -584,6 +595,7 @@ impl FluidTicks {
         limit: u32,
     ) -> u32 {
         let mut best = u32::MAX;
+        let mut max_depth = limit;
         for d in SIDES {
             let Some(n) = offset(pos, d) else { continue };
             // The slope search asks `canPassThrough` with the flowing type.
@@ -593,8 +605,12 @@ impl FluidTicks {
             if self.hole(w, n, kind) {
                 return depth;
             }
-            if depth < limit {
-                best = best.min(self.slope(w, n, pos, kind, depth + 1, limit));
+            if depth < max_depth {
+                let candidate = self.slope(w, n, pos, kind, depth + 1, max_depth);
+                if candidate < best {
+                    best = candidate;
+                    max_depth = max_depth.min(best.saturating_sub(1));
+                }
             }
         }
         best

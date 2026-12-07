@@ -20,81 +20,71 @@ struct Pose {
     pitch: f32,
 }
 
-/// Entry stored inside an observer's dense slot-indexed [`SeenSet`].
-#[derive(Clone, Copy)]
-struct SeenEntry {
-    uuid: Uuid,
-    pose: Pose,
-    active_pos: u32,
-}
-
-/// Dense slot-indexed sparse-set of targets currently visible to one observer.
-/// Lookup, insert, update, and removal are O(1) array accesses with zero UUID hashing, while
-/// iterating active targets is O(seen) rather than O(max_slots).
+/// Dense bitset of target player slots currently visible to one observer.
+///
+/// 128 bytes for 1,024 players (vs 64 KiB for per-pair pose entries — 500x smaller, fitting in
+/// L2 cache even at 1,000+ bots). Because [`GlobalRegion::tick`] delivers every movement delta
+/// to every in-range observer and [`GlobalRegion::leave`] clears departed slots, an observer's
+/// last-seen pose for any visible target is always `last_poses[target_slot]`.
 #[derive(Default)]
 struct SeenSet {
-    slots: Vec<Option<SeenEntry>>,
-    active: Vec<u32>,
+    words: Vec<u64>,
+    count: usize,
 }
 
 impl SeenSet {
     #[inline]
     fn is_empty(&self) -> bool {
-        self.active.is_empty()
+        self.count == 0
+    }
+
+    #[inline]
+    fn len(&self) -> usize {
+        self.count
     }
 
     #[inline]
     fn clear(&mut self) {
-        for &slot in &self.active {
-            if let Some(entry) = self.slots.get_mut(slot as usize) {
-                *entry = None;
-            }
-        }
-        self.active.clear();
+        self.words.fill(0);
+        self.count = 0;
     }
 
     #[inline]
-    fn get_mut(&mut self, slot: usize, uuid: Uuid) -> Option<&mut SeenEntry> {
-        let entry = self.slots.get_mut(slot)?.as_mut()?;
-        if entry.uuid == uuid {
-            Some(entry)
-        } else {
-            None
-        }
+    fn contains(&self, slot: usize) -> bool {
+        self.words
+            .get(slot >> 6)
+            .is_some_and(|&w| (w >> (slot & 63)) & 1 != 0)
     }
 
     #[inline]
-    fn insert(&mut self, slot: usize, uuid: Uuid, pose: Pose) {
-        if slot >= self.slots.len() {
-            self.slots.resize(slot + 1, None);
+    fn insert(&mut self, slot: usize) -> bool {
+        let word = slot >> 6;
+        if word >= self.words.len() {
+            self.words.resize(word + 1, 0);
         }
-        if let Some(existing) = &mut self.slots[slot] {
-            existing.uuid = uuid;
-            existing.pose = pose;
-            return;
+        let mask = 1u64 << (slot & 63);
+        if (self.words[word] & mask) != 0 {
+            return false;
         }
-        let active_pos = self.active.len() as u32;
-        self.active.push(slot as u32);
-        self.slots[slot] = Some(SeenEntry {
-            uuid,
-            pose,
-            active_pos,
-        });
+        self.words[word] |= mask;
+        self.count += 1;
+        true
     }
 
     #[inline]
     fn remove(&mut self, slot: usize) -> bool {
-        let Some(entry) = self.slots.get_mut(slot).and_then(Option::take) else {
+        let word = slot >> 6;
+        let Some(w) = self.words.get_mut(word) else {
             return false;
         };
-        let pos = entry.active_pos as usize;
-        self.active.swap_remove(pos);
-        if let Some(&moved_slot) = self.active.get(pos)
-            && let Some(moved) = self.slots[moved_slot as usize].as_mut()
-        {
-            moved.active_pos = pos as u32;
+        let mask = 1u64 << (slot & 63);
+        if (*w & mask) != 0 {
+            *w &= !mask;
+            self.count -= 1;
+            true
+        } else {
+            false
         }
-        true
     }
 }
 
@@ -268,15 +258,6 @@ fn now_millis() -> i64 {
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_millis() as i64)
 }
-#[derive(Clone, Copy)]
-struct FramedMoveEntry {
-    old: Pose,
-    new: Pose,
-    entity: i32,
-    start: u32,
-    len: u32,
-}
-
 #[derive(Default)]
 struct TickInput {
     players: Vec<TickPlayer>,
@@ -301,39 +282,29 @@ struct TickInput {
     /// `shared_encoder` is configured). Eliminates ~2,400 `Arc`/heap allocations per tick at
     /// 400 bots and keeps all movement bytes hot in L1 cache (~7 KiB total).
     framed_moves_buf: Vec<u8>,
-    framed_moves: Vec<Option<FramedMoveEntry>>,
+    /// `(start, len)` byte slice into `framed_moves_buf` per target index `ti` (`len == 0` if
+    /// the target did not move this tick).
+    framed_moves: Vec<(u32, u32)>,
     /// Scratch buffer reused while encoding each packet into `framed_moves_buf`.
     encode_scratch: Vec<u8>,
     /// Fallback pre-encoded movement packets when `shared_encoder` is `None` (unit tests).
-    shared_moves: Vec<Option<MoveCache>>,
-}
-
-struct MoveCache {
-    old: Pose,
-    new: Pose,
-    entity: i32,
-    packets: Vec<Outbound>,
+    shared_moves: Vec<Vec<Outbound>>,
 }
 
 #[derive(Default)]
 struct WorkerScratch {
     /// Cached `AddEntity` spawn packets indexed by `ti` (cleared each chunk).
     spawns: Vec<Option<Outbound>>,
-    /// Movement packets for one target, indexed by its tick-input slot. All in-range observers
-    /// normally saw the same previous pose, so one encode serves the whole fan-out without a
-    /// 56-byte hash key per observer-target pair.
-    moves: Vec<Option<MoveCache>>,
-    candidates: Vec<usize>,
     /// Reused per-observer buffer for entities that left tracking range this tick.
     removed_ids: Vec<VarInt>,
     /// Cached 3x3 spatial-cell neighbor list for the last observer cell, avoiding 9 `FxHashMap`
     /// lookups per observer when many players cluster in the same cell.
     last_cell: Option<(WorldId, i32, i32)>,
     cell_near: Vec<usize>,
-    /// Per-observer generation stamp for candidate lookup; replaces a sort + dedup of every
-    /// observer's 3x3 grid neighbourhood on each tracking tick.
-    candidate_stamp: Vec<u32>,
-    candidate_epoch: u32,
+    /// Per-observer generation stamp marking targets confirmed in-range during an
+    /// `observer_dirty` pass so departed slots are pruned in O(words) via `tzcnt`.
+    in_range_stamp: Vec<u32>,
+    in_range_epoch: u32,
 }
 
 struct TrackingJob {
@@ -439,6 +410,82 @@ fn cell_of(p: &TickPlayer) -> (WorldId, i32, i32) {
     )
 }
 
+#[inline]
+fn emit_move(
+    input: &TickInput,
+    has_framed: bool,
+    ti: usize,
+    reserve_hint: usize,
+    framed_buf: &mut Vec<u8>,
+    observer_outbound: &OutboundSender,
+) {
+    if has_framed {
+        let (start, len) = input.framed_moves[ti];
+        if len != 0 {
+            if framed_buf.is_empty() && reserve_hint > 0 {
+                framed_buf.reserve(reserve_hint);
+            }
+            let s = start as usize;
+            framed_buf.extend_from_slice(&input.framed_moves_buf[s..s + len as usize]);
+        }
+    } else {
+        for packet in &input.shared_moves[ti] {
+            match packet {
+                Outbound::SharedFrame(frame) => {
+                    if framed_buf.is_empty() && reserve_hint > 0 {
+                        framed_buf.reserve(reserve_hint);
+                    }
+                    framed_buf.extend_from_slice(&frame.framed);
+                }
+                other => {
+                    let _ = observer_outbound.send(other.clone());
+                }
+            }
+        }
+    }
+}
+
+#[inline]
+fn emit_spawn(
+    spawns: &mut [Option<Outbound>],
+    shared_encoder: Option<&FrameEncoder>,
+    ti: usize,
+    target: &TickPlayer,
+    reserve_hint: usize,
+    framed_buf: &mut Vec<u8>,
+    observer_outbound: &OutboundSender,
+) {
+    let spawn_pkt = spawns[ti].get_or_insert_with(|| {
+        encode_for_fanout(
+            shared_encoder,
+            &AddEntity {
+                id: VarInt(target.entity),
+                uuid: target.uuid,
+                entity_type: VarInt(159),
+                x: target.pos[0],
+                y: target.pos[1],
+                z: target.pos[2],
+                velocity: ferrite_protocol::types::LpVec3::ZERO,
+                pitch: angle(target.pitch),
+                yaw: angle(target.yaw),
+                head_yaw: angle(target.yaw),
+                data: VarInt(0),
+            },
+        )
+    });
+    match spawn_pkt {
+        Outbound::SharedFrame(frame) => {
+            if framed_buf.is_empty() && reserve_hint > 0 {
+                framed_buf.reserve(reserve_hint);
+            }
+            framed_buf.extend_from_slice(&frame.framed);
+        }
+        other => {
+            let _ = observer_outbound.send(other.clone());
+        }
+    }
+}
+
 fn run_tracking_chunk(
     input: &TickInput,
     shared_encoder: Option<&FrameEncoder>,
@@ -446,225 +493,169 @@ fn run_tracking_chunk(
     chunk: &mut [SeenSet],
     scratch: &mut WorkerScratch,
 ) {
+    let n_players = input.players.len();
     scratch.spawns.clear();
-    scratch.spawns.resize(input.players.len(), None);
+    scratch.spawns.resize(n_players, None);
     scratch.last_cell = None;
     scratch.cell_near.clear();
-    // Keep movement packets across chunks and ticks. The cache records the exact old/new pose
-    // and entity id, so a stale slot can never be sent for a different player.
-    scratch.moves.truncate(input.players.len());
-    scratch.moves.resize_with(input.players.len(), || None);
+    let has_hidden = !input.hidden.is_empty();
+    let has_framed = !input.framed_moves.is_empty();
+    let full_scan = input.full_scan;
     for (offset, seen) in chunk.iter_mut().enumerate() {
         let observer_index = first + offset;
         let observer = &input.players[observer_index];
-        let (world_id, cx, cz) = cell_of(observer);
-        let observer_dirty = input.full_scan || input.observer_dirty[observer_index];
+        let observer_dirty = full_scan || input.observer_dirty[observer_index];
         if !observer_dirty && input.moved_targets.is_empty() {
             continue;
-        }
-        if observer_dirty || input.moved_targets.len() >= 16 {
-            // A generation stamp marks each player once, so candidates from the previously seen
-            // set and from up to nine overlapping grid cells need no sort or dedup.
-            let only_moved = !observer_dirty;
-            let epoch = scratch.candidate_epoch.wrapping_add(1);
-            if epoch == 0 {
-                scratch.candidate_stamp.fill(0);
-            }
-            scratch.candidate_epoch = if epoch == 0 { 1 } else { epoch };
-            let epoch = scratch.candidate_epoch;
-            scratch.candidate_stamp.resize(input.players.len(), 0);
-            scratch.candidates.clear();
-            {
-                let stamps = &mut scratch.candidate_stamp;
-                let candidates = &mut scratch.candidates;
-                for &target_slot in &seen.active {
-                    let ti = input
-                        .slot_to_ti
-                        .get(target_slot as usize)
-                        .copied()
-                        .unwrap_or(u32::MAX);
-                    if ti == u32::MAX {
-                        continue;
-                    }
-                    let ti = ti as usize;
-                    if (!only_moved || input.observer_dirty[ti]) && stamps[ti] != epoch {
-                        stamps[ti] = epoch;
-                        candidates.push(ti);
-                    }
-                }
-                let cell_key = (world_id, cx, cz);
-                if scratch.last_cell != Some(cell_key) {
-                    scratch.last_cell = Some(cell_key);
-                    scratch.cell_near.clear();
-                    for dx in -1..=1 {
-                        for dz in -1..=1 {
-                            if let Some(near) = input.grid.get(&(world_id, cx + dx, cz + dz)) {
-                                scratch.cell_near.extend_from_slice(near);
-                            }
-                        }
-                    }
-                }
-                for &ti in &scratch.cell_near {
-                    if (!only_moved || input.observer_dirty[ti]) && stamps[ti] != epoch {
-                        stamps[ti] = epoch;
-                        candidates.push(ti);
-                    }
-                }
-            }
-        } else {
-            // Small moved set: scanning `moved_targets` directly beats 9 spatial-cell lookups.
-            scratch.candidates.clear();
-            scratch.candidates.extend_from_slice(&input.moved_targets);
         }
         scratch.removed_ids.clear();
         let observer_outbound = input.senders[observer.slot as usize]
             .as_ref()
             .expect("active observer slot has outbound sender");
-        // Pre-concatenate pre-framed wire bytes into one contiguous buffer per observer instead of
-        // cloning hundreds of `Arc<SharedFrame>`s across worker threads (which causes severe
-        // cross-core MESI atomic refcount contention at 400+ bots).
         let mut framed_buf: Vec<u8> = Vec::new();
-        let reserve_hint = if shared_encoder.is_some() && seen.active.len() >= 8 {
-            seen.active.len().min(scratch.candidates.len()) * 18
-        } else {
-            0
-        };
-        let has_hidden = !input.hidden.is_empty();
-        let has_framed = !input.framed_moves.is_empty();
         let obs_uuid = observer.uuid;
         let obs_world = observer.world_id;
         let obs_x = observer.pos[0];
         let obs_y = observer.pos[1];
         let obs_z = observer.pos[2];
-        for &ti in &scratch.candidates {
-            if observer_index == ti {
-                continue;
-            }
-            let target = &input.players[ti];
-            // Vanilla `ChunkMap.TrackedEntity` only tracks entities in the same level.
-            let hidden = has_hidden && input.hidden.contains(&(obs_uuid, target.uuid));
-            let inside = !hidden && obs_world == target.world_id && {
-                let dx = obs_x - target.pos[0];
-                let dy = obs_y - target.pos[1];
-                let dz = obs_z - target.pos[2];
-                dx * dx + dy * dy + dz * dz <= 48.0 * 48.0
+
+        if !observer_dirty {
+            // Static observer: only targets that moved this tick can enter, leave, or move.
+            let reserve_hint = if shared_encoder.is_some() && seen.len() >= 8 {
+                seen.len().min(input.moved_targets.len()) * 18
+            } else {
+                0
             };
-            if !inside && seen.is_empty() {
-                continue;
-            }
-            let target_slot = target.slot as usize;
-            if let Some(tracked) = seen.get_mut(target_slot, target.uuid) {
-                if !inside {
-                    scratch.removed_ids.push(VarInt(target.entity));
-                    seen.remove(target_slot);
+            for &ti in &input.moved_targets {
+                if observer_index == ti {
                     continue;
                 }
-                let old_pose = tracked.pose;
-                // Bots and idle players keep the same pose across many ticks. Do not hash a
-                // movement cache key or allocate a packet list when there is nothing to send.
-                if old_pose.pos != target.pos
-                    || old_pose.yaw != target.yaw
-                    || old_pose.pitch != target.pitch
-                {
-                    let target_pose = Pose::from(target);
-                    if has_framed
-                        && let Some(entry) = input.framed_moves[ti].as_ref().filter(|c| {
-                            c.old == old_pose && c.new == target_pose && c.entity == target.entity
-                        })
-                    {
-                        if framed_buf.is_empty() && reserve_hint > 0 {
-                            framed_buf.reserve(reserve_hint);
-                        }
-                        let start = entry.start as usize;
-                        let end = start + entry.len as usize;
-                        framed_buf.extend_from_slice(&input.framed_moves_buf[start..end]);
-                    } else if let Some(shared) = input
-                        .shared_moves
-                        .get(ti)
-                        .and_then(Option::as_ref)
-                        .filter(|c| {
-                            c.old == old_pose && c.new == target_pose && c.entity == target.entity
-                        })
-                    {
-                        for packet in &shared.packets {
-                            match packet {
-                                Outbound::SharedFrame(frame) => {
-                                    framed_buf.extend_from_slice(&frame.framed);
-                                }
-                                other => {
-                                    let _ = observer_outbound.send(other.clone());
-                                }
-                            }
-                        }
+                let target = &input.players[ti];
+                let hidden = has_hidden && input.hidden.contains(&(obs_uuid, target.uuid));
+                let inside = !hidden && obs_world == target.world_id && {
+                    let dx = obs_x - target.pos[0];
+                    let dy = obs_y - target.pos[1];
+                    let dz = obs_z - target.pos[2];
+                    dx * dx + dy * dy + dz * dz <= 48.0 * 48.0
+                };
+                let target_slot = target.slot as usize;
+                if seen.contains(target_slot) {
+                    if !inside {
+                        seen.remove(target_slot);
+                        scratch.removed_ids.push(VarInt(target.entity));
                     } else {
-                        let cache = &mut scratch.moves[ti];
-                        if cache.as_ref().is_none_or(|cache| {
-                            cache.old != old_pose
-                                || cache.new != target_pose
-                                || cache.entity != target.entity
-                        }) {
-                            let cache = cache.get_or_insert_with(|| MoveCache {
-                                old: old_pose,
-                                new: target_pose,
-                                entity: target.entity,
-                                packets: Vec::new(),
-                            });
-                            cache.old = old_pose;
-                            cache.new = target_pose;
-                            cache.entity = target.entity;
-                            movement_packets(&mut cache.packets, shared_encoder, target, &old_pose);
+                        emit_move(
+                            input,
+                            has_framed,
+                            ti,
+                            reserve_hint,
+                            &mut framed_buf,
+                            observer_outbound,
+                        );
+                    }
+                } else if inside {
+                    emit_spawn(
+                        &mut scratch.spawns,
+                        shared_encoder,
+                        ti,
+                        target,
+                        reserve_hint,
+                        &mut framed_buf,
+                        observer_outbound,
+                    );
+                    seen.insert(target_slot);
+                }
+            }
+        } else {
+            let cell_key = cell_of(observer);
+            if scratch.last_cell != Some(cell_key) {
+                scratch.last_cell = Some(cell_key);
+                scratch.cell_near.clear();
+                let (world_id, cx, cz) = cell_key;
+                for dx in -1..=1 {
+                    for dz in -1..=1 {
+                        if let Some(near) = input.grid.get(&(world_id, cx + dx, cz + dz)) {
+                            scratch.cell_near.extend_from_slice(near);
                         }
-                        if let Some(cache) = &*cache {
-                            for packet in &cache.packets {
-                                match packet {
-                                    Outbound::SharedFrame(frame) => {
-                                        if framed_buf.is_empty() && reserve_hint > 0 {
-                                            framed_buf.reserve(reserve_hint);
-                                        }
-                                        framed_buf.extend_from_slice(&frame.framed);
-                                    }
-                                    other => {
-                                        let _ = observer_outbound.send(other.clone());
-                                    }
-                                }
+                    }
+                }
+            }
+            let reserve_hint = if shared_encoder.is_some() && seen.len() >= 8 {
+                seen.len().min(scratch.cell_near.len()) * 18
+            } else {
+                0
+            };
+            let epoch = scratch.in_range_epoch.wrapping_add(1);
+            if epoch == 0 {
+                scratch.in_range_stamp.fill(0);
+            }
+            scratch.in_range_epoch = if epoch == 0 { 1 } else { epoch };
+            let epoch = scratch.in_range_epoch;
+            if scratch.in_range_stamp.len() < n_players {
+                scratch.in_range_stamp.resize(n_players, 0);
+            }
+            let stamps = &mut scratch.in_range_stamp;
+            for &ti in &scratch.cell_near {
+                if observer_index == ti {
+                    continue;
+                }
+                let target = &input.players[ti];
+                let hidden = has_hidden && input.hidden.contains(&(obs_uuid, target.uuid));
+                let inside = !hidden && obs_world == target.world_id && {
+                    let dx = obs_x - target.pos[0];
+                    let dy = obs_y - target.pos[1];
+                    let dz = obs_z - target.pos[2];
+                    dx * dx + dy * dy + dz * dz <= 48.0 * 48.0
+                };
+                if !inside {
+                    continue;
+                }
+                stamps[ti] = epoch;
+                let target_slot = target.slot as usize;
+                if seen.contains(target_slot) {
+                    emit_move(
+                        input,
+                        has_framed,
+                        ti,
+                        reserve_hint,
+                        &mut framed_buf,
+                        observer_outbound,
+                    );
+                } else {
+                    emit_spawn(
+                        &mut scratch.spawns,
+                        shared_encoder,
+                        ti,
+                        target,
+                        reserve_hint,
+                        &mut framed_buf,
+                        observer_outbound,
+                    );
+                    seen.insert(target_slot);
+                }
+            }
+            if !seen.is_empty() {
+                for (w_idx, word) in seen.words.iter_mut().enumerate() {
+                    let mut bits = *word;
+                    while bits != 0 {
+                        let tz = bits.trailing_zeros() as usize;
+                        bits &= bits - 1;
+                        let slot = (w_idx << 6) | tz;
+                        let ti = input.slot_to_ti.get(slot).copied().unwrap_or(u32::MAX);
+                        if ti == u32::MAX || stamps[ti as usize] != epoch {
+                            *word &= !(1u64 << tz);
+                            seen.count -= 1;
+                            if ti != u32::MAX {
+                                scratch
+                                    .removed_ids
+                                    .push(VarInt(input.players[ti as usize].entity));
                             }
                         }
                     }
-                    tracked.pose = target_pose;
                 }
-            } else if inside {
-                let spawn_pkt = scratch.spawns[ti].get_or_insert_with(|| {
-                    encode_for_fanout(
-                        shared_encoder,
-                        &AddEntity {
-                            id: VarInt(target.entity),
-                            uuid: target.uuid,
-                            entity_type: VarInt(159),
-                            x: target.pos[0],
-                            y: target.pos[1],
-                            z: target.pos[2],
-                            velocity: ferrite_protocol::types::LpVec3::ZERO,
-                            pitch: angle(target.pitch),
-                            yaw: angle(target.yaw),
-                            head_yaw: angle(target.yaw),
-                            data: VarInt(0),
-                        },
-                    )
-                });
-                match spawn_pkt {
-                    Outbound::SharedFrame(frame) => {
-                        if framed_buf.is_empty() && reserve_hint > 0 {
-                            framed_buf.reserve(reserve_hint);
-                        }
-                        framed_buf.extend_from_slice(&frame.framed);
-                    }
-                    other => {
-                        let _ = observer_outbound.send(other.clone());
-                    }
-                }
-                seen.insert(target_slot, target.uuid, Pose::from(target));
             }
         }
+
         if !framed_buf.is_empty() {
             let _ = observer_outbound.send(Outbound::FramedBytes(framed_buf));
         }
@@ -1462,11 +1453,16 @@ impl GlobalRegion {
             input.framed_moves.clear();
             let enc = self.shared_encoder.as_deref();
             if enc.is_some() {
-                input.framed_moves.resize(input.players.len(), None);
+                input.framed_moves.resize(input.players.len(), (0, 0));
                 input.shared_moves.clear();
             } else {
                 input.shared_moves.truncate(input.players.len());
-                input.shared_moves.resize_with(input.players.len(), || None);
+                input
+                    .shared_moves
+                    .resize_with(input.players.len(), Vec::new);
+                for slot in &mut input.shared_moves {
+                    slot.clear();
+                }
             }
             for (i, p) in input.players.iter().enumerate() {
                 let prev = self
@@ -1491,24 +1487,9 @@ impl GlobalRegion {
                                 &last.pose,
                             );
                             let len = input.framed_moves_buf.len() - start;
-                            input.framed_moves[i] = Some(FramedMoveEntry {
-                                old: last.pose,
-                                new: cur_tracked.pose,
-                                entity: p.entity,
-                                start: start as u32,
-                                len: len as u32,
-                            });
+                            input.framed_moves[i] = (start as u32, len as u32);
                         } else {
-                            let slot = input.shared_moves[i].get_or_insert_with(|| MoveCache {
-                                old: last.pose,
-                                new: cur_tracked.pose,
-                                entity: p.entity,
-                                packets: Vec::new(),
-                            });
-                            slot.old = last.pose;
-                            slot.new = cur_tracked.pose;
-                            slot.entity = p.entity;
-                            movement_packets(&mut slot.packets, None, p, &last.pose);
+                            movement_packets(&mut input.shared_moves[i], None, p, &last.pose);
                         }
                     }
                 }
@@ -1524,12 +1505,12 @@ impl GlobalRegion {
         }
         let avail = std::thread::available_parallelism().map_or(1, |n| n.get());
         let max_threads = avail.min(12);
-        // Scale threads to ~128 observers/thread so 400 bots wake 3 workers instead of 11,
-        // avoiding condvar/scheduler tail latency on loaded hosts.
+        // Scale threads to ~80 observers/thread so 400 bots use 5 threads and 1,000 bots saturate
+        // all 12 cores without waking unnecessary workers at low player counts.
         let threads = if n_players < 96 {
             1
         } else {
-            n_players.div_ceil(128).clamp(2, max_threads)
+            n_players.div_ceil(80).clamp(2, max_threads)
         };
         if threads == 1 {
             run_tracking_chunk(

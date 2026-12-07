@@ -19249,6 +19249,9 @@ impl Region {
     /// `Level.tickBlockEntities` -> `CommandBlockEntity.tick`), then sends each changed block
     /// entity to its viewers through `block_entity_data`.
     fn tick_command_blocks(&mut self, ctx: &TickContext, changed: &[[i32; 3]]) {
+        if changed.is_empty() && self.command_blocks.is_empty() {
+            return;
+        }
         let Some(source) = ctx.source.as_ref() else {
             return;
         };
@@ -19429,6 +19432,7 @@ impl Region {
         ctx: &TickContext,
         blocks: &TickBlocks,
         changed: &mut Vec<[i32; 3]>,
+        has_item_frame: bool,
     ) {
         let Some(source) = ctx.source.as_deref() else {
             return;
@@ -19443,7 +19447,7 @@ impl Region {
             && !self.redstone.has_frames()
             && !self.redstone.has_chests()
             && self.players.values().all(|p| p.menus.open_at.is_none())
-            && item_frame_outputs(&self.entities).is_empty()
+            && (!has_item_frame || item_frame_outputs(&self.entities).is_empty())
         {
             self.moving_pistons.advance();
             let held = &self.held_chunks;
@@ -19527,7 +19531,7 @@ impl Region {
                 .collect();
             self.redstone.set_occupants(occupants);
         }
-        if !self.entities.keys().is_empty() || self.redstone.has_frames() {
+        if has_item_frame || self.redstone.has_frames() {
             self.redstone
                 .set_item_frames(&item_frame_outputs(&self.entities));
         }
@@ -22089,16 +22093,19 @@ impl Region {
         }
         stage!("gravity-redstone");
         self.tick_gravity(ctx);
-        self.tick_redstone(ctx, &blocks, &mut changed);
-        self.tick_dispensers(ctx);
-        self.tick_command_blocks(ctx, &changed);
-        let blocks = TickBlocks {
-            source: ctx.source.as_deref(),
-            seen: Default::default(),
-        };
         // Single contiguous pass over `EntityData` computes which entity categories exist in this
-        // region so absent subsystems (`arrows`, `bobbers`, `vehicles`, `villagers`, `allays`,
-        // `items`, `effects`) skip their per-tick `keys().to_vec()` allocations and scans in O(1).
+        // region so absent subsystems (`item_frames`, `arrows`, `bobbers`, `vehicles`, `villagers`,
+        // `allays`, `items`, `effects`, `orbs`, `falling`, `tnt`, `fangs`, `fireworks`, `eyes`,
+        // `lightning`, `dolphins`) skip their per-tick scans and allocations in O(1).
+        static SPECIAL_KINDS: std::sync::OnceLock<[Option<u16>; 4]> = std::sync::OnceLock::new();
+        let &[frame_id, glow_frame_id, lightning_id, fangs_id] = SPECIAL_KINDS.get_or_init(|| {
+            [
+                ferrite_data::entity_props::by_name("minecraft:item_frame").map(|p| p.id),
+                ferrite_data::entity_props::by_name("minecraft:glow_item_frame").map(|p| p.id),
+                ferrite_data::entity_props::by_name("minecraft:lightning_bolt").map(|p| p.id),
+                ferrite_data::entity_props::by_name("minecraft:evoker_fangs").map(|p| p.id),
+            ]
+        });
         let (
             mut has_item,
             mut has_arrow,
@@ -22107,8 +22114,20 @@ impl Region {
             mut has_villager,
             mut has_allay,
             mut has_mob_effects,
-        ) = (false, false, false, false, false, false, false);
-        if entities_run && !self.entities.is_empty() {
+            mut has_item_frame,
+            mut has_orb,
+            mut has_falling,
+            mut has_tnt,
+            mut has_firework,
+            mut has_eye,
+            mut has_lightning,
+            mut has_fang,
+            mut has_dolphin,
+        ) = (
+            false, false, false, false, false, false, false, false, false, false, false, false,
+            false, false, false, false,
+        );
+        if !self.entities.is_empty() {
             for data in self.entities.tracking_slices_mut().3.iter() {
                 has_item |= data.item.is_some();
                 has_arrow |= data.arrow.is_some();
@@ -22117,10 +22136,30 @@ impl Region {
                 has_villager |= data.villager.is_some();
                 has_allay |= data.allay.is_some();
                 has_mob_effects |= data.mob.is_some() && !data.effects.is_empty();
+                has_item_frame |= Some(data.kind) == frame_id || Some(data.kind) == glow_frame_id;
+                has_orb |= data.orb.is_some();
+                has_falling |= data.block_state.is_some();
+                has_tnt |= data.fuse.is_some();
+                has_firework |= data.firework.is_some();
+                has_eye |= data.eye.is_some();
+                has_lightning |= Some(data.kind) == lightning_id;
+                has_fang |= Some(data.kind) == fangs_id;
+                has_dolphin |= data
+                    .mob
+                    .as_ref()
+                    .is_some_and(|m| m.kind == MobKind::Dolphin);
             }
         }
+        let pre_redstone_entities = self.entities.len();
+        self.tick_redstone(ctx, &blocks, &mut changed, has_item_frame);
+        self.tick_dispensers(ctx);
+        self.tick_command_blocks(ctx, &changed);
+        let blocks = TickBlocks {
+            source: ctx.source.as_deref(),
+            seen: Default::default(),
+        };
         // `/tick freeze` stops every entity but players (vanilla `TickRateManager.isEntityFrozen`).
-        if entities_run && has_item {
+        if entities_run && (has_item || self.entities.len() != pre_redstone_entities) {
             item::tick_items(&mut self.entities, &blocks, &mut self.rng);
         }
         stage!("entities");
@@ -22141,7 +22180,9 @@ impl Region {
                 if has_bobber {
                     self.tick_bobbers(&blocks, ctx.raining);
                 }
-                ferrite_entity::lightning::tick_lightning(&mut self.entities);
+                if has_lightning || self.entities.len() != pre_redstone_entities {
+                    ferrite_entity::lightning::tick_lightning(&mut self.entities);
+                }
                 if has_vehicle {
                     for p in self.players.values_mut() {
                         if let Some((left, right)) = p.boat_paddle.take()
@@ -22329,15 +22370,32 @@ impl Region {
                 .map(|p| ferrite_math::Vec3::new(p.pos[0], p.pos[1], p.pos[2])),
         );
         if entities_run {
-            experience::tick_orbs(&mut self.entities, &blocks, &alive, &mut self.rng);
-            self.pick_up_experience(ctx);
-            self.pick_up_items(ctx);
-            self.tick_falling(ctx);
-            self.tick_tnt(ctx);
-            self.tick_fangs(ctx);
-            self.tick_fireworks(ctx);
-            self.tick_eyes(ctx);
-            self.tick_dolphin_treasure(ctx);
+            let spawned_during_tick = self.entities.len() != pre_redstone_entities;
+            if has_orb || spawned_during_tick {
+                experience::tick_orbs(&mut self.entities, &blocks, &alive, &mut self.rng);
+                self.pick_up_experience(ctx);
+            }
+            if has_item || spawned_during_tick {
+                self.pick_up_items(ctx);
+            }
+            if has_falling || spawned_during_tick {
+                self.tick_falling(ctx);
+            }
+            if has_tnt || spawned_during_tick {
+                self.tick_tnt(ctx);
+            }
+            if has_fang || spawned_during_tick {
+                self.tick_fangs(ctx);
+            }
+            if has_firework || spawned_during_tick {
+                self.tick_fireworks(ctx);
+            }
+            if has_eye || spawned_during_tick {
+                self.tick_eyes(ctx);
+            }
+            if has_dolphin || spawned_during_tick {
+                self.tick_dolphin_treasure(ctx);
+            }
         }
         self.scratch_alive = alive;
         self.unpark_frozen_entities();

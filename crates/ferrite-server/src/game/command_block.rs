@@ -403,6 +403,13 @@ impl CommandBlocks {
         self.tracked.len()
     }
 
+    pub fn is_empty(&self) -> bool {
+        self.tracked.is_empty()
+            && self.pending.is_empty()
+            && self.deferred.is_empty()
+            && self.outputs.is_empty()
+    }
+
     /// Moves the tracked positions of `sections` into a new region (`RegionData::split`).
     pub fn split(&mut self, keep: impl Fn(i32, i32) -> bool) -> Self {
         let mut result = Self::default();

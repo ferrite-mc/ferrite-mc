@@ -578,7 +578,7 @@ Paper의 `0005-Optimize-Connection...`, `0008-Use-Velocity-compression-and-ciphe
 
 ---
 
-## 릴리스 최적화 엔지니어링 로그 (`v1.0.1 – v1.0.4`)
+## 릴리스 최적화 엔지니어링 로그 (`v1.0.1 – v1.0.5`)
 
 ### `v1.0.1` — 엔티티 트래커 · AI · 글로벌 플레이어 추적 핫패스
 - **엔티티 트래커 O(1) 인덱스 캐시 (`crates/ferrite-entity/src/tracker.rs`)**: `Pairing::viewer_hint: u32`를 추가하고 `seen_by` 해석과 `append_grid_candidates`를 단일 패스로 병합해 800봇 × 300엔티티 기준 틱당 약 72만 회의 `HashMap` 조회를 제거.
@@ -597,3 +597,11 @@ Paper의 `0005-Optimize-Connection...`, `0008-Use-Velocity-compression-and-ciphe
 - **`refresh_chunks` 전역 락 분리 (`crates/ferrite-server/src/game/region.rs`)**: `ForgetChunk` 인코딩·채널 송신·플러그인 콜백을 `self.tracking` 락 밖으로 분리, `chunks_tick` 내 `plugins.clone()` 호이스팅 및 중복 `sent` 벡터 제거.
 - **`.fworld` Zlib/Gzip 버퍼 사전 예약 (`crates/ferrite-world/src/fworld.rs`)**: `Vec::with_capacity(raw.len() / 2 + 64)`로 청크 저장 재할당 제거 (`71.06 ms → 50.21 ms`, **-29.3%**).
 - **누적 성과 (`v0.5.0 → v1.0.4`)**: `400봇 view 6` **-18.1%** (`11.64 ms`), `800봇 view 6` **-17.7%** (`18.22 ms`, `p99 45.47 ms`), `800봇 view 2 p99` **-24.8%** (`23.87 ms`), `800봇 유휴` **-21.2%** (`3.90 ms`), 오버월드 12T **`94.5 ch/s`**, 네더 12T **`219.4 ch/s`** (**+11.0%**), 엔드 12T **`1,611.3 ch/s`**, 파이프라인 SLP **`12,240.5 req/s`** (**+12.2%**).
+
+
+### `v1.0.5` — 비트셋 플레이어 트래킹 · 영구 트래커 풀 · 유체 분기한정 · 16종 엔티티 단일 패스
+- **밀집 비트셋 `SeenSet` & 12코어 풀 스케일링 (`crates/ferrite-server/src/game/global.rs`)**: 옵저버당 64B `Option<SeenEntry>`(1,000봇 기준 64 MiB → L2/L3 캐시 스래싱)를 `Vec<u64>` 비트셋(옵저버당 128 B = 전체 **128 KiB**, **500× 축소**)으로 전환하고, `tzcnt`(`trailing_zeros`) 기반 이탈 정리 및 `framed_moves` 8B 슬라이스 인덱싱·12코어 풀 스케일링(`n_players.div_ceil(80)`) 적용. 프로파일러 기준 `global-tick/entity-tracking`이 `1,000v2`에서 **`8,299 → 5,674 ms` (-31.6%)**, `800v10`에서 **`6,355 → 3,532 ms` (-44.4%)**로 단축.
+- **영구 스코프 워커 풀 (`crates/ferrite-entity/src/tracker.rs`)**: `track_arc_batched`의 매 틱 `std::thread::scope` OS 스레드 생성/해제(30초간 ~5,360회) 및 6,400개 `per_viewer` `Vec` 할당을 지연 초기화 영구 워커 풀(`TrackerPool`)과 재사용 `TrackScratch`/`SingleBatchBuf`로 대체(`try_lock`으로 다중 리전 과구독 방지). `1,000v2 track-entities` **`1,302 → 1,014 ms` (-22.1%)**.
+- **유체 경사 탐색 분기한정 & 무할당 전파 (`crates/ferrite-fluid/src/tick.rs`)**: `FluidTicks::slope`에 `limit.min(best)` / `max_depth.min(best - 1)` 분기한정 가지치기 및 `best == 0` 조기 스킵 추가, 4-원소 스택 배열로 힙 할당 제거, 용암 반응 블록 ID `OnceLock` 캐싱.
+- **16종 엔티티 존재 비트마스크 확장 & 유휴 가드 (`crates/ferrite-server/src/game/{region,command_block}.rs`)**: 단일 `EntityData` 패스로 `item_frame`/오브/낙하블록/TNT/송곳니/폭죽/엔더의 눈/번개/돌고래 등 16개 하위 시스템을 게이팅하고 빈 `command_blocks` 조기 반환 추가. `800v10 entities` **`21.81 → 18.21 ms/tick` (-16.5%)**.
+- **누적 성과 (`v0.5.0 → v1.0.5`)**: **`800봇 view 10` 사상 최초 50 ms(20 TPS) 미만 달성** (`58.50 → 47.62 ms`, **-18.6%**, `p99 105.59 → 79.24 ms`, **-25.0%**), **`1,000봇 view 2` 1 GiB 미만 달성** (`8.67 ms`, `p99 27.00 ms`, **`996 MiB`**), `800봇 view 6` **`16.87 / 40.60 ms`** (**-23.8% / -29.3%**), `800봇 유휴` **`3.43 ms / 392 MiB`** (**-30.7%**), 엔드 12T **`1,792.1 ch/s`** (**+17.1%**).
