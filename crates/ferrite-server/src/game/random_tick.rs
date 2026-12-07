@@ -241,7 +241,6 @@ fn grass_tick(world: &mut dyn RandomWorld, p: Pos, state: u32, rng: &mut Rng) {
 struct BiomeClimate {
     has_precipitation: bool,
     temperature: f32,
-    is_frozen: bool,
 }
 
 impl BiomeClimate {
@@ -249,10 +248,9 @@ impl BiomeClimate {
     fn temperature_at(self, y: i32) -> f32 {
         let mut temperature = self.temperature;
         if y > 80 {
-            temperature -= (y - 80) as f32 * 0.05;
-        }
-        if self.is_frozen {
-            temperature -= (y - 64) as f32 * 0.05;
+            // Vanilla `Biome.getHeightAdjustedTemperature`: `0.05 / 40.0` (0.00125) per block
+            // above y = 80 (sea_level + 17).
+            temperature -= (y - 80) as f32 * (0.05 / 40.0);
         }
         temperature
     }
@@ -290,7 +288,6 @@ fn biome_climates() -> &'static super::fx::FxMap<String, BiomeClimate> {
                 BiomeClimate {
                     has_precipitation: json["has_precipitation"].as_bool().unwrap_or(false),
                     temperature: json["temperature"].as_f64().unwrap_or(0.8) as f32,
-                    is_frozen: json["temperature_modifier"].as_str() == Some("frozen"),
                 },
             );
         }
@@ -298,8 +295,8 @@ fn biome_climates() -> &'static super::fx::FxMap<String, BiomeClimate> {
     })
 }
 
-/// Vanilla `Biome#getHeightAdjustedTemperature`: above y=80 the temperature drops by 0.05 per
-/// block; the `frozen` modifier also cools by 0.05 per block above y=64.
+/// Vanilla `Biome#getHeightAdjustedTemperature`: above y=80 the temperature drops by
+/// `0.05 / 40.0` (0.00125) per block.
 fn biome_temperature_at(name: &str, y: i32) -> Option<f32> {
     let name = name.strip_prefix("minecraft:").unwrap_or(name);
     biome_climates()
@@ -2224,6 +2221,10 @@ mod tests {
         assert!(biome_snows("minecraft:frozen_ocean"));
         assert!(!biome_snows("minecraft:deep_frozen_ocean"));
         assert!(!biome_snows("minecraft:plains"));
+        assert!(!biome_snows_at("minecraft:plains", 120));
+        assert!(!biome_snows_at("minecraft:forest", 150));
+        assert!(!biome_snows_at("minecraft:windswept_hills", 110));
+        assert!(biome_snows_at("minecraft:windswept_hills", 125));
     }
     #[test]
     fn grass_decays_under_opaque_block_and_spreads_only_in_light() {

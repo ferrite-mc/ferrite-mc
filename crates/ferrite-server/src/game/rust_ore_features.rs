@@ -7025,9 +7025,8 @@ impl World<'_> {
     fn tree_place_below(&mut self, tree: &Tree, random: &mut WorldgenRandom, p: [i32; 3]) {
         if let Some(prov) = &tree.below_trunk_provider
             && let Some(state) = self.sample_provider_opt(prov, random, p)
-            && let Some(at) = self.index(p[0], p[1], p[2])
         {
-            self.blocks[at] = state;
+            self.set_world_block(p[0], p[1], p[2], state);
         }
     }
 
@@ -7036,9 +7035,7 @@ impl World<'_> {
             return false;
         }
         let state = self.sample_provider(&tree.trunk_provider, random, p);
-        if let Some(at) = self.index(p[0], p[1], p[2]) {
-            self.blocks[at] = state;
-        }
+        self.set_world_block(p[0], p[1], p[2], state);
         true
     }
 
@@ -7057,9 +7054,7 @@ impl World<'_> {
             "axis",
             axis,
         );
-        if let Some(at) = self.index(p[0], p[1], p[2]) {
-            self.blocks[at] = state;
-        }
+        self.set_world_block(p[0], p[1], p[2], state);
         true
     }
 
@@ -7082,9 +7077,7 @@ impl World<'_> {
         {
             state = set_property(state, "waterlogged", "true");
         }
-        if let Some(at) = self.index(p[0], p[1], p[2]) {
-            self.blocks[at] = state;
-        }
+        self.set_world_block(p[0], p[1], p[2], state);
     }
 
     /// `TreeFeature.doPlace`.
@@ -7339,7 +7332,7 @@ impl World<'_> {
                 let trunk_h = (f64::from(total_h) * 0.618).floor() as i32;
                 self.tree_place_below(tree, random, [origin[0], origin[1] - 1, origin[2]]);
                 let branches_per_y =
-                    ((1.382 + (f64::from(total_h) / 13.0).powi(2)).floor() as i32).min(1);
+                    ((1.382 + (f64::from(total_h) / 13.0).powi(2)).floor() as i32).max(1);
                 let branch_top = origin[1] + trunk_h;
                 let mut rel_y = total_h - 5;
                 let mut nodes: Vec<([i32; 3], i32)> =

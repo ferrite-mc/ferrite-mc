@@ -2707,10 +2707,17 @@ impl Player {
         if self.awaiting_batch || self.queue.is_empty() {
             return;
         }
-        // Start loading the whole head of the queue at once; `get` hands back chunks that are ready
-        // and spawns background loads for the rest. Without this, chunks became ready one per tick.
+        // Start loading the head of the queue at once; `get` hands back chunks that are ready
+        // and spawns background loads for the rest. While the player has not received their
+        // initial spawn ring yet, cap prefetch to the nearest 25 chunks (5x5) so worker threads
+        // finish the spawn area immediately instead of saturating on outer ring chunks.
         let old_prefetched = self.prefetched;
-        let scan_limit = self.queue.len().min(PREFETCH_CHUNKS);
+        let prefetch_cap = if self.loaded.len() < 9 {
+            25
+        } else {
+            PREFETCH_CHUNKS
+        };
+        let scan_limit = self.queue.len().min(prefetch_cap);
         let mut any_newly_ready = false;
         if let Some(source) = self.source.clone() {
             if old_prefetched < scan_limit {
@@ -2896,7 +2903,8 @@ impl Player {
         use std::borrow::Cow;
         const FULL_BOX: [AABB; 1] = [AABB::new(0.0, 0.0, 0.0, 1.0, 1.0, 1.0)];
         let source = self.source.as_ref()?;
-        let eye = Vec3::new(self.pos[0], self.pos[1] + 1.62, self.pos[2]);
+        let eye_height = if self.sneaking { 1.27 } else { 1.62 };
+        let eye = Vec3::new(self.pos[0], self.pos[1] + eye_height, self.pos[2]);
         let look = look_from_yaw_pitch(self.yaw, self.pitch);
         let distance = if self.gamemode == 1 { 5.0 } else { 4.5 };
         // Vanilla gives levers and buttons an outline shape; the generated block-state report
@@ -6212,7 +6220,7 @@ impl Player {
         while let Some(command) = commands.pop_front() {
             let location = match &command {
                 Command::Input(ServerboundPlay::PlayerAction(p))
-                    if p.status.0 == 0 || p.status.0 == 2 =>
+                    if p.status.0 == 0 || p.status.0 == 3 =>
                 {
                     Some(p.location)
                 }
@@ -7047,17 +7055,17 @@ impl Player {
                 Command::Input(msg) => msg,
             };
             match msg {
-                ServerboundPlay::PlayerAction(p) if matches!(p.status.0, 3..=6) => {
+                ServerboundPlay::PlayerAction(p) if matches!(p.status.0, 4..=7) => {
                     match p.status.0 {
-                        3 => {
+                        4 => {
                             self.drop_selected(true);
                             self.broadcast_equipment();
                         }
-                        4 => {
+                        5 => {
                             self.drop_selected(false);
                             self.broadcast_equipment();
                         }
-                        5 => self.release_use(),
+                        6 => self.release_use(),
                         _ => {
                             self.swap_hands();
                             self.broadcast_equipment();
@@ -7152,11 +7160,16 @@ impl Player {
                                         self.drop_creative_shulker(p.location, state);
                                     }
                                 } else if self.gamemode == 0 {
-                                    // Zero hardness breaks on the first hit (vanilla: destroy
-                                    // progress >= 1 on START), so no finish action follows.
+                                    // Zero hardness or 1-tick tool breaks finish on the first hit
+                                    // (vanilla: destroy progress >= 1 on START), so no STOP follows.
                                     let instant = u16::try_from(state).is_ok_and(|s| {
                                         usize::from(s) < ferrite_data::blocks::STATE_COUNT
-                                            && ferrite_data::block_props::get(s).hardness == 0.0
+                                            && (ferrite_data::block_props::get(s).hardness == 0.0
+                                                || super::interaction::break_ticks_with_tool(
+                                                    s,
+                                                    self.inventory.selected_item(),
+                                                )
+                                                .is_some_and(|t| t <= 1))
                                     });
                                     if instant {
                                         if self.plugin_allows(|plugins| {
@@ -7182,8 +7195,9 @@ impl Player {
                                 }
                             }
                         }
-                        1 => self.breaking = None,
-                        2 => {
+                        1 => {}
+                        2 => self.breaking = None,
+                        3 => {
                             if let Some((location, state, elapsed)) = self.breaking.take()
                                 && location == p.location
                                 && self.hit(pos).is_some()
@@ -7196,7 +7210,7 @@ impl Player {
                                             self.inventory.selected_item(),
                                         )
                                     })
-                                    .is_some_and(|ticks| elapsed >= ticks)
+                                    .is_some_and(|ticks| elapsed.saturating_add(2) >= ticks)
                                 && self.plugin_allows(|plugins| {
                                     plugins.block_broken(
                                         self.uuid,
@@ -10351,11 +10365,20 @@ impl Region {
                 state.seed,
             )
         };
-        // Natural spawning only runs on entity-ticking chunks.
+        // Natural spawning only runs on entity-ticking chunks within 128 blocks of a player
+        // (vanilla `ChunkMap.anyPlayerCloseEnoughForSpawning`), so large simulation distances do
+        // not inflate `spawnable_chunks` and the global mob cap.
         let spawn_chunks: Vec<(i32, i32)> = self
             .held_chunks
             .keys()
-            .filter(|chunk| self.ticking.entity_ticking(**chunk))
+            .filter(|chunk| {
+                self.ticking.entity_ticking(**chunk)
+                    && positions.iter().any(|p| {
+                        let dx = p.x - f64::from(chunk.0 * 16 + 8);
+                        let dz = p.z - f64::from(chunk.1 * 16 + 8);
+                        dx * dx + dz * dz < 128.0 * 128.0
+                    })
+            })
             .map(|chunk| (chunk.0, chunk.1))
             .collect();
         let held: HashSet<ChunkPos> = self.held_chunks.keys().copied().collect();
@@ -16202,14 +16225,16 @@ impl Region {
                             (fire_aspect * 80).min(u16::MAX as i32) as u16,
                         );
                     }
-                    if knockback_level > 0 {
-                        let dx = target.x - feet.x;
-                        let dz = target.z - feet.z;
-                        let len = (dx * dx + dz * dz).sqrt().max(1.0e-4);
-                        let mut vel = self.entities.vel(key).unwrap_or_default();
-                        vel.x += dx / len * 0.5 * f64::from(knockback_level);
-                        vel.z += dz / len * 0.5 * f64::from(knockback_level);
-                        self.entities.set_vel(key, vel);
+                    let extra_knockback =
+                        knockback_level + i32::from(attacker_sprinting && strength > 0.9);
+                    if extra_knockback > 0 {
+                        mob::knockback_with(
+                            &mut self.entities,
+                            key,
+                            feet,
+                            0.5 * f64::from(extra_knockback),
+                            0.0,
+                        );
                     }
                     if bane_level > 0 && mob_kind.is_some_and(mob::MobKind::is_arthropod) {
                         let slow_ticks = 20 + bane_level * 10;
@@ -16415,7 +16440,8 @@ impl Region {
                 }
             }
             for (victim_uuid, pvp_dmg, fire_lvl, kb_lvl) in pvp_hits {
-                let kb = 0.4 + 0.5 * f64::from(kb_lvl);
+                let kb =
+                    0.4 + 0.5 * f64::from(kb_lvl + i32::from(attacker_sprinting && strength > 0.9));
                 let is_axe = stack.name().is_some_and(|n| n.ends_with("_axe"));
                 if is_axe
                     && let Some(victim) = self.players.get_mut(&victim_uuid)
@@ -20838,6 +20864,7 @@ impl Region {
                     particle_id: VarInt(particle),
                     sound_name: "minecraft:entity.generic.explode".to_owned(),
                     sound_range: None,
+                    play_sound: true,
                 },
             );
         }
@@ -24007,7 +24034,9 @@ impl SpawnEnv for RegionSpawnEnv<'_> {
 
     fn sky_light(&self, x: i32, y: i32, z: i32) -> u8 {
         match self.blocks.source.and_then(|s| s.sky_and_block(x, y, z)) {
-            Some((sky, _)) => sky.saturating_sub(self.sky_darken),
+            // Vanilla `Monster.isDarkEnoughToSpawn` checks raw `LightLayer.SKY` (0..=15),
+            // not the time-of-day darkened sky light.
+            Some((sky, _)) => sky,
             None => SpawnEnv::light(self, x, y, z),
         }
     }

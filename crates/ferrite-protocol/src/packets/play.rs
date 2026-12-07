@@ -3541,6 +3541,7 @@ pub struct ClientboundExplode {
     pub particle_id: VarInt,
     pub sound_name: String,
     pub sound_range: Option<f32>,
+    pub play_sound: bool,
 }
 
 impl Encode for ClientboundExplode {
@@ -3566,6 +3567,7 @@ impl Encode for ClientboundExplode {
         self.sound_range.encode(out);
         // WeightedList<ExplosionParticleInfo>: empty list (0 entries).
         VarInt(0).encode(out);
+        self.play_sound.encode(out);
     }
 }
 
@@ -3589,6 +3591,7 @@ impl Decode for ClientboundExplode {
         let sound_name = String::decode(buf)?;
         let sound_range = Option::<f32>::decode(buf)?;
         let _block_particles = VarInt::decode(buf)?.0;
+        let play_sound = bool::decode(buf)?;
         Ok(Self {
             x,
             y,
@@ -3599,6 +3602,7 @@ impl Decode for ClientboundExplode {
             particle_id,
             sound_name,
             sound_range,
+            play_sound,
         })
     }
 }
@@ -4598,6 +4602,7 @@ mod refusal_tests {
                 particle_id: VarInt(22),
                 sound_name: "minecraft:entity.generic.explode".into(),
                 sound_range: None,
+                play_sound: true,
             },
             ClientboundExplode
         );

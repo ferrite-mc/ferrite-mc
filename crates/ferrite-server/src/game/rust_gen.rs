@@ -4812,15 +4812,30 @@ impl ChunkGenerator for RustGenerator {
 
         let mut blocks = vec![([x, y - 1, z], dirt)];
         if two_by_two {
+            for (dx, dz) in [(1, 0), (0, 1), (1, 1)] {
+                blocks.push(([x + dx, y - 1, z + dz], dirt));
+            }
             for dy in 0..trunk_height {
                 for (dx, dz) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
                     blocks.push(([x + dx, y + dy, z + dz], log));
                 }
             }
-            for dy in (trunk_height - 2)..=trunk_height {
-                for dx in -1..=2 {
-                    for dz in -1..=2 {
+            // Vanilla 2x2 canopy: two wide lower layers (radius 2 around 2x2 = 6x6 with trimmed
+            // corners) and two narrower upper layers (radius 1 around 2x2 = 4x4, top without corners).
+            for (dy, radius, skip_corners) in [
+                (trunk_height - 2, 2i32, true),
+                (trunk_height - 1, 2, true),
+                (trunk_height, 1, false),
+                (trunk_height + 1, 1, true),
+            ] {
+                for dx in -radius..=(radius + 1) {
+                    for dz in -radius..=(radius + 1) {
                         if dy < trunk_height && (dx == 0 || dx == 1) && (dz == 0 || dz == 1) {
+                            continue;
+                        }
+                        let adx = dx.abs().min((dx - 1).abs());
+                        let adz = dz.abs().min((dz - 1).abs());
+                        if skip_corners && adx == radius && adz == radius {
                             continue;
                         }
                         blocks.push(([x + dx, y + dy, z + dz], leaves));
@@ -4831,13 +4846,24 @@ impl ChunkGenerator for RustGenerator {
             for dy in 0..trunk_height {
                 blocks.push(([x, y + dy, z], log));
             }
-            for dx in -1..=1 {
-                for dz in -1..=1 {
-                    if (dx, dz) != (0, 0) {
-                        blocks.push(([x + dx, y + trunk_height - 2, z + dz], leaves));
-                        blocks.push(([x + dx, y + trunk_height - 1, z + dz], leaves));
+            // Vanilla `BlobFoliagePlacer` shape (radius 2, height 3): two 5x5 lower layers
+            // (trimmed corners) plus a 3x3 upper layer and a 3x3 cross cap.
+            for (dy, radius, skip_corners) in [
+                (trunk_height - 2, 2i32, true),
+                (trunk_height - 1, 2, true),
+                (trunk_height, 1, false),
+                (trunk_height + 1, 1, true),
+            ] {
+                for dx in -radius..=radius {
+                    for dz in -radius..=radius {
+                        if dy < trunk_height && dx == 0 && dz == 0 {
+                            continue;
+                        }
+                        if skip_corners && dx.abs() == radius && dz.abs() == radius {
+                            continue;
+                        }
+                        blocks.push(([x + dx, y + dy, z + dz], leaves));
                     }
-                    blocks.push(([x + dx, y + trunk_height, z + dz], leaves));
                 }
             }
         }

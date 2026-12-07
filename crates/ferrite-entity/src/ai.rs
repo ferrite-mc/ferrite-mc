@@ -4220,9 +4220,14 @@ pub fn tick_full_with_scratch(
                                     lead_pos.y - start.y,
                                     lead_pos.z - start.z,
                                 );
-                                if in_water && panic == 0 && dx * dx + dy * dy + dz * dz > 121.0 {
+                                let swim_yaw = yaw_towards(dx, dz);
+                                if in_water
+                                    && panic == 0
+                                    && dx * dx + dy * dy + dz * dz > 121.0
+                                    && ahead_is_water_safe(blocks, start, swim_yaw)
+                                {
                                     directed = true;
-                                    walking = Some(yaw_towards(dx, dz));
+                                    walking = Some(swim_yaw);
                                     speed = 1.0;
                                     flying_to = Some(lead_pos.y);
                                 }
@@ -4548,9 +4553,31 @@ pub fn tick_full_with_scratch(
                     walking = follow_path_with(store, key, blocks, start, target, &path_opts)
                         .or_else(|| Some(yaw_towards(target.x - start.x, target.z - start.z)));
                 } else if let Some(from) = panic_from {
-                    walking = Some(yaw_towards(start.x - from.x, start.z - from.z));
+                    let flee_yaw = yaw_towards(start.x - from.x, start.z - from.z);
+                    if flags.has(Flags::HORIZONTAL_COLLISION)
+                        && ahead_is_wall(blocks, start, flee_yaw)
+                    {
+                        let alt = pick_dry_wander_yaw(blocks, start, in_water, rng);
+                        if let Some(state) = mob::state_mut(store, key) {
+                            state.panic_from = None;
+                            state.wander_yaw = alt;
+                        }
+                        walking = Some(alt);
+                    } else {
+                        walking = Some(flee_yaw);
+                    }
                 } else {
-                    walking = Some(wander_yaw);
+                    if flags.has(Flags::HORIZONTAL_COLLISION)
+                        && ahead_is_wall(blocks, start, wander_yaw)
+                    {
+                        let alt = pick_dry_wander_yaw(blocks, start, in_water, rng);
+                        if let Some(state) = mob::state_mut(store, key) {
+                            state.wander_yaw = alt;
+                        }
+                        walking = Some(alt);
+                    } else {
+                        walking = Some(wander_yaw);
+                    }
                 }
                 speed = panic_speed(kind);
             } else if kind == MobKind::Turtle {
@@ -4921,18 +4948,37 @@ pub fn tick_full_with_scratch(
             }
         }
 
-        // `WaterAvoidingRandomStrollGoal` picks a new interval now and then when idle (both
-        // passive animals and idle hostile monsters).
-        // Shulkers have no stroll goal: they stay on their block.
-        if !directed && kind != MobKind::Shulker && panic_of(store, key) == 0 {
+        // `WaterAvoidingRandomStrollGoal` / `RandomSwimmingGoal`: fish only swim while in water
+        // and never walk across dry land; shulkers stay on their block.
+        let is_fish = matches!(
+            kind,
+            MobKind::Cod
+                | MobKind::Salmon
+                | MobKind::TropicalFish
+                | MobKind::Pufferfish
+                | MobKind::Tadpole
+        );
+        if !directed
+            && kind != MobKind::Shulker
+            && panic_of(store, key) == 0
+            && (!is_fish || in_water)
+        {
             let wanting = mob::state(store, key).is_some_and(|state| state.moving);
             let timer = mob::state(store, key).map_or(0, |state| state.wander_timer);
             if timer == 0 {
                 let (moving, yaw, length) = if wanting {
                     (false, 0.0, 20 + rng.next_int(40) as u32)
                 } else if rng.next_int(60) == 0 {
-                    let yaw = pick_dry_wander_yaw(blocks, start, in_water, rng);
-                    (true, yaw, 40 + rng.next_int(80) as u32)
+                    if is_fish {
+                        if let Some(yaw) = pick_fish_swim_yaw(blocks, start, rng) {
+                            (true, yaw, 40 + rng.next_int(80) as u32)
+                        } else {
+                            (false, 0.0, 20)
+                        }
+                    } else {
+                        let yaw = pick_dry_wander_yaw(blocks, start, in_water, rng);
+                        (true, yaw, 40 + rng.next_int(80) as u32)
+                    }
                 } else {
                     (false, 0.0, 0)
                 };
@@ -4946,7 +4992,10 @@ pub fn tick_full_with_scratch(
             }
             if wanting {
                 let yaw = mob::state(store, key).map_or(0.0, |state| state.wander_yaw);
-                if !in_water && ahead_is_fluid(blocks, start, yaw) {
+                if (is_fish && !ahead_is_water_safe(blocks, start, yaw))
+                    || (!in_water && ahead_is_fluid(blocks, start, yaw))
+                    || (flags.has(Flags::HORIZONTAL_COLLISION) && ahead_is_wall(blocks, start, yaw))
+                {
                     walking = None;
                     if let Some(state) = mob::state_mut(store, key) {
                         state.moving = false;
@@ -5296,7 +5345,23 @@ fn panic_of(store: &EntityStore, key: crate::EntityKey) -> u16 {
 }
 
 fn has_float_goal(kind: MobKind) -> bool {
-    !(kind.is_zombie_like() || kind.is_skeleton_like() || kind == MobKind::IronGolem)
+    !(kind.is_zombie_like()
+        || kind.is_skeleton_like()
+        || matches!(
+            kind,
+            MobKind::IronGolem
+                | MobKind::Cod
+                | MobKind::Salmon
+                | MobKind::TropicalFish
+                | MobKind::Pufferfish
+                | MobKind::Tadpole
+                | MobKind::Squid
+                | MobKind::GlowSquid
+                | MobKind::Dolphin
+                | MobKind::Axolotl
+                | MobKind::Guardian
+                | MobKind::ElderGuardian
+        ))
 }
 
 /// `PanicGoal` (and the per-mob variants) speed modifier, from `registerGoals` of 26.3.
@@ -6296,6 +6361,61 @@ fn ahead_is_fluid(blocks: &impl BlockGetter, pos: Vec3, yaw: f32) -> bool {
     false
 }
 
+fn ahead_is_wall(blocks: &impl BlockGetter, pos: Vec3, yaw: f32) -> bool {
+    let (sin, cos) = f64::from(yaw).to_radians().sin_cos();
+    let x = (pos.x - sin * 0.9).floor() as i32;
+    let z = (pos.z + cos * 0.9).floor() as i32;
+    let y = pos.y.floor() as i32;
+    blocks
+        .block_state(x, y + 1, z)
+        .filter(|s| usize::from(*s) < ferrite_data::blocks::STATE_COUNT)
+        .is_some_and(|s| !ferrite_data::block_props::collision_shape(s).is_empty())
+}
+
+fn ahead_is_water_safe(blocks: &impl BlockGetter, pos: Vec3, yaw: f32) -> bool {
+    let (sin, cos) = f64::from(yaw).to_radians().sin_cos();
+    let y = pos.y.floor() as i32;
+    for step in [1.0, 2.0] {
+        let x = (pos.x - sin * step).floor() as i32;
+        let z = (pos.z + cos * step).floor() as i32;
+        let solid_at_y = blocks
+            .block_state(x, y, z)
+            .filter(|s| usize::from(*s) < ferrite_data::blocks::STATE_COUNT)
+            .is_some_and(|s| !ferrite_data::block_props::collision_shape(s).is_empty());
+        if solid_at_y {
+            return false;
+        }
+        let has_fluid = [y, y - 1].into_iter().any(|probe_y| {
+            blocks
+                .block_state(x, probe_y, z)
+                .filter(|s| usize::from(*s) < ferrite_data::blocks::STATE_COUNT)
+                .is_some_and(|s| ferrite_data::block_props::get(s).fluid.is_some())
+        });
+        if !has_fluid {
+            return false;
+        }
+    }
+    true
+}
+
+fn pick_fish_swim_yaw(blocks: &impl BlockGetter, start: Vec3, rng: &mut Rng) -> Option<f32> {
+    for _ in 0..8 {
+        let candidate = rng.next_f32() * 360.0;
+        if ahead_is_water_safe(blocks, start, candidate) && !ahead_is_wall(blocks, start, candidate)
+        {
+            return Some(candidate);
+        }
+    }
+    for i in 0..16 {
+        let candidate = (i as f32) * 22.5;
+        if ahead_is_water_safe(blocks, start, candidate) && !ahead_is_wall(blocks, start, candidate)
+        {
+            return Some(candidate);
+        }
+    }
+    None
+}
+
 fn pick_dry_wander_yaw(
     blocks: &impl BlockGetter,
     start: Vec3,
@@ -6303,12 +6423,15 @@ fn pick_dry_wander_yaw(
     rng: &mut Rng,
 ) -> f32 {
     let first = rng.next_f32() * 360.0;
-    if in_water || !ahead_is_fluid(blocks, start, first) {
+    let bad = |yaw: f32| {
+        (!in_water && ahead_is_fluid(blocks, start, yaw)) || ahead_is_wall(blocks, start, yaw)
+    };
+    if !bad(first) {
         return first;
     }
     for _ in 0..7 {
         let candidate = rng.next_f32() * 360.0;
-        if !ahead_is_fluid(blocks, start, candidate) {
+        if !bad(candidate) {
             return candidate;
         }
     }

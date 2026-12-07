@@ -1174,7 +1174,7 @@ async fn survival_break_requires_elapsed_ticks() {
     })
     .await;
     bot.send(&PlayerAction {
-        status: VarInt(2),
+        status: VarInt(3),
         location,
         face: 1,
         sequence: VarInt(2),
@@ -1193,7 +1193,7 @@ async fn survival_break_requires_elapsed_ticks() {
     bot.until(4).await;
     tokio::time::sleep(std::time::Duration::from_secs(2)).await;
     bot.send(&PlayerAction {
-        status: VarInt(2),
+        status: VarInt(3),
         location,
         face: 1,
         sequence: VarInt(4),
@@ -2864,7 +2864,7 @@ async fn survival_break_drops_an_item_that_falls_and_is_picked_up() {
     tokio::time::sleep(std::time::Duration::from_secs(2)).await;
     miner
         .send(&PlayerAction {
-            status: VarInt(2),
+            status: VarInt(3),
             location,
             face: 1,
             sequence: VarInt(2),
@@ -3612,7 +3612,7 @@ async fn survival_inventory_clicks_drops_and_hotbar_swaps() {
     );
     // Q drops one from the selected slot, Ctrl+Q the rest; both become item entities.
     bot.send(&SetHeldItem { slot: 0 }).await;
-    for status in [4, 3] {
+    for status in [5, 4] {
         bot.send(&PlayerAction {
             status: VarInt(status),
             location: 0,
@@ -3642,7 +3642,7 @@ async fn survival_inventory_clicks_drops_and_hotbar_swaps() {
     // F swaps the main hand with the offhand.
     bot.send(&SetHeldItem { slot: 2 }).await;
     bot.send(&PlayerAction {
-        status: VarInt(6),
+        status: VarInt(7),
         location: 0,
         face: 0,
         sequence: VarInt(0),
@@ -5823,7 +5823,7 @@ async fn milk_bucket_early_release_keeps_effects_and_item_with_bot() {
     .await;
     tokio::time::sleep(std::time::Duration::from_millis(300)).await;
     bot.send(&PlayerAction {
-        status: VarInt(5),
+        status: VarInt(6),
         location: 0,
         face: 0,
         sequence: VarInt(2),

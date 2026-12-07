@@ -222,7 +222,7 @@ impl Default for ServerConfig {
             writer_offload_bytes: WRITER_OFFLOAD_THRESHOLD_BYTES,
             batch_linger: Duration::from_millis(2),
             view_distance: 10,
-            send_queue_bytes: 2 * 1024 * 1024,
+            send_queue_bytes: 8 * 1024 * 1024,
             socket_send_buffer_bytes: None,
             write_timeout: std::time::Duration::from_secs(30),
             keepalive_timeout: DEFAULT_KEEPALIVE_TIMEOUT,
