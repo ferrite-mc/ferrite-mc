@@ -1,16 +1,19 @@
 # Performance benchmark reports
 
-> **Latest release rerun: [`v1.1.4/README.md`](v1.1.4/README.md).** 13 bot scenarios, worldgen,
-> SLP and storage on the 1.1.4 tag: 800 bots view 10 at `30.63 / 54.50 ms`, 1,000 bots view 2 at
-> `9.21 / 30.23 ms` with `1,385.1 MiB` peak RSS, worldgen `81.8 ch/s` at 12T and SLP `10,937.0 req/s`
-> pipelined. The host load moved `4.12 → 17.26`; this was not a matched-load A/B, so the deltas are
-> reported as shared-host measurements, not speedups. The tick result is mixed; peak RSS fell at
-> 800 view 10 but rose at 1,000 bots. Raw logs and `metrics.json` are committed next to the report, and twelve
-> embedded charts cover the full latency matrix, resources, 1.1.3 deltas, tick stages, storage,
-> worldgen, cross-server and the nine-release progression.
+> **Latest release rerun: [`v1.2.0/README.md`](v1.2.0/README.md).** 13 bot scenarios, worldgen,
+> SLP and storage: 800 bots view 10 at `30.25 / 54.01 ms`, 1,000 bots view 2 at
+> `8.90 / 26.73 ms` with `1,327.8 MiB` peak RSS, worldgen `81.8 ch/s` at 12T and SLP
+> `10,937.0 req/s` pipelined. The host load moved `5.50 → 13.35`; this was not a matched-load A/B.
+> The headline extremal loads improved (800 view 10 average and p99, 1,000 p99 by 11.6%, 800 view 6
+> average by 4.8%), while 400 view 6 average and 800-still p99 moved up. Raw logs and `metrics.json`
+> are committed next to the report, and embedded charts cover the full latency matrix, resources,
+> 1.1.4 deltas, tick stages, storage, worldgen, cross-server and the release progression.
 >
-> **Previous release rerun: [`v1.1.3/README.md`](v1.1.3/README.md).** 13 scenarios, the full
-> extreme-load, worldgen, SLP and storage rerun; use it for the v1.1.3 → v1.1.4 comparison.
+> **Previous release rerun: [`v1.1.4/README.md`](v1.1.4/README.md).** Use it for the
+> v1.1.4 → v1.2.0 comparison.
+>
+> **Earlier release rerun: [`v1.1.3/README.md`](v1.1.3/README.md).** 13 scenarios, the full
+> extreme-load, worldgen, SLP and storage rerun.
 > **Earlier:** [`v1.1.2/README.md`](v1.1.2/README.md), [`v1.1.1/README.md`](v1.1.1/README.md) and
 > [`v1.1.0/README.md`](v1.1.0/README.md).
 >
@@ -18,7 +21,7 @@
 > the [locator-bar A/B](2026-12-07/README.md), [`2026-12-06`](2026-12-06/README.md) and
 > [`2026-12-06-extreme`](2026-12-06-extreme/README.md), and the original
 > [2026-12-01 five-way snapshot](2026-12-01/README.md). They are retained as archives; the
-> current numbers are the v1.1.4 matrix above.
+> current numbers are the v1.2.0 matrix above.
 
 Machine: Linux 7.0 x86_64, Intel Xeon Platinum 8358 (12 logical CPUs), 62 GiB RAM.
 Server and bots share one process (`examples/bots.rs`), so CPU and RSS include the 800 bot

@@ -284,6 +284,12 @@ struct TickInput {
     encode_scratch: Vec<u8>,
     /// Fallback pre-encoded movement packets when `shared_encoder` is `None` (unit tests).
     shared_moves: Vec<Vec<Outbound>>,
+    /// All moved targets' wire frames concatenated in target order. When every player is within
+    /// tracking range of every other player, a static observer can receive this run as one
+    /// message instead of walking every target and copying each frame into its own buffer.
+    all_moves: Vec<u8>,
+    /// Every pair of players is in the same world and within the 48-block tracking radius.
+    all_pairs_in_range: bool,
 }
 
 #[derive(Default)]
@@ -546,6 +552,22 @@ fn run_tracking_chunk(
         let observer_outbound = input.senders[observer.slot as usize]
             .as_ref()
             .expect("active observer slot has outbound sender");
+        // Dense-cluster fast path: when every pair is already within tracking range and this
+        // observer knows every other player, no target can enter or leave. A static observer
+        // can consume the shared movement run as-is instead of walking all targets and copying
+        // each frame into its own buffer. At 800 bots this turns ~640 observers x 800 targets
+        // into 640 channel sends.
+        if !observer_dirty
+            && input.all_pairs_in_range
+            && input.hidden.is_empty()
+            && has_framed
+            && seen.count + 1 == n_players
+        {
+            if !input.all_moves.is_empty() {
+                let _ = observer_outbound.send(Outbound::FramedBytes(input.all_moves.clone()));
+            }
+            continue;
+        }
         let mut framed_buf = std::mem::take(&mut scratch.framed_buf);
         framed_buf.clear();
         let mut run_start = 0usize;
@@ -1578,6 +1600,28 @@ impl GlobalRegion {
                 input.slot_to_ti[p.slot as usize] = i as u32;
             }
             input.full_scan = self.hidden_dirty || self.last_pose_count != input.players.len();
+            let mut min = [f64::INFINITY; 3];
+            let mut max = [f64::NEG_INFINITY; 3];
+            let mut first_world = None;
+            input.all_pairs_in_range = true;
+            for p in &input.players {
+                let pos = [p.pos[0], p.pos[1], p.pos[2]];
+                for axis in 0..3 {
+                    min[axis] = min[axis].min(pos[axis]);
+                    max[axis] = max[axis].max(pos[axis]);
+                }
+                match first_world {
+                    Some(world) if world != p.world_id => input.all_pairs_in_range = false,
+                    None => first_world = Some(p.world_id),
+                    _ => {}
+                }
+            }
+            input.all_pairs_in_range &= min
+                .iter()
+                .zip(max.iter())
+                .map(|(lo, hi)| (hi - lo) * (hi - lo))
+                .sum::<f64>()
+                <= 48.0 * 48.0;
             input.hidden.clear();
             if !self.hidden.is_empty() {
                 input.hidden.extend(self.hidden.iter().copied());
@@ -1629,6 +1673,21 @@ impl GlobalRegion {
                         } else {
                             movement_packets(&mut input.shared_moves[i], None, p, &last.pose);
                         }
+                    }
+                }
+            }
+            input.all_moves.clear();
+            if input.all_pairs_in_range {
+                let TickInput {
+                    framed_moves_buf,
+                    framed_moves,
+                    all_moves,
+                    ..
+                } = &mut *input;
+                for &(start, len) in framed_moves.iter() {
+                    if len != 0 {
+                        let start = start as usize;
+                        all_moves.extend_from_slice(&framed_moves_buf[start..start + len as usize]);
                     }
                 }
             }
@@ -2037,6 +2096,39 @@ mod tests {
         g.players.get_mut(&Uuid::from_u128(2)).unwrap().pos = [2.5, 64.0, 0.5];
         g.tick();
         assert_eq!(g.tracking_passes, passes + 1);
+    }
+
+    #[test]
+    fn dense_static_observers_share_one_movement_run() {
+        let mut g = GlobalRegion::default();
+        g.set_shared_compression(None, 6, false);
+        let (a, mut ar) = OutboundSender::channel(1 << 20);
+        let (b, _br) = OutboundSender::channel(1 << 20);
+        let (c, _cr) = OutboundSender::channel(1 << 20);
+        let mut pa = GlobalPlayer::new(Uuid::from_u128(1), 1, "A".into(), vec![], a, false, 1, 0);
+        pa.pos = [0.5, 64.0, 0.5];
+        let mut pb = GlobalPlayer::new(Uuid::from_u128(2), 2, "B".into(), vec![], b, false, 1, 0);
+        pb.pos = [1.5, 64.0, 0.5];
+        let mut pc = GlobalPlayer::new(Uuid::from_u128(3), 3, "C".into(), vec![], c, false, 1, 0);
+        pc.pos = [2.5, 64.0, 0.5];
+        g.join(pa);
+        g.join(pb);
+        g.join(pc);
+        g.tick();
+        while ar.try_recv().is_some() {}
+
+        g.players.get_mut(&Uuid::from_u128(2)).unwrap().pos = [3.0, 64.0, 0.5];
+        g.tick();
+
+        assert!(g.tick_input.all_pairs_in_range);
+        assert!(!g.tick_input.all_moves.is_empty());
+        let framed = std::iter::from_fn(|| ar.try_recv())
+            .filter(|msg| matches!(msg, Outbound::FramedBytes(_)))
+            .count();
+        assert_eq!(
+            framed, 1,
+            "a static observer in a fully connected cluster gets one shared run"
+        );
     }
 
     #[test]

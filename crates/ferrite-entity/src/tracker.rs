@@ -316,18 +316,25 @@ pub fn track_arc<S: std::hash::BuildHasher + Sync>(
 struct TrackerWorkItem {
     ctx: usize,
     run: unsafe fn(usize, &mut TrackScratch, &mut SingleBatchBuf),
+    job: u64,
 }
 
-struct TrackerPoolState {
-    pending: Vec<TrackerWorkItem>,
+struct TrackerJobState {
     done: Vec<SingleBatchBuf>,
-    recycled: Vec<SingleBatchBuf>,
     active: usize,
     panicked: bool,
 }
 
+struct TrackerPoolState {
+    pending: Vec<TrackerWorkItem>,
+    /// Jobs from concurrently ticking regions. Workers may interleave their tasks; each caller
+    /// waits only for its own job, so one region no longer blocks every other region from
+    /// parallel tracking.
+    jobs: FastMap<u64, TrackerJobState>,
+    recycled: Vec<SingleBatchBuf>,
+}
+
 struct TrackerPool {
-    run_guard: std::sync::Mutex<()>,
     state: std::sync::Arc<(
         std::sync::Mutex<TrackerPoolState>,
         std::sync::Condvar,
@@ -347,10 +354,8 @@ impl TrackerPool {
             let state = std::sync::Arc::new((
                 std::sync::Mutex::new(TrackerPoolState {
                     pending: Vec::with_capacity(max_workers),
-                    done: Vec::with_capacity(max_workers),
+                    jobs: FastMap::default(),
                     recycled: Vec::with_capacity(max_workers),
-                    active: 0,
-                    panicked: false,
                 }),
                 std::sync::Condvar::new(),
                 std::sync::Condvar::new(),
@@ -367,7 +372,9 @@ impl TrackerPool {
                                 let mut guard = lock.lock().unwrap_or_else(|e| e.into_inner());
                                 loop {
                                     if let Some(item) = guard.pending.pop() {
-                                        guard.active += 1;
+                                        if let Some(job) = guard.jobs.get_mut(&item.job) {
+                                            job.active += 1;
+                                        }
                                         let batch = guard
                                             .recycled
                                             .pop()
@@ -384,21 +391,22 @@ impl TrackerPool {
                                     unsafe { (item.run)(item.ctx, &mut scratch, &mut batch) };
                                 }));
                             let mut guard = lock.lock().unwrap_or_else(|e| e.into_inner());
-                            if res.is_err() {
-                                guard.panicked = true;
-                            }
-                            guard.done.push(batch);
-                            guard.active -= 1;
-                            if guard.pending.is_empty() && guard.active == 0 {
-                                done_cv.notify_one();
+                            if let Some(job) = guard.jobs.get_mut(&item.job) {
+                                if res.is_err() {
+                                    job.panicked = true;
+                                }
+                                job.done.push(batch);
+                                job.active -= 1;
+                                if job.active == 0 {
+                                    done_cv.notify_all();
+                                }
+                            } else {
+                                guard.recycled.push(batch);
                             }
                         }
                     });
             }
-            TrackerPool {
-                run_guard: std::sync::Mutex::new(()),
-                state,
-            }
+            TrackerPool { state }
         })
     }
 }
@@ -429,13 +437,7 @@ pub fn track_arc_batched<S: std::hash::BuildHasher + Sync>(
             .min(n_entities / 32)
             .max(1)
     };
-    let pool = if threads > 1 {
-        Some(TrackerPool::global())
-    } else {
-        None
-    };
-    let pool_guard = pool.and_then(|p| p.run_guard.try_lock().ok());
-    if threads <= 1 || pool_guard.is_none() {
+    if threads <= 1 {
         SINGLE_BATCH.with(|cell| {
             let mut batch = cell.borrow_mut();
             let (per_viewer, offline) = &mut *batch;
@@ -473,8 +475,7 @@ pub fn track_arc_batched<S: std::hash::BuildHasher + Sync>(
         });
         return;
     }
-    let pool = pool.unwrap();
-    let _guard = pool_guard.unwrap();
+    let pool = TrackerPool::global();
 
     struct SliceTask<'a, S> {
         pos: &'a [Vec3],
@@ -484,7 +485,7 @@ pub fn track_arc_batched<S: std::hash::BuildHasher + Sync>(
         len: usize,
         viewers: &'a [Viewer<'a, S>],
         grid: &'a ViewerGrid,
-        shared_vis: Option<&'a FastMap<(i32, i32), Vec<u64>>>,
+        shared_vis: Option<&'a SharedVis>,
     }
 
     unsafe fn run_task<S: std::hash::BuildHasher + Sync>(
@@ -530,30 +531,31 @@ pub fn track_arc_batched<S: std::hash::BuildHasher + Sync>(
     // worker threads do not repeat the same `v.chunks.contains(&chunk)` lookups 8x.
     SHARED_VIS.with(|vis_cell| {
         let mut vis_cache = vis_cell.borrow_mut();
-        let (chunk_vis, vis_pool) = &mut *vis_cache;
-        for (_, mut bits) in chunk_vis.drain() {
-            bits.clear();
-            vis_pool.push(bits);
-        }
+        let (vis, vis_pool) = &mut *vis_cache;
+        vis.clear(vis_pool);
         let vis_words = viewers.len().div_ceil(64);
         for &p in pos {
-            chunk_vis.entry(chunk_of(p)).or_insert_with(|| {
-                let mut words = vis_pool.pop().unwrap_or_default();
-                words.clear();
-                words.resize(vis_words, 0);
-                words
-            });
+            let chunk = chunk_of(p);
+            if vis.slots.contains_key(&chunk) {
+                continue;
+            }
+            let mut words = vis_pool.pop().unwrap_or_default();
+            words.clear();
+            words.resize(vis_words, 0);
+            vis.slots.insert(chunk, vis.bits.len());
+            vis.bits.push(words);
         }
         // Pick the cheaper direction: scan every viewer for each unique entity chunk, or walk
         // each viewer's loaded chunks once. The old form always did the former; 1,000 bots at
         // view 2 have far more viewer/chunk pairs than loaded chunks.
-        let unique_chunks = chunk_vis.len();
+        let unique_chunks = vis.bits.len();
         let loaded_total: usize = viewers.iter().map(|viewer| viewer.chunks.len()).sum();
         if unique_chunks.saturating_mul(viewers.len()) <= loaded_total {
-            for (chunk, bits) in chunk_vis.iter_mut() {
+            let SharedVis { slots, bits } = &mut *vis;
+            for (chunk, &slot) in slots.iter() {
                 for (vi, viewer) in viewers.iter().enumerate() {
                     if viewer.chunks.contains(chunk) {
-                        bits[vi >> 6] |= 1u64 << (vi & 63);
+                        bits[slot][vi >> 6] |= 1u64 << (vi & 63);
                     }
                 }
             }
@@ -562,13 +564,13 @@ pub fn track_arc_batched<S: std::hash::BuildHasher + Sync>(
                 let bit = 1u64 << (vi & 63);
                 let word = vi >> 6;
                 for &chunk in viewer.chunks {
-                    if let Some(bits) = chunk_vis.get_mut(&chunk) {
-                        bits[word] |= bit;
+                    if let Some(bits) = vis.slots.get(&chunk) {
+                        vis.bits[*bits][word] |= bit;
                     }
                 }
             }
         }
-        let shared_vis_ref: &FastMap<(i32, i32), Vec<u64>> = chunk_vis;
+        let shared_vis_ref: &SharedVis = vis;
 
         let chunk_len = n_entities.div_ceil(threads);
         let mut chunks: Vec<_> = pos
@@ -592,15 +594,24 @@ pub fn track_arc_batched<S: std::hash::BuildHasher + Sync>(
             })
             .collect();
 
+        static NEXT_JOB: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        let job = NEXT_JOB.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let (lock, work_cv, done_cv) = &*pool.state;
         {
             let mut st = lock.lock().unwrap_or_else(|e| e.into_inner());
-            st.done.clear();
-            st.panicked = false;
+            st.jobs.insert(
+                job,
+                TrackerJobState {
+                    done: Vec::with_capacity(tasks.len()),
+                    active: 0,
+                    panicked: false,
+                },
+            );
             for task in &tasks {
                 st.pending.push(TrackerWorkItem {
                     ctx: (task as *const SliceTask<'_, S>) as usize,
                     run: run_task::<S>,
+                    job,
                 });
             }
             for _ in 0..tasks.len() {
@@ -641,21 +652,23 @@ pub fn track_arc_batched<S: std::hash::BuildHasher + Sync>(
                 );
             });
 
-            // Wait for all workers before `tasks` (and borrowed slices) go out of scope.
+            // Wait for this job only: other regions' jobs may still be running.
             let mut completed = {
                 let mut st = lock.lock().unwrap_or_else(|e| e.into_inner());
-                while !st.pending.is_empty() || st.active > 0 {
+                loop {
+                    let finished = st.jobs.get(&job).is_some_and(|state| state.active == 0)
+                        && !st.pending.iter().any(|item| item.job == job);
+                    if finished {
+                        break;
+                    }
                     st = done_cv.wait(st).unwrap_or_else(|e| e.into_inner());
                 }
-                let panicked = st.panicked;
-                let done = std::mem::take(&mut st.done);
-                if panicked {
-                    for b in done {
-                        st.recycled.push(b);
-                    }
+                let mut state = st.jobs.remove(&job).expect("tracking job state");
+                if state.panicked {
+                    st.recycled.extend(state.done);
                     panic!("tracker worker panicked");
                 }
-                done
+                std::mem::take(&mut state.done)
             };
             for (w_per_viewer, w_offline) in &mut completed {
                 for (vi, pkts) in w_per_viewer.iter_mut().take(viewers.len()).enumerate() {
@@ -882,7 +895,32 @@ struct TrackScratch {
 }
 
 type SingleBatchBuf = (Vec<Vec<Arc<[u8]>>>, Vec<(ViewerKey, Arc<[u8]>)>);
-type SharedVisCache = (FastMap<(i32, i32), Vec<u64>>, Vec<Vec<u64>>);
+
+/// Per-entity-chunk viewer bitsets, built once per region tick and shared by the tracker
+/// workers instead of each worker repeating the same viewer/chunk membership tests.
+#[derive(Default)]
+struct SharedVis {
+    slots: FastMap<(i32, i32), usize>,
+    bits: Vec<Vec<u64>>,
+}
+
+impl SharedVis {
+    fn clear(&mut self, pool: &mut Vec<Vec<u64>>) {
+        for mut bits in self.bits.drain(..) {
+            bits.clear();
+            pool.push(bits);
+        }
+        self.slots.clear();
+    }
+
+    fn get(&self, chunk: &(i32, i32)) -> Option<&[u64]> {
+        self.slots
+            .get(chunk)
+            .map(|slot| self.bits[*slot].as_slice())
+    }
+}
+
+type SharedVisCache = (SharedVis, Vec<Vec<u64>>);
 
 thread_local! {
     static TRACK_SCRATCH: std::cell::RefCell<TrackScratch> =
@@ -890,7 +928,7 @@ thread_local! {
     static SINGLE_BATCH: std::cell::RefCell<SingleBatchBuf> =
         const { std::cell::RefCell::new((Vec::new(), Vec::new())) };
     static SHARED_VIS: std::cell::RefCell<SharedVisCache> =
-        std::cell::RefCell::new((FastMap::default(), Vec::new()));
+        std::cell::RefCell::new((SharedVis::default(), Vec::new()));
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -927,7 +965,7 @@ fn track_slice_with<S: std::hash::BuildHasher>(
     data_slice: &mut [crate::store::EntityData],
     viewers: &[Viewer<'_, S>],
     grid: &ViewerGrid,
-    shared_vis: Option<&FastMap<(i32, i32), Vec<u64>>>,
+    shared_vis: Option<&SharedVis>,
     scratch: &mut TrackScratch,
     emit: &mut impl FnMut(Option<usize>, ViewerKey, &Arc<[u8]>),
 ) {
@@ -1031,7 +1069,7 @@ fn track_slice_with<S: std::hash::BuildHasher>(
         let mut pairing_packets: Option<Vec<Arc<[u8]>>> = None;
         let mut remove_packet: Option<Arc<[u8]>> = None;
         let vis_bits: Option<&[u64]> = if let Some(shared) = shared_vis {
-            shared.get(&chunk).map(Vec::as_slice)
+            shared.get(&chunk)
         } else if n_viewers >= GRID_MIN_VIEWERS {
             let bits = chunk_vis.entry(chunk).or_insert_with(|| {
                 let mut words = vis_pool.pop().unwrap_or_default();

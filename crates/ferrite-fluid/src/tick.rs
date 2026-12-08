@@ -67,11 +67,6 @@ fn direction(from: Position, to: Position) -> Direction {
 fn block(w: &impl FluidWorld, p: Position) -> u32 {
     w.block(p.0, p.1, p.2)
 }
-fn is_source_water(state: u32) -> bool {
-    let fluid = fluid_state(state);
-    fluid.kind == FluidKind::Water && fluid.source && crate::is_liquid_block(state)
-}
-
 /// A tick-ordered queue; duplicate positions retain the first due tick.
 /// [PATCH NOTE: FLUID-TIMING-WHEEL] 64-slot fixed timing wheel handles >99% of water (5t)
 /// and lava (30t) ticks in O(1) without BinaryHeap sift-up/sift-down; ticks >=64 ahead overflow
@@ -355,10 +350,7 @@ impl FluidTicks {
         // pure overhead.
         if current.source
             && current.kind == FluidKind::Water
-            && offset(pos, (0, -1, 0)).is_some_and(|below| is_source_water(block(world, below)))
-            && SIDES
-                .iter()
-                .all(|&d| offset(pos, d).is_some_and(|n| is_source_water(block(world, n))))
+            && world.is_stable_source_water(pos.0, pos.1, pos.2)
         {
             return;
         }

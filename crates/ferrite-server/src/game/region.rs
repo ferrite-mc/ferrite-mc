@@ -11806,7 +11806,10 @@ impl Region {
     }
     /// Shows the living dragon's health to every player of the dimension as a boss bar, keeps
     /// it current and takes it away when the dragon is gone (vanilla `EnderDragon.bossEvent`).
-    fn update_dragon_bar(&mut self) {
+    fn update_dragon_bar(&mut self, present: bool) {
+        if !present && self.dragon_bars.is_empty() {
+            return;
+        }
         let dragon = self.entities.keys().iter().find_map(|&key| {
             let data = self.entities.data(key)?;
             let mob = data.mob?;
@@ -11878,7 +11881,10 @@ impl Region {
     /// Shows the nearest living Wither's health within 64 blocks to each player as a purple boss
     /// bar (`WitherBoss.bossEvent`), updates progress, and removes it when the Wither dies or
     /// leaves tracking range.
-    fn update_wither_bar(&mut self) {
+    fn update_wither_bar(&mut self, present: bool) {
+        if !present && self.wither_bars.is_empty() {
+            return;
+        }
         let withers: Vec<(Uuid, ferrite_math::Vec3, f32)> = self
             .entities
             .keys()
@@ -22230,9 +22236,11 @@ impl Region {
             mut has_lightning,
             mut has_fang,
             mut has_dolphin,
+            mut has_dragon,
+            mut has_wither,
         ) = (
             false, false, false, false, false, false, false, false, false, false, false, false,
-            false, false, false, false,
+            false, false, false, false, false, false,
         );
         if !self.entities.is_empty() {
             for data in self.entities.tracking_slices_mut().3.iter() {
@@ -22255,6 +22263,11 @@ impl Region {
                     .mob
                     .as_ref()
                     .is_some_and(|m| m.kind == MobKind::Dolphin);
+                has_dragon |= data
+                    .mob
+                    .as_ref()
+                    .is_some_and(|m| m.kind == MobKind::EnderDragon);
+                has_wither |= data.mob.as_ref().is_some_and(|m| m.kind == MobKind::Wither);
             }
         }
         let pre_redstone_entities = self.entities.len();
@@ -22534,8 +22547,8 @@ impl Region {
         }
         stage!("finish");
         self.publish_command_entities(&ctx.command_entities, ctx.dimension, ctx.world_id);
-        self.update_dragon_bar();
-        self.update_wither_bar();
+        self.update_dragon_bar(has_dragon);
+        self.update_wither_bar(has_wither);
     }
 
     /// Positions of the block entities in held chunks that satisfy `predicate`, limited to the
@@ -27654,10 +27667,10 @@ mod tests {
             ferrite_math::Vec3::new(4.5, 64.0, 0.5),
             &mut region.rng,
         ));
-        region.update_wither_bar();
+        region.update_wither_bar(true);
         assert!(region.wither_bars.contains_key(&uuid));
         mob::kill(&mut region.entities, wither);
-        region.update_wither_bar();
+        region.update_wither_bar(false);
         assert!(!region.wither_bars.contains_key(&uuid));
     }
 

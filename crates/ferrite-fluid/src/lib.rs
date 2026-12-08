@@ -10,6 +10,22 @@ pub trait FluidWorld {
     fn block(&self, x: i32, y: i32, z: i32) -> u32;
     fn set_block(&mut self, x: i32, y: i32, z: i32, state: u32);
     fn ultrawarm(&self) -> bool;
+    /// Whether the source water at `(x, y, z)` is surrounded by source water and therefore
+    /// cannot spread. Worlds with cheaper bulk block access override this; the default keeps
+    /// the generic five-lookup behaviour.
+    fn is_stable_source_water(&self, x: i32, y: i32, z: i32) -> bool {
+        let Some(below) = y.checked_sub(1) else {
+            return false;
+        };
+        let source_water = |state: u32| {
+            let fluid = fluid_state(state);
+            fluid.kind == FluidKind::Water && fluid.source && is_liquid_block(state)
+        };
+        source_water(self.block(x, below, z))
+            && [(0, 0, -1), (0, 0, 1), (-1, 0, 0), (1, 0, 0)]
+                .iter()
+                .all(|&(dx, _, dz)| source_water(self.block(x + dx, y, z + dz)))
+    }
     /// Whether the lava source conversion game rule is enabled.
     fn lava_conversion(&self) -> bool {
         false

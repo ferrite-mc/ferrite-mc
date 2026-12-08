@@ -257,6 +257,39 @@ impl FluidWorld for RegionFluidWorld<'_> {
             u32::from(ferrite_data::blocks::default_state("stone").expect("vanilla stone"))
         })
     }
+    fn is_stable_source_water(&self, x: i32, y: i32, z: i32) -> bool {
+        // Interior locations keep all five reads in one chunk, so one cache lookup and one
+        // `Arc` clone replace five `read_block_opt` calls. Chunk-edge sources take the generic
+        // path (false only means "not proven stable", never "not stable").
+        let lx = x & 15;
+        let lz = z & 15;
+        if lx == 0 || lx == 15 || lz == 0 || lz == 15 {
+            return false;
+        }
+        let Some(below) = y.checked_sub(1) else {
+            return false;
+        };
+        let chunk = {
+            let mut cache = self.chunks.borrow_mut();
+            cache.chunk_arc(self.source, x >> 4, z >> 4).cloned()
+        };
+        let Some(chunk) = chunk else {
+            return false;
+        };
+        let is_source = |state: u32| {
+            let fluid = ferrite_fluid::fluid_state(state);
+            fluid.kind == ferrite_fluid::FluidKind::Water
+                && fluid.source
+                && ferrite_fluid::is_liquid_block(state)
+        };
+        let at =
+            |xx: i32, yy: i32, zz: i32| chunk.block(xx as u8, yy, zz as u8).is_some_and(is_source);
+        at(lx, below, lz)
+            && at(lx, y, lz - 1)
+            && at(lx, y, lz + 1)
+            && at(lx - 1, y, lz)
+            && at(lx + 1, y, lz)
+    }
     fn set_block(&mut self, x: i32, y: i32, z: i32, state: u32) {
         if !self.owns(x, z) {
             // Folia ownership: only the owning region writes its chunks. A placement into a
@@ -437,6 +470,34 @@ mod tests {
         );
         assert_eq!(source.block(16, 65, 0), Some(before));
     }
+    #[tokio::test]
+    async fn interior_ocean_source_is_stable_with_one_chunk_lookup() {
+        let source = super::super::anvil::AnvilChunkSource::new_memory();
+        loop {
+            if let Some(result) = source.get(0, 0, 0) {
+                result.unwrap();
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        let water = u32::from(ferrite_data::blocks::default_state("water").unwrap());
+        for x in 7..=9 {
+            for z in 7..=9 {
+                source.set_block(x, 65, z, water).unwrap();
+            }
+        }
+        source.set_block(8, 64, 8, water).unwrap();
+        let held = HashMap::from([(ChunkPos(0, 0), 1)]);
+        let tracking = Arc::new(Mutex::new(HashMap::new()));
+        let world = RegionFluidWorld::new(&source, &held, &tracking);
+
+        assert!(world.is_stable_source_water(8, 65, 8));
+        assert!(
+            !world.is_stable_source_water(15, 65, 8),
+            "chunk-edge sources defer to the generic neighbour scan"
+        );
+    }
+
     #[tokio::test]
     async fn water_that_replaces_a_plant_records_it_for_its_drops() {
         let source = super::super::anvil::AnvilChunkSource::new_memory();

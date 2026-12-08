@@ -54,6 +54,12 @@ fn print_dist(name: &str, mut v: Vec<f64>) {
     );
 }
 
+enum PlayReply {
+    Confirm(ConfirmTeleport),
+    KeepAlive(ClientKeepAlive),
+    ChunkBatch,
+}
+
 struct Bot {
     stream: TcpStream,
     encoder: FrameEncoder,
@@ -71,64 +77,83 @@ impl Bot {
         self.encoder.encode(&body, &mut wire);
         self.stream.write_all(&wire).await.unwrap();
     }
-    async fn read(&mut self) -> Vec<u8> {
+    async fn read_more(&mut self) {
         tokio::time::timeout(std::time::Duration::from_secs(120), async {
-            loop {
-                if let Some(frame) = self.decoder.next_frame().unwrap() {
-                    return frame;
-                }
-                let mut bytes = [0u8; 8192];
-                let n = self.stream.read(&mut bytes).await.unwrap();
-                assert_ne!(
-                    n, 0,
-                    "server closed the connection; last packet ids {:?}",
-                    self.recent
-                );
-                BYTES_RX.fetch_add(n as u64, std::sync::atomic::Ordering::Relaxed);
-                self.decoder.feed(&bytes[..n]);
-            }
+            let mut bytes = [0u8; 8192];
+            let n = self.stream.read(&mut bytes).await.unwrap();
+            assert_ne!(
+                n, 0,
+                "server closed the connection; last packet ids {:?}",
+                self.recent
+            );
+            BYTES_RX.fetch_add(n as u64, std::sync::atomic::Ordering::Relaxed);
+            self.decoder.feed(&bytes[..n]);
         })
         .await
-        .unwrap()
+        .unwrap();
+    }
+    async fn read(&mut self) -> Vec<u8> {
+        loop {
+            if let Some(frame) = self.decoder.next_frame().unwrap() {
+                return frame;
+            }
+            self.read_more().await;
+        }
     }
     async fn next_play(&mut self) -> (i32, Vec<u8>) {
-        let bytes = self.read().await;
-        let mut body = bytes.as_slice();
-        let id = VarInt::decode(&mut body).unwrap().0;
-        let rest = body.to_vec();
-        if self.recent.len() == 12 {
-            self.recent.pop_front();
+        loop {
+            // Inspect the frame in place. Movement and chunk-batch packets make up nearly all
+            // traffic; copying every frame into a fresh `Vec` (and then copying the body again)
+            // made the bot clients a large share of the measured CPU at 800 players.
+            let Some(frame) = self.decoder.next_frame_ref().unwrap() else {
+                self.read_more().await;
+                continue;
+            };
+            let mut body = frame;
+            let id = VarInt::decode(&mut body).unwrap().0;
+            let rest = if id == 73 || id == 124 {
+                body.to_vec()
+            } else {
+                Vec::new()
+            };
+            let reply = match id {
+                73 => {
+                    let p = PositionSync::decode(&mut body).unwrap();
+                    self.placed = [p.x, p.y, p.z];
+                    Some(PlayReply::Confirm(ConfirmTeleport {
+                        id: p.teleport_id,
+                        x: p.x,
+                        y: p.y,
+                        z: p.z,
+                        yaw: p.yaw,
+                        pitch: p.pitch,
+                    }))
+                }
+                // Other servers kick a client that never answers (Ferrite does not ask).
+                45 => {
+                    let p = PlayKeepAlive::decode(&mut body).unwrap();
+                    Some(PlayReply::KeepAlive(ClientKeepAlive { id: p.id }))
+                }
+                11 => Some(PlayReply::ChunkBatch),
+                _ => None,
+            };
+            if self.recent.len() == 12 {
+                self.recent.pop_front();
+            }
+            self.recent.push_back(id);
+            match reply {
+                Some(PlayReply::Confirm(p)) => self.send(&p).await,
+                Some(PlayReply::KeepAlive(p)) => self.send(&p).await,
+                Some(PlayReply::ChunkBatch) => {
+                    self.send(&ChunkBatchReceived {
+                        chunks_per_tick: 64.0,
+                    })
+                    .await;
+                }
+                None => {}
+            }
+            return (id, rest);
         }
-        self.recent.push_back(id);
-        match id {
-            73 => {
-                let mut b = rest.as_slice();
-                let p = PositionSync::decode(&mut b).unwrap();
-                self.placed = [p.x, p.y, p.z];
-                self.send(&ConfirmTeleport {
-                    id: p.teleport_id,
-                    x: p.x,
-                    y: p.y,
-                    z: p.z,
-                    yaw: p.yaw,
-                    pitch: p.pitch,
-                })
-                .await;
-            }
-            // Other servers kick a client that never answers (Ferrite does not ask).
-            45 => {
-                let p = PlayKeepAlive::decode(&mut rest.as_slice()).unwrap();
-                self.send(&ClientKeepAlive { id: p.id }).await;
-            }
-            11 => {
-                self.send(&ChunkBatchReceived {
-                    chunks_per_tick: 64.0,
-                })
-                .await
-            }
-            _ => {}
-        }
-        (id, rest)
     }
     async fn until(&mut self, id: i32) -> Vec<u8> {
         loop {
