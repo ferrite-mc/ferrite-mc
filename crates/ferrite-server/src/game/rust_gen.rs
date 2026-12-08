@@ -1172,6 +1172,10 @@ pub struct RustGenerator {
     portal_terrain: ShardedMap<(i32, i32), Arc<Terrain>>,
     /// Terrain built for a neighbour's ore step, kept for the chunk's own `generate`.
     prebuilt: ShardedMap<(Dimension, i32, i32), Prebuilt>,
+    /// The 128 stronghold start chunks of this seed, filled on first use. Per generator, so
+    /// concurrent chunk workers share one `OnceLock` instead of hashing a global map under a
+    /// single mutex on every structure probe.
+    stronghold: std::sync::OnceLock<Arc<HashMap<(i32, i32), (i32, i32)>>>,
     /// Raw Nether terrain cache for 3×3 neighbour feature lookups (bounded to 2048 chunks).
     nether_terrain: std::sync::Mutex<ChunkBlocksCache>,
 }
@@ -1496,21 +1500,7 @@ impl RustGenerator {
     /// 8-chunk cell they fall in, computed once per world seed (deduplicated across concurrent
     /// chunk-gen workers via a per-seed `OnceLock` to prevent a 12x96-thread thundering herd).
     fn stronghold_cells(&self) -> Arc<HashMap<(i32, i32), (i32, i32)>> {
-        type CellMap = Arc<HashMap<(i32, i32), (i32, i32)>>;
-        type Rings = std::sync::Mutex<HashMap<u64, Arc<std::sync::OnceLock<CellMap>>>>;
-        static CACHE: std::sync::OnceLock<Rings> = std::sync::OnceLock::new();
-        let slot = {
-            let mut guard = CACHE
-                .get_or_init(Default::default)
-                .lock()
-                .unwrap_or_else(|error| error.into_inner());
-            Arc::clone(
-                guard
-                    .entry(self.seed)
-                    .or_insert_with(|| Arc::new(std::sync::OnceLock::new())),
-            )
-        };
-        Arc::clone(slot.get_or_init(|| {
+        Arc::clone(self.stronghold.get_or_init(|| {
             let preferred: HashSet<u32> = self
                 .resolve_biome_targets("#minecraft:stronghold_biased_to")
                 .into_iter()
@@ -1935,10 +1925,11 @@ impl RustGenerator {
         collect_entities: bool,
     ) -> Vec<((u8, i32, u8), BlockEntity)> {
         use super::structure_template::{Mirror, Rotation, Template, transform_state};
-        type PiecesCache = std::sync::Mutex<
-            HashMap<(u64, u8, &'static str, i32, i32), Option<Arc<Vec<pieces::TemplatePiece>>>>,
+        type PiecesCache = ShardedOnceCache<
+            (u64, u8, &'static str, i32, i32),
+            Option<Arc<Vec<pieces::TemplatePiece>>>,
         >;
-        type TemplateCache = std::sync::Mutex<HashMap<String, Option<Arc<Template>>>>;
+        type TemplateCache = ShardedOnceCache<String, Option<Arc<Template>>>;
         static PIECES_CACHE: std::sync::OnceLock<PiecesCache> = std::sync::OnceLock::new();
         static TEMPLATE_CACHE: std::sync::OnceLock<TemplateCache> = std::sync::OnceLock::new();
 
@@ -1986,29 +1977,14 @@ impl RustGenerator {
                         continue;
                     }
                     let key = (self.seed, dimension as u8, spec.id, scx, scz);
-                    let cached = PIECES_CACHE
-                        .get_or_init(Default::default)
-                        .lock()
-                        .unwrap_or_else(|e| e.into_inner())
-                        .get(&key)
-                        .cloned();
-                    let tpl_pieces = match cached {
-                        Some(hit) => hit,
-                        None => {
-                            let built = self
-                                .template_pieces(dimension, short, scx, scz)
-                                .map(Arc::new);
-                            let mut guard = PIECES_CACHE
-                                .get_or_init(Default::default)
-                                .lock()
-                                .unwrap_or_else(|e| e.into_inner());
-                            if guard.len() >= 64 {
-                                guard.clear();
-                            }
-                            guard.insert(key, built.clone());
-                            built
-                        }
-                    };
+                    let tpl_pieces = PIECES_CACHE
+                        .get_or_init(|| ShardedOnceCache::new(2048))
+                        .slot(key)
+                        .get_or_init(|| {
+                            self.template_pieces(dimension, short, scx, scz)
+                                .map(Arc::new)
+                        })
+                        .clone();
                     let Some(tpl_pieces) = tpl_pieces else {
                         continue;
                     };
@@ -2020,27 +1996,11 @@ impl RustGenerator {
                         {
                             continue;
                         }
-                        let cached_tpl = TEMPLATE_CACHE
-                            .get_or_init(Default::default)
-                            .lock()
-                            .unwrap_or_else(|e| e.into_inner())
-                            .get(&piece.location)
-                            .cloned();
-                        let tpl = match cached_tpl {
-                            Some(hit) => hit,
-                            None => {
-                                let loaded = Template::load(&piece.location).map(Arc::new);
-                                let mut guard = TEMPLATE_CACHE
-                                    .get_or_init(Default::default)
-                                    .lock()
-                                    .unwrap_or_else(|e| e.into_inner());
-                                if guard.len() >= 128 {
-                                    guard.clear();
-                                }
-                                guard.insert(piece.location.clone(), loaded.clone());
-                                loaded
-                            }
-                        };
+                        let tpl = TEMPLATE_CACHE
+                            .get_or_init(|| ShardedOnceCache::new(2048))
+                            .slot(piece.location.clone())
+                            .get_or_init(|| Template::load(&piece.location).map(Arc::new))
+                            .clone();
                         let Some(tpl) = tpl else {
                             continue;
                         };
@@ -3102,6 +3062,7 @@ impl RustGenerator {
             portal_spills: ShardedMap::new(256),
             portal_terrain: ShardedMap::new(256),
             prebuilt: ShardedMap::new(512),
+            stronghold: std::sync::OnceLock::new(),
             nether_terrain: std::sync::Mutex::new(HashMap::new()),
             zoom_seed: zoom_seed_of(seed),
         }

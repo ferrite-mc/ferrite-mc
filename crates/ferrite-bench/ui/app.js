@@ -9,15 +9,15 @@
     || localStorage.getItem("ferrite-bench-hub")
     || "https://ferrite.yxshadxw.dev";
 
-  // Official Ferrite Xeon 8358 (12 vCPU) v1.1.0 reference baselines.
+  // Official Ferrite Xeon 8358 (12 vCPU) v1.1.1 reference baselines.
   const PRESETS = {
     quick10:    { label: "50 Superflat · 빠른 점검", bots: 50, worldMode: "superflat", serverView: 2, clientView: 6, walkSecs: 8, staggerMs: 1, sendQueueMb: 16, still: false, forceload: false, ref: null },
-    quick100:   { label: "100 Superflat",        bots: 100,  worldMode: "superflat", serverView: 2,  clientView: 10, walkSecs: 30, staggerMs: 2, sendQueueMb: 16, still: false, forceload: false, ref: { avg: 0.590, p99: 0.858, rss: 136.5 } },
-    std400:     { label: "400 Superflat",        bots: 400,  worldMode: "superflat", serverView: 2,  clientView: 10, walkSecs: 30, staggerMs: 2, sendQueueMb: 16, still: false, forceload: false, ref: { avg: 1.835, p99: 11.265, rss: 339.2 } },
-    fix400v6:   { label: "400 Fixture · View 6", bots: 400,  worldMode: "fixture",   serverView: 6,  clientView: 6,  walkSecs: 30, staggerMs: 5, sendQueueMb: 16, still: false, forceload: false, ref: { avg: 11.399, p99: 32.313, rss: 616.2 } },
-    fix800v6:   { label: "800 Fixture · View 6", bots: 800,  worldMode: "fixture",   serverView: 6,  clientView: 6,  walkSecs: 30, staggerMs: 5, sendQueueMb: 16, still: false, forceload: false, ref: { avg: 17.136, p99: 36.939, rss: 989.7 } },
-    fix800v10:  { label: "800 Fixture · View 10",bots: 800,  worldMode: "fixture",   serverView: 10, clientView: 10, walkSecs: 30, staggerMs: 5, sendQueueMb: 16, still: false, forceload: false, ref: { avg: 32.192, p99: 56.595, rss: 1072.8 } },
-    fix1000v2:  { label: "1,000 Fixture · View 2",bots: 1000,worldMode: "fixture",   serverView: 2,  clientView: 2,  walkSecs: 30, staggerMs: 5, sendQueueMb: 16, still: false, forceload: false, ref: { avg: 9.673, p99: 29.232, rss: 1113.9 } },
+    quick100:   { label: "100 Superflat",        bots: 100,  worldMode: "superflat", serverView: 2,  clientView: 10, walkSecs: 30, staggerMs: 2, sendQueueMb: 16, still: false, forceload: false, ref: { avg: 0.550, p99: 0.853, rss: 129.8 } },
+    std400:     { label: "400 Superflat",        bots: 400,  worldMode: "superflat", serverView: 2,  clientView: 10, walkSecs: 30, staggerMs: 2, sendQueueMb: 16, still: false, forceload: false, ref: { avg: 2.173, p99: 12.571, rss: 338.4 } },
+    fix400v6:   { label: "400 Fixture · View 6", bots: 400,  worldMode: "fixture",   serverView: 6,  clientView: 6,  walkSecs: 30, staggerMs: 5, sendQueueMb: 16, still: false, forceload: false, ref: { avg: 11.760, p99: 33.412, rss: 653.8 } },
+    fix800v6:   { label: "800 Fixture · View 6", bots: 800,  worldMode: "fixture",   serverView: 6,  clientView: 6,  walkSecs: 30, staggerMs: 5, sendQueueMb: 16, still: false, forceload: false, ref: { avg: 17.250, p99: 37.154, rss: 1022.7 } },
+    fix800v10:  { label: "800 Fixture · View 10",bots: 800,  worldMode: "fixture",   serverView: 10, clientView: 10, walkSecs: 30, staggerMs: 5, sendQueueMb: 16, still: false, forceload: false, ref: { avg: 32.389, p99: 60.508, rss: 1176.6 } },
+    fix1000v2:  { label: "1,000 Fixture · View 2",bots: 1000,worldMode: "fixture",   serverView: 2,  clientView: 2,  walkSecs: 30, staggerMs: 5, sendQueueMb: 16, still: false, forceload: false, ref: { avg: 9.818, p99: 35.068, rss: 1088.8 } },
     storm800:   { label: "800 Join Storm (1ms)", bots: 800,  worldMode: "fixture",   serverView: 2,  clientView: 2,  walkSecs: 30, staggerMs: 1, sendQueueMb: 16, still: false, forceload: false, ref: null },
     fix200v16:  { label: "200 Fixture · View 16",bots: 200,  worldMode: "fixture",   serverView: 16, clientView: 16, walkSecs: 30, staggerMs: 5, sendQueueMb: 16, still: false, forceload: false, ref: null },
   };
@@ -49,7 +49,7 @@
 
   const I18N = {
     ko: {
-      idle: "대기중", running: "실행중", done: "완료", error: "오류",
+      idle: "대기중", running: "실행중", stopping: "중지 중", done: "완료", error: "오류",
       tabBench: "벤치마크", tabConsole: "콘솔", tabHistory: "기록",
       modeBasic: "기본 벤치", modeDetailed: "상세 벤치",
       btnRun: "실행", btnStop: "중지",
@@ -64,7 +64,7 @@
       historyTitle: "실행 기록",
     },
     en: {
-      idle: "Idle", running: "Running", done: "Done", error: "Error",
+      idle: "Idle", running: "Running", stopping: "Stopping", done: "Done", error: "Error",
       tabBench: "Benchmark", tabConsole: "Console", tabHistory: "History",
       modeBasic: "Basic", modeDetailed: "Detailed",
       btnRun: "Run", btnStop: "Stop",
@@ -89,12 +89,16 @@
   let logLines = [];
   let currentRun = null;
   let profilerStages = [];
-  let benchMeta = { version: "1.1.0", cpus: 0, hasFixtureWorld: true };
+  let benchMeta = { version: "1.1.1", cpus: 0, hasFixtureWorld: true };
   let selectedItems = new Set();
   let queue = [];
   let queueTotal = 0;
   let queueDone = 0;
   let queueActive = false;
+  let starting = false;
+  let stopping = false;
+  let stopTimer = null;
+  let logRenderTimer = null;
   let ranking = { records: [], scenarios: [] };
   let customPresets = [];
   const HISTORY_KEY = "ferrite-bench-history-v1";
@@ -124,10 +128,14 @@
   function setPhase(phase) {
     document.body.dataset.phase = phase;
     $("statusLabel").textContent = I18N[lang][phase] || phase;
-    $("runButton").disabled = phase === "running";
-    $("stopButton").disabled = phase !== "running";
+    $("runButton").disabled = phase === "running" || phase === "stopping";
+    // Keep Stop disabled until start_bench has actually stored the child. Otherwise
+    // a click can race ahead of the spawn command and be forgotten.
+    $("stopButton").disabled = phase !== "running" || starting;
     updateItemButtons();
   }
+
+  const tr = (ko, en) => (lang === "en" ? en : ko);
 
   function setMode(mode) {
     document.body.dataset.mode = mode;
@@ -145,6 +153,54 @@
 
   function worldName(mode) {
     return { superflat: "Superflat", fixture: "Fixture", both: "Both" }[mode] || mode;
+  }
+
+  function resetProgress() {
+    const wrap = $("runProgress");
+    if (!wrap) return;
+    wrap.hidden = false;
+    $("progressPhase").textContent = tr("준비 중", "Preparing");
+    $("progressPct").textContent = "0%";
+    $("progressFill").style.width = "0%";
+    $("progressDetail").textContent = tr("워커 프로세스를 시작하는 중…", "Starting worker process…");
+    $("progressEta").textContent = "—";
+    if (currentRun) currentRun.progressPct = 0;
+  }
+
+  function updateProgress(phase, joined, total, elapsed, walkElapsed) {
+    const wrap = $("runProgress");
+    if (!wrap) return;
+    wrap.hidden = false;
+    const walkSecs = Math.max(1, Number(currentRun?.walkSecs) || 30);
+    const pct = phase === "walk"
+      ? 44 + Math.min(1, walkElapsed / walkSecs) * 56
+      : Math.min(44, total ? (joined / total) * 44 : 0);
+    if (currentRun) currentRun.progressPct = pct;
+    $("progressPhase").textContent = phase === "walk"
+      ? tr("주행 측정", "Measured walk")
+      : tr("봇 접속 중", "Joining bots");
+    $("progressPct").textContent = `${pct.toFixed(0)}%`;
+    $("progressFill").style.width = `${pct.toFixed(1)}%`;
+    $("progressDetail").textContent = phase === "walk"
+      ? tr(`주행 ${walkElapsed.toFixed(1)} / ${walkSecs}s · 접속 ${joined}/${total}`, `walking ${walkElapsed.toFixed(1)} / ${walkSecs}s · joined ${joined}/${total}`)
+      : tr(`접속 ${joined} / ${total} · 경과 ${elapsed.toFixed(1)}s`, `joined ${joined} / ${total} · ${elapsed.toFixed(1)}s elapsed`);
+    $("progressEta").textContent = phase === "walk"
+      ? tr(`남은 주행 ~${Math.max(0, Math.ceil(walkSecs - walkElapsed))}s`, `~${Math.max(0, Math.ceil(walkSecs - walkElapsed))}s walk left`)
+      : tr(`경과 ${elapsed.toFixed(1)}s`, `${elapsed.toFixed(1)}s elapsed`);
+  }
+
+  function finishProgress(stopped, ok) {
+    const wrap = $("runProgress");
+    if (!wrap) return;
+    wrap.hidden = false;
+    const pct = stopped ? Number(currentRun?.progressPct || 0) : ok ? 100 : Number(currentRun?.progressPct || 0);
+    $("progressPhase").textContent = stopped ? tr("중지됨", "Stopped") : ok ? tr("측정 완료", "Run complete") : tr("오류", "Error");
+    $("progressPct").textContent = `${pct.toFixed(0)}%`;
+    $("progressFill").style.width = `${pct.toFixed(1)}%`;
+    $("progressDetail").textContent = stopped
+      ? tr("중지 요청으로 실행을 종료했습니다", "Run terminated by stop request")
+      : ok ? tr("모든 측정이 끝났습니다", "All measurements finished") : tr("벤치마크가 비정상 종료되었습니다", "Benchmark exited unexpectedly");
+    $("progressEta").textContent = "—";
   }
 
   function updateNavIndicator() {
@@ -368,6 +424,14 @@
     } catch (_) {}
   }
 
+  function scheduleRenderLogs() {
+    if (logRenderTimer) return;
+    logRenderTimer = setTimeout(() => {
+      logRenderTimer = null;
+      renderLogs();
+    }, 90);
+  }
+
   function renderLogs() {
     const q = $("logSearchInput").value.trim().toLowerCase();
     const vp = $("logViewport");
@@ -408,6 +472,10 @@
   function parseMetrics(line) {
     if (!currentRun) return;
     let m;
+    if ((m = line.match(/^PROGRESS phase=(join|walk) joined=(\d+)\/(\d+) elapsed_s=([\d.]+) walk_elapsed_s=([\d.]+)/))) {
+      updateProgress(m[1], Number(m[2]), Number(m[3]), Number(m[4]), Number(m[5]));
+      return;
+    }
     if ((m = line.match(/^(superflat|fixture) workload:\s*bots=(\d+),\s*joined=(\d+)\/(\d+),\s*walked_to_deadline=(\d+)\/(\d+)/))) {
       const metrics = worldMetrics(m[1]);
       metrics.walked = `${m[5]}/${m[6]}`;
@@ -474,7 +542,9 @@
     if (!entry.uploaded?.length) {
       return `<button class="mini-upload" type="button" data-upload="${index}">업로드</button>`;
     }
-    return entry.uploaded.map((r) => `<span class="rank-chip">#${r.rank}</span>`).join(" ");
+    return entry.uploaded.map((r) =>
+      `<span class="rank-chip" title="${r.integrity === "sha256" ? "SHA-256 receipt verified" : "unverified"}">${r.integrity === "sha256" ? "✓ " : ""}#${r.rank}</span>`
+    ).join(" ");
   }
 
   function renderHistory() {
@@ -518,16 +588,43 @@
     };
   }
 
+  function makeRunId() {
+    try { return crypto.randomUUID(); } catch (_) { return `${Date.now()}-${Math.random().toString(16).slice(2)}`; }
+  }
+
+  async function proofFor(payload) {
+    if (!globalThis.crypto?.subtle) return "";
+    const canonical = [
+      payload.version,
+      payload.runId,
+      payload.bots,
+      payload.world,
+      payload.serverView,
+      payload.clientView,
+      Number(payload.avgMspt).toFixed(3),
+      Number(payload.p99Mspt).toFixed(3),
+      Number(payload.rssMb).toFixed(1),
+      Number(payload.cpuPct).toFixed(1),
+      Number(payload.joinP50).toFixed(3),
+      Number(payload.joinP99).toFixed(3),
+      Number(payload.throughput).toFixed(2),
+    ].join("|");
+    const digest = await globalThis.crypto.subtle.digest("SHA-256", new TextEncoder().encode(canonical));
+    return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
+  }
+
   async function uploadEntry(entry) {
     const worlds = historyWorlds(entry);
     const names = Object.keys(worlds);
     if (!names.length) throw new Error("업로드할 월드 지표가 없습니다 (Both 실행은 각 월드 완료 후 다시 시도).");
     const results = [];
+    const baseRunId = entry.runId || makeRunId();
     for (const world of names) {
       const metrics = worlds[world];
       const labelBots = Number((entry.label || "").match(/^(\d+)b/)?.[1]);
       const payload = {
-        version: benchMeta.version || "1.1.0",
+        version: benchMeta.version || "1.1.1",
+        runId: `${baseRunId}-${world}`.slice(0, 64),
         bots: entry.bots || labelBots || 100,
         world,
         serverView: entry.serverView || 2,
@@ -543,6 +640,7 @@
         machine: `${navigator.platform || "PC"} · ${benchMeta.cpus || "?"}T`,
         note: `${entry.presetLabel || "Custom"} · ${entry.time}`,
       };
+      payload.proof = await proofFor(payload);
       const response = await fetch(`${HUB_URL}/api/benchmarks`, {
         method: "POST",
         headers: { "content-type": "application/json" },
@@ -550,7 +648,7 @@
       });
       const body = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(body.error || `HTTP ${response.status}`);
-      results.push({ world, rank: body.rank, total: body.scenarioCount });
+      results.push({ world, rank: body.rank, total: body.scenarioCount, integrity: body.integrity || "unverified" });
     }
     entry.uploaded = results;
     persistHistory();
@@ -653,6 +751,9 @@
       && preset.serverView === config.serverView;
     currentRun = {
       time: new Date().toLocaleTimeString(),
+      runId: (() => {
+        try { return crypto.randomUUID(); } catch (_) { return `${Date.now()}-${Math.random().toString(16).slice(2)}`; }
+      })(),
       label: `${config.bots}b · ${worldName(config.worldMode)} · v${config.serverView}${queueLabel ? ` · ${queueLabel}` : ""}`,
       presetLabel: matchesPreset ? preset.label : "Custom",
       ref: matchesPreset ? preset.ref : null,
@@ -669,10 +770,14 @@
       worlds: {},
     };
     profilerStages = [];
+    stopping = false;
+    clearTimeout(stopTimer);
+    resetProgress();
     logLines = [`[Ferrite Bench] Starting: ${currentRun.label} (walk=${config.walkSecs}s, stagger=${config.staggerMs}ms, queue=${config.sendQueueMb}MiB)${queueLabel ? ` [${queueLabel}]` : ""}`];
     renderLogs();
     refreshComparison(currentRun);
     running = true;
+    starting = true;
     startTime = Date.now();
     setPhase("running");
     clearInterval(timerId);
@@ -687,10 +792,15 @@
           externalAddr: $("inpExternal").value.trim() || null,
         },
       });
+      starting = false;
+      if (running) setPhase("running");
     } catch (err) {
       running = false;
+      starting = false;
+      stopping = false;
       clearInterval(timerId);
       setPhase("error");
+      finishProgress(false, false);
       logLines.push(`[ERROR] ${err}`);
       renderLogs();
     }
@@ -721,10 +831,36 @@
   }
 
   async function stopRun() {
-    if (!invoke) return;
+    if (!invoke || !running || stopping || starting) return;
+    stopping = true;
     queue = [];
     queueActive = false;
-    await invoke("stop_bench").catch(() => {});
+    setPhase("stopping");
+    logLines.push("[Ferrite Bench] Stop requested — terminating the benchmark process tree…");
+    renderLogs();
+    // The Rust side kills the whole tree (taskkill /T on Windows). Do not leave the
+    // UI stuck on "stopping" if the event loop is wedged.
+    clearTimeout(stopTimer);
+    stopTimer = setTimeout(() => {
+      if (!running) return;
+      running = false;
+      stopping = false;
+      setPhase("idle");
+      finishProgress(true, false);
+    }, 6000);
+    try {
+      await invoke("stop_bench");
+    } catch (err) {
+      logLines.push(`[ERROR] stop_bench: ${err}`);
+      renderLogs();
+    }
+    if (running) {
+      running = false;
+      stopping = false;
+      clearTimeout(stopTimer);
+      setPhase("idle");
+      finishProgress(true, false);
+    }
   }
 
   function applyLang(next) {
@@ -845,22 +981,29 @@
       logLines.push(line);
       if (logLines.length > 5000) logLines.shift();
       parseMetrics(line);
-      renderLogs();
+      // The old path rewrote the entire 5,000-line viewport for every line. At
+      // 1,000-bot log rates that made the GUI itself look like the bottleneck.
+      scheduleRenderLogs();
     });
+    listen("bench-stopping", () => setPhase("stopping"));
     listen("bench-done", (ev) => {
       running = false;
+      stopping = false;
+      clearTimeout(stopTimer);
       clearInterval(timerId);
       const { ok, stopped } = ev.payload || {};
-      setPhase(stopped ? "idle" : ok ? "done" : "error");
-      if (currentRun && currentRun.avgMspt != null) {
+      const wasStopped = Boolean(stopped);
+      setPhase(wasStopped ? "idle" : ok ? "done" : "error");
+      finishProgress(wasStopped, Boolean(ok));
+      if (!wasStopped && currentRun && currentRun.avgMspt != null) {
         history.unshift(currentRun);
         history = history.slice(0, 50);
         persistHistory();
         renderHistory();
       }
-      logLines.push(`[Ferrite Bench] Finished (ok=${ok}, stopped=${stopped})`);
+      logLines.push(`[Ferrite Bench] Finished (ok=${ok}, stopped=${wasStopped})`);
       renderLogs();
-      if (queueActive && ok && !stopped && queue.length) {
+      if (queueActive && ok && !wasStopped && queue.length) {
         setTimeout(startNextQueued, 700);
       } else {
         queue = [];

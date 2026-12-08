@@ -1,0 +1,1549 @@
+[
+  {
+    "name": "sf100",
+    "log": "docs/perf/2026-12-08/raw/sf100.log",
+    "load": [
+      4.44,
+      5.2,
+      5.04
+    ],
+    "world": "superflat",
+    "bots": 100,
+    "joined": 100,
+    "joined_total": 100,
+    "walked": 100,
+    "walked_total": 100,
+    "host_cpus": 12,
+    "threads": 85,
+    "walk_s": 30,
+    "stagger_ms": 2,
+    "server_view": 2,
+    "client_view": 10,
+    "still": "false",
+    "queue_mb": 16.0,
+    "elapsed_s": 30.2,
+    "join_n": 100,
+    "join_p50": 3.711,
+    "join_p90": 4.797,
+    "join_p99": 5.359,
+    "join_max": 5.433,
+    "mspt_n": 600,
+    "mspt_p50": 0.531,
+    "mspt_p90": 0.67,
+    "mspt_p99": 0.853,
+    "mspt_max": 1.896,
+    "received_mib": 65.7,
+    "mib_s": 2.18,
+    "kib_s_bot": 22.3,
+    "avg_mspt": 0.55,
+    "p99_mspt": 0.853,
+    "rss_mb": 129.8,
+    "cpu_pct": 40.9,
+    "samples": 600,
+    "cache_hit": 99.3,
+    "encodes": 65,
+    "lookups": 22488,
+    "tick_ms": 50.0,
+    "scoped_ms": 547.131,
+    "stages": [
+      {
+        "path": "global-tick/entity-tracking",
+        "total_ms": 204.824,
+        "pct_tick": 409.6,
+        "calls": 665,
+        "self_ms": 204.824
+      },
+      {
+        "path": "region-tick/players",
+        "total_ms": 161.192,
+        "pct_tick": 322.4,
+        "calls": 665,
+        "self_ms": 115.08
+      },
+      {
+        "path": "region-random",
+        "total_ms": 71.12,
+        "pct_tick": 142.2,
+        "calls": 665,
+        "self_ms": 71.12
+      },
+      {
+        "path": "region-tick",
+        "total_ms": 267.111,
+        "pct_tick": 534.2,
+        "calls": 665,
+        "self_ms": 37.967
+      },
+      {
+        "path": "region-tick/entities",
+        "total_ms": 34.949,
+        "pct_tick": 69.9,
+        "calls": 665,
+        "self_ms": 34.949
+      },
+      {
+        "path": "region-tick/players/player-update",
+        "total_ms": 30.227,
+        "pct_tick": 60.5,
+        "calls": 60768,
+        "self_ms": 30.227
+      },
+      {
+        "path": "region-tick/players/chunk-stream",
+        "total_ms": 15.886,
+        "pct_tick": 31.8,
+        "calls": 59126,
+        "self_ms": 15.886
+      },
+      {
+        "path": "region-tick/containers",
+        "total_ms": 11.024,
+        "pct_tick": 22.0,
+        "calls": 665,
+        "self_ms": 11.024
+      },
+      {
+        "path": "region-tick/gravity-redstone",
+        "total_ms": 9.098,
+        "pct_tick": 18.2,
+        "calls": 665,
+        "self_ms": 9.098
+      },
+      {
+        "path": "region-tick/buttons-and-block-updates",
+        "total_ms": 7.917,
+        "pct_tick": 15.8,
+        "calls": 665,
+        "self_ms": 7.917
+      }
+    ]
+  },
+  {
+    "name": "sf400",
+    "log": "docs/perf/2026-12-08/raw/sf400.log",
+    "load": [
+      4.69,
+      5.21,
+      5.05
+    ],
+    "world": "superflat",
+    "bots": 400,
+    "joined": 400,
+    "joined_total": 400,
+    "walked": 400,
+    "walked_total": 400,
+    "host_cpus": 12,
+    "threads": 138,
+    "walk_s": 30,
+    "stagger_ms": 2,
+    "server_view": 2,
+    "client_view": 10,
+    "still": "false",
+    "queue_mb": 16.0,
+    "elapsed_s": 30.8,
+    "join_n": 400,
+    "join_p50": 4.084,
+    "join_p90": 18.108,
+    "join_p99": 32.222,
+    "join_max": 41.261,
+    "mspt_n": 600,
+    "mspt_p50": 1.507,
+    "mspt_p90": 2.099,
+    "mspt_p99": 12.571,
+    "mspt_max": 51.937,
+    "received_mib": 1010.9,
+    "mib_s": 32.8,
+    "kib_s_bot": 84.0,
+    "avg_mspt": 2.173,
+    "p99_mspt": 12.571,
+    "rss_mb": 338.4,
+    "cpu_pct": 354.0,
+    "samples": 600,
+    "cache_hit": 99.9,
+    "encodes": 71,
+    "lookups": 82582,
+    "tick_ms": 50.0,
+    "scoped_ms": 2558.438,
+    "stages": [
+      {
+        "path": "global-tick/entity-tracking",
+        "total_ms": 1221.918,
+        "pct_tick": 2443.8,
+        "calls": 677,
+        "self_ms": 1221.918
+      },
+      {
+        "path": "region-tick",
+        "total_ms": 1227.29,
+        "pct_tick": 2454.6,
+        "calls": 677,
+        "self_ms": 421.732
+      },
+      {
+        "path": "region-tick/players",
+        "total_ms": 576.039,
+        "pct_tick": 1152.1,
+        "calls": 677,
+        "self_ms": 415.951
+      },
+      {
+        "path": "region-tick/entities",
+        "total_ms": 117.908,
+        "pct_tick": 235.8,
+        "calls": 677,
+        "self_ms": 117.908
+      },
+      {
+        "path": "region-tick/players/player-update",
+        "total_ms": 108.797,
+        "pct_tick": 217.6,
+        "calls": 241087,
+        "self_ms": 108.797
+      },
+      {
+        "path": "region-random",
+        "total_ms": 104.579,
+        "pct_tick": 209.2,
+        "calls": 677,
+        "self_ms": 104.579
+      },
+      {
+        "path": "region-tick/players/chunk-stream",
+        "total_ms": 51.29,
+        "pct_tick": 102.6,
+        "calls": 235179,
+        "self_ms": 51.29
+      },
+      {
+        "path": "region-tick/containers",
+        "total_ms": 45.4,
+        "pct_tick": 90.8,
+        "calls": 677,
+        "self_ms": 45.4
+      },
+      {
+        "path": "region-tick/gravity-redstone",
+        "total_ms": 29.502,
+        "pct_tick": 59.0,
+        "calls": 677,
+        "self_ms": 29.502
+      },
+      {
+        "path": "region-tick/hoppers",
+        "total_ms": 15.613,
+        "pct_tick": 31.2,
+        "calls": 677,
+        "self_ms": 15.613
+      }
+    ]
+  },
+  {
+    "name": "fix100",
+    "log": "docs/perf/2026-12-08/raw/fix100.log",
+    "load": [
+      4.89,
+      5.2,
+      5.05
+    ],
+    "world": "fixture",
+    "bots": 100,
+    "joined": 100,
+    "joined_total": 100,
+    "walked": 100,
+    "walked_total": 100,
+    "host_cpus": 12,
+    "threads": 98,
+    "walk_s": 30,
+    "stagger_ms": 2,
+    "server_view": 2,
+    "client_view": 2,
+    "still": "false",
+    "queue_mb": 16.0,
+    "elapsed_s": 30.2,
+    "join_n": 100,
+    "join_p50": 3.921,
+    "join_p90": 4.916,
+    "join_p99": 7.478,
+    "join_max": 9.804,
+    "mspt_n": 600,
+    "mspt_p50": 1.247,
+    "mspt_p90": 3.67,
+    "mspt_p99": 9.28,
+    "mspt_max": 16.134,
+    "received_mib": 107.1,
+    "mib_s": 3.54,
+    "kib_s_bot": 36.3,
+    "avg_mspt": 1.871,
+    "p99_mspt": 9.28,
+    "rss_mb": 203.2,
+    "cpu_pct": 49.1,
+    "samples": 600,
+    "cache_hit": 99.0,
+    "encodes": 1029,
+    "lookups": 22579,
+    "tick_ms": 50.0,
+    "scoped_ms": 1482.46,
+    "stages": [
+      {
+        "path": "region-tick/entities",
+        "total_ms": 362.885,
+        "pct_tick": 725.8,
+        "calls": 665,
+        "self_ms": 362.885
+      },
+      {
+        "path": "global-tick/entity-tracking",
+        "total_ms": 213.712,
+        "pct_tick": 427.4,
+        "calls": 665,
+        "self_ms": 213.712
+      },
+      {
+        "path": "region-tick/gravity-redstone",
+        "total_ms": 212.819,
+        "pct_tick": 425.6,
+        "calls": 665,
+        "self_ms": 212.819
+      },
+      {
+        "path": "region-tick/buttons-and-block-updates",
+        "total_ms": 169.684,
+        "pct_tick": 339.4,
+        "calls": 665,
+        "self_ms": 169.684
+      },
+      {
+        "path": "region-tick/track-entities",
+        "total_ms": 136.983,
+        "pct_tick": 274.0,
+        "calls": 665,
+        "self_ms": 136.983
+      },
+      {
+        "path": "region-tick/players",
+        "total_ms": 179.87,
+        "pct_tick": 359.7,
+        "calls": 665,
+        "self_ms": 120.602
+      },
+      {
+        "path": "region-tick/finish",
+        "total_ms": 98.631,
+        "pct_tick": 197.3,
+        "calls": 665,
+        "self_ms": 98.631
+      },
+      {
+        "path": "region-random",
+        "total_ms": 39.571,
+        "pct_tick": 79.1,
+        "calls": 665,
+        "self_ms": 39.571
+      },
+      {
+        "path": "region-tick",
+        "total_ms": 1217.549,
+        "pct_tick": 2435.1,
+        "calls": 665,
+        "self_ms": 38.155
+      },
+      {
+        "path": "region-tick/players/player-update",
+        "total_ms": 34.628,
+        "pct_tick": 69.3,
+        "calls": 60767,
+        "self_ms": 34.628
+      }
+    ]
+  },
+  {
+    "name": "fix400v2",
+    "log": "docs/perf/2026-12-08/raw/fix400v2.log",
+    "load": [
+      6.17,
+      5.47,
+      5.15
+    ],
+    "world": "fixture",
+    "bots": 400,
+    "joined": 400,
+    "joined_total": 400,
+    "walked": 400,
+    "walked_total": 400,
+    "host_cpus": 12,
+    "threads": 164,
+    "walk_s": 30,
+    "stagger_ms": 5,
+    "server_view": 2,
+    "client_view": 2,
+    "still": "false",
+    "queue_mb": 16.0,
+    "elapsed_s": 32.0,
+    "join_n": 400,
+    "join_p50": 4.301,
+    "join_p90": 11.88,
+    "join_p99": 30.998,
+    "join_max": 56.122,
+    "mspt_n": 600,
+    "mspt_p50": 3.753,
+    "mspt_p90": 7.819,
+    "mspt_p99": 16.645,
+    "mspt_max": 29.796,
+    "received_mib": 1127.3,
+    "mib_s": 35.2,
+    "kib_s_bot": 90.1,
+    "avg_mspt": 4.712,
+    "p99_mspt": 16.645,
+    "rss_mb": 486.4,
+    "cpu_pct": 367.4,
+    "samples": 600,
+    "cache_hit": 99.7,
+    "encodes": 1080,
+    "lookups": 82269,
+    "tick_ms": 50.0,
+    "scoped_ms": 4405.168,
+    "stages": [
+      {
+        "path": "global-tick/entity-tracking",
+        "total_ms": 1323.373,
+        "pct_tick": 2646.7,
+        "calls": 701,
+        "self_ms": 1323.373
+      },
+      {
+        "path": "region-tick/entities",
+        "total_ms": 885.814,
+        "pct_tick": 1771.6,
+        "calls": 701,
+        "self_ms": 885.814
+      },
+      {
+        "path": "region-tick/track-entities",
+        "total_ms": 634.116,
+        "pct_tick": 1268.2,
+        "calls": 701,
+        "self_ms": 634.116
+      },
+      {
+        "path": "region-tick/players",
+        "total_ms": 569.221,
+        "pct_tick": 1138.4,
+        "calls": 701,
+        "self_ms": 409.505
+      },
+      {
+        "path": "region-tick/gravity-redstone",
+        "total_ms": 292.459,
+        "pct_tick": 584.9,
+        "calls": 701,
+        "self_ms": 292.459
+      },
+      {
+        "path": "region-tick",
+        "total_ms": 3010.78,
+        "pct_tick": 6021.6,
+        "calls": 701,
+        "self_ms": 248.551
+      },
+      {
+        "path": "region-tick/buttons-and-block-updates",
+        "total_ms": 188.775,
+        "pct_tick": 377.5,
+        "calls": 701,
+        "self_ms": 188.775
+      },
+      {
+        "path": "region-tick/finish",
+        "total_ms": 127.058,
+        "pct_tick": 254.1,
+        "calls": 701,
+        "self_ms": 127.058
+      },
+      {
+        "path": "region-tick/players/player-update",
+        "total_ms": 106.064,
+        "pct_tick": 212.1,
+        "calls": 241140,
+        "self_ms": 106.064
+      },
+      {
+        "path": "region-random",
+        "total_ms": 56.353,
+        "pct_tick": 112.7,
+        "calls": 701,
+        "self_ms": 56.353
+      }
+    ]
+  },
+  {
+    "name": "fix400v6",
+    "log": "docs/perf/2026-12-08/raw2/fix400v6.log",
+    "load": [
+      6.67,
+      14.07,
+      10.54
+    ],
+    "world": "fixture",
+    "bots": 400,
+    "joined": 400,
+    "joined_total": 400,
+    "walked": 400,
+    "walked_total": 400,
+    "host_cpus": 12,
+    "threads": 195,
+    "walk_s": 30,
+    "stagger_ms": 5,
+    "server_view": 6,
+    "client_view": 6,
+    "still": "false",
+    "queue_mb": 16.0,
+    "elapsed_s": 32.0,
+    "join_n": 400,
+    "join_p50": 6.103,
+    "join_p90": 19.686,
+    "join_p99": 42.348,
+    "join_max": 59.584,
+    "mspt_n": 601,
+    "mspt_p50": 10.63,
+    "mspt_p90": 16.18,
+    "mspt_p99": 33.412,
+    "mspt_max": 60.214,
+    "received_mib": 1623.0,
+    "mib_s": 50.68,
+    "kib_s_bot": 129.7,
+    "avg_mspt": 11.76,
+    "p99_mspt": 33.412,
+    "rss_mb": 653.8,
+    "cpu_pct": 453.0,
+    "samples": 601,
+    "cache_hit": 99.7,
+    "encodes": 4739,
+    "lookups": 300078,
+    "tick_ms": 50.0,
+    "scoped_ms": 9575.041,
+    "stages": [
+      {
+        "path": "region-tick/entities",
+        "total_ms": 2322.685,
+        "pct_tick": 4645.4,
+        "calls": 701,
+        "self_ms": 2322.685
+      },
+      {
+        "path": "region-tick/track-entities",
+        "total_ms": 1869.451,
+        "pct_tick": 3738.9,
+        "calls": 701,
+        "self_ms": 1869.451
+      },
+      {
+        "path": "global-tick/entity-tracking",
+        "total_ms": 1270.224,
+        "pct_tick": 2540.4,
+        "calls": 701,
+        "self_ms": 1270.224
+      },
+      {
+        "path": "region-tick/gravity-redstone",
+        "total_ms": 969.899,
+        "pct_tick": 1939.8,
+        "calls": 701,
+        "self_ms": 969.899
+      },
+      {
+        "path": "region-tick/buttons-and-block-updates",
+        "total_ms": 569.711,
+        "pct_tick": 1139.4,
+        "calls": 701,
+        "self_ms": 569.711
+      },
+      {
+        "path": "region-random",
+        "total_ms": 508.657,
+        "pct_tick": 1017.3,
+        "calls": 701,
+        "self_ms": 508.657
+      },
+      {
+        "path": "region-tick/players",
+        "total_ms": 980.808,
+        "pct_tick": 1961.6,
+        "calls": 701,
+        "self_ms": 478.707
+      },
+      {
+        "path": "region-tick/finish",
+        "total_ms": 419.632,
+        "pct_tick": 839.3,
+        "calls": 701,
+        "self_ms": 419.632
+      },
+      {
+        "path": "region-tick/players/chunk-stream",
+        "total_ms": 381.731,
+        "pct_tick": 763.5,
+        "calls": 235214,
+        "self_ms": 381.731
+      },
+      {
+        "path": "region-tick",
+        "total_ms": 7588.751,
+        "pct_tick": 15177.5,
+        "calls": 701,
+        "self_ms": 361.462
+      }
+    ]
+  },
+  {
+    "name": "fix800v6",
+    "log": "docs/perf/2026-12-08/raw2/fix800v6.log",
+    "load": [
+      11.31,
+      14.38,
+      10.77
+    ],
+    "world": "fixture",
+    "bots": 800,
+    "joined": 800,
+    "joined_total": 800,
+    "walked": 800,
+    "walked_total": 800,
+    "host_cpus": 12,
+    "threads": 157,
+    "walk_s": 30,
+    "stagger_ms": 5,
+    "server_view": 6,
+    "client_view": 6,
+    "still": "false",
+    "queue_mb": 16.0,
+    "elapsed_s": 35.3,
+    "join_n": 800,
+    "join_p50": 21.948,
+    "join_p90": 431.12,
+    "join_p99": 1007.142,
+    "join_max": 1424.231,
+    "mspt_n": 601,
+    "mspt_p50": 16.403,
+    "mspt_p90": 25.118,
+    "mspt_p99": 37.154,
+    "mspt_max": 61.129,
+    "received_mib": 2763.0,
+    "mib_s": 78.25,
+    "kib_s_bot": 100.2,
+    "avg_mspt": 17.25,
+    "p99_mspt": 37.154,
+    "rss_mb": 1022.7,
+    "cpu_pct": 674.7,
+    "samples": 601,
+    "cache_hit": 99.9,
+    "encodes": 5017,
+    "lookups": 534102,
+    "tick_ms": 50.0,
+    "scoped_ms": 19536.623,
+    "stages": [
+      {
+        "path": "global-tick/entity-tracking",
+        "total_ms": 6069.121,
+        "pct_tick": 12138.2,
+        "calls": 767,
+        "self_ms": 6069.121
+      },
+      {
+        "path": "region-tick/track-entities",
+        "total_ms": 4506.476,
+        "pct_tick": 9013.0,
+        "calls": 767,
+        "self_ms": 4506.476
+      },
+      {
+        "path": "region-tick/entities",
+        "total_ms": 3429.587,
+        "pct_tick": 6859.2,
+        "calls": 767,
+        "self_ms": 3429.587
+      },
+      {
+        "path": "region-tick/gravity-redstone",
+        "total_ms": 1145.016,
+        "pct_tick": 2290.0,
+        "calls": 767,
+        "self_ms": 1145.016
+      },
+      {
+        "path": "region-tick/players",
+        "total_ms": 1552.047,
+        "pct_tick": 3104.1,
+        "calls": 767,
+        "self_ms": 944.449
+      },
+      {
+        "path": "region-random",
+        "total_ms": 878.308,
+        "pct_tick": 1756.6,
+        "calls": 767,
+        "self_ms": 878.308
+      },
+      {
+        "path": "region-tick/buttons-and-block-updates",
+        "total_ms": 643.804,
+        "pct_tick": 1287.6,
+        "calls": 767,
+        "self_ms": 643.804
+      },
+      {
+        "path": "region-tick/finish",
+        "total_ms": 553.431,
+        "pct_tick": 1106.9,
+        "calls": 767,
+        "self_ms": 553.431
+      },
+      {
+        "path": "region-tick/players/chunk-stream",
+        "total_ms": 393.493,
+        "pct_tick": 787.0,
+        "calls": 466071,
+        "self_ms": 393.493
+      },
+      {
+        "path": "region-fluids/advance",
+        "total_ms": 313.487,
+        "pct_tick": 627.0,
+        "calls": 767,
+        "self_ms": 313.487
+      }
+    ]
+  },
+  {
+    "name": "fix400v10",
+    "log": "docs/perf/2026-12-08/raw2/fix400v10.log",
+    "load": [
+      15.82,
+      15.19,
+      11.2
+    ],
+    "world": "fixture",
+    "bots": 400,
+    "joined": 400,
+    "joined_total": 400,
+    "walked": 400,
+    "walked_total": 400,
+    "host_cpus": 12,
+    "threads": 166,
+    "walk_s": 30,
+    "stagger_ms": 5,
+    "server_view": 10,
+    "client_view": 10,
+    "still": "false",
+    "queue_mb": 16.0,
+    "elapsed_s": 32.1,
+    "join_n": 400,
+    "join_p50": 9.144,
+    "join_p90": 44.243,
+    "join_p99": 76.338,
+    "join_max": 83.549,
+    "mspt_n": 601,
+    "mspt_p50": 22.09,
+    "mspt_p90": 33.67,
+    "mspt_p99": 47.306,
+    "mspt_max": 66.394,
+    "received_mib": 2298.7,
+    "mib_s": 71.68,
+    "kib_s_bot": 183.5,
+    "avg_mspt": 23.502,
+    "p99_mspt": 47.306,
+    "rss_mb": 702.0,
+    "cpu_pct": 631.6,
+    "samples": 601,
+    "cache_hit": 99.7,
+    "encodes": 8747,
+    "lookups": 817153,
+    "tick_ms": 50.0,
+    "scoped_ms": 17240.612,
+    "stages": [
+      {
+        "path": "region-tick/entities",
+        "total_ms": 3714.664,
+        "pct_tick": 7429.3,
+        "calls": 702,
+        "self_ms": 3714.664
+      },
+      {
+        "path": "region-tick/track-entities",
+        "total_ms": 2688.077,
+        "pct_tick": 5376.2,
+        "calls": 702,
+        "self_ms": 2688.077
+      },
+      {
+        "path": "region-tick/gravity-redstone",
+        "total_ms": 2221.745,
+        "pct_tick": 4443.5,
+        "calls": 702,
+        "self_ms": 2221.745
+      },
+      {
+        "path": "region-fluids/advance",
+        "total_ms": 2082.374,
+        "pct_tick": 4164.7,
+        "calls": 702,
+        "self_ms": 2082.374
+      },
+      {
+        "path": "global-tick/entity-tracking",
+        "total_ms": 1757.167,
+        "pct_tick": 3514.3,
+        "calls": 702,
+        "self_ms": 1757.167
+      },
+      {
+        "path": "region-random",
+        "total_ms": 1363.951,
+        "pct_tick": 2727.9,
+        "calls": 702,
+        "self_ms": 1363.951
+      },
+      {
+        "path": "region-tick/buttons-and-block-updates",
+        "total_ms": 995.181,
+        "pct_tick": 1990.4,
+        "calls": 702,
+        "self_ms": 995.181
+      },
+      {
+        "path": "region-tick/finish",
+        "total_ms": 687.211,
+        "pct_tick": 1374.4,
+        "calls": 702,
+        "self_ms": 687.211
+      },
+      {
+        "path": "region-tick/players/chunk-stream",
+        "total_ms": 531.041,
+        "pct_tick": 1062.1,
+        "calls": 235193,
+        "self_ms": 531.041
+      },
+      {
+        "path": "region-tick/players",
+        "total_ms": 1142.138,
+        "pct_tick": 2284.3,
+        "calls": 702,
+        "self_ms": 497.732
+      }
+    ]
+  },
+  {
+    "name": "fix800v10",
+    "log": "docs/perf/2026-12-08/raw2/fix800v10.log",
+    "load": [
+      14.55,
+      14.97,
+      11.28
+    ],
+    "world": "fixture",
+    "bots": 800,
+    "joined": 800,
+    "joined_total": 800,
+    "walked": 800,
+    "walked_total": 800,
+    "host_cpus": 12,
+    "threads": 180,
+    "walk_s": 30,
+    "stagger_ms": 5,
+    "server_view": 10,
+    "client_view": 10,
+    "still": "false",
+    "queue_mb": 16.0,
+    "elapsed_s": 35.1,
+    "join_n": 800,
+    "join_p50": 55.838,
+    "join_p90": 567.239,
+    "join_p99": 923.011,
+    "join_max": 1056.892,
+    "mspt_n": 599,
+    "mspt_p50": 31.136,
+    "mspt_p90": 46.152,
+    "mspt_p99": 60.508,
+    "mspt_max": 108.059,
+    "received_mib": 2630.7,
+    "mib_s": 75.05,
+    "kib_s_bot": 96.1,
+    "avg_mspt": 32.389,
+    "p99_mspt": 60.508,
+    "rss_mb": 1176.6,
+    "cpu_pct": 696.8,
+    "samples": 599,
+    "cache_hit": 99.9,
+    "encodes": 10014,
+    "lookups": 1469603,
+    "tick_ms": 50.0,
+    "scoped_ms": 26024.882,
+    "stages": [
+      {
+        "path": "region-tick/track-entities",
+        "total_ms": 6040.199,
+        "pct_tick": 12080.4,
+        "calls": 760,
+        "self_ms": 6040.199
+      },
+      {
+        "path": "region-tick/entities",
+        "total_ms": 4965.647,
+        "pct_tick": 9931.3,
+        "calls": 760,
+        "self_ms": 4965.647
+      },
+      {
+        "path": "region-fluids/advance",
+        "total_ms": 3684.623,
+        "pct_tick": 7369.2,
+        "calls": 760,
+        "self_ms": 3684.623
+      },
+      {
+        "path": "global-tick/entity-tracking",
+        "total_ms": 3042.246,
+        "pct_tick": 6084.5,
+        "calls": 762,
+        "self_ms": 3042.246
+      },
+      {
+        "path": "region-tick/gravity-redstone",
+        "total_ms": 2528.682,
+        "pct_tick": 5057.4,
+        "calls": 760,
+        "self_ms": 2528.682
+      },
+      {
+        "path": "region-random",
+        "total_ms": 2073.441,
+        "pct_tick": 4146.9,
+        "calls": 760,
+        "self_ms": 2073.441
+      },
+      {
+        "path": "region-tick/buttons-and-block-updates",
+        "total_ms": 1000.491,
+        "pct_tick": 2001.0,
+        "calls": 760,
+        "self_ms": 1000.491
+      },
+      {
+        "path": "region-tick/finish",
+        "total_ms": 877.384,
+        "pct_tick": 1754.8,
+        "calls": 760,
+        "self_ms": 877.384
+      },
+      {
+        "path": "region-tick/players",
+        "total_ms": 1203.748,
+        "pct_tick": 2407.5,
+        "calls": 760,
+        "self_ms": 875.81
+      },
+      {
+        "path": "region-fluids",
+        "total_ms": 3936.693,
+        "pct_tick": 7873.4,
+        "calls": 760,
+        "self_ms": 245.95
+      }
+    ]
+  },
+  {
+    "name": "fix200v16",
+    "log": "docs/perf/2026-12-08/raw2/fix200v16.log",
+    "load": [
+      16.93,
+      15.49,
+      11.59
+    ],
+    "world": "fixture",
+    "bots": 200,
+    "joined": 200,
+    "joined_total": 200,
+    "walked": 200,
+    "walked_total": 200,
+    "host_cpus": 12,
+    "threads": 138,
+    "walk_s": 30,
+    "stagger_ms": 5,
+    "server_view": 16,
+    "client_view": 16,
+    "still": "false",
+    "queue_mb": 16.0,
+    "elapsed_s": 31.0,
+    "join_n": 200,
+    "join_p50": 11.221,
+    "join_p90": 37.061,
+    "join_p99": 54.596,
+    "join_max": 65.865,
+    "mspt_n": 601,
+    "mspt_p50": 15.432,
+    "mspt_p90": 25.413,
+    "mspt_p99": 36.888,
+    "mspt_max": 58.125,
+    "received_mib": 1205.2,
+    "mib_s": 38.87,
+    "kib_s_bot": 199.0,
+    "avg_mspt": 17.013,
+    "p99_mspt": 36.888,
+    "rss_mb": 537.0,
+    "cpu_pct": 341.9,
+    "samples": 601,
+    "cache_hit": 99.7,
+    "encodes": 8877,
+    "lookups": 1223582,
+    "tick_ms": 50.0,
+    "scoped_ms": 11632.059,
+    "stages": [
+      {
+        "path": "region-tick/entities",
+        "total_ms": 2795.222,
+        "pct_tick": 5590.4,
+        "calls": 681,
+        "self_ms": 2795.222
+      },
+      {
+        "path": "region-tick/gravity-redstone",
+        "total_ms": 2188.212,
+        "pct_tick": 4376.4,
+        "calls": 681,
+        "self_ms": 2188.212
+      },
+      {
+        "path": "region-fluids/advance",
+        "total_ms": 1309.82,
+        "pct_tick": 2619.6,
+        "calls": 681,
+        "self_ms": 1309.82
+      },
+      {
+        "path": "region-random",
+        "total_ms": 1181.548,
+        "pct_tick": 2363.1,
+        "calls": 681,
+        "self_ms": 1181.548
+      },
+      {
+        "path": "region-tick/track-entities",
+        "total_ms": 1091.341,
+        "pct_tick": 2182.7,
+        "calls": 681,
+        "self_ms": 1091.341
+      },
+      {
+        "path": "region-tick/buttons-and-block-updates",
+        "total_ms": 983.837,
+        "pct_tick": 1967.7,
+        "calls": 681,
+        "self_ms": 983.837
+      },
+      {
+        "path": "region-tick/finish",
+        "total_ms": 725.477,
+        "pct_tick": 1451.0,
+        "calls": 681,
+        "self_ms": 725.477
+      },
+      {
+        "path": "global-tick/entity-tracking",
+        "total_ms": 480.37,
+        "pct_tick": 960.7,
+        "calls": 681,
+        "self_ms": 480.37
+      },
+      {
+        "path": "region-tick/players",
+        "total_ms": 411.783,
+        "pct_tick": 823.6,
+        "calls": 681,
+        "self_ms": 277.21
+      },
+      {
+        "path": "region-tick/containers",
+        "total_ms": 163.532,
+        "pct_tick": 327.1,
+        "calls": 681,
+        "self_ms": 163.532
+      }
+    ]
+  },
+  {
+    "name": "fix1000",
+    "log": "docs/perf/2026-12-08/raw2/fix1000.log",
+    "load": [
+      12.56,
+      14.57,
+      11.43
+    ],
+    "world": "fixture",
+    "bots": 1000,
+    "joined": 1000,
+    "joined_total": 1000,
+    "walked": 1000,
+    "walked_total": 1000,
+    "host_cpus": 12,
+    "threads": 176,
+    "walk_s": 30,
+    "stagger_ms": 5,
+    "server_view": 2,
+    "client_view": 2,
+    "still": "false",
+    "queue_mb": 16.0,
+    "elapsed_s": 35.4,
+    "join_n": 1000,
+    "join_p50": 16.882,
+    "join_p90": 534.528,
+    "join_p99": 915.615,
+    "join_max": 979.426,
+    "mspt_n": 600,
+    "mspt_p50": 7.852,
+    "mspt_p90": 15.847,
+    "mspt_p99": 35.068,
+    "mspt_max": 72.101,
+    "received_mib": 2306.4,
+    "mib_s": 65.08,
+    "kib_s_bot": 66.6,
+    "avg_mspt": 9.818,
+    "p99_mspt": 35.068,
+    "rss_mb": 1088.8,
+    "cpu_pct": 684.6,
+    "samples": 600,
+    "cache_hit": 99.9,
+    "encodes": 1342,
+    "lookups": 167398,
+    "tick_ms": 50.0,
+    "scoped_ms": 13249.494,
+    "stages": [
+      {
+        "path": "global-tick/entity-tracking",
+        "total_ms": 6586.568,
+        "pct_tick": 13173.1,
+        "calls": 770,
+        "self_ms": 6586.568
+      },
+      {
+        "path": "region-tick/entities",
+        "total_ms": 2180.329,
+        "pct_tick": 4360.7,
+        "calls": 770,
+        "self_ms": 2180.329
+      },
+      {
+        "path": "region-tick/track-entities",
+        "total_ms": 1533.209,
+        "pct_tick": 3066.4,
+        "calls": 770,
+        "self_ms": 1533.209
+      },
+      {
+        "path": "region-tick/players",
+        "total_ms": 1443.047,
+        "pct_tick": 2886.1,
+        "calls": 770,
+        "self_ms": 1094.126
+      },
+      {
+        "path": "region-tick/gravity-redstone",
+        "total_ms": 477.275,
+        "pct_tick": 954.6,
+        "calls": 770,
+        "self_ms": 477.275
+      },
+      {
+        "path": "region-tick",
+        "total_ms": 6578.593,
+        "pct_tick": 13157.2,
+        "calls": 770,
+        "self_ms": 347.915
+      },
+      {
+        "path": "region-tick/buttons-and-block-updates",
+        "total_ms": 238.896,
+        "pct_tick": 477.8,
+        "calls": 770,
+        "self_ms": 238.896
+      },
+      {
+        "path": "region-tick/players/player-update",
+        "total_ms": 227.904,
+        "pct_tick": 455.8,
+        "calls": 593075,
+        "self_ms": 227.904
+      },
+      {
+        "path": "region-tick/containers",
+        "total_ms": 174.232,
+        "pct_tick": 348.5,
+        "calls": 770,
+        "self_ms": 174.232
+      },
+      {
+        "path": "region-tick/finish",
+        "total_ms": 155.867,
+        "pct_tick": 311.7,
+        "calls": 770,
+        "self_ms": 155.867
+      }
+    ]
+  },
+  {
+    "name": "storm",
+    "log": "docs/perf/2026-12-08/raw2/storm.log",
+    "load": [
+      13.43,
+      14.55,
+      11.55
+    ],
+    "world": "fixture",
+    "bots": 400,
+    "joined": 400,
+    "joined_total": 400,
+    "walked": 400,
+    "walked_total": 400,
+    "host_cpus": 12,
+    "threads": 129,
+    "walk_s": 30,
+    "stagger_ms": 1,
+    "server_view": 2,
+    "client_view": 2,
+    "still": "false",
+    "queue_mb": 16.0,
+    "elapsed_s": 30.4,
+    "join_n": 400,
+    "join_p50": 6.178,
+    "join_p90": 37.002,
+    "join_p99": 72.057,
+    "join_max": 77.373,
+    "mspt_n": 600,
+    "mspt_p50": 3.767,
+    "mspt_p90": 10.199,
+    "mspt_p99": 20.792,
+    "mspt_max": 51.273,
+    "received_mib": 1141.2,
+    "mib_s": 37.48,
+    "kib_s_bot": 96.0,
+    "avg_mspt": 5.297,
+    "p99_mspt": 20.792,
+    "rss_mb": 489.6,
+    "cpu_pct": 379.4,
+    "samples": 600,
+    "cache_hit": 99.8,
+    "encodes": 1106,
+    "lookups": 82506,
+    "tick_ms": 50.0,
+    "scoped_ms": 4524.321,
+    "stages": [
+      {
+        "path": "global-tick/entity-tracking",
+        "total_ms": 1159.417,
+        "pct_tick": 2318.8,
+        "calls": 670,
+        "self_ms": 1159.417
+      },
+      {
+        "path": "region-tick/entities",
+        "total_ms": 926.462,
+        "pct_tick": 1852.9,
+        "calls": 670,
+        "self_ms": 926.462
+      },
+      {
+        "path": "region-tick/track-entities",
+        "total_ms": 691.025,
+        "pct_tick": 1382.1,
+        "calls": 670,
+        "self_ms": 691.025
+      },
+      {
+        "path": "region-tick/players",
+        "total_ms": 569.637,
+        "pct_tick": 1139.3,
+        "calls": 670,
+        "self_ms": 412.934
+      },
+      {
+        "path": "region-tick",
+        "total_ms": 3301.447,
+        "pct_tick": 6602.9,
+        "calls": 670,
+        "self_ms": 391.561
+      },
+      {
+        "path": "region-tick/gravity-redstone",
+        "total_ms": 336.794,
+        "pct_tick": 673.6,
+        "calls": 670,
+        "self_ms": 336.794
+      },
+      {
+        "path": "region-tick/buttons-and-block-updates",
+        "total_ms": 205.441,
+        "pct_tick": 410.9,
+        "calls": 670,
+        "self_ms": 205.441
+      },
+      {
+        "path": "region-tick/finish",
+        "total_ms": 116.723,
+        "pct_tick": 233.4,
+        "calls": 670,
+        "self_ms": 116.723
+      },
+      {
+        "path": "region-tick/players/player-update",
+        "total_ms": 100.201,
+        "pct_tick": 200.4,
+        "calls": 241111,
+        "self_ms": 100.201
+      },
+      {
+        "path": "region-tick/containers",
+        "total_ms": 56.606,
+        "pct_tick": 113.2,
+        "calls": 670,
+        "self_ms": 56.606
+      }
+    ]
+  },
+  {
+    "name": "still",
+    "log": "docs/perf/2026-12-08/raw2/still.log",
+    "load": [
+      9.16,
+      13.35,
+      11.26
+    ],
+    "world": "fixture",
+    "bots": 800,
+    "joined": 800,
+    "joined_total": 800,
+    "walked": 800,
+    "walked_total": 800,
+    "host_cpus": 12,
+    "threads": 100,
+    "walk_s": 30,
+    "stagger_ms": 5,
+    "server_view": 6,
+    "client_view": 6,
+    "still": "true",
+    "queue_mb": 16.0,
+    "elapsed_s": 34.0,
+    "join_n": 800,
+    "join_p50": 6.954,
+    "join_p90": 23.166,
+    "join_p99": 41.246,
+    "join_max": 57.547,
+    "mspt_n": 601,
+    "mspt_p50": 7.958,
+    "mspt_p90": 12.582,
+    "mspt_p99": 27.184,
+    "mspt_max": 44.374,
+    "received_mib": 884.2,
+    "mib_s": 26.0,
+    "kib_s_bot": 33.3,
+    "avg_mspt": 9.306,
+    "p99_mspt": 27.184,
+    "rss_mb": 624.1,
+    "cpu_pct": 245.6,
+    "samples": 601,
+    "cache_hit": 99.8,
+    "encodes": 2871,
+    "lookups": 304795,
+    "tick_ms": 50.0,
+    "scoped_ms": 8389.636,
+    "stages": [
+      {
+        "path": "region-tick/entities",
+        "total_ms": 2319.986,
+        "pct_tick": 4640.0,
+        "calls": 741,
+        "self_ms": 2319.986
+      },
+      {
+        "path": "region-tick/track-entities",
+        "total_ms": 2048.346,
+        "pct_tick": 4096.7,
+        "calls": 741,
+        "self_ms": 2048.346
+      },
+      {
+        "path": "region-tick/gravity-redstone",
+        "total_ms": 836.94,
+        "pct_tick": 1673.9,
+        "calls": 741,
+        "self_ms": 836.94
+      },
+      {
+        "path": "region-tick/players",
+        "total_ms": 791.148,
+        "pct_tick": 1582.3,
+        "calls": 741,
+        "self_ms": 651.835
+      },
+      {
+        "path": "region-tick",
+        "total_ms": 7458.832,
+        "pct_tick": 14917.7,
+        "calls": 741,
+        "self_ms": 608.494
+      },
+      {
+        "path": "region-random",
+        "total_ms": 498.923,
+        "pct_tick": 997.8,
+        "calls": 741,
+        "self_ms": 498.923
+      },
+      {
+        "path": "region-tick/finish",
+        "total_ms": 369.43,
+        "pct_tick": 738.9,
+        "calls": 741,
+        "self_ms": 369.43
+      },
+      {
+        "path": "global-tick/entity-tracking",
+        "total_ms": 364.438,
+        "pct_tick": 728.9,
+        "calls": 741,
+        "self_ms": 364.438
+      },
+      {
+        "path": "region-tick/buttons-and-block-updates",
+        "total_ms": 345.845,
+        "pct_tick": 691.7,
+        "calls": 741,
+        "self_ms": 345.845
+      },
+      {
+        "path": "region-tick/players/player-update",
+        "total_ms": 120.78,
+        "pct_tick": 241.6,
+        "calls": 481638,
+        "self_ms": 120.78
+      }
+    ]
+  },
+  {
+    "name": "forceload",
+    "log": "docs/perf/2026-12-08/raw2/forceload.log",
+    "load": [
+      8.03,
+      12.61,
+      11.09
+    ],
+    "world": "fixture",
+    "bots": 400,
+    "joined": 400,
+    "joined_total": 400,
+    "walked": 400,
+    "walked_total": 400,
+    "host_cpus": 12,
+    "threads": 194,
+    "walk_s": 30,
+    "stagger_ms": 5,
+    "server_view": 6,
+    "client_view": 6,
+    "still": "false",
+    "queue_mb": 16.0,
+    "elapsed_s": 32.0,
+    "join_n": 400,
+    "join_p50": 5.764,
+    "join_p90": 18.053,
+    "join_p99": 49.475,
+    "join_max": 67.113,
+    "mspt_n": 603,
+    "mspt_p50": 10.188,
+    "mspt_p90": 17.346,
+    "mspt_p99": 33.436,
+    "mspt_max": 59.602,
+    "received_mib": 1623.8,
+    "mib_s": 50.68,
+    "kib_s_bot": 129.7,
+    "avg_mspt": 11.588,
+    "p99_mspt": 33.436,
+    "rss_mb": 669.3,
+    "cpu_pct": 459.4,
+    "samples": 603,
+    "cache_hit": 99.8,
+    "encodes": 4654,
+    "lookups": 299973,
+    "tick_ms": 50.0,
+    "scoped_ms": 9675.362,
+    "stages": [
+      {
+        "path": "region-tick/entities",
+        "total_ms": 2302.277,
+        "pct_tick": 4604.6,
+        "calls": 705,
+        "self_ms": 2302.277
+      },
+      {
+        "path": "region-tick/track-entities",
+        "total_ms": 1934.047,
+        "pct_tick": 3868.1,
+        "calls": 705,
+        "self_ms": 1934.047
+      },
+      {
+        "path": "global-tick/entity-tracking",
+        "total_ms": 1443.191,
+        "pct_tick": 2886.4,
+        "calls": 702,
+        "self_ms": 1443.191
+      },
+      {
+        "path": "region-tick/gravity-redstone",
+        "total_ms": 978.784,
+        "pct_tick": 1957.6,
+        "calls": 705,
+        "self_ms": 978.784
+      },
+      {
+        "path": "region-tick/buttons-and-block-updates",
+        "total_ms": 549.939,
+        "pct_tick": 1099.9,
+        "calls": 705,
+        "self_ms": 549.939
+      },
+      {
+        "path": "region-random",
+        "total_ms": 513.745,
+        "pct_tick": 1027.5,
+        "calls": 705,
+        "self_ms": 513.745
+      },
+      {
+        "path": "region-tick/players",
+        "total_ms": 918.139,
+        "pct_tick": 1836.3,
+        "calls": 705,
+        "self_ms": 455.366
+      },
+      {
+        "path": "region-tick/finish",
+        "total_ms": 420.759,
+        "pct_tick": 841.5,
+        "calls": 705,
+        "self_ms": 420.759
+      },
+      {
+        "path": "region-tick/players/chunk-stream",
+        "total_ms": 338.573,
+        "pct_tick": 677.1,
+        "calls": 235225,
+        "self_ms": 338.573
+      },
+      {
+        "path": "region-tick",
+        "total_ms": 7502.706,
+        "pct_tick": 15005.4,
+        "calls": 705,
+        "self_ms": 210.626
+      }
+    ]
+  }
+]

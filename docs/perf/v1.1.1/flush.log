@@ -1,0 +1,29 @@
+   Compiling ferrite-server v1.1.1 (/home/ubuntu/ferrite/ferrite-mc/crates/ferrite-server)
+    Finished `release` profile [optimized] target(s) in 37.74s
+     Running `target/release/examples/flush_bench`
+=== 1. Storage & Compression Matrix (64 dirty Rust-worldgen chunks) ===
+- Anvil 1-region serial (Zlib)      :  74.68 ms (1.00x vs serial Zlib)
+- Anvil 1-region serial (LZ4)       :  55.04 ms (1.36x vs serial Zlib)
+- Anvil 4-region parallel (Zlib)    :  78.71 ms (0.95x vs serial Zlib)
+- Anvil 4-region parallel (LZ4)     :  82.42 ms (0.91x vs serial Zlib)
+- .fworld FWRD v3 (LZ4 ) full save    :  53.43 ms (1.40x vs serial Anvil) | incr (4/64 dirty):  1.50 ms | cold load: 0.20 ms | full decode: 1.19 ms | size: 768876 B
+- .fworld FWRD v3 (Zlib) full save    :  55.78 ms (1.34x vs serial Anvil) | incr (4/64 dirty):  2.08 ms | cold load: 0.20 ms | full decode: 2.37 ms | size: 731038 B
+- .fworld FWRD v3 (Gzip) full save    :  54.32 ms (1.37x vs serial Anvil) | incr (4/64 dirty):  1.90 ms | cold load: 0.20 ms | full decode: 2.50 ms | size: 731806 B
+- .fworld FWRD v3 (None) full save    :  58.79 ms (1.27x vs serial Anvil) | incr (4/64 dirty):  4.41 ms | cold load: 2.02 ms | full decode: 9.45 ms | size: 8853578 B
+
+=== 2. Pure-Rust Worldgen Multi-Core Scaling (48 Overworld chunks) ===
+-  1 thread(s):    16.8 chunks/s (2859.04 ms wall, 1.00x speedup)
+-  2 thread(s):    30.3 chunks/s (1583.46 ms wall, 1.81x speedup)
+-  4 thread(s):    52.9 chunks/s (906.65 ms wall, 3.15x speedup)
+-  8 thread(s):    79.1 chunks/s (606.56 ms wall, 4.71x speedup)
+- 12 thread(s):    82.9 chunks/s (579.12 ms wall, 4.94x speedup)
+
+=== 3. Pure-Rust Worldgen Dimension Throughput (12 threads, 48 chunks) ===
+- Overworld (-64..320, 384h):    81.4 chunks/s (589.67 ms total, 12.28 ms/chunk effective)
+- Nether    (  0..256, 128g):    32.7 chunks/s (1469.01 ms total, 30.60 ms/chunk effective)
+- The End   (  0..256, 128g):  1038.4 chunks/s ( 46.22 ms total, 0.96 ms/chunk effective)
+
+=== 4. Core Engine Hotpath Microbenchmarks ===
+- 200-player chunk fan-out (73367 B raw): per-socket zlib 70.83 ms -> SharedFrame 0.40 ms (175.7x speedup)
+- 1,000x Chunk::recompute_heightmaps (6 kinds): 16.07 ms total (16.1 us/chunk)
+- 50,000x Lazy DDA raycast_shapes (6-block range): 2.12 ms total (42.4 ns/ray)

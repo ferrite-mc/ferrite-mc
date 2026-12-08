@@ -1,0 +1,38 @@
+   Compiling ferrite-plugin-meta v1.1.1 (/home/ubuntu/ferrite/ferrite-mc/crates/ferrite-plugin-meta)
+   Compiling ferrite-server v1.1.1 (/home/ubuntu/ferrite/ferrite-mc/crates/ferrite-server)
+   Compiling ferrite-plugin-convert v1.1.1 (/home/ubuntu/ferrite/ferrite-mc/crates/ferrite-plugin-convert)
+   Compiling ferrite-plugin-host v1.1.1 (/home/ubuntu/ferrite/ferrite-mc/crates/ferrite-plugin-host)
+    Finished `release` profile [optimized] target(s) in 2m 33s
+     Running `target/release/examples/worldgen_bench docs/perf/v1.1.1/worldgen.csv`
+Ferrite pure-Rust worldgen — detailed measurement
+logical CPUs: 12, seed: 12345, data: vanilla/26.3/generated
+work: full RustGenerator::generate (terrain + structures + decoration), no lighting/serialization
+
+=== Overworld thread scaling (256 chunks x 5 reps) ===
+threads   median cps           min–max   speedup    effic.    p50 ms    p99 ms
+      1         15.2     11.9–15.5         1.00x    100.0%     63.58    101.20
+      2         28.9     28.4–29.2         1.90x     95.2%     66.52    107.64
+      3         40.9     38.5–41.3         2.70x     89.8%     69.39    120.13
+      4         53.1     49.3–57.2         3.50x     87.5%     72.38    126.53
+      5         57.3     54.6–60.4         3.78x     75.5%     85.46    144.63
+      6         62.2     60.0–65.2         4.11x     68.4%     95.12    149.98
+      7         69.7     68.6–70.9         4.60x     65.7%     97.80    151.86
+      8         74.4     73.4–75.6         4.91x     61.3%    102.69    165.50
+      9         81.7     77.8–84.0         5.39x     59.9%    104.02    176.69
+     10         79.2     78.9–81.0         5.22x     52.2%    111.58    226.51
+     11         81.9     80.0–83.6         5.40x     49.1%    114.54    279.10
+     12         77.8     76.3–81.8         5.13x     42.8%    128.44    336.95
+
+=== Dimension throughput (128 chunks x 3 reps) ===
+ dimension threads   median cps           min–max     ms/chunk     p99 ms
+ Overworld       1         14.6     14.5–14.6           68.485     100.60
+ Overworld       4         49.1     47.8–49.6           20.361     131.20
+ Overworld      12         74.1     73.9–74.3           13.491     340.88
+    Nether       1         41.7     24.6–42.0           24.009      35.73
+    Nether       4        129.0    105.2–141.1           7.752      54.33
+    Nether      12        187.5    185.7–187.8           5.333     152.67
+       End       1        292.4    281.7–295.0           3.420       6.74
+       End       4        898.2    896.0–1044.7          1.113       7.68
+       End      12       1361.4   1120.7–1380.3          0.735      24.93
+
+CSV: docs/perf/v1.1.1/worldgen.csv

@@ -427,6 +427,9 @@ async fn run_world(path: Option<std::path::PathBuf>, n: usize) {
     let still = std::env::var("BOTS_STILL").as_deref() == Ok("1");
     let start = tokio::time::Instant::now();
     let storm_start = std::time::Instant::now();
+    // Milliseconds from `storm_start` to the end of the join storm; 0 while joining.
+    // The desktop app turns the PROGRESS lines into a two-stage progress bar.
+    let progress_walk_start = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
     let (_, cpu_start) = process_usage();
     BYTES_RX.store(0, std::sync::atomic::Ordering::Relaxed);
     let join_ms: std::sync::Arc<std::sync::Mutex<Vec<f64>>> = Default::default();
@@ -435,6 +438,34 @@ async fn run_world(path: Option<std::path::PathBuf>, n: usize) {
     // larger view distances (and its wait is not cancel-safe inside a read select).
     let joined_count = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let all_joined = std::sync::Arc::new(tokio::sync::Notify::new());
+    let progress_task = if std::env::var("BOTS_PROGRESS").is_ok_and(|v| v == "1") {
+        let joined = joined_count.clone();
+        let walk_start_ms = progress_walk_start.clone();
+        Some(tokio::spawn(async move {
+            let mut ticker = tokio::time::interval(std::time::Duration::from_secs(1));
+            ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+            loop {
+                ticker.tick().await;
+                let joined_now = joined.load(std::sync::atomic::Ordering::Acquire);
+                let started = walk_start_ms.load(std::sync::atomic::Ordering::Acquire);
+                let elapsed = storm_start.elapsed().as_secs_f64();
+                let walk_elapsed = if started == 0 {
+                    0.0
+                } else {
+                    (elapsed - started as f64 / 1000.0).max(0.0)
+                };
+                let phase = if started == 0 { "join" } else { "walk" };
+                println!(
+                    "PROGRESS phase={phase} joined={joined_now}/{n} elapsed_s={elapsed:.1} walk_elapsed_s={walk_elapsed:.1}"
+                );
+                if started != 0 && joined_now >= n && walk_elapsed >= walk_secs as f64 {
+                    break;
+                }
+            }
+        }))
+    } else {
+        None
+    };
     let mut tasks = Vec::new();
     for i in 0..n {
         let joined_count = joined_count.clone();
@@ -493,6 +524,10 @@ async fn run_world(path: Option<std::path::PathBuf>, n: usize) {
         );
         panic!("bots did not all join");
     }
+    progress_walk_start.store(
+        storm_start.elapsed().as_millis() as u64,
+        std::sync::atomic::Ordering::Release,
+    );
     let walk_start = std::time::Instant::now();
     // Keepalives go out every 10 s; sample near the end of the walk, before the bots
     // disconnect and the server forgets their pings. The old fixed 27 s sleep made a 5 s
@@ -566,6 +601,9 @@ async fn run_world(path: Option<std::path::PathBuf>, n: usize) {
         if task.await.is_ok() {
             walked += 1;
         }
+    }
+    if let Some(task) = progress_task {
+        task.abort();
     }
     stop.store(true, std::sync::atomic::Ordering::Relaxed);
     let elapsed = start.elapsed().as_secs_f64();

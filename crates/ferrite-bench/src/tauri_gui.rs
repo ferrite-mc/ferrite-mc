@@ -7,7 +7,7 @@
 use std::io::{BufRead, BufReader};
 use std::os::windows::process::CommandExt;
 use std::process::{Child, Command, Stdio};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 
@@ -19,7 +19,14 @@ const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 struct BenchGuiState {
     running: AtomicBool,
+    /// Set by `stop_bench`; the wait thread reports a stop even if the child happened
+    /// to exit between the kill and the next `try_wait`.
+    stop_requested: Arc<AtomicBool>,
     child: Arc<Mutex<Option<Child>>>,
+    /// Serializes spawn/store with stop so a click during startup cannot be lost.
+    start_lock: Mutex<()>,
+    /// Bumped per run; an old wait thread must not clear a newer run's state.
+    generation: Arc<AtomicU64>,
 }
 
 #[derive(Serialize)]
@@ -85,9 +92,14 @@ fn start_bench(
     app: AppHandle,
     state: State<'_, BenchGuiState>,
 ) -> Result<(), String> {
+    // `stop_bench` takes the same lock. Without it, a stop between `swap(true)` and
+    // storing the child would clear the flag and leave an orphan benchmark running.
+    let _start_guard = state.start_lock.lock().unwrap_or_else(|e| e.into_inner());
     if state.running.swap(true, Ordering::SeqCst) {
         return Err("이미 벤치마크가 실행 중입니다.".to_owned());
     }
+    state.stop_requested.store(false, Ordering::SeqCst);
+    let generation = state.generation.fetch_add(1, Ordering::SeqCst) + 1;
 
     let exe = std::env::current_exe().map_err(|e| format!("실행 파일 경로 확인 실패: {e}"))?;
     let mut cmd = Command::new(exe);
@@ -104,6 +116,9 @@ fn start_bench(
             "BOTS_SEND_QUEUE_BYTES",
             (config.send_queue_mb.clamp(1, 256) * 1024 * 1024).to_string(),
         )
+        // Only the desktop app asks for machine-readable progress; CLI output stays
+        // unchanged for scripts and the published benchmark logs.
+        .env("BOTS_PROGRESS", "1")
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .creation_flags(CREATE_NO_WINDOW);
@@ -146,6 +161,16 @@ fn start_bench(
         let mut slot = state.child.lock().unwrap_or_else(|e| e.into_inner());
         *slot = Some(child);
     }
+    // A stop can set the flag while the child is spawning; finish the job here
+    // instead of leaving a process that the UI already considers stopped.
+    if state.stop_requested.load(Ordering::SeqCst) {
+        let mut slot = state.child.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(mut child) = slot.take() {
+            terminate_tree(&mut child);
+        }
+        state.running.store(false, Ordering::SeqCst);
+        return Ok(());
+    }
 
     let app_out = app.clone();
     if let Some(out) = stdout {
@@ -167,6 +192,8 @@ fn start_bench(
     }
 
     let child_arc = Arc::clone(&state.child);
+    let stop_requested = Arc::clone(&state.stop_requested);
+    let guard_generation = Arc::clone(&state.generation);
     let app_wait = app.clone();
     thread::spawn(move || {
         let mut code = -1;
@@ -201,6 +228,14 @@ fn start_bench(
             }
             thread::sleep(std::time::Duration::from_millis(80));
         }
+        if stop_requested.load(Ordering::SeqCst) {
+            stopped = true;
+        }
+        // A stopped run is reaped before the next one starts, but its wait thread
+        // may still wake up afterwards. Never let it clear or finish the new run.
+        if guard_generation.load(Ordering::SeqCst) != generation {
+            return;
+        }
         if let Some(st) = app_wait.try_state::<BenchGuiState>() {
             st.running.store(false, Ordering::SeqCst);
         }
@@ -210,14 +245,38 @@ fn start_bench(
     Ok(())
 }
 
-#[tauri::command]
-fn stop_bench(state: State<'_, BenchGuiState>) -> Result<(), String> {
+/// Kills the benchmark and every child it spawned. On Windows `Child::kill` only
+/// terminates the direct process; `taskkill /T` also stops worldgen/worker children.
+fn terminate_tree(child: &mut Child) {
+    #[cfg(windows)]
+    {
+        let pid = child.id().to_string();
+        let _ = Command::new("taskkill")
+            .args(["/PID", pid.as_str(), "/T", "/F"])
+            .creation_flags(CREATE_NO_WINDOW)
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+}
+
+fn stop_child(state: &BenchGuiState) {
+    let _guard = state.start_lock.lock().unwrap_or_else(|e| e.into_inner());
+    state.stop_requested.store(true, Ordering::SeqCst);
+    state.running.store(false, Ordering::SeqCst);
     let mut slot = state.child.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(mut child) = slot.take() {
-        let _ = child.kill();
-        let _ = child.wait();
+        terminate_tree(&mut child);
     }
-    state.running.store(false, Ordering::SeqCst);
+}
+
+#[tauri::command]
+fn stop_bench(app: AppHandle, state: State<'_, BenchGuiState>) -> Result<(), String> {
+    // Tell the UI immediately; terminating the tree can take a few hundred ms.
+    let _ = app.emit("bench-stopping", ());
+    stop_child(&state);
     Ok(())
 }
 
@@ -237,7 +296,7 @@ fn window_toggle_maximize(window: tauri::Window) -> Result<(), String> {
 
 #[tauri::command]
 fn window_close(window: tauri::Window, state: State<'_, BenchGuiState>) -> Result<(), String> {
-    let _ = stop_bench(state);
+    stop_child(&state);
     window.close().map_err(|e| e.to_string())
 }
 
@@ -245,7 +304,10 @@ pub fn run() -> anyhow::Result<()> {
     tauri::Builder::default()
         .manage(BenchGuiState {
             running: AtomicBool::new(false),
+            stop_requested: Arc::new(AtomicBool::new(false)),
             child: Arc::new(Mutex::new(None)),
+            start_lock: Mutex::new(()),
+            generation: Arc::new(AtomicU64::new(0)),
         })
         .invoke_handler(tauri::generate_handler![
             bench_info,

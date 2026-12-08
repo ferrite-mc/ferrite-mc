@@ -6,15 +6,23 @@
 use crate::game::profile::Profiler;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, Weak};
+use std::time::Instant;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 
 static CURRENT: Mutex<Option<Weak<Profiler>>> = Mutex::new(None);
+static STARTED: Mutex<Option<Instant>> = Mutex::new(None);
+static CPU_SAMPLE: Mutex<Option<(Instant, u64)>> = Mutex::new(None);
 
 /// Makes `profiler` the source of the published metrics (the latest world wins).
 pub fn publish(profiler: &Arc<Profiler>) {
     if let Ok(mut current) = CURRENT.lock() {
         *current = Some(Arc::downgrade(profiler));
+    }
+    if let Ok(mut started) = STARTED.lock() {
+        if started.is_none() {
+            *started = Some(Instant::now());
+        }
     }
 }
 
@@ -65,11 +73,56 @@ pub struct Dashboard {
     pub chunk_gen_total_ms: f64,
     pub chunk_gen_last_ms: f64,
     pub chunk_gen_max_ms: f64,
+    /// Process-level telemetry, so the dashboard can distinguish a slow tick from
+    /// a machine that is out of memory or CPU.
+    pub uptime_secs: u64,
+    pub rss_mb: f64,
+    pub cpu_pct: f64,
+    pub threads: u64,
+    /// Slowest tick scopes by self time, refreshed at the dashboard cadence.
+    pub stage_rows: Vec<StageMetric>,
+}
+
+/// One row of the live tick-scope breakdown.
+#[derive(Debug, Clone, Default, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StageMetric {
+    pub name: String,
+    pub self_ms: f64,
+    pub calls: u64,
+    pub pct_of_tick: f64,
 }
 
 pub fn dashboard() -> Dashboard {
     let net = ferrite_net::stats::snapshot();
+    let now = Instant::now();
+    let (rss_bytes, cpu_100ns) = process_usage();
+    let cpu_pct = {
+        let mut sample = CPU_SAMPLE.lock().unwrap_or_else(|e| e.into_inner());
+        let pct = sample
+            .map(|(at, previous)| {
+                let elapsed = now.duration_since(at).as_secs_f64();
+                if elapsed <= 0.0 {
+                    0.0
+                } else {
+                    (cpu_100ns.saturating_sub(previous) as f64 / 10_000_000.0 / elapsed) * 100.0
+                }
+            })
+            .unwrap_or(0.0);
+        *sample = Some((now, cpu_100ns));
+        pct
+    };
+    let uptime_secs = STARTED
+        .lock()
+        .ok()
+        .and_then(|started| *started)
+        .map(|started| started.elapsed().as_secs())
+        .unwrap_or(0);
     let mut out = Dashboard {
+        uptime_secs,
+        rss_mb: rss_bytes as f64 / 1_048_576.0,
+        cpu_pct,
+        threads: thread_count(),
         bytes_in: net.bytes_in,
         bytes_out: net.bytes_out,
         connections: net.connections,
@@ -94,8 +147,111 @@ pub fn dashboard() -> Dashboard {
         out.mspt_p95 = mspt.p95;
         out.mspt_p99 = mspt.p99;
         out.mspt_max = mspt.max;
+        let report = profiler.timings().report_all(50.0);
+        out.stage_rows = report
+            .rows
+            .into_iter()
+            .filter(|row| row.self_ms >= 0.05)
+            .map(|row| StageMetric {
+                name: row.path,
+                self_ms: row.self_ms,
+                calls: row.calls,
+                pct_of_tick: row.pct_of_tick,
+            })
+            .collect();
+        out.stage_rows
+            .sort_by(|left, right| right.self_ms.total_cmp(&left.self_ms));
+        out.stage_rows.truncate(10);
     }
     out
+}
+
+/// Resident set size in bytes and CPU time in 100 ns units.
+#[cfg(windows)]
+fn process_usage() -> (u64, u64) {
+    #[repr(C)]
+    struct Memory {
+        cb: u32,
+        page_faults: u32,
+        peak_working_set: usize,
+        working_set: usize,
+        quota_peak_paged: usize,
+        quota_paged: usize,
+        quota_peak_nonpaged: usize,
+        quota_nonpaged: usize,
+        pagefile: usize,
+        peak_pagefile: usize,
+    }
+    #[repr(C)]
+    #[derive(Default)]
+    struct FileTime {
+        low: u32,
+        high: u32,
+    }
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetCurrentProcess() -> *mut std::ffi::c_void;
+        fn GetProcessTimes(
+            p: *mut std::ffi::c_void,
+            created: *mut FileTime,
+            exited: *mut FileTime,
+            kernel: *mut FileTime,
+            user: *mut FileTime,
+        ) -> i32;
+    }
+    #[link(name = "psapi")]
+    unsafe extern "system" {
+        fn GetProcessMemoryInfo(p: *mut std::ffi::c_void, info: *mut Memory, size: u32) -> i32;
+    }
+    let mut mem: Memory = unsafe { std::mem::zeroed() };
+    mem.cb = std::mem::size_of::<Memory>() as u32;
+    let (mut created, mut exited, mut kernel, mut user) = (
+        FileTime::default(),
+        FileTime::default(),
+        FileTime::default(),
+        FileTime::default(),
+    );
+    unsafe {
+        let p = GetCurrentProcess();
+        GetProcessMemoryInfo(p, &mut mem, std::mem::size_of::<Memory>() as u32);
+        GetProcessTimes(p, &mut created, &mut exited, &mut kernel, &mut user);
+    }
+    let ticks = |t: FileTime| (u64::from(t.high) << 32) | u64::from(t.low);
+    (mem.working_set as u64, ticks(kernel) + ticks(user))
+}
+
+#[cfg(target_os = "linux")]
+fn process_usage() -> (u64, u64) {
+    let rss_pages = std::fs::read_to_string("/proc/self/statm")
+        .ok()
+        .and_then(|s| s.split_whitespace().nth(1)?.parse::<u64>().ok())
+        .unwrap_or(0);
+    let cpu_ticks = std::fs::read_to_string("/proc/self/stat")
+        .ok()
+        .and_then(|s| {
+            let rest = s.rsplit_once(')')?.1.to_owned();
+            let f: Vec<&str> = rest.split_whitespace().collect();
+            Some(f.get(11)?.parse::<u64>().ok()? + f.get(12)?.parse::<u64>().ok()?)
+        })
+        .unwrap_or(0);
+    (rss_pages * 4096, cpu_ticks * 100_000)
+}
+
+#[cfg(not(any(windows, target_os = "linux")))]
+fn process_usage() -> (u64, u64) {
+    (0, 0)
+}
+
+#[cfg(target_os = "linux")]
+fn thread_count() -> u64 {
+    std::fs::read_dir("/proc/self/task")
+        .map(|entries| entries.count() as u64)
+        .unwrap_or(0)
+}
+
+#[cfg(not(target_os = "linux"))]
+fn thread_count() -> u64 {
+    0
 }
 
 /// The Prometheus text of the running world, or `None` when no world is up.

@@ -3,7 +3,7 @@
 <img src="docs/assets/ferrite-hero.svg" width="100%" alt="Ferrite — Rust로 작성한 Minecraft Java 26.3 서버">
 
 <p>
-  <a href="https://github.com/yxshadxw/ferrite-mc/releases"><img src="https://img.shields.io/badge/release-v1.1.0-e11d48?style=flat-square" alt="v1.1.0"></a>
+  <a href="https://github.com/yxshadxw/ferrite-mc/releases"><img src="https://img.shields.io/badge/release-v1.1.1-e11d48?style=flat-square" alt="v1.1.1"></a>
   <a href="https://www.rust-lang.org"><img src="https://img.shields.io/badge/Rust-Edition%202024-3f3f46?style=flat-square&logo=rust&logoColor=white" alt="Rust Edition 2024"></a>
   <a href="https://minecraft.net"><img src="https://img.shields.io/badge/Minecraft-26.3%20%C2%B7%20Proto%20777-3f3f46?style=flat-square" alt="Minecraft 26.3, 프로토콜 777"></a>
   <a href="#워크스페이스-28개-크레이트"><img src="https://img.shields.io/badge/workspace-28%20crates-3f3f46?style=flat-square" alt="28개 워크스페이스 크레이트"></a>
@@ -34,8 +34,8 @@
 
 | 틱 속도 (400 / 800봇) | 월드젠 (12스레드) | 바닐라 26.3 커버리지 | 리소스 (vs Paper / Folia) |
 | :---: | :---: | :---: | :---: |
-| **`4.60 ms`** (400) · **`7.88 ms`** (800) | **`94.5 ch/s`** 오버월드 | 몹 **`90/90`** · 엔티티 **`161/161`** | **`69 ms`** 부트 (**193×** 빠름) |
-| `11.6 ms` @ 400·v6 · **`12.24k/s`** SLP | 네더 **`219.4`** · 엔드 **`1,611`** | 구조물 **`52/52`** · 명령어 **`94/94`** | **`44 MB`** 유휴 (**50×** 절감) |
+| **`4.60 ms`** (400) · **`7.88 ms`** (800) | **`77.8 ch/s`** 오버월드 | 몹 **`90/90`** · 엔티티 **`161/161`** | **`69 ms`** 부트 (**193×** 빠름) |
+| `11.76 ms` @ 400·v6 · **`11.10k/s`** SLP | 네더 **`187.5`** · 엔드 **`1,361`** | 구조물 **`52/52`** · 명령어 **`94/94`** | **`44 MB`** 유휴 (**50×** 절감) |
 
 </div>
 
@@ -72,29 +72,29 @@
 > [!NOTE]
 > 5종 서버 비교는 외부 하니스로 측정한 **2026-12-01** 스냅샷이며, Ferrite 열도 당시 빌드의 수치입니다
 > (당시 20봇 접속에서는 Pumpkin이 `28.6 ms` 대 `53.1 ms`로 앞섰습니다). 이후 `v1.0.1`까지 접속 경로와
-> 핫패스를 추가로 최적화했고, 아래 `v1.1.0` 측정에서 100봇 `3.72 ms p50`, 400봇 superflat
-> `4.21 ms p50`을 기록했습니다.
+> 핫패스를 추가로 최적화했고, 아래 `v1.1.1` 측정에서 100봇 `3.71 ms p50`, 400봇 superflat
+> `4.08 ms p50`을 기록했습니다.
 > [전체 5종 비교 표 및 측정 방법](docs/perf/2026-12-01/README.md).
 
-### `v1.1.0` 벤치마크 개요
+### `v1.1.1` 벤치마크 개요
 
-**`v1.1.0`** (2026-12-08), 동일한 공유 12-vCPU Xeon 8358(`--release`, `lto = "fat"`) 환경에서
-측정했습니다. 원시 로그와 방법은 [**v1.1.0 벤치마크 리포트**](docs/perf/v1.1.0/README.md)에 있습니다.
+**`v1.1.1`** (2026-12-08), 동일한 공유 12-vCPU Xeon 8358(`--release`, `lto = "fat"`) 환경에서
+측정했습니다. 원시 로그, 13개 시나리오와 방법은 [**v1.1.1 벤치마크 리포트**](docs/perf/v1.1.1/README.md)에 있습니다.
 
 | 시나리오 | 평균 / `p99` | 피크 RSS | 수신 |
 |---|---:|---:|---:|
-| 100봇 · Superflat | **`0.590 / 0.858 ms`** | **`136.5 MiB`** | **`2.18 MiB/s`** |
-| 400봇 · Superflat | **`1.835 / 11.265 ms`** | **`339.2 MiB`** | **`32.79 MiB/s`** |
-| 400봇 · Fixture view 6 | **`11.399 / 32.313 ms`** | **`616.2 MiB`** | **`50.28 MiB/s`** |
-| 800봇 · Fixture view 6 | **`17.136 / 36.939 ms`** | **`989.7 MiB`** | **`76.89 MiB/s`** |
-| 800봇 · Fixture view 10 | **`32.192 / 56.595 ms`** | **`1,072.8 MiB`** | **`78.11 MiB/s`** |
-| 1,000봇 · Fixture view 2 | **`9.673 / 29.232 ms`** | **`1,113.9 MiB`** | **`64.46 MiB/s`** |
+| 100봇 · Superflat | **`0.550 / 0.853 ms`** | **`129.8 MiB`** | **`2.18 MiB/s`** |
+| 400봇 · Superflat | **`2.173 / 12.571 ms`** | **`338.4 MiB`** | **`32.80 MiB/s`** |
+| 400봇 · Fixture view 6 | **`11.760 / 33.412 ms`** | **`653.8 MiB`** | **`50.68 MiB/s`** |
+| 800봇 · Fixture view 6 | **`17.250 / 37.154 ms`** | **`1,022.7 MiB`** | **`78.25 MiB/s`** |
+| 800봇 · Fixture view 10 | **`32.389 / 60.508 ms`** | **`1,176.6 MiB`** | **`75.05 MiB/s`** |
+| 1,000봇 · Fixture view 2 | **`9.818 / 35.068 ms`** | **`1,088.8 MiB`** | **`65.08 MiB/s`** |
 
-월드젠 **`82.0 ch/s`**(12스레드, 4스레드 `51.0`), 네더 `190.5`, 엔드 `1,439.5`;
-상태 리스너 **`11,818.3 req/s`** 파이프라인(`8,407.4` 순차). 이 릴리스는 **서버 틱 경로 변경이
-없고** 호스트가 공유되었으므로(load `5.0 → 19.5`) 속도 개선이 아니라 측정값으로 기록합니다.
-800/view 10 평균은 `v1.0.9`와 비슷하고(`32.30 → 32.19 ms`), 1,000봇 수신량은 `13.0%` 올랐지만
-피크 RSS는 `55 MiB` 줄었습니다. 둘 다 대응하는 코드 변경은 없습니다.
+월드젠 **`77.8 ch/s`**(12스레드, 4스레드 `53.1`), 네더 `187.5`, 엔드 `1,361.4`;
+상태 리스너 **`11,098.0 req/s`** 파이프라인(`8,420.2` 순차). 호스트가 공유되었고(load `4.4 → 16.9`)
+동일 부하 A/B가 아니므로 속도 개선이 아니라 측정값으로 기록합니다. 100봇 superflat 평균은
+`6.8%` 낮아졌지만 400봇 superflat 평균은 `18.4%` 높아졌고 1,000봇 `p99`는 `20.0%` 높아졌습니다.
+패치의 노이즈 배치·캐시 변경은 매트릭스 수준의 일관된 속도 개선을 만들지 못했습니다.
 
 ### 이전 릴리스: `v1.0.9` 벤치마크 개요
 
@@ -434,7 +434,8 @@ Linux 서버용 보안 강화 유닛 파일은 [`deploy/ferrite.service`](deploy
 | [`docs/CONFIG.md`](docs/CONFIG.md) · [`docs/CONFIG-PAPER.md`](docs/CONFIG-PAPER.md) | `ferrite.toml` 및 Paper/Bukkit 설정 레퍼런스 |
 | [`docs/COMMANDS-STATUS.md`](docs/COMMANDS-STATUS.md) | 94개 명령어 루트 구현 현황 |
 | [`docs/OPTIMIZATIONS.md`](docs/OPTIMIZATIONS.md) | 성능 최적화 및 핫패스 개선 이력 |
-| [`docs/perf/v1.1.0/README.md`](docs/perf/v1.1.0/README.md) | `v1.1.0` 릴리스 매트릭스: 100–1,000봇, 수신 처리량, 월드젠 및 SLP |
+| [`docs/perf/v1.1.1/README.md`](docs/perf/v1.1.1/README.md) | `v1.1.1` 릴리스 매트릭스: 13개 봇 시나리오, 틱 단계별 시간, 월드젠, SLP 및 스토리지 |
+| [`docs/perf/v1.1.0/README.md`](docs/perf/v1.1.0/README.md) | `v1.1.0` 릴리스 매트릭스: 100–1,000봇, 수신 처리량, 월드젠 및 SLP (이전) |
 | [`docs/perf/v1.0.9/README.md`](docs/perf/v1.0.9/README.md) · [`v1.0.9-extreme`](docs/perf/v1.0.9-extreme/README.md) | `v1.0.9` 벤치마크, 5개 버전 성능 추이 및 1,000봇 극한 부하 리포트(과거 기록) |
 | [`docs/perf/v1.0.6/README.md`](docs/perf/v1.0.6/README.md) · [`v1.0.6-extreme`](docs/perf/v1.0.6-extreme/README.md) | `v1.0.6` 벤치마크 및 극한 부하 리포트(과거 기록) |
 | [`docs/perf/2026-12-07/README.md`](docs/perf/2026-12-07/README.md) | 로케이터 바 샤딩 A/B (400/800봇, 교차 실행, 원시 로그) |

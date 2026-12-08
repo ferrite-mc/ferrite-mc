@@ -13,13 +13,14 @@ GET  /api/benchmarks      ranked records, optional `scenario=` and `limit=`
 POST /api/benchmarks      submit one run (JSON)
 
 Records are grouped by world, bot count and view distance; each group is ranked
-by average MSPT. The official v1.1.0 runs in `site/data/official.json` are merged
+by average MSPT. The official v1.1.1 runs in `site/data/official.json` are merged
 in as read-only rows so a new submission has something to rank against.
 """
 
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -37,6 +38,8 @@ MAX_BODY_BYTES = 32 * 1024
 MAX_LIMIT = 500
 OFFICIAL_CREATED = "2026-12-08T00:00:00Z"
 VERSION_RE = re.compile(r"^[0-9A-Za-z.+-]{1,32}$")
+RUN_ID_RE = re.compile(r"^[0-9A-Za-z-]{8,64}$")
+PROOF_RE = re.compile(r"^[0-9a-f]{64}$")
 SCENARIO_RE = re.compile(r"^[a-z]+:\d{1,4}:\d{1,2}:\d{1,2}$")
 
 STATIC_TYPES = {
@@ -98,6 +101,33 @@ def scenario_label(record: dict) -> str:
     )
 
 
+def proof_payload(record: dict) -> str:
+    """Canonical string shared with the desktop app's SHA-256 receipt.
+
+    This is tamper-evident, not a remote attestation: anyone who can run the
+    open-source app can forge a receipt. It does stop casual edits of the local
+    history JSON and arbitrary curl submissions from silently entering the
+    ranked list; the API reports the integrity level it actually verified.
+    """
+    return "|".join(
+        [
+            record["version"],
+            record["runId"],
+            str(record["bots"]),
+            record["world"],
+            str(record["serverView"]),
+            str(record["clientView"]),
+            f"{record['avgMspt']:.3f}",
+            f"{record['p99Mspt']:.3f}",
+            f"{record['rssMb']:.1f}",
+            f"{record['cpuPct']:.1f}",
+            f"{record['joinP50']:.3f}",
+            f"{record['joinP99']:.3f}",
+            f"{record['throughput']:.2f}",
+        ]
+    )
+
+
 def validate_submission(body: object) -> dict:
     if not isinstance(body, dict):
         raise ValueError("body must be a JSON object")
@@ -110,10 +140,20 @@ def validate_submission(body: object) -> dict:
     if not VERSION_RE.fullmatch(version):
         raise ValueError("version is missing or invalid")
 
+    run_id = clean_text(body.get("runId"), 64) or uuid.uuid4().hex
+    if not RUN_ID_RE.fullmatch(run_id):
+        raise ValueError("runId is invalid")
+    proof = clean_text(body.get("proof"), 64)
+    if proof and not PROOF_RE.fullmatch(proof):
+        raise ValueError("proof must be a lowercase SHA-256 hex digest")
+
     record = {
         "id": uuid.uuid4().hex,
         "createdAt": utc_now(),
         "official": False,
+        "runId": run_id,
+        "proof": proof,
+        "integrity": "unverified",
         "version": version,
         "bots": integer(body, "bots", 1, 5_000),
         "world": world,
@@ -130,6 +170,19 @@ def validate_submission(body: object) -> dict:
         "machine": clean_text(body.get("machine"), 80) or "Unknown machine",
         "note": clean_text(body.get("note"), 280),
     }
+    if record["p99Mspt"] < record["avgMspt"]:
+        raise ValueError("p99Mspt cannot be lower than avgMspt")
+    if record["joinP99"] < record["joinP50"]:
+        raise ValueError("joinP99 cannot be lower than joinP50")
+    if record["bots"] >= 10 and record["rssMb"] < 8.0:
+        raise ValueError("rssMb is implausibly low for this bot count")
+
+    if proof:
+        expected = hashlib.sha256(proof_payload(record).encode("utf-8")).hexdigest()
+        if proof != expected:
+            raise ValueError("proof does not match the submitted metrics")
+        record["integrity"] = "sha256"
+
     record["scenario"] = scenario_key(record)
     record["scenarioLabel"] = scenario_label(record)
     return record
@@ -141,6 +194,7 @@ class Store:
         self.lock = threading.Lock()
         self.official = self._load_official(official_path)
         self.records = self._load()
+        self.run_ids = {record["runId"] for record in self.records if record.get("runId")}
 
     def _load_official(self, path: Path | None) -> list[dict]:
         if path is None or not path.exists():
@@ -163,6 +217,7 @@ class Store:
                 id=f"official-{clean_text(row.get('id'), 40) or record['id']}",
                 createdAt=clean_text(row.get("createdAt"), 32) or OFFICIAL_CREATED,
                 official=True,
+                integrity="official",
                 machine=clean_text(row.get("machine"), 80) or "Ferrite official",
             )
             official.append(record)
@@ -191,6 +246,9 @@ class Store:
 
     def add(self, record: dict) -> None:
         with self.lock:
+            if record.get("runId") in self.run_ids:
+                raise ValueError("this runId has already been submitted")
+            self.run_ids.add(record["runId"])
             self.records.append(record)
             self.records = self.records[-MAX_RECORDS:]
             self._save_locked()
@@ -385,7 +443,11 @@ class HubHandler(BaseHTTPRequestHandler):
         except (ValueError, UnicodeDecodeError, json.JSONDecodeError) as error:
             self._error(400, str(error))
             return
-        self.store.add(record)
+        try:
+            self.store.add(record)
+        except ValueError as error:
+            self._error(409, str(error))
+            return
         rows, _ = ranked(self.store.snapshot())
         mine = next((row for row in rows if row["id"] == record["id"]), None)
         self._json(
@@ -397,6 +459,7 @@ class HubHandler(BaseHTTPRequestHandler):
                 "scenarioCount": mine["scenarioCount"] if mine else None,
                 "scenario": record["scenario"],
                 "scenarioLabel": record["scenarioLabel"],
+                "integrity": record["integrity"],
             },
         )
 

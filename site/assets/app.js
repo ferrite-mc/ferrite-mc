@@ -45,7 +45,7 @@
         <td>${formatMs(r.avgMspt)}</td>
         <td>${formatMs(r.p99Mspt)}</td>
         <td>${escapeHtml(r.machine || "—")}</td>
-        <td>v${escapeHtml(r.version || "—")}</td>
+        <td>v${escapeHtml(r.version || "—")}${r.integrity === "sha256" || r.integrity === "official" ? ` <span class="receipt" title="${escapeHtml(t("bench.receipt"))}">✓</span>` : ""}</td>
         <td>${formatDate(r.createdAt)}</td>
       </tr>
     `).join("");

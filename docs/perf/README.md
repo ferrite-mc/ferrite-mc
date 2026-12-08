@@ -1,10 +1,11 @@
 # Performance baseline (2026-11-11, base `6aca3fc`)
 
-> **Latest release rerun: [`v1.1.0/README.md`](v1.1.0/README.md).** 100–1,000 bots, worldgen and
-> SLP on the 1.1.0 tag: 800 bots view 10 at `32.19 / 56.60 ms`, 1,000 bots view 2 at
-> `9.67 / 29.23 ms` with `1,113.9 MiB` RSS, worldgen `82.0 ch/s` at 12T and SLP `11,818.3 req/s`
-> pipelined. The server tick path is unchanged in 1.1.0, so the deltas are reported as shared-host
-> measurements, not speedups. Raw logs are committed next to the report.
+> **Latest release rerun: [`v1.1.1/README.md`](v1.1.1/README.md).** 13 bot scenarios, worldgen,
+> SLP and storage on the 1.1.1 tag: 800 bots view 10 at `32.39 / 60.51 ms`, 1,000 bots view 2 at
+> `9.82 / 35.07 ms` with `1,088.8 MiB` RSS, worldgen `77.8 ch/s` at 12T and SLP `11,098.0 req/s`
+> pipelined. The host load moved `4.4 → 16.9`; this was not a matched-load A/B, so the deltas are
+> reported as shared-host measurements, not speedups. Raw logs and `metrics.json` are committed
+> next to the report. Previous rerun: [`v1.1.0/README.md`](v1.1.0/README.md).
 >
 > **Previous full rerun: [`v1.0.9/README.md`](v1.0.9/README.md) and [`v1.0.9-extreme/README.md`](v1.0.9-extreme/README.md).**
 > All bots, worldgen, storage and status harnesses were rerun on `v1.0.9`; the 15-scenario extreme

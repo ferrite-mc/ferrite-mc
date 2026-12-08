@@ -1,0 +1,48 @@
+fixture join phase: region ticks=100, p50=8.137 ms, p90=27.791 ms, p99=39.500 ms, max=43.41 ms
+fixture join phase duration: 2.03 s, 197.3 joins/s
+fixture forceload add 256 chunks: cycles=10, mean=0.937 ms, p99=1.189 ms, max=2.660 ms
+fixture forceload remove all: cycles=10, mean=0.549 ms, p99=1.017 ms, max=1.457 ms
+fixture workload: bots=400, joined=400/400, walked_to_deadline=400/400, host_cpus=12, process_threads=196, walk_s=30, stagger_ms=5, server_view=6, client_view=6, still=false, send_queue_mb=16.0, elapsed_s=32.0
+fixture bot join time: n=400, p50=5.310 ms, p90=24.133 ms, p99=43.616 ms, max=67.755 ms
+fixture mspt distribution: n=604, p50=10.512, p90=16.074, p99=31.164, max=61.079
+fixture throughput: 1608.8 MiB received by the bots in 32.0 s = 50.23 MiB/s total, 128.6 KiB/s per bot
+fixture keepalive rtt (smoothed per player, server-measured): n=401, p50=0.000 ms, p90=6.000 ms, p99=17.000 ms, max=1032.000 ms
+fixture runtime timer lateness, idle: n=5853, p50=1.071 ms, p90=1.114 ms, p99=1.617 ms, max=3.107 ms
+fixture runtime timer lateness, join storm: n=3209, p50=1.087 ms, p90=2.399 ms, p99=9.688 ms, max=22.326 ms
+fixture runtime timer lateness, walk: n=40622, p50=1.203 ms, p90=3.981 ms, p99=15.559 ms, max=41.606 ms
+fixture /list round trip, idle: n=3, p50=3.854 ms, p90=3.854 ms, p99=3.854 ms, max=4.354 ms
+fixture /list round trip, join storm: n=2, p50=3.513 ms, p90=3.513 ms, p99=3.513 ms, max=4.376 ms
+fixture /list round trip, walk: n=27, p50=3.757 ms, p90=8.443 ms, p99=16.925 ms, max=18.791 ms
+fixture: bots=400, avg_mspt=11.538, p99_mspt=31.164, rss_mb=653.5, cpu_percent=474.3, samples=604, cache_hit_rate=99.8%, encodes=4549, lookups=288554
+  coordinator events: runs=55995, total=406 ms (1.3% of the run), mean=0.0073 ms, p99=0.090 ms, max=4.05 ms
+  coordinator signals: runs=69791, total=1285 ms (4.0% of the run), mean=0.0184 ms, p99=0.094 ms, max=8.52 ms
+  coordinator clock: runs=701, total=483 ms (1.5% of the run), mean=0.6887 ms, p99=11.170 ms, max=27.38 ms
+  coordinator   head (before game.tick): runs=701, total=3 ms (0.0% of the run), mean=0.0048 ms, p99=0.012 ms, max=0.02 ms
+  coordinator   locator: runs=701, total=49 ms (0.2% of the run), mean=0.0693 ms, p99=0.328 ms, max=1.94 ms
+  coordinator   advancements: runs=701, total=12 ms (0.0% of the run), mean=0.0169 ms, p99=0.207 ms, max=0.70 ms
+  coordinator   recipes: runs=701, total=5 ms (0.0% of the run), mean=0.0075 ms, p99=0.067 ms, max=2.00 ms
+  coordinator   scan: runs=701, total=74 ms (0.2% of the run), mean=0.1060 ms, p99=0.453 ms, max=27.17 ms
+  coordinator   ride: runs=701, total=1 ms (0.0% of the run), mean=0.0011 ms, p99=0.002 ms, max=0.01 ms
+  coordinator   rest: runs=701, total=1 ms (0.0% of the run), mean=0.0007 ms, p99=0.002 ms, max=0.09 ms
+Timings for all regions (tick 50.00 ms, 9391.167 ms scoped)
+region-tick                               7466.745 ms 14933.5% of tick      704 calls   371.344 ms self
+  region-tick/entities                      2423.914 ms 4847.8% of tick      704 calls  2423.914 ms self
+  region-tick/track-entities                1786.128 ms 3572.3% of tick      704 calls  1786.128 ms self
+  region-tick/gravity-redstone               924.066 ms 1848.1% of tick      704 calls   924.066 ms self
+  region-tick/players                        883.695 ms 1767.4% of tick      704 calls   444.040 ms self
+    region-tick/players/chunk-stream           328.702 ms 657.4% of tick   235208 calls   328.702 ms self
+    region-tick/players/player-update          110.954 ms 221.9% of tick   241125 calls   110.954 ms self
+  region-tick/buttons-and-block-updates      553.676 ms 1107.4% of tick      704 calls   553.676 ms self
+  region-tick/finish                         433.838 ms 867.7% of tick      704 calls   433.838 ms self
+  region-tick/containers                      81.538 ms 163.1% of tick      704 calls    81.538 ms self
+  region-tick/vaults                           6.677 ms  13.4% of tick      704 calls     6.677 ms self
+  region-tick/hoppers                          0.897 ms   1.8% of tick      704 calls     0.897 ms self
+  region-tick/fire                             0.838 ms   1.7% of tick      704 calls     0.838 ms self
+  region-tick/explosions                       0.134 ms   0.3% of tick      704 calls     0.134 ms self
+global-tick                               1239.422 ms 2478.8% of tick      701 calls     0.760 ms self
+  global-tick/entity-tracking               1238.662 ms 2477.3% of tick      701 calls  1238.662 ms self
+region-random                              492.273 ms 984.5% of tick      704 calls   492.273 ms self
+region-fluids                              192.728 ms 385.5% of tick      704 calls    15.057 ms self
+  region-fluids/advance                      175.980 ms 352.0% of tick      704 calls   175.980 ms self
+  region-fluids/updates                        1.691 ms   3.4% of tick      704 calls     1.691 ms self
+

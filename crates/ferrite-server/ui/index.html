@@ -94,7 +94,7 @@
             </span>
             <span class="meta-chip">
               <span class="chip-k">VER</span>
-              <strong id="versionValue">0.5.0</strong>
+              <strong id="versionValue">1.1.1</strong>
             </span>
             <span class="meta-chip" id="metricsChip" hidden>
               <span class="chip-k">TPS</span>
@@ -294,17 +294,26 @@
         <div class="dash-wrap">
           <div class="dash-kpis">
             <div class="kpi glass"><span>TPS (5s)</span><strong id="kpiTps">–</strong></div>
+            <div class="kpi glass"><span>TPS 1m / 5m</span><strong id="kpiTpsLong">–</strong></div>
             <div class="kpi glass"><span>MSPT 평균</span><strong id="kpiMspt">–</strong></div>
+            <div class="kpi glass"><span>MSPT p50 / max</span><strong id="kpiMsptRange">–</strong></div>
             <div class="kpi glass"><span>MSPT p95 / p99</span><strong id="kpiP95">–</strong></div>
-            <div class="kpi glass"><span>접속자</span><strong id="kpiConns">0</strong></div>
+            <div class="kpi glass"><span>접속자 / 연결</span><strong id="kpiConns">0</strong></div>
             <div class="kpi glass"><span>수신 / 송신</span><strong id="kpiNetRate">0 / 0 KB/s</strong></div>
             <div class="kpi glass"><span>월드젠 속도</span><strong id="kpiChunkRate">0 청크/s</strong></div>
+            <div class="kpi glass"><span>프로세스 RSS</span><strong id="kpiRss">–</strong></div>
+            <div class="kpi glass"><span>CPU / 스레드</span><strong id="kpiCpu">–</strong></div>
+            <div class="kpi glass"><span>가동 시간</span><strong id="kpiUptime">–</strong></div>
           </div>
           <div class="dash-grid">
             <article class="chart-card glass"><h3>TPS</h3><canvas id="chartTps" width="560" height="170"></canvas></article>
             <article class="chart-card glass"><h3>MSPT (평균 · p95 · p99)</h3><canvas id="chartMspt" width="560" height="170"></canvas></article>
             <article class="chart-card glass"><h3>네트워크 (KB/s, 수신 / 송신)</h3><canvas id="chartNet" width="560" height="170"></canvas></article>
             <article class="chart-card glass"><h3>월드젠 (청크/s · 청크당 ms)</h3><canvas id="chartGen" width="560" height="170"></canvas></article>
+            <article class="chart-card glass stage-card">
+              <h3>실시간 틱 단계별 self 시간 <span class="stage-hint" id="stageHint">1초 갱신 · 상위 10개</span></h3>
+              <div id="stageList" class="stage-list"><div class="stage-empty">서버를 시작하면 틱 단계가 표시됩니다.</div></div>
+            </article>
           </div>
           <div class="dash-foot glass">
             <span>누적 생성 청크 <b id="statChunks">0</b></span>

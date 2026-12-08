@@ -145,6 +145,9 @@ jobs:
         run: |
           TAG="${{ github.event.inputs.tag || github.ref_name }}"
           PLATFORM="${{ matrix.platform }}"
+          # Start from an empty staging directory: a reused runner or an earlier
+          # packaging step must never leak an archive into this one.
+          rm -rf package
           mkdir -p package/tools/extractor
           cp target/release/ferrite-server package/
           cp target/release/ferrite-fetch package/
@@ -216,13 +219,25 @@ jobs:
 
           Ferrite is licensed under GPL-3.0-or-later. See LICENSE and NOTICE.md.
           EOF
+          if find package -type f \( -name '*.zip' -o -name '*.tar' -o -name '*.tar.gz' -o -name '*.tgz' \) | grep -q .; then
+            echo "::error::refusing to package: a nested archive is present in package/"
+            find package -type f \( -name '*.zip' -o -name '*.tar' -o -name '*.tar.gz' -o -name '*.tgz' \)
+            exit 1
+          fi
           tar -czf "Ferrite-${TAG}-${PLATFORM}.tar.gz" -C package .
+          if tar -tzf "Ferrite-${TAG}-${PLATFORM}.tar.gz" | grep -Eq '\.(zip|tar|tgz)$|\.tar\.gz$'; then
+            echo "::error::refusing to publish: the tarball contains a nested archive"
+            exit 1
+          fi
 
       - name: Package Windows release
         if: matrix.platform == 'windows-x86_64'
         shell: pwsh
         run: |
           $tag = "${{ github.event.inputs.tag || github.ref_name }}"
+          # Never reuse a staging directory: remove any stale archive from a
+          # previous run before copying the binaries in.
+          if (Test-Path package) { Remove-Item -Recurse -Force package }
           New-Item -ItemType Directory -Force package/tools/extractor | Out-Null
           Copy-Item target/release/ferrite-server.exe package/
           Copy-Item target/release/ferrite-fetch.exe package/
@@ -300,7 +315,25 @@ jobs:
 
           Ferrite is licensed under GPL-3.0-or-later. See LICENSE and NOTICE.md.
           "@ | Set-Content -Encoding utf8 package/BENCH-README.txt
-          Compress-Archive -Path package/* -DestinationPath "Ferrite-$tag-windows-x86_64.zip"
+          $nested = Get-ChildItem package -Recurse -File | Where-Object {
+            $_.Extension -in '.zip', '.tar', '.tgz' -or $_.Name -like '*.tar.gz'
+          }
+          if ($nested) {
+            $names = ($nested | ForEach-Object { $_.FullName }) -join ', '
+            throw "refusing to package: nested archive(s) in package/: $names"
+          }
+          $zipPath = "Ferrite-$tag-windows-x86_64.zip"
+          if (Test-Path $zipPath) { Remove-Item -Force $zipPath }
+          Compress-Archive -Path package/* -DestinationPath $zipPath
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          $archive = [System.IO.Compression.ZipFile]::OpenRead((Resolve-Path $zipPath))
+          $inside = $archive.Entries | Where-Object {
+            $_.FullName -match '\.(zip|tar|tgz)$' -or $_.FullName -like '*.tar.gz'
+          }
+          $archive.Dispose()
+          if ($inside) {
+            throw "refusing to publish: the Windows ZIP contains a nested archive"
+          }
 
       - name: Upload package
         uses: actions/upload-artifact@v4

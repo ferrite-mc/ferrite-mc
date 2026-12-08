@@ -615,6 +615,9 @@ impl PerlinNoise {
     }
 }
 
+/// `DoublePerlinNoiseSampler`'s second octave stack is sampled at `coordinate * 1.0181268882175227`.
+const DOUBLE_PERLIN_OFFSET: f64 = 1.018_126_888_217_522_7;
+
 /// Vanilla's `PerlinNoise.wrap(double)` to keep coordinates within `[-16777216, 16777216]`.
 #[inline(always)]
 fn wrap(v: f64) -> f64 {
@@ -771,6 +774,43 @@ impl NormalNoise {
                 for i in 0..len {
                     o_ch[i] = f64::from(acc[i]);
                 }
+            }
+            return;
+        }
+        // Standard double-perlin noise. The 2D case (`y == 0`): every Overworld/End climate
+        // channel and the chunk `5x5` corner prewarm sample a row of columns that share a `z`,
+        // so those rows run four columns at a time through the AVX2-capable 4-wide kernels.
+        // The result is bit-identical to [`Self::get_value`] (see the batch tests below).
+        if y == 0.0 {
+            let mut start = 0usize;
+            while start < xs.len() {
+                let z = zs[start];
+                let mut end = start + 1;
+                while end < xs.len() && zs[end].to_bits() == z.to_bits() {
+                    end += 1;
+                }
+                let mut i = start;
+                while i + 4 <= end {
+                    let x4 = [xs[i], xs[i + 1], xs[i + 2], xs[i + 3]];
+                    let first = self.first.get_value_2d_4x(x4, z);
+                    let scaled = [
+                        x4[0] * DOUBLE_PERLIN_OFFSET,
+                        x4[1] * DOUBLE_PERLIN_OFFSET,
+                        x4[2] * DOUBLE_PERLIN_OFFSET,
+                        x4[3] * DOUBLE_PERLIN_OFFSET,
+                    ];
+                    let second = self
+                        .second
+                        .get_value_2d_4x(scaled, z * DOUBLE_PERLIN_OFFSET);
+                    for lane in 0..4 {
+                        out[i + lane] = (first[lane] + second[lane]) * self.value_factor;
+                    }
+                    i += 4;
+                }
+                for k in i..end {
+                    out[k] = self.get_value(xs[k], 0.0, zs[k]);
+                }
+                start = end;
             }
             return;
         }

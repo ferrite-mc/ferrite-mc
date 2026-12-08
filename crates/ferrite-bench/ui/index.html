@@ -83,7 +83,7 @@
                 <button class="mode-btn active" type="button" data-mode="basic" data-i18n="modeBasic">기본 벤치</button>
                 <button class="mode-btn" type="button" data-mode="detailed" data-i18n="modeDetailed">상세 벤치</button>
               </div>
-              <span class="meta-chip"><span class="chip-k">VER</span><strong id="verValue">1.1.0</strong></span>
+              <span class="meta-chip"><span class="chip-k">VER</span><strong id="verValue">1.1.1</strong></span>
               <span class="meta-chip"><span class="chip-k">MC</span><strong>26.3</strong><span class="chip-dim" id="protoValue">#777</span></span>
               <span class="meta-chip"><span class="chip-k">CPU</span><strong id="cpuCountValue">-</strong></span>
               <span class="meta-chip"><span class="chip-k">DATA</span><strong id="dataStatusValue">확인중</strong></span>
@@ -93,6 +93,19 @@
               <span class="budget-label" data-i18n="tickBudget">틱 예산 (50 ms / 20 TPS)</span>
               <div class="budget-track"><div class="budget-fill" id="budgetFill"></div></div>
               <strong id="budgetText">—</strong>
+            </div>
+          </div>
+
+          <!-- Live run progress (join → walk), fed by PROGRESS lines from the harness -->
+          <div class="run-progress glass" id="runProgress" hidden>
+            <div class="run-progress-head">
+              <span id="progressPhase">준비 중</span>
+              <strong id="progressPct">0%</strong>
+            </div>
+            <div class="progress-track"><div class="progress-fill" id="progressFill"></div></div>
+            <div class="run-progress-meta">
+              <span id="progressDetail">워커 프로세스를 시작하는 중…</span>
+              <span id="progressEta">—</span>
             </div>
           </div>
 
@@ -176,27 +189,27 @@
               </button>
               <button class="preset-card active" type="button" data-preset="quick100">
                 <strong>100 Superflat</strong>
-                <span>기본 · view 2 · 공식 0.59 ms</span>
+                <span>기본 · view 2 · 공식 0.55 ms</span>
               </button>
               <button class="preset-card" type="button" data-preset="std400">
                 <strong>400 Superflat</strong>
-                <span>기본 · view 2 · 공식 1.84 ms</span>
+                <span>기본 · view 2 · 공식 2.17 ms</span>
               </button>
               <button class="preset-card" type="button" data-preset="fix400v6">
                 <strong>400 Fixture · View 6</strong>
-                <span>기본 · 실제 월드 · 공식 11.40 ms</span>
+                <span>기본 · 실제 월드 · 공식 11.76 ms</span>
               </button>
               <button class="preset-card" type="button" data-preset="fix800v6">
                 <strong>800 Fixture · View 6</strong>
-                <span>기본 · 고부하 · 공식 17.14 ms</span>
+                <span>기본 · 고부하 · 공식 17.25 ms</span>
               </button>
               <button class="preset-card detailed-only" type="button" data-preset="fix800v10">
                 <strong>800 Fixture · View 10</strong>
-                <span>극한 · 공식 32.19 ms</span>
+                <span>극한 · 공식 32.39 ms</span>
               </button>
               <button class="preset-card detailed-only" type="button" data-preset="fix1000v2">
                 <strong>1,000 Fixture · View 2</strong>
-                <span>대규모 · 공식 9.67 ms</span>
+                <span>대규모 · 공식 9.82 ms</span>
               </button>
               <button class="preset-card detailed-only" type="button" data-preset="storm800">
                 <strong>800 Join Storm</strong>
@@ -204,7 +217,7 @@
               </button>
               <button class="preset-card detailed-only" type="button" data-preset="fix200v16">
                 <strong>200 Fixture · View 16</strong>
-                <span>장거리 · 공식 17.25 ms</span>
+                <span>장거리 · 공식 17.01 ms</span>
               </button>
             </div>
           </div>
@@ -357,7 +370,7 @@
           <div class="panel glass" id="rankingPanel">
             <div class="panel-head">
               <h2 data-i18n="rankingTitle">글로벌 랭킹</h2>
-              <span class="panel-hint" id="rankingMeta">공식 v1.1.0 기준</span>
+              <span class="panel-hint" id="rankingMeta">공식 v1.1.1 기준</span>
             </div>
             <div class="ranking-toolbar">
               <select id="rankingScenario" class="pill-input">

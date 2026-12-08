@@ -1,0 +1,4 @@
+   Compiling ferrite-server v1.1.1 (/home/ubuntu/ferrite/ferrite-mc/crates/ferrite-server)
+    Finished `release` profile [optimized] target(s) in 31.81s
+     Running `target/release/examples/status_load 2000`
+SLP c=1: n=2000, elapsed=0.180 s, throughput=11098.0/s, mean=90.1 us

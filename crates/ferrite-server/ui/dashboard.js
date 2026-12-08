@@ -21,6 +21,39 @@
     return `${n.toFixed(i === 0 ? 0 : 1)} ${u[i]}`;
   }
 
+  function fmtDuration(sec) {
+    const total = Math.max(0, Math.floor(Number(sec) || 0));
+    const h = Math.floor(total / 3600);
+    const m = Math.floor((total % 3600) / 60);
+    const s = total % 60;
+    return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+  }
+
+  const escapeHtml = (value) => String(value).replace(/[&<>"']/g, (ch) => ({
+    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
+  }[ch]));
+
+  function renderStages(d) {
+    const list = $('#stageList');
+    if (!list) return;
+    const rows = Array.isArray(d?.stageRows) ? d.stageRows.slice(0, 10) : [];
+    if (!rows.length) {
+      list.innerHTML = '<div class="stage-empty">서버를 시작하면 틱 단계가 표시됩니다.</div>';
+      return;
+    }
+    const max = Math.max(...rows.map((r) => Number(r.selfMs) || 0), 0.01);
+    list.innerHTML = rows.map((r) => {
+      const ms = Number(r.selfMs) || 0;
+      const calls = Number(r.calls) || 0;
+      return `<div class="stage-row">
+        <span class="stage-name" title="${escapeHtml(r.name)}">${escapeHtml(r.name)}</span>
+        <div class="stage-track"><div class="stage-fill" style="width:${Math.max(2, (ms / max) * 100).toFixed(1)}%"></div></div>
+        <span class="stage-val">${ms.toFixed(1)} ms</span>
+        <span class="stage-calls">${calls.toLocaleString()} calls</span>
+      </div>`;
+    }).join('');
+  }
+
   function drawChart(canvas, lines, opts = {}) {
     if (!canvas) return;
     const dpr = window.devicePixelRatio || 1;
@@ -97,11 +130,17 @@
 
     const set = (id, v) => { const e = $(id); if (e) e.textContent = v; };
     set('#kpiTps', d.running ? d.tps5s.toFixed(1) : '–');
+    set('#kpiTpsLong', d.running ? `${d.tps1m.toFixed(1)} / ${d.tps5m.toFixed(1)}` : '–');
     set('#kpiMspt', d.running ? `${d.msptAvg.toFixed(2)} ms` : '–');
+    set('#kpiMsptRange', d.running ? `${d.msptP50.toFixed(1)} / ${d.msptMax.toFixed(1)}` : '–');
     set('#kpiP95', d.running ? `${d.msptP95.toFixed(1)} / ${d.msptP99.toFixed(1)}` : '–');
     set('#kpiConns', String(d.connections));
     set('#kpiNetRate', `${Math.round(rx)} / ${Math.round(tx)} KB/s`);
     set('#kpiChunkRate', `${cps.toFixed(1)} 청크/s`);
+    set('#kpiRss', d.rssMb > 0 ? `${d.rssMb.toFixed(1)} MB` : '–');
+    set('#kpiCpu', d.cpuPct > 0 ? `${d.cpuPct.toFixed(1)}% / ${d.threads || '—'}` : (d.threads ? `— / ${d.threads}` : '–'));
+    set('#kpiUptime', d.uptimeSecs ? fmtDuration(d.uptimeSecs) : '–');
+    renderStages(d);
     set('#statChunks', d.chunksGenerated.toLocaleString());
     set('#statGenAvg', `${genAvg.toFixed(1)} ms`);
     set('#statGenLast', `${d.chunkGenLastMs.toFixed(1)} ms`);
