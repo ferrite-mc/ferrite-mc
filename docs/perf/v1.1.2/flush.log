@@ -1,0 +1,27 @@
+=== flush 13:39:57
+=== 1. Storage & Compression Matrix (64 dirty Rust-worldgen chunks) ===
+- Anvil 1-region serial (Zlib)      :  62.66 ms (1.00x vs serial Zlib)
+- Anvil 1-region serial (LZ4)       :  57.37 ms (1.09x vs serial Zlib)
+- Anvil 4-region parallel (Zlib)    :  60.99 ms (1.03x vs serial Zlib)
+- Anvil 4-region parallel (LZ4)     :  56.66 ms (1.11x vs serial Zlib)
+- .fworld FWRD v3 (LZ4 ) full save    :  88.75 ms (0.71x vs serial Anvil) | incr (4/64 dirty):  1.87 ms | cold load: 0.23 ms | full decode: 2.82 ms | size: 768876 B
+- .fworld FWRD v3 (Zlib) full save    :  38.90 ms (1.61x vs serial Anvil) | incr (4/64 dirty):  2.10 ms | cold load: 0.18 ms | full decode: 2.40 ms | size: 731038 B
+- .fworld FWRD v3 (Gzip) full save    :  50.19 ms (1.25x vs serial Anvil) | incr (4/64 dirty):  1.97 ms | cold load: 0.23 ms | full decode: 2.55 ms | size: 731806 B
+- .fworld FWRD v3 (None) full save    :  61.13 ms (1.03x vs serial Anvil) | incr (4/64 dirty):  4.52 ms | cold load: 2.49 ms | full decode: 12.36 ms | size: 8853578 B
+
+=== 2. Pure-Rust Worldgen Multi-Core Scaling (48 Overworld chunks) ===
+-  1 thread(s):    16.1 chunks/s (2977.43 ms wall, 1.00x speedup)
+-  2 thread(s):    28.6 chunks/s (1677.10 ms wall, 1.78x speedup)
+-  4 thread(s):    53.0 chunks/s (904.93 ms wall, 3.29x speedup)
+-  8 thread(s):    79.5 chunks/s (603.53 ms wall, 4.93x speedup)
+- 12 thread(s):    83.6 chunks/s (574.16 ms wall, 5.19x speedup)
+
+=== 3. Pure-Rust Worldgen Dimension Throughput (12 threads, 48 chunks) ===
+- Overworld (-64..320, 384h):    87.0 chunks/s (551.73 ms total, 11.49 ms/chunk effective)
+- Nether    (  0..256, 128g):    33.4 chunks/s (1435.51 ms total, 29.91 ms/chunk effective)
+- The End   (  0..256, 128g):  1051.6 chunks/s ( 45.65 ms total, 0.95 ms/chunk effective)
+
+=== 4. Core Engine Hotpath Microbenchmarks ===
+- 200-player chunk fan-out (73367 B raw): per-socket zlib 72.01 ms -> SharedFrame 0.36 ms (199.2x speedup)
+- 1,000x Chunk::recompute_heightmaps (6 kinds): 16.71 ms total (16.7 us/chunk)
+- 50,000x Lazy DDA raycast_shapes (6-block range): 2.04 ms total (40.8 ns/ray)

@@ -51,23 +51,28 @@
   1.1.1 walk timer tail reached `226 ms` with every core busy).
 - Live-player snapshots are gated per region before the inventory walk and published at 2 Hz.
 
-Measured on the same 12-vCPU Xeon 8358 host as 1.1.1, `--release` with `lto = "fat"`. Full raw
-logs and method: [`docs/perf/v1.1.2/README.md`](perf/v1.1.2/README.md).
+Measured on the same 12-vCPU Xeon 8358 host, `--release` with `lto = "fat"`. This release reruns
+the **full 13-scenario matrix** plus worldgen, SLP and storage. Raw logs and method:
+[`docs/perf/v1.1.2/README.md`](perf/v1.1.2/README.md).
 
-| Scenario | Bots | Avg / `p99` | Join `p50` / `p99` | Peak RSS | Received | Δ `p99` |
-|---|---:|---:|---:|---:|---:|---:|
-| superflat · view 10 | 100 | **`0.600 / 0.913 ms`** | `3.79 / 7.91 ms` | `130.1 MiB` | `2.18 MiB/s` | +7.0% |
-| superflat · view 10 | 400 | **`1.805 / 9.184 ms`** | `4.10 / 31.80 ms` | `334.4 MiB` | `32.79 MiB/s` | -26.9% |
-| fixture · view 6 | 400 | **`11.570 / 31.901 ms`** | `5.41 / 43.10 ms` | `622.8 MiB` | `50.40 MiB/s` | -4.5% |
-| fixture · view 6 | 800 | **`16.068 / 35.888 ms`** | `18.48 / 826.12 ms` | `1,049.4 MiB` | `80.35 MiB/s` | -3.4% |
-| fixture · view 10 | 400 | **`23.608 / 43.776 ms`** | `13.02 / 96.71 ms` | `702.4 MiB` | `72.53 MiB/s` | -7.5% |
-| fixture · view 10 | 800 | **`32.342 / 59.203 ms`** | `48.43 / 1328.47 ms` | `1,184.3 MiB` | `76.38 MiB/s` | -2.2% |
-| fixture · view 2 | 1,000 | **`9.383 / 31.383 ms`** | `19.00 / 1368.53 ms` | `1,106.1 MiB` | `60.77 MiB/s` | -10.5% |
+| Scenario | Bots | Avg / `p99` / `p99.9` | Join `p50` / `p99` | Peak RSS | Δ `p99` |
+|---|---:|---:|---:|---:|---:|
+| fixture · view 16 | 200 | **`17.371 / 36.656 / 42.987 ms`** | `10.70 / 45.02 ms` | `531.4 MiB` | — |
+| fixture · view 6 | 400 | **`11.458 / 32.795 / 40.389 ms`** | `5.44 / 39.39 ms` | `671.4 MiB` | -1.8% |
+| fixture · view 6 | 800 | **`17.124 / 35.674 / 48.279 ms`** | `20.05 / 859.87 ms` | `1,251.0 MiB` | -4.0% |
+| fixture · view 10 | 400 | **`23.482 / 45.745 / 57.693 ms`** | `10.54 / 80.96 ms` | `746.6 MiB` | -3.3% |
+| fixture · view 10 | 800 | **`32.963 / 61.936 / 69.482 ms`** | `52.84 / 1,255.63 ms` | `1,329.1 MiB` | +2.4% |
+| fixture · view 2 | 1,000 | **`9.655 / 33.468 / 44.784 ms`** | `15.95 / 869.78 ms` | `1,300.3 MiB` | -4.6% |
+| superflat · view 10 | 400 | **`1.924 / 7.542 / 8.689 ms`** | `4.03 / 44.38 ms` | `340.4 MiB` | -40.0% |
+| superflat · view 10 | 100 | **`0.586 / 0.859 / 3.411 ms`** | `3.64 / 6.81 ms` | `142.6 MiB` | +0.7% |
+| join storm | 400 | **`4.806 / 19.039 / 22.935 ms`** | `6.22 / 68.11 ms` | `527.1 MiB` | — |
 
-`p99` improved in six of seven scenarios; the 100-bot run is within noise (`0.9 ms` p99 on a
-`0.6 ms` average). The 1,000-bot walk timer `p99` fell from `226.3 ms` to `194.2 ms`. Join `p99`
-was worse on this busier window for 800 view 10 and 1,000 bots, so no join-speed claim is made.
-The host load moved `4.19–13.79`; repeats use the median, and the full caveats are in the report.
+`p99` improved in four of seven comparable rows; 800/view 10 moved `+2.4%` on a busier window and
+is not claimed as an improvement. The 100-bot run is within noise (`0.9 ms` p99 on a `0.6 ms`
+average). The 1,000-bot walk timer `p99` is `203.7 ms`. All 13 runs joined every bot and walked to
+the deadline; the host load moved `5.08–14.90`, so these are single-run measurements, not a
+matched-load A/B. Worldgen reaches `81.0 ch/s` at 12 threads, SLP `12,239.4 req/s` pipelined
+(`9,864.3` sequential), and `.fworld` v3 Zlib full save is `38.90 ms`.
 
 ## Ferrite Bench 1.1.2
 

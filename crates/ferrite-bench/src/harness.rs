@@ -280,6 +280,24 @@ fn process_usage() -> (u64, u64) {
     (0, 0)
 }
 
+/// Peak resident set size in bytes. Linux exposes it as `VmHWM`; elsewhere the final RSS is
+/// the best available lower bound.
+#[cfg(target_os = "linux")]
+fn process_peak_rss() -> u64 {
+    std::fs::read_to_string("/proc/self/status")
+        .ok()
+        .and_then(|s| {
+            s.lines()
+                .find_map(|l| l.strip_prefix("VmHWM:"))
+                .and_then(|v| v.split_whitespace().next()?.parse::<u64>().ok())
+        })
+        .map_or(0, |kb| kb * 1024)
+}
+#[cfg(not(target_os = "linux"))]
+fn process_peak_rss() -> u64 {
+    0
+}
+
 fn copy_dir_all(src: &std::path::Path, dst: &std::path::Path) -> std::io::Result<()> {
     std::fs::create_dir_all(dst)?;
     for entry in std::fs::read_dir(src)? {
@@ -430,7 +448,7 @@ async fn run_world(path: Option<std::path::PathBuf>, n: usize) {
     // Milliseconds from `storm_start` to the end of the join storm; 0 while joining.
     // The desktop app turns the PROGRESS lines into a two-stage progress bar.
     let progress_walk_start = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
-    let (_, cpu_start) = process_usage();
+    let (rss_start, cpu_start) = process_usage();
     BYTES_RX.store(0, std::sync::atomic::Ordering::Relaxed);
     let join_ms: std::sync::Arc<std::sync::Mutex<Vec<f64>>> = Default::default();
     // Bots start playing as soon as they join; the join phase ends when the last one arrives.
@@ -608,9 +626,20 @@ async fn run_world(path: Option<std::path::PathBuf>, n: usize) {
     stop.store(true, std::sync::atomic::Ordering::Relaxed);
     let elapsed = start.elapsed().as_secs_f64();
     let (rss, cpu_end) = process_usage();
+    let rss_peak = process_peak_rss().max(rss);
+    let cpu_seconds = (cpu_end - cpu_start) as f64 / 10_000_000.0;
     let mut samples = world.tick_samples.lock().unwrap().clone();
     samples.sort_by(f64::total_cmp);
     let avg = samples.iter().sum::<f64>() / samples.len() as f64;
+    let over_50 = samples.iter().filter(|&&v| v > 50.0).count();
+    let over_100 = samples.iter().filter(|&&v| v > 100.0).count();
+    let mut join_sorted = join_ms.lock().unwrap().clone();
+    join_sorted.sort_by(f64::total_cmp);
+    let join_p90 = join_sorted
+        .get(((join_sorted.len().saturating_sub(1)) as f64 * 0.90) as usize)
+        .copied()
+        .unwrap_or(0.0);
+    let join_max = join_sorted.last().copied().unwrap_or(0.0);
     let p50 = samples[((samples.len() - 1) as f64 * 0.50) as usize];
     let p90 = samples[((samples.len() - 1) as f64 * 0.90) as usize];
     let p99 = samples[((samples.len() - 1) as f64 * 0.99) as usize];
@@ -680,14 +709,19 @@ async fn run_world(path: Option<std::path::PathBuf>, n: usize) {
     }
     let received_mb = received as f64 / 1048576.0;
     println!(
-        "{label}: bots={n}, avg_mspt={avg:.3}, p50_mspt={p50:.3}, p90_mspt={p90:.3}, p99_mspt={p99:.3}, p99_9_mspt={p999:.3}, rss_mb={:.1}, cpu_percent={:.1}, samples={}, cache_hit_rate={:.1}%, encodes={}, lookups={}, received_mb={received_mb:.2}, received_kib_per_bot={:.1}, threads={threads_at_peak}",
+        "{label}: bots={n}, avg_mspt={avg:.3}, p50_mspt={p50:.3}, p90_mspt={p90:.3}, p99_mspt={p99:.3}, p99_9_mspt={p999:.3}, rss_mb={:.1}, rss_peak_mb={:.1}, rss_growth_mb={:.1}, cpu_percent={:.1}, cpu_seconds={cpu_seconds:.1}, cpu_per_bot={:.1}, samples={}, tick_over_50ms={over_50}, tick_over_100ms={over_100}, tick_budget_pct={:.1}, join_p90_ms={join_p90:.3}, join_max_ms={join_max:.3}, cache_hit_rate={:.1}%, encodes={}, lookups={}, received_mb={received_mb:.2}, received_kib_per_bot={:.1}, received_mib_per_bot_s={:.3}, threads={threads_at_peak}",
         rss as f64 / 1048576.0,
-        (cpu_end - cpu_start) as f64 / 10_000_000.0 / elapsed * 100.0,
+        rss_peak as f64 / 1048576.0,
+        (rss.saturating_sub(rss_start)) as f64 / 1048576.0,
+        cpu_seconds / elapsed * 100.0,
+        cpu_seconds / n.max(1) as f64,
         samples.len(),
+        avg / 50.0 * 100.0,
         cache.hit_rate() * 100.0,
         cache.encodes,
         cache.lookups,
         received_mb * 1024.0 / n.max(1) as f64,
+        received_mb / n.max(1) as f64 / elapsed,
     );
     {
         let arms = ferrite_server::game::COORDINATOR_MS.lock().unwrap();

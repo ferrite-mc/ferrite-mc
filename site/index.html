@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="dark">
   <title data-i18n="meta.title">Ferrite — Rust로 다시 쓴 Minecraft 26.3 서버</title>
-  <meta name="description" content="Ferrite는 Minecraft Java 26.3(protocol 777)을 위한 Folia-style 리전 멀티스레딩 Rust 서버입니다. 800봇 view 10에서 32.34 ms, 1,000봇 p99 31.38 ms, 순수 Rust 월드젠.">
+  <meta name="description" content="Ferrite는 Minecraft Java 26.3(protocol 777)을 위한 Folia-style 리전 멀티스레딩 Rust 서버입니다. 800봇 view 10에서 32.96 ms, 1,000봇 p99 33.47 ms, 순수 Rust 월드젠.">
   <meta property="og:title" content="Ferrite — Rust Minecraft 26.3 서버">
   <meta property="og:description" content="Folia-style 리전 멀티스레딩, 순수 Rust 월드젠과 .fworld v3 스토리지. v1.1.2 실측 벤치마크.">
   <meta property="og:type" content="website">
@@ -75,13 +75,13 @@
 <span class="dim">fixture join phase:</span> 5.05 s, 158.4 joins/s
 <span class="dim">fixture mspt distribution:</span>
   p50=<span class="ok">31.14</span>  p90=<span class="ok">46.15</span>
-  p99=<span class="warn">59.20</span>  max=65.42
-<span class="dim">fixture:</span> bots=800, avg_mspt=<span class="hot">32.34</span>,
+  p99=<span class="warn">61.94</span>  max=74.66
+<span class="dim">fixture:</span> bots=800, avg_mspt=<span class="hot">32.96</span>,
   rss_mb=1184.3, samples=600
-<span class="dim">shared frame fan-out:</span> <span class="ok">0.40 ms</span> (175.7×)</pre>
+<span class="dim">shared frame fan-out:</span> <span class="ok">0.36 ms</span> (199.2×)</pre>
           <div class="terminal-foot">
-            <span><b>32.34 ms</b> avg MSPT</span>
-            <span><b>59.20 ms</b> p99</span>
+            <span><b>32.96 ms</b> avg MSPT</span>
+            <span><b>61.94 ms</b> p99</span>
             <span class="ok" data-i18n="hero.finished">800/800 완주</span>
           </div>
         </div>
@@ -96,22 +96,22 @@
     <section class="stats" aria-label="주요 수치" data-i18n-aria="stats.aria">
       <div class="stat glass">
         <span class="stat-k" data-i18n="stats.800.label">800봇 · view 10</span>
-        <strong>32.34<span>ms</span></strong>
-        <span class="stat-sub" data-i18n="stats.800.sub">평균 MSPT · p99 59.20 ms</span>
+        <strong>32.96<span>ms</span></strong>
+        <span class="stat-sub" data-i18n="stats.800.sub">평균 MSPT · p99 61.94 ms</span>
       </div>
       <div class="stat glass">
         <span class="stat-k" data-i18n="stats.1000.label">1,000봇 · view 2</span>
-        <strong>31.38<span>ms</span></strong>
+        <strong>33.47<span>ms</span></strong>
         <span class="stat-sub" data-i18n="stats.1000.sub">p99 MSPT · 1,000/1,000 완주</span>
       </div>
       <div class="stat glass">
         <span class="stat-k" data-i18n="stats.fanout.label">청크 팬아웃</span>
-        <strong>175.7<span>×</span></strong>
-        <span class="stat-sub" data-i18n="stats.fanout.sub">70.83 ms → 0.40 ms (SharedFrame)</span>
+        <strong>199.2<span>×</span></strong>
+        <span class="stat-sub" data-i18n="stats.fanout.sub">72.01 ms → 0.36 ms (SharedFrame)</span>
       </div>
       <div class="stat glass">
         <span class="stat-k" data-i18n="stats.worldgen.label">월드젠 · 12 threads</span>
-        <strong>77.8<span>ch/s</span></strong>
+        <strong>81.0<span>ch/s</span></strong>
         <span class="stat-sub" data-i18n="stats.worldgen.sub">Overworld · 순수 Rust</span>
       </div>
     </section>
@@ -152,7 +152,7 @@
             <svg viewBox="0 0 24 24" aria-hidden="true"><ellipse cx="12" cy="6" rx="7" ry="3"/><path d="M5 6v6c0 1.7 3.1 3 7 3s7-1.3 7-3V6M5 12v6c0 1.7 3.1 3 7 3s7-1.3 7-3v-6"/></svg>
           </div>
           <h3 data-i18n="feature.storage.title">.fworld v3 스토리지</h3>
-          <p data-i18n-html="feature.storage.body">Anvil을 그대로 쓰지 않습니다. 증분 LZ4 청크 저장, 콜드 로드 0.20 ms, 전체 저장 53.43 ms. 기존 월드는 <code>ferrite-convert</code>로 양방향 변환합니다.</p>
+          <p data-i18n-html="feature.storage.body">Anvil을 그대로 쓰지 않습니다. 증분 LZ4 청크 저장, 콜드 로드 0.23 ms, Zlib 전체 저장 38.90 ms. 기존 월드는 <code>ferrite-convert</code>로 양방향 변환합니다.</p>
           <span class="feature-meta">incremental · snapshot · recompress</span>
         </article>
         <article class="feature glass wide">
@@ -196,16 +196,18 @@
           <table>
             <caption class="sr-only" data-i18n="perf.caption">Ferrite v1.1.2 봇 부하별 평균 및 p99 MSPT</caption>
             <thead>
-              <tr><th data-i18n="perf.th.scenario">시나리오</th><th data-i18n="perf.th.avg">평균</th><th data-i18n="perf.th.p99">p99</th><th data-i18n="perf.th.rss">RSS</th></tr>
+              <tr><th data-i18n="perf.th.scenario">시나리오</th><th data-i18n="perf.th.avg">평균</th><th data-i18n="perf.th.p99">p99</th><th data-i18n="perf.th.p999">p99.9</th><th data-i18n="perf.th.rss">피크 RSS</th></tr>
             </thead>
             <tbody>
-              <tr class="highlight"><td><span class="row-badge">EXTREME</span>800 · view 10</td><td><b>32.34 ms</b></td><td>59.20 ms</td><td>1,184.3 MiB</td></tr>
-              <tr><td>800 · view 6</td><td>16.07 ms</td><td>35.89 ms</td><td>1,049.4 MiB</td></tr>
-              <tr><td>1,000 · view 2</td><td>9.38 ms</td><td>31.38 ms</td><td>1,106.1 MiB</td></tr>
-              <tr><td>400 · Fixture view 6</td><td>11.57 ms</td><td>31.90 ms</td><td>622.8 MiB</td></tr>
-              <tr><td>400 · Fixture view 10</td><td>23.61 ms</td><td>43.78 ms</td><td>702.4 MiB</td></tr>
-              <tr><td>400 · Superflat</td><td>1.81 ms</td><td>9.18 ms</td><td>334.4 MiB</td></tr>
-              <tr><td>100 · Superflat</td><td>0.60 ms</td><td>0.91 ms</td><td>130.1 MiB</td></tr>
+              <tr class="highlight"><td><span class="row-badge">EXTREME</span>800 · view 10</td><td><b>32.96 ms</b></td><td>61.94 ms</td><td>69.48 ms</td><td>1,329.1 MiB</td></tr>
+              <tr><td>800 · view 6</td><td>17.12 ms</td><td>35.67 ms</td><td>48.28 ms</td><td>1,251.0 MiB</td></tr>
+              <tr><td>1,000 · view 2</td><td>9.66 ms</td><td>33.47 ms</td><td>44.78 ms</td><td>1,300.3 MiB</td></tr>
+              <tr><td>400 · Fixture view 10</td><td>23.48 ms</td><td>45.75 ms</td><td>57.69 ms</td><td>746.6 MiB</td></tr>
+              <tr><td>400 · Fixture view 6</td><td>11.46 ms</td><td>32.80 ms</td><td>40.39 ms</td><td>671.4 MiB</td></tr>
+              <tr><td>200 · Fixture view 16</td><td>17.37 ms</td><td>36.66 ms</td><td>42.99 ms</td><td>531.4 MiB</td></tr>
+              <tr><td>400 · Superflat</td><td>1.92 ms</td><td>7.54 ms</td><td>8.69 ms</td><td>340.4 MiB</td></tr>
+              <tr><td>100 · Superflat</td><td>0.59 ms</td><td>0.86 ms</td><td>3.41 ms</td><td>142.6 MiB</td></tr>
+              <tr><td>400 · 1 ms join storm</td><td>4.81 ms</td><td>19.04 ms</td><td>22.94 ms</td><td>527.1 MiB</td></tr>
             </tbody>
           </table>
           <div class="table-foot">
@@ -217,30 +219,30 @@
         <div class="perf-cards">
           <div class="mini glass">
             <span class="mini-k" data-i18n="perf.mini.stream.k">800봇 · view 10</span>
-            <strong>32.34 <em>ms</em></strong>
-            <p data-i18n="perf.mini.stream.body">800봇 view 10 평균. p99 59.20 ms. 공유 호스트 로드가 달라 수치만으로 코드 개선을 단정하지 않습니다.</p>
+            <strong>32.96 <em>ms</em></strong>
+            <p data-i18n="perf.mini.stream.body">800봇 view 10 평균. p99 61.94 ms. 공유 호스트 로드가 달라 수치만으로 코드 개선을 단정하지 않습니다.</p>
           </div>
           <div class="mini glass">
             <span class="mini-k" data-i18n="perf.mini.worldgen.k">월드젠 12 threads</span>
-            <strong>1,361.4 <em>ch/s</em></strong>
-            <p data-i18n="perf.mini.worldgen.body">End 차원 처리량. Overworld 74.1, Nether 187.5 ch/s.</p>
+            <strong>1,398.8 <em>ch/s</em></strong>
+            <p data-i18n="perf.mini.worldgen.body">End 차원 처리량. Overworld 77.2, Nether 208.3 ch/s.</p>
           </div>
           <div class="mini glass">
             <span class="mini-k" data-i18n="perf.mini.storage.k">스토리지</span>
             <strong>0.20 <em>ms</em></strong>
-            <p data-i18n="perf.mini.storage.body">.fworld v3 LZ4 콜드 로드. 전체 저장은 53.43 ms.</p>
+            <p data-i18n="perf.mini.storage.body">.fworld v3 LZ4 콜드 로드. Zlib 전체 저장은 38.90 ms.</p>
           </div>
           <div class="mini glass">
             <span class="mini-k" data-i18n="perf.mini.slp.k">상태 리스너</span>
-            <strong>11,098.0 <em>req/s</em></strong>
-            <p data-i18n="perf.mini.slp.body">파이프라인 SLP. 순차 측정은 8,420.2 req/s.</p>
+            <strong>12,239.4 <em>req/s</em></strong>
+            <p data-i18n="perf.mini.slp.body">파이프라인 SLP. 순차 측정은 9,864.3 req/s.</p>
           </div>
         </div>
       </div>
 
       <p class="fineprint" data-i18n="perf.fineprint">
         v1.1.2 핵심 7개 시나리오는 공유 호스트 1분 로드 4.19–13.79 사이에서 측정됐습니다.
-        1,000봇 p99는 35.07 → 31.38 ms로, 400 Superflat p99는 12.57 → 9.18 ms로 내려갔고
+        1,000봇 p99는 35.07 → 33.47 ms로, 400 Superflat p99는 12.57 → 7.54 ms로 내려갔고
         100봇은 0.91 ms로 실행 간 잡음 범위입니다. 동일 부하 A/B가 아니므로 원시 로그와
         반복 측정 중앙값을 함께 공개합니다.
       </p>
