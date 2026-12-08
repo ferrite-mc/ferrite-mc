@@ -68,7 +68,7 @@
       const official = state.records.filter((r) => r.official).length;
       const submitted = state.records.length - official;
       meta.textContent = `${state.records.length}개 기록 · 제출 ${submitted} · 공식 ${official}`;
-      status.textContent = "공식 기록은 공유 12-vCPU 호스트에서 측정된 v1.0.9 기준선입니다. 낮은 평균 MSPT가 1위입니다.";
+      status.textContent = "공식 기록은 공유 12-vCPU 호스트에서 측정된 v1.1.0 기준선입니다. 낮은 평균 MSPT가 1위입니다.";
     } catch (error) {
       body.innerHTML = `<tr class="empty"><td colspan="7">랭킹 서버에 연결할 수 없습니다. 잠시 후 다시 시도하세요.</td></tr>`;
       meta.textContent = "연결 실패";

@@ -9,7 +9,7 @@
     || localStorage.getItem("ferrite-bench-hub")
     || "https://ferrite.yxshadxw.dev";
 
-  // Official Ferrite Xeon 8358 (12 vCPU) v1.0.9 reference baselines.
+  // Official Ferrite Xeon 8358 (12 vCPU) v1.1.0 reference baselines.
   const PRESETS = {
     quick10:    { label: "50 Superflat · 빠른 점검", bots: 50, worldMode: "superflat", serverView: 2, clientView: 6, walkSecs: 8, staggerMs: 1, sendQueueMb: 16, still: false, forceload: false, ref: null },
     quick100:   { label: "100 Superflat",        bots: 100,  worldMode: "superflat", serverView: 2,  clientView: 10, walkSecs: 30, staggerMs: 2, sendQueueMb: 16, still: false, forceload: false, ref: { avg: 0.590, p99: 0.858, rss: 136.5 } },
@@ -89,7 +89,7 @@
   let logLines = [];
   let currentRun = null;
   let profilerStages = [];
-  let benchMeta = { version: "1.0.9", cpus: 0, hasFixtureWorld: true };
+  let benchMeta = { version: "1.1.0", cpus: 0, hasFixtureWorld: true };
   let selectedItems = new Set();
   let queue = [];
   let queueTotal = 0;
@@ -527,7 +527,7 @@
       const metrics = worlds[world];
       const labelBots = Number((entry.label || "").match(/^(\d+)b/)?.[1]);
       const payload = {
-        version: benchMeta.version || "1.0.9",
+        version: benchMeta.version || "1.1.0",
         bots: entry.bots || labelBots || 100,
         world,
         serverView: entry.serverView || 2,

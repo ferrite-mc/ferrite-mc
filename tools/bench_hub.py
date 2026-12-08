@@ -13,7 +13,7 @@ GET  /api/benchmarks      ranked records, optional `scenario=` and `limit=`
 POST /api/benchmarks      submit one run (JSON)
 
 Records are grouped by world, bot count and view distance; each group is ranked
-by average MSPT. The official v1.0.9 runs in `site/data/official.json` are merged
+by average MSPT. The official v1.1.0 runs in `site/data/official.json` are merged
 in as read-only rows so a new submission has something to rank against.
 """
 
@@ -273,8 +273,20 @@ class HubHandler(BaseHTTPRequestHandler):
     limiter: RateLimiter
 
     def log_message(self, fmt: str, *args: object) -> None:
-        client = self.client_address[0]
+        client = self._client_key()
         print(f"{utc_now()} {client} {fmt % args}", flush=True)
+
+    def _client_key(self) -> str:
+        """Rate-limit key for the real client, not the local tunnel.
+
+        cloudflared connects from 127.0.0.1, so without this every visitor would
+        share one bucket. The server binds loopback, so only the tunnel and local
+        tools can reach it; Cloudflare overwrites the header on public requests.
+        """
+        forwarded = self.headers.get("CF-Connecting-IP", "").strip()
+        if forwarded and re.fullmatch(r"[0-9A-Fa-f:.]{2,45}", forwarded):
+            return forwarded
+        return self.client_address[0]
 
     def _send(
         self,
@@ -356,7 +368,7 @@ class HubHandler(BaseHTTPRequestHandler):
         if parsed.path != "/api/benchmarks":
             self._error(404, "not found")
             return
-        client = self.client_address[0]
+        client = self._client_key()
         if not self.limiter.allow(client):
             self._error(429, "too many submissions; try again later")
             return
