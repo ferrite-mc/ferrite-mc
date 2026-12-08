@@ -2598,11 +2598,22 @@ impl AnvilChunkSource {
     /// Prefetch a slice of chunks, grouping cache misses into 4-chunk worker batches
     /// so `EvalCache`, `GEN_BLOCKS`, and `shared_encoder` stay hot per worker thread.
     /// Returns `true` if any chunk in `coords` is already ready or failed.
-    pub fn prefetch_batch(self: &Arc<Self>, coords: &[(i32, i32)], biome: i32) -> bool {
+    pub fn prefetch_batch(self: &Arc<Self>, coords: &[(i32, i32)], biome: i32) -> (bool, usize) {
         if coords.is_empty() {
-            return false;
+            return (false, 0);
+        }
+        // At the global in-flight cap, walking `coords` only takes a shard write lock per
+        // miss and cannot start any work. Return before the shard passes so a crowded join
+        // storm cannot turn the region tick into a lock convoy; the caller keeps its
+        // watermark at this coordinate and retries on the next tick.
+        if self.pending.load(Ordering::Relaxed) >= PENDING_LIMIT {
+            return (false, 0);
         }
         let mut any_ready = false;
+        // Leading coordinates the source handled (ready, already loading, or newly queued).
+        // `chunks_tick` advances its prefetch watermark by exactly this many entries, so a
+        // cap refusal is retried from the same coordinate instead of being skipped.
+        let mut accepted = coords.len();
         let mut batch_hits = 0u64;
         let mut to_spawn: Vec<((i32, i32), u64)> = Vec::new();
         let flat_mode = self.terrain.is_none();
@@ -2756,6 +2767,7 @@ impl AnvilChunkSource {
                                 && self.pending.load(Ordering::Relaxed) + new_pending
                                     >= PENDING_LIMIT
                             {
+                                accepted = accepted.min(ord as usize);
                                 continue;
                             }
                             if shard.entries.len() >= SHARD_CACHE_LIMIT {
@@ -2837,7 +2849,8 @@ impl AnvilChunkSource {
                         if !replacing_pending
                             && self.pending.load(Ordering::Relaxed) >= PENDING_LIMIT
                         {
-                            continue;
+                            accepted = accepted.min(ord as usize);
+                            break;
                         }
                         if shard.entries.len() >= SHARD_CACHE_LIMIT {
                             let mut ready: Vec<_> = shard
@@ -2932,7 +2945,7 @@ impl AnvilChunkSource {
             });
         }
 
-        any_ready
+        (any_ready, accepted)
     }
     fn lookup(self: &Arc<Self>, x: i32, z: i32, biome: i32) -> Lookup {
         let key = (x, z);
@@ -3535,6 +3548,26 @@ pub(super) fn flat_chunk(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn prefetch_batch_returns_immediately_at_the_pending_cap() {
+        let source = super::AnvilChunkSource::new_memory();
+        source
+            .pending
+            .store(super::PENDING_LIMIT, std::sync::atomic::Ordering::Relaxed);
+        let before = source.cache_stats().lookups;
+        let (ready, accepted) = source.prefetch_batch(&[(4, 4)], 0);
+        assert!(!ready);
+        assert_eq!(accepted, 0);
+        assert_eq!(
+            source.cache_stats().lookups,
+            before,
+            "the cap check must run before the shard passes"
+        );
+        source
+            .pending
+            .store(0, std::sync::atomic::Ordering::Relaxed);
+    }
+
     #[tokio::test]
     async fn forced_chunks_survive_a_restart_per_dimension() {
         let dir = tempfile::tempdir().unwrap();

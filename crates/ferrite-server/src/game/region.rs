@@ -1604,8 +1604,6 @@ pub struct Player {
     /// How many queue-front chunks were already handed to the chunk source, so a tick does not
     /// take the shared cache lock again for each of them.
     pub prefetched: usize,
-    /// Ticks the queue head has been loading; the prefetch is repeated every 20th.
-    pub prefetch_wait: u8,
     pub awaiting_batch: bool,
     pub rate: f32,
     /// Vanilla `ServerPlayer` survival state: health, absorption, food, air, fire, fall.
@@ -2752,13 +2750,16 @@ impl Player {
             PREFETCH_CHUNKS
         };
         let scan_limit = self.queue.len().min(prefetch_cap);
-        let mut any_newly_ready = false;
-        if let Some(source) = self.source.clone() {
-            if old_prefetched < scan_limit {
-                let slice = &self.queue.make_contiguous()[old_prefetched..scan_limit];
-                any_newly_ready = source.prefetch_batch(slice, self.biome);
-            }
-            self.prefetched = scan_limit;
+        if let Some(source) = self.source.clone()
+            && old_prefetched < scan_limit
+        {
+            let slice = &self.queue.make_contiguous()[old_prefetched..scan_limit];
+            let (_, accepted) = source.prefetch_batch(slice, self.biome);
+            // Advance only over coordinates the source actually took (ready, already
+            // loading, or newly queued). At the global in-flight cap the rest stay at
+            // the window head, so the next tick resumes there instead of waiting for a
+            // 20-tick reset and re-scanning the whole prefetch window.
+            self.prefetched = old_prefetched + accepted;
         }
         let count = (self.rate.clamp(1.0, 64.0) as usize).min(self.queue.len());
         // Only the head of the spiral can be sent this tick: `get_frames_batch` collects at
@@ -2768,10 +2769,10 @@ impl Player {
         // ready frames without paying for the far tail.
         let check_limit = if self.source.is_none() {
             scan_limit
-        } else if any_newly_ready || old_prefetched > 0 {
-            scan_limit.min(count.saturating_mul(4).max(32))
         } else {
-            0
+            // Only the front of the spiral can be ready this tick; a bounded window finds it
+            // without scanning the whole prefetched queue.
+            scan_limit.min(count.saturating_mul(4).max(32))
         };
         let mut chunks = Vec::new();
         let mut sent_indices: Vec<usize> = Vec::new();
@@ -2837,18 +2838,8 @@ impl Player {
             self.prefetched = self.prefetched.saturating_sub(removed_prefetched);
         }
         if chunks.is_empty() {
-            if self.source.is_some() {
-                // The source may have refused deeper chunks while busy; ask again, but
-                // not every tick: each ask takes the shared cache lock.
-                self.prefetch_wait += 1;
-                if self.prefetch_wait >= 20 {
-                    self.prefetch_wait = 0;
-                    self.prefetched = 0;
-                }
-            }
             return;
         }
-        self.prefetch_wait = 0;
         static BATCH_START: OnceLock<Outbound> = OnceLock::new();
         let _ = self
             .outbound
@@ -26103,7 +26094,6 @@ mod tests {
             loaded: FxSet::default(),
             queue: VecDeque::new(),
             prefetched: 0,
-            prefetch_wait: 0,
             awaiting_batch: false,
             rate: 12.0,
             survival: Survival::new(),
@@ -30585,7 +30575,6 @@ mod tests {
             loaded: FxSet::default(),
             queue: VecDeque::new(),
             prefetched: 0,
-            prefetch_wait: 0,
             awaiting_batch: false,
             rate: 12.0,
             survival: Default::default(),
