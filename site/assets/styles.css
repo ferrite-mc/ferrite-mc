@@ -117,7 +117,30 @@ code {
   transition: color 0.16s, background 0.16s;
 }
 .nav-links a:hover { color: var(--ink); background: rgba(255, 255, 255, 0.06); }
-.nav-actions { display: flex; gap: 8px; margin-left: auto; }
+.nav-actions { display: flex; align-items: center; gap: 8px; margin-left: auto; }
+.lang-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.04);
+}
+.lang-switch button {
+  height: 27px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--muted);
+  font: 600 10px/1 var(--mono);
+  letter-spacing: 0.04em;
+  cursor: pointer;
+}
+.lang-switch button:hover { color: var(--ink); }
+.lang-switch button.active { background: rgba(255, 255, 255, 0.12); color: var(--ink); }
+.lang-switch button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 
 /* Buttons */
 .btn {
@@ -628,6 +651,9 @@ footer p { margin: 0; }
   footer { grid-template-columns: 1fr; }
   .footer-links { grid-row: auto; }
   .footer-fine { grid-column: auto; }
+}
+@media (max-width: 620px) {
+  .nav-actions .btn.ghost { display: none; }
 }
 @media (max-width: 520px) {
   .stats { grid-template-columns: 1fr; }
