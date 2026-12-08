@@ -83,7 +83,7 @@
                 <button class="mode-btn active" type="button" data-mode="basic" data-i18n="modeBasic">기본 벤치</button>
                 <button class="mode-btn" type="button" data-mode="detailed" data-i18n="modeDetailed">상세 벤치</button>
               </div>
-              <span class="meta-chip"><span class="chip-k">VER</span><strong id="verValue">1.0.9</strong></span>
+              <span class="meta-chip"><span class="chip-k">VER</span><strong id="verValue">1.1.0</strong></span>
               <span class="meta-chip"><span class="chip-k">MC</span><strong>26.3</strong><span class="chip-dim" id="protoValue">#777</span></span>
               <span class="meta-chip"><span class="chip-k">CPU</span><strong id="cpuCountValue">-</strong></span>
               <span class="meta-chip"><span class="chip-k">DATA</span><strong id="dataStatusValue">확인중</strong></span>
@@ -176,36 +176,66 @@
               </button>
               <button class="preset-card active" type="button" data-preset="quick100">
                 <strong>100 Superflat</strong>
-                <span>기본 · view 2 · 공식 0.51 ms</span>
+                <span>기본 · view 2 · 공식 0.59 ms</span>
               </button>
               <button class="preset-card" type="button" data-preset="std400">
                 <strong>400 Superflat</strong>
-                <span>기본 · view 2 · 공식 1.96 ms</span>
+                <span>기본 · view 2 · 공식 1.84 ms</span>
               </button>
               <button class="preset-card" type="button" data-preset="fix400v6">
                 <strong>400 Fixture · View 6</strong>
-                <span>기본 · 실제 월드 · 공식 11.21 ms</span>
+                <span>기본 · 실제 월드 · 공식 11.40 ms</span>
               </button>
               <button class="preset-card" type="button" data-preset="fix800v6">
                 <strong>800 Fixture · View 6</strong>
-                <span>기본 · 고부하 · 공식 16.31 ms</span>
+                <span>기본 · 고부하 · 공식 17.14 ms</span>
               </button>
               <button class="preset-card detailed-only" type="button" data-preset="fix800v10">
                 <strong>800 Fixture · View 10</strong>
-                <span>극한 · 공식 46.43 ms</span>
+                <span>극한 · 공식 32.19 ms</span>
               </button>
               <button class="preset-card detailed-only" type="button" data-preset="fix1000v2">
                 <strong>1,000 Fixture · View 2</strong>
-                <span>대규모 · 공식 8.71 ms</span>
+                <span>대규모 · 공식 9.67 ms</span>
               </button>
               <button class="preset-card detailed-only" type="button" data-preset="storm800">
                 <strong>800 Join Storm</strong>
-                <span>1 ms 폭주 · 공식 7.65 ms</span>
+                <span>1 ms 폭주 · 800봇보다 가혹한 접속</span>
               </button>
               <button class="preset-card detailed-only" type="button" data-preset="fix200v16">
                 <strong>200 Fixture · View 16</strong>
-                <span>장거리 · 공식 25.23 ms</span>
+                <span>장거리 · 공식 17.25 ms</span>
               </button>
+            </div>
+          </div>
+
+          <!-- Detailed Mode Only: World Presets -->
+          <div class="panel glass detailed-only" id="worldPresetPanel">
+            <div class="panel-head">
+              <h2 data-i18n="worldPresetsTitle">월드 프리셋</h2>
+              <span class="panel-hint" data-i18n="worldPresetsHint">자주 쓰는 구성을 저장하고 한 번에 적용</span>
+            </div>
+            <div class="preset-strip" id="worldPresetStrip"></div>
+            <div class="preset-save-row">
+              <input id="worldPresetName" class="pill-input" type="text" maxlength="40" placeholder="프리셋 이름">
+              <button id="saveWorldPreset" class="ghost-pill" type="button">현재 설정 저장</button>
+              <span id="worldPresetStatus" class="panel-hint"></span>
+            </div>
+          </div>
+
+          <!-- Detailed Mode Only: Granular Items -->
+          <div class="panel glass detailed-only" id="itemsPanel">
+            <div class="panel-head">
+              <h2 data-i18n="itemsTitle">세부 벤치 항목</h2>
+              <span class="panel-hint" id="itemsHint">여러 항목을 선택해 연속 실행합니다</span>
+            </div>
+            <div class="items-grid" id="itemsGrid"></div>
+            <div class="items-foot">
+              <span id="itemsSelected" class="panel-hint">0개 선택 · 예상 0초</span>
+              <div class="items-actions">
+                <button id="selectAllItems" class="ghost-pill" type="button">전체 선택</button>
+                <button id="runSelectedItems" class="power-btn start" type="button" disabled>선택 항목 실행</button>
+              </div>
             </div>
           </div>
 
@@ -297,6 +327,8 @@
             <div class="panel-head">
               <h2 data-i18n="historyTitle">실행 기록</h2>
               <div class="history-actions">
+                <button id="uploadHistoryButton" class="ghost-pill accent" type="button" data-i18n="uploadHistory">기록 업로드</button>
+                <button id="refreshRankingButton" class="ghost-pill" type="button" data-i18n="refreshRanking">랭킹 새로고침</button>
                 <button id="copyJsonButton" class="ghost-pill" type="button" data-i18n="copyJson">JSON 복사</button>
                 <button id="exportJsonButton" class="ghost-pill" type="button" data-i18n="exportJson">JSON 저장</button>
               </div>
@@ -312,10 +344,41 @@
                     <th>공식 대비</th>
                     <th>피크 RSS</th>
                     <th>완주</th>
+                    <th>업로드</th>
                   </tr>
                 </thead>
                 <tbody id="historyBody">
-                  <tr class="empty-row"><td colspan="7">아직 완료된 벤치마크 기록이 없습니다.</td></tr>
+                  <tr class="empty-row"><td colspan="8">아직 완료된 벤치마크 기록이 없습니다.</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="panel glass" id="rankingPanel">
+            <div class="panel-head">
+              <h2 data-i18n="rankingTitle">글로벌 랭킹</h2>
+              <span class="panel-hint" id="rankingMeta">공식 v1.1.0 기준</span>
+            </div>
+            <div class="ranking-toolbar">
+              <select id="rankingScenario" class="pill-input">
+                <option value="">전체 시나리오</option>
+              </select>
+              <span id="uploadStatus" class="panel-hint"></span>
+            </div>
+            <div class="table-wrap">
+              <table class="history-table">
+                <thead>
+                  <tr>
+                    <th>순위</th>
+                    <th>시나리오</th>
+                    <th>평균</th>
+                    <th>p99</th>
+                    <th>머신</th>
+                    <th>버전</th>
+                  </tr>
+                </thead>
+                <tbody id="rankingBody">
+                  <tr class="empty-row"><td colspan="6">랭킹을 불러오는 중…</td></tr>
                 </tbody>
               </table>
             </div>

@@ -1,0 +1,365 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>Ferrite — Rust로 다시 쓴 Minecraft 26.3 서버</title>
+  <meta name="description" content="Ferrite는 Minecraft Java 26.3(protocol 777)을 위한 Folia-style 리전 멀티스레딩 Rust 서버입니다. 800봇 view 10에서 32.19 ms, 청크 팬아웃 190–199배, 순수 Rust 월드젠.">
+  <meta property="og:title" content="Ferrite — Rust Minecraft 26.3 서버">
+  <meta property="og:description" content="Folia-style 리전 멀티스레딩, 순수 Rust 월드젠과 .fworld v3 스토리지. v1.1.0 실측 벤치마크.">
+  <meta property="og:type" content="website">
+  <link rel="icon" href="/assets/logo.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/assets/styles.css">
+</head>
+<body>
+  <a class="skip" href="#main">본문으로 건너뛰기</a>
+
+  <header class="nav">
+    <a class="brand" href="#top" aria-label="Ferrite 홈">
+      <svg class="brand-mark" viewBox="0 0 32 32" aria-hidden="true">
+        <rect x="1" y="1" width="30" height="30" rx="9" fill="currentColor"/>
+        <path d="M8.5 7.5h16v4.4H14v3.2h8.4v4.4H14v5H8.5z" fill="#08080a"/>
+      </svg>
+      <span>Ferrite</span>
+      <span class="brand-tag">26.3</span>
+    </a>
+    <nav class="nav-links" aria-label="주요 섹션">
+      <a href="#features">기능</a>
+      <a href="#performance">성능</a>
+      <a href="#benchmarks">벤치마크</a>
+      <a href="#start">시작하기</a>
+    </nav>
+    <div class="nav-actions">
+      <a class="btn ghost small" href="https://github.com/ferrite-mc/ferrite-mc" target="_blank" rel="noreferrer">GitHub</a>
+      <a class="btn primary small" href="https://github.com/ferrite-mc/ferrite-mc/releases" target="_blank" rel="noreferrer">다운로드</a>
+    </div>
+  </header>
+
+  <main id="main">
+    <section class="hero" id="top">
+      <div class="hero-copy">
+        <span class="eyebrow"><span class="pulse"></span>Minecraft Java 26.3 · protocol 777</span>
+        <h1>Rust로 다시 쓴<br><em>Minecraft 서버</em></h1>
+        <p class="lede">
+          월드를 독립된 리전으로 나눠 병렬로 틱하는 <strong>Folia-style</strong> 서버.
+          바닐라 26.3 데이터를 그대로 실행 사양으로 삼고, 프로토콜부터 월드젠·스토리지까지
+          하나의 정적 바이너리로 돌립니다.
+        </p>
+        <div class="hero-actions">
+          <a class="btn primary" href="https://github.com/ferrite-mc/ferrite-mc/releases" target="_blank" rel="noreferrer">
+            v1.1.0 받기
+            <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2v8m0 0 3.2-3.2M8 10 4.8 6.8M3 12.5h10"/></svg>
+          </a>
+          <a class="btn ghost" href="#benchmarks">벤치마크 기록</a>
+        </div>
+        <p class="hero-note">GPL-3.0-or-later · Windows 데스크톱 앱 · Linux 헤드리스 · 28 crates</p>
+      </div>
+
+      <div class="hero-visual" aria-hidden="true">
+        <div class="terminal glass">
+          <div class="terminal-bar">
+            <span class="lights"><i></i><i></i><i></i></span>
+            <span class="terminal-title">ferrite-bench 800 · view 10</span>
+            <span class="terminal-live">LIVE</span>
+          </div>
+          <pre class="terminal-body"><span class="dim">$</span> BOTS_ONLY_FIXTURE=1 BOTS_SERVER_VIEW=10 BOTS_VIEW=10 \
+  BOTS_SEND_QUEUE_BYTES=33554432 BOTS_STAGGER_MS=5 \
+  ./ferrite-bench 800
+
+<span class="dim">fixture workload:</span> bots=800, joined=800/800
+<span class="dim">fixture join phase:</span> 4.76 s, 168.1 joins/s
+<span class="dim">fixture mspt distribution:</span>
+  p50=<span class="ok">31.14</span>  p90=<span class="ok">44.40</span>
+  p99=<span class="warn">56.60</span>  max=71.29
+<span class="dim">fixture:</span> bots=800, avg_mspt=<span class="hot">32.19</span>,
+  rss_mb=1072.8, samples=601
+<span class="dim">shared frame fan-out:</span> <span class="ok">0.35 ms</span> (190–199×)</pre>
+          <div class="terminal-foot">
+            <span><b>32.19 ms</b> avg MSPT</span>
+            <span><b>56.60 ms</b> p99</span>
+            <span class="ok">800/800 완주</span>
+          </div>
+        </div>
+        <div class="float-card glass">
+          <span class="float-label">REGION TICK</span>
+          <strong>12 threads</strong>
+          <span class="spark"><i style="--h:38%"></i><i style="--h:62%"></i><i style="--h:44%"></i><i style="--h:78%"></i><i style="--h:56%"></i><i style="--h:88%"></i><i style="--h:70%"></i></span>
+        </div>
+      </div>
+    </section>
+
+    <section class="stats" aria-label="주요 수치">
+      <div class="stat glass">
+        <span class="stat-k">800봇 · view 10</span>
+        <strong>32.19<span>ms</span></strong>
+        <span class="stat-sub">평균 MSPT · v1.0.6 대비 −30.7%</span>
+      </div>
+      <div class="stat glass">
+        <span class="stat-k">1,000봇 · view 2</span>
+        <strong>29.23<span>ms</span></strong>
+        <span class="stat-sub">p99 MSPT · 1,000/1,000 완주</span>
+      </div>
+      <div class="stat glass">
+        <span class="stat-k">청크 팬아웃</span>
+        <strong>190–199<span>×</span></strong>
+        <span class="stat-sub">68.67 ms → 0.35 ms (SharedFrame)</span>
+      </div>
+      <div class="stat glass">
+        <span class="stat-k">월드젠 · 12 threads</span>
+        <strong>82.0<span>ch/s</span></strong>
+        <span class="stat-sub">Overworld · 순수 Rust</span>
+      </div>
+    </section>
+
+    <section class="section" id="features">
+      <div class="section-head">
+        <span class="kicker">WHY FERRITE</span>
+        <h2>서버를 다시 설계했습니다.<br>바닐라는 그대로.</h2>
+        <p>전역 틱 락 대신 리전 오너십, 추측 대신 26.3 데이터 리포트. 기능을 줄이지 않고 구조만 바꿨습니다.</p>
+      </div>
+      <div class="feature-grid">
+        <article class="feature glass wide">
+          <div class="feature-icon">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1.6"/><rect x="14" y="3" width="7" height="7" rx="1.6"/><rect x="3" y="14" width="7" height="7" rx="1.6"/><rect x="14" y="14" width="7" height="7" rx="1.6"/></svg>
+          </div>
+          <h3>Folia-style 리전 멀티스레딩</h3>
+          <p>활성 청크는 엔티티·유체·레드스톤·블록 업데이트를 소유하는 독립 리전에 속합니다. 리전 경계를 넘는 이동은 핸드오프 프로토콜로 처리하고, 전역 틱 락을 두지 않습니다.</p>
+          <span class="feature-meta">region scheduler · cross-region handoff · per-region entities</span>
+        </article>
+        <article class="feature glass">
+          <div class="feature-icon">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6.5 12 2l8 4.5v11L12 22l-8-4.5z"/><path d="M4 6.5 12 11l8-4.5M12 11v11"/></svg>
+          </div>
+          <h3>바닐라 26.3 실행 사양</h3>
+          <p>지형·바이옴·52개 구조물·루트 테이블·레시피·아이템 컴포넌트·블록 규칙을 공식 26.3 데이터 리포트에서 직접 읽습니다. 시드 777 오라클과 블록 단위로 대조합니다.</p>
+          <span class="feature-meta">90/90 mobs · 161/161 entities</span>
+        </article>
+        <article class="feature glass">
+          <div class="feature-icon">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13 2 4.5 13.5H11L9.5 22 19 9.8h-6.5z"/></svg>
+          </div>
+          <h3>순수 Rust 엔진</h3>
+          <p>protocol 777 코덱, AES/CFB8 암호화, SIMD 월드젠, 병렬 라이팅, LZ4 스토리지가 모두 하나의 정적 바이너리 안에서 네이티브로 동작합니다.</p>
+          <span class="feature-meta">zero JVM on the hot path</span>
+        </article>
+        <article class="feature glass">
+          <div class="feature-icon">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><ellipse cx="12" cy="6" rx="7" ry="3"/><path d="M5 6v6c0 1.7 3.1 3 7 3s7-1.3 7-3V6M5 12v6c0 1.7 3.1 3 7 3s7-1.3 7-3v-6"/></svg>
+          </div>
+          <h3>.fworld v3 스토리지</h3>
+          <p>Anvil을 그대로 쓰지 않습니다. 증분 LZ4 청크 저장, 콜드 로드 0.20 ms, 전체 저장 55.60 ms. 기존 월드는 <code>ferrite-convert</code>로 양방향 변환합니다.</p>
+          <span class="feature-meta">incremental · snapshot · recompress</span>
+        </article>
+        <article class="feature glass wide">
+          <div class="feature-icon">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 3h8v4H8zM5 7h14v5H5zM8 12h8v9H8z"/><path d="M9 16h6"/></svg>
+          </div>
+          <h3>듀얼 플러그인 경로</h3>
+          <p>Paper/Spigot/Folia <code>.jar</code>을 내장 JVM 호스트로 실행하거나, 호환 플러그인을 의존성 없는 Rust C-ABI v2 <code>cdylib</code>로 변환해 핫 리로드합니다. NMS 없이 10개 핵심 Bukkit/Paper API 클래스 100% 커버리지.</p>
+          <span class="feature-meta">JVM host · native transpile · hot reload</span>
+        </article>
+        <article class="feature glass">
+          <div class="feature-icon">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 19V5m0 14h16"/><path d="m7 15 4-5 3 3 5-7"/></svg>
+          </div>
+          <h3>벤치마크가 제품에 포함</h3>
+          <p>인프로세스 서버와 protocol 봇을 한 바이너리로 돌립니다. 데스크톱 앱에서 세부 항목을 골라 연속 실행하고, 결과를 허브에 올려 랭킹을 비교하세요.</p>
+          <span class="feature-meta">ferrite-bench · upload · leaderboard</span>
+        </article>
+      </div>
+    </section>
+
+    <section class="section" id="performance">
+      <div class="section-head split">
+        <div>
+          <span class="kicker">MEASURED, NOT MARKETED</span>
+          <h2>v1.1.0 실측 성능</h2>
+        </div>
+        <p>공유 12-vCPU Xeon 8358, <code>--release</code>, <code>lto = "fat"</code>. 절대값은 세션마다 흔들리며, 원시 로그와 재측정을 모두 공개합니다.</p>
+      </div>
+
+      <div class="perf-layout">
+        <div class="perf-table glass">
+          <table>
+            <caption class="sr-only">Ferrite v1.1.0 봇 부하별 평균 및 p99 MSPT</caption>
+            <thead>
+              <tr><th>시나리오</th><th>평균</th><th>p99</th><th>RSS</th></tr>
+            </thead>
+            <tbody>
+              <tr class="highlight"><td><span class="row-badge">EXTREME</span>800 · view 10</td><td><b>32.19 ms</b></td><td>56.60 ms</td><td>1,072.8 MiB</td></tr>
+              <tr><td>800 · view 6</td><td>17.14 ms</td><td>36.94 ms</td><td>989.7 MiB</td></tr>
+              <tr><td>1,000 · view 2</td><td>9.67 ms</td><td>29.23 ms</td><td>1,113.9 MiB</td></tr>
+              <tr><td>400 · Fixture view 6</td><td>11.40 ms</td><td>32.31 ms</td><td>616.2 MiB</td></tr>
+              <tr><td>400 · Superflat</td><td>1.84 ms</td><td>11.27 ms</td><td>339.2 MiB</td></tr>
+              <tr><td>100 · Superflat</td><td>0.59 ms</td><td>0.86 ms</td><td>136.5 MiB</td></tr>
+            </tbody>
+          </table>
+          <div class="table-foot">
+            <span>30초 주행 · 서버 view 2(별도 표기 제외) · 클라이언트 view 10</span>
+            <a href="https://github.com/ferrite-mc/ferrite-mc/blob/main/docs/perf/v1.1.0/README.md" target="_blank" rel="noreferrer">전체 리포트 →</a>
+          </div>
+        </div>
+
+        <div class="perf-cards">
+          <div class="mini glass">
+            <span class="mini-k">고부하 청크 스트리밍</span>
+            <strong>−30.4%</strong>
+            <p>view 10에서 46.43 → 32.19 ms. 스파이럴 큐의 바운디드 윈도우만 검사합니다.</p>
+          </div>
+          <div class="mini glass">
+            <span class="mini-k">월드젠 12 threads</span>
+            <strong>1,439.5 <em>ch/s</em></strong>
+            <p>End 차원 처리량. Overworld 82.0, Nether 190.5 ch/s.</p>
+          </div>
+          <div class="mini glass">
+            <span class="mini-k">스토리지</span>
+            <strong>0.20 <em>ms</em></strong>
+            <p>.fworld v3 LZ4 콜드 로드. 전체 저장은 55.60 ms.</p>
+          </div>
+          <div class="mini glass">
+            <span class="mini-k">상태 리스너</span>
+            <strong>11,818.3 <em>req/s</em></strong>
+            <p>파이프라인 SLP. 순차 측정은 8,407.4 req/s.</p>
+          </div>
+        </div>
+      </div>
+
+      <p class="fineprint">
+        v1.1.0 매트릭스는 공유 호스트 1분 로드 5.0–19.5 사이에서 측정됐습니다. 서버 틱 경로 변경은 없으며,
+        1,000봇 수신 처리량은 57.03 → 64.46 MiB/s(+13.0%), 피크 RSS는 1,169 → 1,113.9 MiB로 측정됐습니다.
+        호스트 부하가 다른 단일 세션이므로 코드 개선으로 주장하지 않고 원시 로그를 함께 공개합니다.
+      </p>
+    </section>
+
+    <section class="section" id="benchmarks">
+      <div class="section-head split">
+        <div>
+          <span class="kicker">GLOBAL LEADERBOARD</span>
+          <h2>내 머신은 몇 위일까?</h2>
+        </div>
+        <p>데스크톱 앱에서 측정한 기록을 올리면 같은 시나리오의 공식 기록과 나란히 랭킹됩니다. 낮은 평균 MSPT가 1위입니다.</p>
+      </div>
+
+      <div class="board glass">
+        <div class="board-head">
+          <div class="board-title">
+            <span class="live-dot" aria-hidden="true"></span>
+            <div>
+              <h3>Ferrite Bench 랭킹</h3>
+              <p id="boardMeta">기록을 불러오는 중…</p>
+            </div>
+          </div>
+          <div class="board-controls">
+            <label class="sr-only" for="scenarioSelect">시나리오</label>
+            <select id="scenarioSelect">
+              <option value="">전체 시나리오</option>
+            </select>
+            <button id="refreshBoard" class="btn ghost small" type="button">새로고침</button>
+          </div>
+        </div>
+        <div class="table-wrap">
+          <table class="board-table">
+            <thead>
+              <tr><th>순위</th><th>시나리오</th><th>평균</th><th>p99</th><th>머신</th><th>버전</th><th>날짜</th></tr>
+            </thead>
+            <tbody id="rankingBody">
+              <tr class="empty"><td colspan="7">기록을 불러오는 중…</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <div class="board-foot">
+          <span id="boardStatus">공식 v1.1.0 기록이 기준선으로 포함됩니다.</span>
+          <a href="https://github.com/ferrite-mc/ferrite-mc/releases" target="_blank" rel="noreferrer">앱에서 기록 올리기 →</a>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="start">
+      <div class="section-head">
+        <span class="kicker">QUICK START</span>
+        <h2>3분 안에 서버 열기</h2>
+        <p>릴리스 패키지는 서버·벤치·변환기·추출기를 한 번에 담습니다. Mojang 데이터는 첫 실행 때 로컬에서 추출됩니다.</p>
+      </div>
+
+      <div class="start-grid">
+        <ol class="steps">
+          <li class="glass">
+            <span class="step-n">01</span>
+            <div>
+              <h3>릴리스 다운로드</h3>
+              <p>Windows <code>.zip</code> 또는 Linux <code>.tar.gz</code>를 받아 압축을 풉니다. Windows 데스크톱 앱은 WebView2가 필요합니다.</p>
+            </div>
+          </li>
+          <li class="glass">
+            <span class="step-n">02</span>
+            <div>
+              <h3>EULA 동의 후 실행</h3>
+              <p>작업 폴더의 <code>eula.txt</code>에서 <code>eula=true</code>를 설정하고 서버를 시작합니다. Java 25가 있으면 바닐라 데이터를 자동 추출합니다.</p>
+            </div>
+          </li>
+          <li class="glass">
+            <span class="step-n">03</span>
+            <div>
+              <h3>벤치마크로 확인</h3>
+              <p>같은 폴더에서 <code>ferrite-bench</code>를 실행합니다. 데스크톱 앱은 세부 항목과 월드 프리셋을 제공합니다.</p>
+            </div>
+          </li>
+        </ol>
+
+        <div class="code-card glass">
+          <div class="code-head">
+            <span>terminal</span>
+            <button class="copy" type="button" data-copy="quickstart">복사</button>
+          </div>
+          <pre id="quickstart"><span class="dim"># Linux / macOS</span>
+tar -xzf Ferrite-v1.1.0-ubuntu-x86_64.tar.gz
+cd package
+echo "eula=true" > eula.txt
+./ferrite-server --headless
+
+<span class="dim"># 벤치마크 (인프로세스 서버 + 봇)</span>
+BOTS_SERVER_VIEW=10 BOTS_VIEW=10 \
+BOTS_SEND_QUEUE_BYTES=33554432 BOTS_STAGGER_MS=5 \
+./ferrite-bench 800
+
+<span class="dim"># 월드 변환</span>
+./ferrite-convert anvil-to-fworld world world.fworld</pre>
+          <p class="code-note">Java 25 JDK가 없으면 <code>ferrite-fetch</code>를 먼저 실행하세요. vanilla 데이터는 저장소에 커밋되지 않습니다.</p>
+        </div>
+      </div>
+    </section>
+
+    <section class="cta-band glass">
+      <div>
+        <span class="kicker">OPEN SOURCE · GPL-3.0</span>
+        <h2>바닐라를 버리지 않고<br>틱 락을 버렸습니다.</h2>
+      </div>
+      <div class="cta-actions">
+        <a class="btn primary" href="https://github.com/ferrite-mc/ferrite-mc" target="_blank" rel="noreferrer">GitHub에서 보기</a>
+        <a class="btn ghost" href="https://github.com/ferrite-mc/ferrite-mc/blob/main/docs/README.md" target="_blank" rel="noreferrer">문서 읽기</a>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <div class="footer-brand">
+      <svg class="brand-mark" viewBox="0 0 32 32" aria-hidden="true">
+        <rect x="1" y="1" width="30" height="30" rx="9" fill="currentColor"/>
+        <path d="M8.5 7.5h16v4.4H14v3.2h8.4v4.4H14v5H8.5z" fill="#08080a"/>
+      </svg>
+      <span>Ferrite</span>
+    </div>
+    <p>Minecraft Java 26.3 · protocol 777 · GPL-3.0-or-later</p>
+    <p class="footer-fine">Mojang, Microsoft와 제휴하거나 승인받지 않은 비공식 프로젝트입니다.</p>
+    <div class="footer-links">
+      <a href="https://github.com/ferrite-mc/ferrite-mc" target="_blank" rel="noreferrer">GitHub</a>
+      <a href="https://github.com/ferrite-mc/ferrite-mc/releases" target="_blank" rel="noreferrer">Releases</a>
+      <a href="https://github.com/ferrite-mc/ferrite-mc/blob/main/docs/README.md" target="_blank" rel="noreferrer">Docs</a>
+      <a href="https://github.com/ferrite-mc/ferrite-mc/blob/main/LICENSE" target="_blank" rel="noreferrer">License</a>
+    </div>
+  </footer>
+
+  <script src="/assets/app.js" defer></script>
+</body>
+</html>

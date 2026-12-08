@@ -15,3 +15,6 @@ compat-report.md
 check.out
 
 /crates/ferrite-server/debug/
+
+# Ferrite landing site / benchmark hub runtime data
+/.bench-hub/

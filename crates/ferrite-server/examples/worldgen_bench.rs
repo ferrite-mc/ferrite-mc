@@ -8,6 +8,11 @@
 //!
 //! Writes one CSV row per trial, plus a human-readable summary to stdout.
 
+// Match the real server (`main.rs` uses mimalloc) so worldgen measurements reflect what ships.
+// The system allocator's contention under 12 generator threads understated production scaling.
+#[global_allocator]
+static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
 use std::fs::File;
 use std::io::{BufWriter, Write};
 use std::path::Path;

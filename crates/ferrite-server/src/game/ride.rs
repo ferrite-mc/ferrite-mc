@@ -1119,7 +1119,12 @@ mod tests {
             (rider, 1, [0.5, 64.0 + lift(), 0.5]),
             (vehicle, 2, [0.5, 64.0, 0.5]),
         ]);
-        assert!(plan(&state).is_empty(), "already in the seat");
+        // The ride table is global and other modules' tests mount through it, so check only this
+        // ride: `plan` may legitimately carry steps for leftovers this state does not contain.
+        assert!(
+            steps_for(&state, rider, vehicle).is_empty(),
+            "already in the seat"
+        );
 
         // `/tp` or a region hand-off moves the vehicle; the rider follows on the next tick.
         state

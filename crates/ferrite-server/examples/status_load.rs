@@ -2,6 +2,11 @@
 //! TCP connect, handshake + `status_request`, read `status_response`, `ping_request`,
 //! read `pong_response`, close. This mirrors the `c=1` SLP benchmark.
 
+// Match the real server (`main.rs` uses mimalloc) so the in-process listener is measured with
+// the same allocator that ships.
+#[global_allocator]
+static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
 use ferrite_net::{ServerConfig, serve};
 use ferrite_protocol::{
     Decode, FrameDecoder, FrameEncoder, Packet, VarInt, encode_packet,
