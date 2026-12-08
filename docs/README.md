@@ -20,7 +20,7 @@ Current as of **2026-12-08 (`v1.1.3`)**.
 
 | Document | What it covers |
 |---|---|
-| [`perf/v1.1.3/README.md`](perf/v1.1.3/README.md) | v1.1.3 full 13-scenario rerun plus worldgen, SLP and storage; raw logs, p99.9/peak RSS/CPU/network detail, delta vs 1.1.2 and charts. |
+| [`perf/v1.1.3/README.md`](perf/v1.1.3/README.md) | v1.1.3 full 13-scenario rerun plus worldgen, SLP and storage; 12 embedded charts (latency matrix, resources, deltas, tick stages, storage, release progression), raw logs and p99.9/peak RSS/CPU/network detail. |
 | [`perf/v1.1.2/README.md`](perf/v1.1.2/README.md) | v1.1.2 full 13-scenario rerun plus extreme load, worldgen, SLP and storage; raw logs, p99.9/peak RSS/CPU/network detail, delta vs 1.1.1 and charts. |
 | [`perf/v1.1.1/README.md`](perf/v1.1.1/README.md) | v1.1.1 release matrix: 13 bot scenarios, per-stage tick timing, worldgen, SLP and storage, with raw logs and `metrics.json`. |
 | [`perf/v1.1.0/README.md`](perf/v1.1.0/README.md) | Previous v1.1.0 release matrix: 100–1,000 bots, received throughput, worldgen and SLP. |

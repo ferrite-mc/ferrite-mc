@@ -246,6 +246,17 @@
         400 Superflat p99는 7.54 → 10.91 ms로 올라갔습니다. 동일 부하 A/B가 아니므로
         원시 로그와 시나리오별 p99.9·피크 RSS·CPU·네트워크를 함께 공개합니다.
       </p>
+
+      <div class="perf-charts">
+        <figure class="perf-chart glass">
+          <img src="assets/bench-latency-tail.png" alt="Ferrite v1.1.3 13개 시나리오의 평균·p99·p99.9 틱 시간, 로그 스케일" width="2687" height="1347" loading="lazy">
+          <figcaption data-i18n="perf.chart.latency">13개 전체 시나리오의 평균·p99·p99.9 틱 시간(로그 스케일). 점선은 50 ms 틱 예산입니다.</figcaption>
+        </figure>
+        <figure class="perf-chart glass">
+          <img src="assets/bench-version-trend.png" alt="v0.5.0부터 v1.1.3까지 800봇 view 10, 1,000봇 view 2, 100봇 슈퍼플랫의 틱 시간 추이" width="2742" height="1012" loading="lazy">
+          <figcaption data-i18n="perf.chart.trend">같은 공유 호스트에서 측정한 8개 릴리스의 틱 시간 추이. 각 점은 공개된 중앙값이고 마지막 점이 이번 재측정입니다.</figcaption>
+        </figure>
+      </div>
     </section>
 
     <section class="section" id="benchmarks">

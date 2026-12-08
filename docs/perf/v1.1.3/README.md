@@ -15,6 +15,12 @@ machine-readable values: [`metrics.json`](metrics.json).
 > and are published as measured rather than smoothed. The 1.1.2 deltas below are context, not a
 > controlled A/B.
 
+<p align="center">
+  <img src="bench-overview.png" alt="Ferrite v1.1.3 overview cards: 800 bots view 10 at 31.24 ms, 1,000 bots at 1,249 MiB peak, 80.1 chunks/s worldgen" width="100%">
+</p>
+
+<sub>Figure 1. Release headline numbers. Overview chart rendered from [`metrics.json`](metrics.json).</sub>
+
 ## 1. Full bot matrix (13 scenarios)
 
 ### Latency
@@ -34,6 +40,12 @@ machine-readable values: [`metrics.json`](metrics.json).
 | 400 bots · 1 ms join storm · view 2 | 400 | 2/2 | 6.74 / 24.41 / 63.79 / 66.02 ms | **4.878 ms** | 3.755 / 8.754 / 16.632 / 22.143 / 25.64 ms | 0 / 0 |
 | 800 bots · still · view 6 | 800 | 6/6 | 6.43 / 20.18 / 43.18 / 65.09 ms | **8.784 ms** | 7.549 / 12.853 / 23.764 / 26.858 / 37.01 ms | 0 / 0 |
 | 400 bots · forceload ×10 · view 6 | 400 | 6/6 | 5.57 / 20.10 / 43.19 / 49.89 ms | **11.799 ms** | 10.594 / 17.482 / 33.379 / 41.324 / 55.70 ms | 1 / 0 |
+
+<p align="center">
+  <img src="latency-tail.png" alt="Average, p99 and p99.9 tick time for all 13 scenarios on a log scale; 800 view 10 averages 31.24 ms with a 72.6 ms p99.9" width="100%">
+</p>
+
+<sub>Figure 2. All 13 scenarios on one log scale. The dashed line is the 50 ms tick budget; `p99.9` is the amber triangle.</sub>
 
 `Ticks >50 / >100 ms` counts region-tick samples over the 50 ms budget and the 100 ms stall
 threshold; `p99.9` is the 99.9th percentile of the same samples.
@@ -55,6 +67,12 @@ threshold; `p99.9` is the 99.9th percentile of the same samples.
 | 400 bots · 1 ms join storm · view 2 | 451.8 / **473.8** MiB | 320.3 MiB | 401.6% | 122.3 s | 0.30 s | 1,138.94 MiB | 95.8 KiB/s | 99.7% | 115 |
 | 800 bots · still · view 6 | 547.8 / **840.3** MiB | 393.4 MiB | 252.1% | 85.8 s | 0.10 s | 877.31 MiB | 33.0 KiB/s | 99.8% | 103 |
 | 400 bots · forceload ×10 · view 6 | 675.5 / **722.8** MiB | 529.1 MiB | 458.0% | 146.7 s | 0.40 s | 1,627.56 MiB | 130.1 KiB/s | 99.8% | 193 |
+
+<p align="center">
+  <img src="resources.png" alt="Peak RSS from 140 to 1,325 MiB and process CPU from 40% to 704% across the 13 scenarios" width="100%">
+</p>
+
+<sub>Figure 3. Peak RSS and process CPU for every scenario, sorted by peak memory. CPU is summed across all 12 vCPUs.</sub>
 
 Peak RSS is `VmHWM`; end RSS is the final sample. RSS growth is end minus start and includes the
 world cache built during the run, so it is not a leak measurement. CPU is process CPU across all
@@ -80,6 +98,12 @@ world cache built during the run, so it is not a leak measurement. CPU is proces
 | 800 bots · still · view 6 | **-6.5%** | **-7.1%** | -11.2% | -0.5% | +11.1% | -0.6% |
 | 400 bots · forceload ×10 · view 6 | +0.4% | +1.9% | +4.4% | +1.4% | +2.1% | +0.6% |
 
+<p align="center">
+  <img src="delta-v112.png" alt="Diverging bars of average and p99 tick-time change vs v1.1.2 for all 13 scenarios; 1,000 bots p99 drops 18.8%, 400 superflat p99 rises 44.6%" width="100%">
+</p>
+
+<sub>Figure 4. Every 1.1.2 delta in one view. Green is faster, red is slower; the small superflat regressions are kept visible.</sub>
+
 The 800-bot view-10 average moved `32.963 → 31.244 ms` (`-5.2%`) and its `p99`
 `61.936 → 57.850 ms` (`-6.6%`); the 1,000-bot `p99` moved `33.468 → 27.166 ms` (`-18.8%`) and
 800 still `25.570 → 23.764 ms` (`-7.1%`). Those are the loads this release's tracking changes
@@ -88,6 +112,20 @@ target. The 400-bot superflat average rose `1.924 → 2.166 ms` and its `p99`
 1-minute load (`14–16.6`), and `p99.9` was worse on several rows (for example 1,000 bots
 `44.784 → 52.915 ms`). **No matched-load speedup is claimed**: the small superflat change is
 reported as measured and is not attributed to a change.
+
+### Release progression
+
+<p align="center">
+  <img src="bench-version-delta.png" alt="Tick time across v0.5.0 through v1.1.3 for 800 bots view 10, 1,000 bots view 2 and 100 bots superflat" width="100%">
+</p>
+
+<sub>Figure 5. Eight releases on the same shared host. Each point is the published median; the final point is this rerun.</sub>
+
+800/view 10 has fallen from `58.50 ms` at v0.5.0 to `31.24 ms` here, with the largest single drop
+between v1.0.6 and v1.0.9 (`46.43 → 32.30 ms`). The 1,000-bot line has stayed in the `8.7–10.6 ms`
+band across the same releases, and 100-bot superflat remains sub-millisecond. These points were
+collected on the same shared host but months apart; treat the direction as the signal, not the
+exact spacing between two arbitrary releases.
 
 ## 3. Tick-stage breakdown (400 bots · fixture · view 6)
 
@@ -108,6 +146,12 @@ top-level scopes are retained).
 | `region-tick/vaults` | 6.8 | 701 | 9.7 | 0.1% |
 | `region-tick/fire` | 2.7 | 701 | 3.8 | 0.0% |
 | `region-fluids/updates` | 1.4 | 701 | 2.0 | 0.0% |
+
+<p align="center">
+  <img src="tick-stages.png" alt="Horizontal bars of region-tick self time; entities and track-entities each take about a quarter of scoped self time" width="100%">
+</p>
+
+<sub>Figure 6. Tick-stage self time for 400 bots, fixture, view 6. The two entity stages account for roughly half of the scoped total.</sub>
 
 Entity ticking/tracking, redstone/gravity and block updates remain dominant. The 1.1.3 changes
 trim per-tick bookkeeping inside those scopes (viewer index, remote chunk-set snapshots, static
@@ -139,6 +183,12 @@ observer scans, plate probes, publish buffers) rather than removing a whole stag
 | **Nether** | 39.6 ch/s | 115.4 ch/s | **182.4 ch/s** | 5.48 | 159.17 |
 | **End** | 288.6 ch/s | 998.6 ch/s | **1,399.7 ch/s** | 0.71 | 22.95 |
 
+<p align="center">
+  <img src="bench-worldgen.png" alt="Overworld thread scaling from 15 to 80 chunks/s and per-dimension throughput: Overworld 73.8, Nether 182.4, End 1,399.7 chunks/s" width="100%">
+</p>
+
+<sub>Figure 7. Overworld scaling with 1–12 threads and 12-thread throughput by dimension (log scale).</sub>
+
 The 1.1.2 values were `77.2 / 208.3 / 1,398.8 ch/s`; the End is unchanged, the Overworld and
 Nether moved down with host load. This run is not evidence of a worldgen change, and none was made.
 
@@ -166,6 +216,12 @@ on the busier window; no SLP change was made in 1.1.3.
 | `1,000×` heightmaps (6 kinds) | `16.55 ms` (**16.5 µs/chunk**) |
 | `50,000×` lazy DDA raycasts | `2.10 ms` (**41.9 ns/ray**) |
 
+<p align="center">
+  <img src="storage.png" alt="Full save times for Anvil and .fworld codecs, plus .fworld incremental, cold-load and decode times" width="100%">
+</p>
+
+<sub>Figure 8. Full-save comparison (Anvil vs .fworld) and the .fworld incremental/cold/decode paths. Cold load stays near 0.2 ms.</sub>
+
 Single run per benchmark on a shared host; the movement from 1.1.2 (LZ4 full save `88.75 ms`)
 is not attributed to a change.
 
@@ -176,10 +232,39 @@ is not attributed to a change.
 | 100-bot join `p50` | **`3.69 ms`** | 603 ms | 3,427 ms | 114 ms | 182 ms |
 | 100-bot peak `VmRSS` | **`139.9 MiB`** | 2,586 MiB | 2,527 MiB | 625 MiB | 2,095 MiB |
 
+<p align="center">
+  <img src="bench-servers.png" alt="Ferrite 1.1.3 joins in 3.69 ms and peaks at 139.9 MiB, versus Paper, Folia, Pumpkin and Vanilla" width="100%">
+</p>
+
+<sub>Figure 9. 100-bot join latency and peak RSS, log scale. Only the Ferrite column is rerun; the other four are the 2026-12-01 snapshot.</sub>
+
 The Ferrite column is this 1.1.3 run. The other four columns are the published **2026-12-01**
 external-harness snapshot; that harness is not bundled, so only the Ferrite side was rerun.
 
-## 8. Reproduce
+## 8. Extreme load
+
+The same matrix viewed by server view distance and login pattern. All runs are 30-second walks
+with every bot joined; the full per-scenario numbers are in section 1.
+
+<p align="center">
+  <img src="extreme-scaling.png" alt="Average and p99 MSPT from 200 bots at view 16 through 1,000 bots at view 2" width="100%">
+</p>
+
+<sub>Figure 10. Bot-count and server-view scaling. Every average stays below the 50 ms budget; the 1,000-bot run peaks at 27.2 ms p99.</sub>
+
+<p align="center">
+  <img src="extreme-views.png" alt="Tick cost at 400 and 800 bots for view 6 and 10, plus 200 bots at view 16" width="100%">
+</p>
+
+<sub>Figure 11. View-distance cost at fixed bot counts.</sub>
+
+<p align="center">
+  <img src="extreme-joins.png" alt="Join p50 and p99 for superflat baselines, a 400-bot 1 ms storm, 800 still bots and 1,000 bots at view 2" width="100%">
+</p>
+
+<sub>Figure 12. Login latency. The 1 ms storm keeps `p50` at 6.74 ms and `p99` at 63.8 ms; the 1,000-bot burst dominates `p99` at 1,284 ms.</sub>
+
+## 9. Reproduce
 
 ```sh
 cargo build --release -p ferrite-server --example worldgen_bench --example status_load --example flush_bench
@@ -206,7 +291,7 @@ python3 tools/bench_charts_v1_1_3.py
 
 Common environment: `BOTS_WALK_SECS=30`, `BOTS_SEND_QUEUE_BYTES=16777216`; `ulimit -n 65535`.
 
-## 9. Limits
+## 10. Limits
 
 - Shared host, no CPU pinning, no simultaneous 1.1.2/1.1.3 A/B; load moved `5.22 → 16.64`.
 - One run per bot scenario. Raw logs and `metrics.json` are committed next to this report.

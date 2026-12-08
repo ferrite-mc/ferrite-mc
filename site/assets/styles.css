@@ -454,6 +454,34 @@ code {
 .mini strong { font: 730 21px/1.15 var(--mono); letter-spacing: -0.03em; }
 .mini strong em { font-style: normal; font-size: 10.5px; font-weight: 500; color: var(--muted); }
 .mini p { margin: 2px 0 0; font-size: 11px; line-height: 1.5; color: var(--muted); }
+.perf-charts {
+  display: grid;
+  gap: 14px;
+  margin-top: 20px;
+  min-width: 0;
+}
+.perf-chart {
+  margin: 0;
+  padding: 10px;
+  min-width: 0;
+  max-width: 100%;
+  border-radius: var(--radius);
+  overflow: hidden;
+}
+.perf-chart img {
+  display: block;
+  width: 100%;
+  max-width: 100%;
+  height: auto;
+  border-radius: 10px;
+  background: #ffffff;
+}
+.perf-chart figcaption {
+  padding: 9px 4px 1px;
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--muted);
+}
 .fineprint {
   max-width: 880px;
   margin: 18px 0 0;

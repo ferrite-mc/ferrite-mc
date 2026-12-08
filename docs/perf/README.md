@@ -5,7 +5,8 @@
 > `9.38 / 27.17 ms` with `1,248.7 MiB` peak RSS, worldgen `80.1 ch/s` at 12T and SLP `11,885.1 req/s`
 > pipelined. The host load moved `5.22 → 16.64`; this was not a matched-load A/B, so the deltas are
 > reported as shared-host measurements, not speedups. Raw logs and `metrics.json` are committed
-> next to the report.
+> next to the report, and twelve charts cover the full latency matrix, resources, 1.1.2 deltas,
+> tick stages, storage, worldgen, cross-server and the eight-release progression.
 >
 > **Previous release rerun: [`v1.1.2/README.md`](v1.1.2/README.md).** 13 scenarios, the full
 > extreme-load, worldgen, SLP and storage rerun; use it for the v1.1.2 → v1.1.3 comparison.
@@ -15,7 +16,7 @@
 > the [locator-bar A/B](2026-12-07/README.md), [`2026-12-06`](2026-12-06/README.md) and
 > [`2026-12-06-extreme`](2026-12-06-extreme/README.md), and the original
 > [2026-12-01 five-way snapshot](2026-12-01/README.md). They are retained as archives; the
-> current numbers are the v1.1.1 matrix above.
+> current numbers are the v1.1.3 matrix above.
 
 Machine: Linux 7.0 x86_64, Intel Xeon Platinum 8358 (12 logical CPUs), 62 GiB RAM.
 Server and bots share one process (`examples/bots.rs`), so CPU and RSS include the 800 bot

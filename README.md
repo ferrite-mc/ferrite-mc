@@ -84,6 +84,12 @@ Measured on **`v1.1.3`** (2026-12-08) on the same shared 12-vCPU Xeon 8358 (`--r
 | 100 bots · Superflat | **`0.603 / 1.102 / 2.324 ms`** | `3.69 / 5.74 ms` | `139.9 MiB` | 40.4% | +28.3% |
 | 400 bots · 1 ms join storm | **`4.878 / 16.632 / 22.143 ms`** | `6.74 / 63.79 ms` | `473.8 MiB` | 401.6% | -12.6% |
 
+<p align="center">
+  <img src="docs/perf/v1.1.3/bench-version-delta.png" alt="Tick time across v0.5.0 through v1.1.3 for 800 bots view 10, 1,000 bots view 2 and 100 bots superflat" width="100%">
+</p>
+
+<sub>Release progression on the same shared host: 800/view 10 falls from 58.50 ms at v0.5.0 to 31.24 ms here. Each point is the published median; the full report has the per-scenario charts.</sub>
+
 `p99` improved at 800/view 10 (`61.94 → 57.85 ms`), 1,000/view 2 (`33.47 → 27.17 ms`) and 800
 still (`25.57 → 23.76 ms`); the small superflat runs moved up (`400`: `7.54 → 10.91 ms`) on a
 busier window and are not claimed as an improvement. `p99.9` was worse on several rows while the

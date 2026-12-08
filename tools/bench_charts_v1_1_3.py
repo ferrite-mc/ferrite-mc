@@ -132,11 +132,141 @@ def draw_worldgen(m):
     footer(fig, "Ferrite v1.1.3 · seed 12345 · docs/perf/v1.1.3/worldgen.csv")
     save(fig, "bench-worldgen.png")
 
+SHORT = {
+    "v113-sf100": "100 · superflat",
+    "v113-sf400": "400 · superflat",
+    "v113-fix100": "100 · fixture v2",
+    "v113-fix400v2": "400 · fixture v2",
+    "v113-fix400v6": "400 · fixture v6",
+    "v113-fix800v6": "800 · fixture v6",
+    "v113-fix400v10": "400 · fixture v10",
+    "v113-fix800v10": "800 · fixture v10",
+    "v113-fix200v16": "200 · fixture v16",
+    "v113-fix1000": "1,000 · fixture v2",
+    "v113-storm": "400 · 1 ms join storm",
+    "v113-still": "800 · still v6",
+    "v113-forceload": "400 · forceload ×10 v6",
+}
+
+def draw_latency_tail(m):
+    rows = sorted(m["scenarios"], key=lambda r: r["avgMspt"])
+    fig, ax = plt.subplots(figsize=(12.4, 5.8))
+    fig.subplots_adjust(top=0.79, bottom=0.20, left=0.23, right=0.96)
+    header(fig, "FULL MATRIX  ·  v1.1.3", "Average, p99 and p99.9 tick time for all 13 scenarios", "Log scale. Higher is worse; the 50 ms / 20 TPS budget is marked.")
+    y = list(range(len(rows)))
+    for i, r in enumerate(rows):
+        ax.plot([r["avgMspt"], r["p99_9Mspt"]], [i, i], color=BORDER, linewidth=1.4, zorder=1)
+    ax.scatter([r["avgMspt"] for r in rows], y, s=34, color=ACCENT, label="Avg", zorder=4)
+    ax.scatter([r["p99Mspt"] for r in rows], y, s=34, color=SLATE, marker="s", label="p99", zorder=4)
+    ax.scatter([r["p99_9Mspt"] for r in rows], y, s=34, color=AMBER, marker="^", label="p99.9", zorder=4)
+    for i, r in enumerate(rows):
+        ax.text(r["p99_9Mspt"] * 1.10, i, f"{r['p99_9Mspt']:.1f}", va="center", fontsize=6.6, color=MUTED)
+    ax.axvline(50, color=AMBER, linestyle="--", linewidth=1.0, zorder=2)
+    ax.text(51.5, len(rows) - 0.55, "50 ms budget", fontsize=6.6, color=AMBER, fontweight="bold")
+    ax.set_xscale("log"); ax.set_xlim(0.4, 140)
+    ax.set_yticks(y); ax.set_yticklabels([SHORT[r["id"]] for r in rows], fontsize=7.4, fontweight="bold", color=SLATE)
+    ax.set_xlabel("Milliseconds per tick (log scale)")
+    ax.legend(frameon=False, loc="upper center", bbox_to_anchor=(0.5, -0.12), fontsize=7.2, ncol=3)
+    style_ax(ax, "x")
+    footer(fig, "Ferrite v1.1.3 · docs/perf/v1.1.3/metrics.json")
+    save(fig, "latency-tail.png")
+
+def draw_resources(m):
+    rows = sorted(m["scenarios"], key=lambda r: r["rssPeakMb"])
+    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(12.4, 5.4), gridspec_kw={"wspace": 0.34})
+    fig.subplots_adjust(top=0.80, bottom=0.13, left=0.24, right=0.97)
+    header(fig, "FOOTPRINT  ·  v1.1.3", "Peak RSS and process CPU by scenario", "Peak is VmHWM after the 30 s walk; CPU 100% = one core, process-wide.")
+    y = list(range(len(rows)))
+    ax1.barh(y, [r["rssPeakMb"] for r in rows], height=0.58, color=ACCENT, zorder=3)
+    ax2.barh(y, [r["cpuPct"] for r in rows], height=0.58, color=INDIGO, zorder=3)
+    for i, r in enumerate(rows):
+        ax1.text(r["rssPeakMb"] + 25, i, f"{r['rssPeakMb']:,.0f}", va="center", fontsize=6.7, color=INK)
+        ax2.text(r["cpuPct"] + 15, i, f"{r['cpuPct']:,.0f}%", va="center", fontsize=6.7, color=INK)
+    for ax, title, xmax, xlabel in ((ax1, "Peak RSS (MiB)", max(r["rssPeakMb"] for r in rows) * 1.16, "MiB"), (ax2, "Process CPU (all 12 vCPUs)", max(r["cpuPct"] for r in rows) * 1.16, "% (100 = one core)")):
+        ax.set_yticks(y); ax.set_yticklabels([SHORT[r["id"]] for r in rows], fontsize=7.1)
+        ax.set_xlim(0, xmax); ax.set_xlabel(xlabel)
+        ax.set_title(title, loc="left", fontsize=9.2, fontweight="bold", color=INK, pad=10)
+        style_ax(ax, "x")
+    footer(fig, "Ferrite v1.1.3 · docs/perf/v1.1.3/metrics.json")
+    save(fig, "resources.png")
+
+def draw_delta(m):
+    rows = m["scenarios"]
+    fig, ax = plt.subplots(figsize=(12.4, 5.6))
+    fig.subplots_adjust(top=0.79, bottom=0.14, left=0.24, right=0.96)
+    header(fig, "v1.1.3 vs v1.1.2  ·  ALL 13 SCENARIOS", "Percent change in average and p99 tick time", "Higher is worse. Shared-host runs, not a matched-load A/B; small superflat deltas are load noise.")
+    y = list(range(len(rows))); h = 0.34
+    avg = [r["deltaVs112"]["avgMspt"] for r in rows]
+    p99 = [r["deltaVs112"]["p99Mspt"] for r in rows]
+    ax.barh([i - h/2 for i in y], avg, height=h, color=[EMERALD if v <= 0 else ACCENT for v in avg], zorder=3)
+    ax.barh([i + h/2 for i in y], p99, height=h, color=["#6ee7b7" if v <= 0 else "#fda4af" for v in p99], zorder=3)
+    lim = max(max(abs(v) for v in avg), max(abs(v) for v in p99)) * 1.22
+    for i, (a, p) in enumerate(zip(avg, p99)):
+        ax.text(a + (1.0 if a >= 0 else -1.0), i - h/2, f"{a:+.1f}%", va="center", ha="left" if a >= 0 else "right", fontsize=6.5, color=INK)
+        ax.text(p + (1.0 if p >= 0 else -1.0), i + h/2, f"{p:+.1f}%", va="center", ha="left" if p >= 0 else "right", fontsize=6.5, color=MUTED)
+    ax.axvline(0, color=SLATE, linewidth=0.9, zorder=2)
+    ax.set_yticks(y); ax.set_yticklabels([SHORT[r["id"]] for r in rows], fontsize=7.4, fontweight="bold", color=SLATE)
+    ax.set_xlim(-lim, lim); ax.set_xlabel("Change vs v1.1.2 (%)")
+    ax.legend(handles=[mpatches.Patch(color=ACCENT, label="Avg, slower"), mpatches.Patch(color="#fda4af", label="p99, slower"), mpatches.Patch(color=EMERALD, label="Avg, faster"), mpatches.Patch(color="#6ee7b7", label="p99, faster")], frameon=False, loc="upper right", fontsize=6.8, ncol=2)
+    style_ax(ax, "x")
+    footer(fig, "Ferrite v1.1.3 · docs/perf/v1.1.3/metrics.json · deltaVs112")
+    save(fig, "delta-v112.png")
+
+def draw_stages(m):
+    r = next(x for x in m["scenarios"] if x["id"] == "v113-fix400v6")
+    rows = sorted(r["stages"], key=lambda s: s["selfMs"])
+    total = sum(s["selfMs"] for s in rows)
+    fig, ax = plt.subplots(figsize=(12.4, 4.9))
+    fig.subplots_adjust(top=0.78, bottom=0.14, left=0.28, right=0.93)
+    header(fig, "TICK STAGES  ·  400 BOTS · FIXTURE · VIEW 6", "Where the region tick spends its self time", f"{r['stages'][0]['calls']} region ticks; the 12 largest top-level scopes, sorted by self time.")
+    y = list(range(len(rows)))
+    ax.barh(y, [s["selfMs"] for s in rows], height=0.6, color=[ACCENT if s["scope"] in ("region-tick/entities", "region-tick/track-entities") else SLATE for s in rows], zorder=3)
+    for i, s in enumerate(rows):
+        ax.text(s["selfMs"] + total * 0.006, i, f"{s['selfMs']:,.0f} ms · {s['selfMs']/total*100:.1f}%", va="center", fontsize=6.8, color=INK)
+    ax.set_yticks(y); ax.set_yticklabels([s["scope"] for s in rows], fontsize=7.0, fontfamily="monospace")
+    ax.set_xlim(0, max(s["selfMs"] for s in rows) * 1.22); ax.set_xlabel("Self time across 701 ticks (ms)")
+    style_ax(ax, "x")
+    footer(fig, "Ferrite v1.1.3 · docs/perf/v1.1.3/metrics.json · v113-fix400v6")
+    save(fig, "tick-stages.png")
+
+def draw_storage(m):
+    st = m["storage"]; fw = st["fworld"]
+    labels = ["Anvil serial\nZlib", "Anvil serial\nLZ4", "Anvil parallel\nZlib", "Anvil parallel\nLZ4", "fworld LZ4", "fworld Zlib", "fworld Gzip", "fworld None"]
+    vals = [st["anvilSerialZlibMs"], st["anvilSerialLz4Ms"], st["anvilParallelZlibMs"], st["anvilParallelLz4Ms"], fw["lz4"]["fullMs"], fw["zlib"]["fullMs"], fw["gzip"]["fullMs"], fw["none"]["fullMs"]]
+    colors = [SLATE] * 4 + [ACCENT] * 4
+    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(12.4, 4.6), gridspec_kw={"width_ratios": [1.45, 1.0], "wspace": 0.28})
+    fig.subplots_adjust(top=0.78, bottom=0.20, left=0.07, right=0.98)
+    header(fig, "STORAGE  ·  64 CHUNKS  ·  v1.1.3", "Full save and incremental .fworld paths", "Single run per benchmark on the shared host; Anvil is the external baseline.")
+    x = list(range(len(vals)))
+    ax1.bar(x, vals, width=0.64, color=colors, zorder=3)
+    for i, v in enumerate(vals): ax1.text(i, v + 1.4, f"{v:.1f}", ha="center", fontsize=6.8, fontweight="bold", color=INK)
+    ax1.set_xticks(x); ax1.set_xticklabels(labels, fontsize=6.5); ax1.set_ylabel("Milliseconds")
+    ax1.set_ylim(0, max(vals) * 1.18); ax1.set_title("Full save (64 chunks)", loc="left", fontsize=9.2, fontweight="bold", color=INK, pad=10)
+    style_ax(ax1)
+    codecs = ["lz4", "zlib", "gzip", "none"]; metric_labels = ["Incremental", "Cold load", "Decode"]
+    xs = list(range(len(codecs))); w = 0.25
+    for k, (metric, color) in enumerate(zip(("incrMs", "coldMs", "decodeMs"), (INDIGO, EMERALD, AMBER))):
+        ax2.bar([i + (k - 1) * w for i in xs], [fw[c][metric] for c in codecs], width=w, color=color, label=metric_labels[k], zorder=3)
+    for i, c in enumerate(codecs):
+        for k, metric in enumerate(("incrMs", "coldMs", "decodeMs")):
+            v = fw[c][metric]; ax2.text(i + (k - 1) * w, v + 0.22, f"{v:.2f}", ha="center", fontsize=5.9, color=MUTED)
+    ax2.set_xticks(xs); ax2.set_xticklabels([c.upper() for c in codecs], fontsize=7.4)
+    ax2.set_ylabel("Milliseconds"); ax2.set_ylim(0, max(fw[c]["decodeMs"] for c in codecs) * 1.22)
+    ax2.set_title(".fworld incremental paths", loc="left", fontsize=9.2, fontweight="bold", color=INK, pad=10)
+    ax2.legend(frameon=False, loc="upper left", fontsize=6.8, ncol=3); style_ax(ax2)
+    footer(fig, "Ferrite v1.1.3 · docs/perf/v1.1.3/flush.log · metrics.json")
+    save(fig, "storage.png")
+
 def main():
     m = json.loads((OUT / "metrics.json").read_text())
     draw_overview(m)
     draw_servers(m)
     draw_bots(m)
+    draw_latency_tail(m)
+    draw_resources(m)
+    draw_delta(m)
+    draw_stages(m)
+    draw_storage(m)
     draw_worldgen(m)
     draw_extreme(m)
     draw_progression()
@@ -181,8 +311,8 @@ def draw_extreme(m):
 
     fig, ax = plt.subplots(figsize=(12.4, 3.9))
     fig.subplots_adjust(top=0.77, bottom=0.18, left=0.17, right=0.96)
-    header(fig, "EXTREME LOAD  ·  JOIN STORMS & IDLE", "Login storm resilience and steady baselines", "800 bots at a 1 ms stagger, 1,000 bots at the default stagger, and idle/steady walks.")
-    j = [("100 · superflat", by["v113-sf100"]), ("400 · superflat", by["v113-sf400"]), ("800 · 1 ms storm", by["v113-storm"]), ("800 · idle", by["v113-still"]), ("1,000 · view 2", by["v113-fix1000"])]
+    header(fig, "EXTREME LOAD  ·  JOIN STORMS & IDLE", "Login storm resilience and steady baselines", "400 bots at a 1 ms stagger, 1,000 bots at the default stagger, and idle/steady walks.")
+    j = [("100 · superflat", by["v113-sf100"]), ("400 · superflat", by["v113-sf400"]), ("400 · 1 ms storm", by["v113-storm"]), ("800 · still", by["v113-still"]), ("1,000 · view 2", by["v113-fix1000"])]
     y = list(range(len(j))); h = 0.34
     ax.barh([i-h/2 for i in y], [r["joinP50"] for _, r in j], height=h, color=INDIGO, label="Join p50", zorder=3)
     ax.barh([i+h/2 for i in y], [r["joinP99"] for _, r in j], height=h, color="#94a3b8", label="Join p99", zorder=3)
@@ -191,7 +321,7 @@ def draw_extreme(m):
     for i, (_, r) in enumerate(j):
         ax.text(r["joinP50"]+max_v*0.012, i-h/2, f"{r['joinP50']:.2f} ms", va="center", fontsize=7.0, fontweight="bold", color=INK)
         ax.text(r["joinP99"]+max_v*0.012, i+h/2, f"{r['joinP99']:.1f} ms", va="center", fontsize=7.0, color=MUTED)
-    ax.set_xlabel("Join latency (ms)"); ax.legend(frameon=False, loc="lower right", fontsize=7.4); style_ax(ax, "x")
+    ax.set_xlabel("Join latency (ms)"); ax.legend(frameon=False, loc="upper right", fontsize=7.4); style_ax(ax, "x")
     footer(fig, "Ferrite v1.1.3 · docs/perf/v1.1.3/raw/")
     save(fig, "extreme-joins.png")
 
