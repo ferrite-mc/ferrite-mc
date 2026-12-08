@@ -1,11 +1,11 @@
 # Performance benchmark reports
 
 > **Latest release rerun: [`v1.1.4/README.md`](v1.1.4/README.md).** 13 bot scenarios, worldgen,
-> SLP and storage on the 1.1.4 tag: 800 bots view 10 at `32.76 / 61.10 ms`, 1,000 bots view 2 at
-> `9.75 / 29.75 ms` with `1,223.9 MiB` peak RSS, worldgen `82.2 ch/s` at 12T and SLP `10,413.5 req/s`
-> pipelined. The host load moved `4.46 → 17.69`; this was not a matched-load A/B, so the deltas are
-> reported as shared-host measurements, not speedups. The tick result is mixed; peak RSS fell on
-> the largest runs. Raw logs and `metrics.json` are committed next to the report, and twelve
+> SLP and storage on the 1.1.4 tag: 800 bots view 10 at `30.63 / 54.50 ms`, 1,000 bots view 2 at
+> `9.21 / 30.23 ms` with `1,385.1 MiB` peak RSS, worldgen `81.8 ch/s` at 12T and SLP `10,937.0 req/s`
+> pipelined. The host load moved `4.12 → 17.26`; this was not a matched-load A/B, so the deltas are
+> reported as shared-host measurements, not speedups. The tick result is mixed; peak RSS fell at
+> 800 view 10 but rose at 1,000 bots. Raw logs and `metrics.json` are committed next to the report, and twelve
 > embedded charts cover the full latency matrix, resources, 1.1.3 deltas, tick stages, storage,
 > worldgen, cross-server and the nine-release progression.
 >

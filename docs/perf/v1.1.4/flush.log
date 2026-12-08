@@ -1,28 +1,28 @@
-=== flush 18:10:55 load=11.13 ===
+=== flush 18:46:05 load=11.15 ===
 === 1. Storage & Compression Matrix (64 dirty Rust-worldgen chunks) ===
-- Anvil 1-region serial (Zlib)      :  69.21 ms (1.00x vs serial Zlib)
-- Anvil 1-region serial (LZ4)       :  55.17 ms (1.25x vs serial Zlib)
-- Anvil 4-region parallel (Zlib)    :  72.39 ms (0.96x vs serial Zlib)
-- Anvil 4-region parallel (LZ4)     :  53.71 ms (1.29x vs serial Zlib)
-- .fworld FWRD v3 (LZ4 ) full save    :  39.14 ms (1.77x vs serial Anvil) | incr (4/64 dirty):  1.32 ms | cold load: 0.21 ms | full decode: 1.22 ms | size: 768876 B
-- .fworld FWRD v3 (Zlib) full save    :  65.53 ms (1.06x vs serial Anvil) | incr (4/64 dirty):  2.07 ms | cold load: 0.23 ms | full decode: 2.41 ms | size: 731038 B
-- .fworld FWRD v3 (Gzip) full save    :  55.59 ms (1.25x vs serial Anvil) | incr (4/64 dirty):  1.92 ms | cold load: 0.23 ms | full decode: 2.44 ms | size: 731806 B
-- .fworld FWRD v3 (None) full save    :  54.29 ms (1.27x vs serial Anvil) | incr (4/64 dirty):  4.69 ms | cold load: 2.42 ms | full decode: 12.25 ms | size: 8853578 B
+- Anvil 1-region serial (Zlib)      :  64.97 ms (1.00x vs serial Zlib)
+- Anvil 1-region serial (LZ4)       :  57.74 ms (1.13x vs serial Zlib)
+- Anvil 4-region parallel (Zlib)    :  61.14 ms (1.06x vs serial Zlib)
+- Anvil 4-region parallel (LZ4)     :  55.07 ms (1.18x vs serial Zlib)
+- .fworld FWRD v3 (LZ4 ) full save    :  54.86 ms (1.18x vs serial Anvil) | incr (4/64 dirty):  1.36 ms | cold load: 0.20 ms | full decode: 1.19 ms | size: 768876 B
+- .fworld FWRD v3 (Zlib) full save    :  56.03 ms (1.16x vs serial Anvil) | incr (4/64 dirty):  2.14 ms | cold load: 0.22 ms | full decode: 2.30 ms | size: 731038 B
+- .fworld FWRD v3 (Gzip) full save    :  51.76 ms (1.26x vs serial Anvil) | incr (4/64 dirty):  2.44 ms | cold load: 0.19 ms | full decode: 3.69 ms | size: 731806 B
+- .fworld FWRD v3 (None) full save    :  40.53 ms (1.60x vs serial Anvil) | incr (4/64 dirty):  4.72 ms | cold load: 2.27 ms | full decode: 10.27 ms | size: 8853578 B
 
 === 2. Pure-Rust Worldgen Multi-Core Scaling (48 Overworld chunks) ===
--  1 thread(s):    16.3 chunks/s (2951.55 ms wall, 1.00x speedup)
--  2 thread(s):    31.2 chunks/s (1536.40 ms wall, 1.92x speedup)
--  4 thread(s):    48.5 chunks/s (988.97 ms wall, 2.98x speedup)
--  8 thread(s):    76.3 chunks/s (629.51 ms wall, 4.69x speedup)
-- 12 thread(s):    81.7 chunks/s (587.66 ms wall, 5.02x speedup)
+-  1 thread(s):    16.1 chunks/s (2981.45 ms wall, 1.00x speedup)
+-  2 thread(s):    28.3 chunks/s (1697.54 ms wall, 1.76x speedup)
+-  4 thread(s):    51.4 chunks/s (933.10 ms wall, 3.20x speedup)
+-  8 thread(s):    76.6 chunks/s (626.84 ms wall, 4.76x speedup)
+- 12 thread(s):    79.9 chunks/s (600.97 ms wall, 4.96x speedup)
 
 === 3. Pure-Rust Worldgen Dimension Throughput (12 threads, 48 chunks) ===
-- Overworld (-64..320, 384h):    82.1 chunks/s (584.67 ms total, 12.18 ms/chunk effective)
-- Nether    (  0..256, 128g):    33.1 chunks/s (1448.14 ms total, 30.17 ms/chunk effective)
-- The End   (  0..256, 128g):  1123.6 chunks/s ( 42.72 ms total, 0.89 ms/chunk effective)
+- Overworld (-64..320, 384h):    84.1 chunks/s (570.68 ms total, 11.89 ms/chunk effective)
+- Nether    (  0..256, 128g):    33.3 chunks/s (1439.73 ms total, 29.99 ms/chunk effective)
+- The End   (  0..256, 128g):  1048.6 chunks/s ( 45.78 ms total, 0.95 ms/chunk effective)
 
 === 4. Core Engine Hotpath Microbenchmarks ===
-- 200-player chunk fan-out (73367 B raw): per-socket zlib 69.33 ms -> SharedFrame 0.35 ms (196.7x speedup)
-- 1,000x Chunk::recompute_heightmaps (6 kinds): 14.95 ms total (15.0 us/chunk)
-- 50,000x Lazy DDA raycast_shapes (6-block range): 2.05 ms total (41.0 ns/ray)
+- 200-player chunk fan-out (73367 B raw): per-socket zlib 70.88 ms -> SharedFrame 0.36 ms (194.7x speedup)
+- 1,000x Chunk::recompute_heightmaps (6 kinds): 15.03 ms total (15.0 us/chunk)
+- 50,000x Lazy DDA raycast_shapes (6-block range): 2.45 ms total (49.0 ns/ray)
 flush rc=0

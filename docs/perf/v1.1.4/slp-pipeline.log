@@ -1,3 +1,2 @@
-=== slp pipeline 18:10:55 load=11.13 ===
-SLP c=1: n=2000, elapsed=0.192 s, throughput=10413.5/s, mean=96.0 us
-slp pipeline rc=0
+=== slp pipeline 18:46:05 load=11.15 ===
+SLP c=1: n=2000, elapsed=0.183 s, throughput=10937.0/s, mean=91.4 us

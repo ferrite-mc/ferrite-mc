@@ -1,3 +1,2 @@
-=== slp sequential 18:10:55 load=11.13 ===
-SLP c=1: n=2000, elapsed=0.238 s, throughput=8412.5/s, mean=118.9 us
-slp sequential rc=0
+=== slp sequential 18:46:05 load=11.15 ===
+SLP c=1: n=2000, elapsed=0.232 s, throughput=8628.6/s, mean=115.9 us

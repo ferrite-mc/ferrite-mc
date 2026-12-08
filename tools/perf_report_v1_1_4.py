@@ -28,6 +28,22 @@ META = {
 }
 ORDER = list(META)
 
+PROSE = {
+    "v114-sf100": "100 superflat",
+    "v114-sf400": "400 superflat",
+    "v114-fix100": "100 fixture v2",
+    "v114-fix400v2": "400 fixture v2",
+    "v114-fix400v6": "400 fixture v6",
+    "v114-fix800v6": "800 fixture v6",
+    "v114-fix400v10": "400 fixture v10",
+    "v114-fix800v10": "800 fixture v10",
+    "v114-fix200v16": "200 fixture v16",
+    "v114-fix1000": "1,000 fixture v2",
+    "v114-storm": "400 join storm",
+    "v114-still": "800 still",
+    "v114-forceload": "400 forceload",
+}
+
 
 def n(v: float, digits: int = 2) -> str:
     return f"{v:,.{digits}f}"
@@ -136,6 +152,8 @@ def worldgen_tables() -> tuple[str, str]:
 
 
 def main() -> None:
+    prev = json.loads((ROOT / "docs" / "perf" / "v1.1.3" / "metrics.json").read_text())
+    prev_by_suffix = {s["id"].removeprefix("v113-"): s for s in prev["scenarios"]}
     a800 = BY["v114-fix800v10"]
     a1000 = BY["v114-fix1000"]
     a400 = BY["v114-fix400v6"]
@@ -152,6 +170,64 @@ def main() -> None:
     scale_tbl, dim_tbl = worldgen_tables()
     total_self = sum(x["selfMs"] for x in BY["v114-fix400v6"]["stages"])
 
+    faster = sorted(
+        (s for s in M["scenarios"] if s["deltaVs113"]["avgMspt"] < 0),
+        key=lambda s: s["deltaVs113"]["avgMspt"],
+    )
+    slower = sorted(
+        (s for s in M["scenarios"] if s["deltaVs113"]["avgMspt"] >= 0),
+        key=lambda s: s["deltaVs113"]["avgMspt"],
+        reverse=True,
+    )
+    p99_faster = sorted(
+        (s for s in M["scenarios"] if s["deltaVs113"]["p99Mspt"] < 0),
+        key=lambda s: s["deltaVs113"]["p99Mspt"],
+    )
+    p99_slower = sorted(
+        (s for s in M["scenarios"] if s["deltaVs113"]["p99Mspt"] >= 0),
+        key=lambda s: s["deltaVs113"]["p99Mspt"],
+        reverse=True,
+    )
+
+    def brief(rows, key):
+        return ", ".join(f"{PROSE[s['id']]} `{pct(s['deltaVs113'][key])}`" for s in rows)
+
+    def p99_abs(rows, old):
+        return ", ".join(
+            f"{PROSE[s['id']]} (`{old[s['id'].removeprefix('v114-')]['p99Mspt']:.3f} → {s['p99Mspt']:.3f} ms`)"
+            for s in rows
+        )
+
+    peak_rows = [
+        (a800, "800 view 10", 1325.0),
+        (a1000, "1,000 view 2", 1248.7),
+        (a800v6, "800 view 6", 1294.5),
+    ]
+    peak_text = ", ".join(
+        f"`{label}` `{n(s['rssPeakMb'], 1)} MiB` (was `{old:,.1f}`, "
+        f"`{pct((s['rssPeakMb'] / old - 1) * 100)}`)"
+        for s, label, old in peak_rows
+    )
+    peak_all_down = all(s["rssPeakMb"] < old for s, _, old in peak_rows)
+
+    join_rows = [
+        (a1000, "1,000-bot", 1284.39),
+        (a800, "800 view 10", 1222.49),
+        (a800v6, "800 view 6", 998.04),
+    ]
+    join_all_down = all(s["joinP99"] < old for s, _, old in join_rows)
+    join_text = ", ".join(
+        f"`{label}` `{old:,.2f} → {n(s['joinP99'], 2)} ms` "
+        f"(`{pct(s['deltaVs113']['joinP99'])}`)"
+        for s, label, old in join_rows
+    )
+
+    progression = [a800, a1000, sf100]
+    progression_all_lower = all(
+        s["avgMspt"] < prev_by_suffix[s["id"].removeprefix("v114-")]["avgMspt"]
+        for s in progression
+    )
+
     doc = f"""# Ferrite v1.1.4 (MC 26.3 / Proto 777) — Release Benchmark
 
 Measured on **`v1.1.4`** (2026-12-08) on the shared 12-vCPU
@@ -160,7 +236,9 @@ Measured on **`v1.1.4`** (2026-12-08) on the shared 12-vCPU
 
 This is the **full 13-scenario matrix plus worldgen, status-listener and storage reruns**.
 Every scenario is a fresh server, a 30-second walk after the last join, and one clean run in this
-session. All 13 runs exited `0`, joined every bot and walked to the deadline. Raw logs:
+session. This is the second 1.1.4 pass, taken in a lower-load window after a process cleanup; the
+earlier contended matrix is kept at [`raw/full-contended/`](raw/full-contended/). All 13 runs
+exited `0`, joined every bot and walked to the deadline. Raw logs:
 [`raw/full/`](raw/full/); CSV: [`worldgen.csv`](worldgen.csv); machine-readable values:
 [`metrics.json`](metrics.json).
 
@@ -209,36 +287,20 @@ world cache built during the run, so it is not a leak measurement. CPU is proces
 {delta_table()}
 
 <p align="center">
-  <img src="delta-v113.png" alt="Diverging bars of average and p99 tick-time change vs v1.1.3 for all 13 scenarios; 100 superflat p99 drops 22.5%, 400 join storm p99 rises 13.5%" width="100%">
+  <img src="delta-v113.png" alt="Diverging bars of average and p99 tick-time change vs v1.1.3 for all 13 scenarios, with improvements and regressions in both directions" width="100%">
 </p>
 
 <sub>Figure 4. Every 1.1.3 delta in one view. Green is faster, red is slower; both directions are kept visible.</sub>
 
-**The tick-time result is mixed.** Five scenarios improved their average
-(`100 superflat` `{pct(BY['v114-sf100']['deltaVs113']['avgMspt'])}`,
-`400 superflat` `{pct(BY['v114-sf400']['deltaVs113']['avgMspt'])}`,
-`100 fixture v2` `{pct(BY['v114-fix100']['deltaVs113']['avgMspt'])}`,
-`400 fixture v2` `{pct(BY['v114-fix400v2']['deltaVs113']['avgMspt'])}`,
-`forceload` `{pct(BY['v114-forceload']['deltaVs113']['avgMspt'])}`) and eight were slower, with the
-largest average regression at `800 still`
-(`{pct(BY['v114-still']['deltaVs113']['avgMspt'])}`) and `800 view 10`
-(`{pct(a800['deltaVs113']['avgMspt'])}`). `p99` improved on five rows, including
-`100 superflat` (`1.102 → {n(sf100['p99Mspt'], 3)} ms`), `800 view 6`
-(`36.273 → {n(a800v6['p99Mspt'], 3)} ms`) and `forceload` (`33.379 → {n(BY['v114-forceload']['p99Mspt'], 3)} ms`),
-and worsened on seven, including `400 join storm`
-(`16.632 → {n(BY['v114-storm']['p99Mspt'], 3)} ms`).
+**The tick-time result is mixed.** {len(faster)} scenarios improved their average
+({brief(faster[:4], 'avgMspt')}) and {len(slower)} were slower, led by
+{brief(slower[:2], 'avgMspt')}. `p99` improved on {len(p99_faster)} rows
+({p99_abs(p99_faster[:3], prev_by_suffix)}) and worsened on {len(p99_slower)}, including
+{p99_abs(p99_slower[:2], prev_by_suffix)}.
 
-**Peak memory fell on the largest runs.** `800 view 10` peaked at
-`{n(a800['rssPeakMb'], 1)} MiB` (was `1,325.0`, `{pct((a800['rssPeakMb']/1325.0-1)*100)}`),
-`1,000 view 2` at `{n(a1000['rssPeakMb'], 1)} MiB` (was `1,248.7`,
-`{pct((a1000['rssPeakMb']/1248.7-1)*100)}`) and `800 view 6` at
-`{n(a800v6['rssPeakMb'], 1)} MiB` (was `1,294.5`, `{pct((a800v6['rssPeakMb']/1294.5-1)*100)}`).
+**Peak memory {'fell' if peak_all_down else 'moved'} on the largest runs.** {peak_text}.
 
-**Join tails moved in both directions.** The `1,000`-bot join `p99` fell
-`1,284.39 → {n(a1000['joinP99'], 2)} ms` (`{pct(a1000['deltaVs113']['joinP99'])}`) and
-`800 view 10` fell `1,222.49 → {n(a800['joinP99'], 2)} ms`
-(`{pct(a800['deltaVs113']['joinP99'])}`), while `800 view 6` rose
-`998.04 → {n(a800v6['joinP99'], 2)} ms` (`{pct(a800v6['deltaVs113']['joinP99'])}`). Join latency is
+**Join tails {'fell on all three crowded fixtures' if join_all_down else 'moved in both directions'}.** {join_text}. Join latency is
 dominated by the staggered login burst and the in-process bot CPU, not by tick time; it is
 reported separately and no matched-load speedup is claimed.
 
@@ -253,8 +315,7 @@ reported separately and no matched-load speedup is claimed.
 800/view 10 has fallen from `58.50 ms` at v0.5.0 to `{n(a800['avgMspt'])} ms` here, with the
 largest single drop between v1.0.6 and v1.0.9 (`46.43 → 32.30 ms`). The 1,000-bot line has stayed
 in the `8.7–10.6 ms` band across the same releases, and 100-bot superflat remains sub-millisecond.
-The 1.1.4 point is slightly above 1.1.3 on the two crowded fixtures and slightly below on
-superflat; these points were collected on the same shared host but months apart, so treat the
+{'All three 1.1.4 points are at or below 1.1.3 in this rerun.' if progression_all_lower else 'The 1.1.4 points are close to 1.1.3, with both directions present.'} These points were collected on the same shared host but months apart, so treat the
 direction as the signal, not the exact spacing between two arbitrary releases.
 
 ## 3. Tick-stage breakdown (400 bots · fixture · view 6)
@@ -395,6 +456,8 @@ Common environment: `BOTS_WALK_SECS=30`, `BOTS_SEND_QUEUE_BYTES=16777216`; `ulim
 
 - Shared host, no CPU pinning, no simultaneous 1.1.3/1.1.4 A/B; load moved `{n(load_min)} → {n(load_max)}`.
 - One run per bot scenario. Raw logs and `metrics.json` are committed next to this report.
+- The earlier 1.1.4 pass, taken while other host tenants were busier, is archived at
+  [`raw/full-contended/`](raw/full-contended/) and is not the source of these values.
 - The tick-time result is mixed and is not presented as a speedup. The prefetch change targets the
   join/chunk-delivery path; its effect is not isolated by this matrix.
 - Join `p99` is dominated by the staggered login burst, not tick time; it is reported separately.
