@@ -19,10 +19,10 @@ pub fn publish(profiler: &Arc<Profiler>) {
     if let Ok(mut current) = CURRENT.lock() {
         *current = Some(Arc::downgrade(profiler));
     }
-    if let Ok(mut started) = STARTED.lock() {
-        if started.is_none() {
-            *started = Some(Instant::now());
-        }
+    if let Ok(mut started) = STARTED.lock()
+        && started.is_none()
+    {
+        *started = Some(Instant::now());
     }
 }
 

@@ -1175,13 +1175,16 @@ pub struct RustGenerator {
     /// The 128 stronghold start chunks of this seed, filled on first use. Per generator, so
     /// concurrent chunk workers share one `OnceLock` instead of hashing a global map under a
     /// single mutex on every structure probe.
-    stronghold: std::sync::OnceLock<Arc<HashMap<(i32, i32), (i32, i32)>>>,
+    stronghold: std::sync::OnceLock<StrongholdCells>,
     /// Raw Nether terrain cache for 3×3 neighbour feature lookups (bounded to 2048 chunks).
     nether_terrain: std::sync::Mutex<ChunkBlocksCache>,
 }
 
 /// The blocks a ruined portal's spread wrote beyond its own chunk.
 type PortalSpill = Vec<([i32; 3], u16)>;
+
+/// Stronghold start chunks indexed by their ring cell.
+type StrongholdCells = Arc<HashMap<(i32, i32), (i32, i32)>>;
 
 /// What a jigsaw structure's feature pieces run on: the decoration engine, the host it reads the
 /// neighbouring terrain from, and the overlay for writes beyond the chunk.
@@ -1499,7 +1502,7 @@ impl RustGenerator {
     /// The 128 stronghold start chunks (`concentric_rings`: distance 32, spread 3), keyed by the
     /// 8-chunk cell they fall in, computed once per world seed (deduplicated across concurrent
     /// chunk-gen workers via a per-seed `OnceLock` to prevent a 12x96-thread thundering herd).
-    fn stronghold_cells(&self) -> Arc<HashMap<(i32, i32), (i32, i32)>> {
+    fn stronghold_cells(&self) -> StrongholdCells {
         Arc::clone(self.stronghold.get_or_init(|| {
             let preferred: HashSet<u32> = self
                 .resolve_biome_targets("#minecraft:stronghold_biased_to")
