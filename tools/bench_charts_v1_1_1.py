@@ -1,0 +1,243 @@
+#!/usr/bin/env python3
+"""Render the v1.1.1 benchmark charts from docs/perf/v1.1.1/metrics.json.
+
+Keeps the v1.0.9 chart layout (`bench-overview`, `bench-bots`, `bench-worldgen`)
+and replaces the data with the 13-scenario 1.1.1 rerun.
+"""
+import json
+from pathlib import Path
+
+import matplotlib
+matplotlib.use("Agg")
+import matplotlib.patches as mpatches
+import matplotlib.pyplot as plt
+
+ROOT = Path(__file__).resolve().parent.parent
+OUT = ROOT / "docs" / "perf" / "v1.1.1"
+BG, CARD, BORDER, GRID = "#ffffff", "#f8fafc", "#e2e8f0", "#f1f5f9"
+INK, SLATE, MUTED, FAINT = "#0f172a", "#334155", "#64748b", "#94a3b8"
+ACCENT, ACCENT_SOFT = "#e11d48", "#ffe4e6"
+EMERALD, EMERALD_SOFT, INDIGO, AMBER = "#059669", "#d1fae5", "#4f46e5", "#d97706"
+DPI = 220
+
+plt.rcParams.update({
+    "font.family": "DejaVu Sans", "font.size": 8.5, "text.color": INK,
+    "axes.labelcolor": MUTED, "xtick.color": MUTED, "ytick.color": MUTED,
+    "figure.facecolor": BG, "axes.facecolor": "none", "savefig.facecolor": BG,
+})
+
+def style_ax(ax, grid_axis="y"):
+    for side in ("top", "right"):
+        ax.spines[side].set_visible(False)
+    for side in ("left", "bottom"):
+        ax.spines[side].set_color(BORDER); ax.spines[side].set_linewidth(0.9)
+    ax.tick_params(which="both", length=0, labelsize=7.5, colors=MUTED, pad=5)
+    if grid_axis:
+        ax.grid(axis=grid_axis, color=GRID, linewidth=0.9, zorder=0); ax.set_axisbelow(True)
+
+def header(fig, kicker, title, sub):
+    fig.text(0.015, 0.965, kicker, fontsize=7.2, fontweight="bold", color=ACCENT)
+    fig.text(0.015, 0.905, title, fontsize=15.5, fontweight="bold", color=INK)
+    fig.text(0.015, 0.858, sub, fontsize=8.0, color=MUTED)
+
+def footer(fig, text):
+    fig.text(0.015, 0.012, text, fontsize=6.5, color=FAINT)
+
+def save(fig, name):
+    fig.savefig(OUT / name, dpi=DPI, bbox_inches="tight", pad_inches=0.25)
+    plt.close(fig); print("wrote", (OUT / name).relative_to(ROOT))
+
+def draw_overview(m):
+    by = {r["id"]: r for r in m["scenarios"]}
+    fig = plt.figure(figsize=(12.4, 4.8))
+    fig.text(0.015, 0.945, "FERRITE v1.1.1  ·  MINECRAFT JAVA 26.3 (PROTOCOL 777)", fontsize=7.6, fontweight="bold", color=ACCENT)
+    fig.text(0.015, 0.862, "Measured again at 1.1.1.", fontsize=24, fontweight="bold", color=INK)
+    fig.text(0.015, 0.800, "Shared 12-vCPU Xeon 8358 (--release, fat LTO). 13 runs; every bot joined and walked to the deadline.", fontsize=8.3, color=MUTED)
+    cards = [
+        ("800-BOT VIEW 10", f"{by['fix800v10']['avgMspt']:.2f} ms", f"p99 {by['fix800v10']['p99Mspt']:.1f} ms · 800/800 walked"),
+        ("1,000-BOT VIEW 2", f"{by['fix1000']['avgMspt']:.2f} ms", f"p99 {by['fix1000']['p99Mspt']:.1f} ms · {by['fix1000']['rssMb']:.0f} MiB peak"),
+        ("400-BOT VIEW 6", f"{by['fix400v6']['avgMspt']:.2f} ms", f"p99 {by['fix400v6']['p99Mspt']:.1f} ms · 400/400 walked"),
+        ("WORLDGEN & SLP", f"{m['worldgen']['scaling'][11]['cps']:.1f} ch/s", f"4T {m['worldgen']['scaling'][3]['cps']:.1f} · SLP {m['slp']['pipelined']['rps']/1000:.1f}k/s"),
+    ]
+    ax = fig.add_axes([0.015, 0.09, 0.97, 0.65]); ax.set_xlim(0, 4); ax.set_ylim(0, 1); ax.axis("off")
+    for i, (label, big, sub) in enumerate(cards):
+        x0 = i + 0.03
+        ax.add_patch(mpatches.FancyBboxPatch((x0, 0.06), 0.94, 0.88, boxstyle="round,pad=0.02,rounding_size=0.04", facecolor=CARD, edgecolor=BORDER, linewidth=1.0))
+        ax.add_patch(mpatches.FancyBboxPatch((x0 + 0.02, 0.91), 0.90, 0.03, boxstyle="round,pad=0.0,rounding_size=0.015", facecolor=ACCENT if i == 0 else SLATE, edgecolor="none"))
+        ax.text(x0 + 0.055, 0.79, label, fontsize=7.0, fontweight="bold", color=MUTED)
+        ax.text(x0 + 0.055, 0.50, big, fontsize=20.5, fontweight="bold", color=INK)
+        ax.text(x0 + 0.055, 0.34, sub, fontsize=7.2, color=MUTED)
+        ax.text(x0 + 0.055, 0.15, " 1.1.1 RERUN ", fontsize=7.0, fontweight="bold", color=EMERALD, bbox=dict(boxstyle="round,pad=0.32,rounding_size=0.25", facecolor=EMERALD_SOFT, edgecolor="none"))
+        ax.text(x0 + 0.55, 0.15, "shared host, load 4.4–16.9", fontsize=6.6, color=FAINT, va="center")
+    footer(fig, "Ferrite v1.1.1 · 12-vCPU Xeon 8358 · docs/perf/v1.1.1/metrics.json")
+    save(fig, "bench-overview.png")
+
+def draw_bots(m):
+    rows = [r for r in m["scenarios"] if r["id"] in ("sf100", "sf400", "fix400v6", "fix800v6", "fix800v10", "fix1000", "storm", "still")]
+    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(12.4, 4.5), gridspec_kw={"wspace": 0.22})
+    fig.subplots_adjust(top=0.77, bottom=0.18, left=0.07, right=0.98)
+    header(fig, "BOT CONCURRENCY  ·  v1.1.1", "Tick latency and join speed across 8 loads", "30-second walk per run; all bots joined and walked to deadline.")
+    labels = [r["label"].replace(" bots · ", "\n") for r in rows]
+    x = list(range(len(rows))); w = 0.34
+    ax1.bar([i - w/2 for i in x], [r["avgMspt"] for r in rows], width=w, color=ACCENT, label="Avg MSPT", zorder=3)
+    ax1.bar([i + w/2 for i in x], [r["p99Mspt"] for r in rows], width=w, color=SLATE, alpha=0.85, label="p99 MSPT", zorder=3)
+    ax1.axhline(50.0, color=AMBER, linestyle="--", linewidth=1.0, zorder=2)
+    ax1.text(len(rows)-0.4, 51.2, "50 ms tick budget (20 TPS)", ha="right", fontsize=6.8, color=AMBER, fontweight="bold")
+    for i, r in enumerate(rows):
+        ax1.text(i - w/2, r["avgMspt"] + 0.8, f"{r['avgMspt']:.2f}", ha="center", fontsize=6.8, fontweight="bold", color=INK)
+        ax1.text(i + w/2, r["p99Mspt"] + 0.8, f"{r['p99Mspt']:.1f}", ha="center", fontsize=6.8, color=SLATE)
+    ax1.set_xticks(x); ax1.set_xticklabels(labels, fontsize=7.0)
+    ax1.set_ylabel("Milliseconds per tick (ms)"); ax1.set_ylim(0, 58)
+    ax1.set_title("Tick time (avg & p99 MSPT)", loc="left", fontsize=9.2, fontweight="bold", color=INK, pad=10)
+    ax1.legend(frameon=False, loc="upper left", fontsize=7.3); style_ax(ax1)
+    ax2.bar([i - w/2 for i in x], [r["joinP50"] for r in rows], width=w, color=INDIGO, label="Join p50", zorder=3)
+    ax2.bar([i + w/2 for i in x], [r["joinP99"] for r in rows], width=w, color="#94a3b8", label="Join p99", zorder=3)
+    for i, r in enumerate(rows):
+        ax2.text(i - w/2, r["joinP50"] + 4, f"{r['joinP50']:.2f}", ha="center", fontsize=6.8, fontweight="bold", color=INK)
+        ax2.text(i + w/2, r["joinP99"] + 4, f"{r['joinP99']:.0f}", ha="center", fontsize=6.8, color=MUTED)
+    ax2.set_xticks(x); ax2.set_xticklabels(labels, fontsize=7.0)
+    ax2.set_ylabel("Join latency (ms)"); ax2.set_ylim(0, max(r["joinP99"] for r in rows) * 1.25)
+    ax2.set_title("Client login-to-spawn latency", loc="left", fontsize=9.2, fontweight="bold", color=INK, pad=10)
+    ax2.legend(frameon=False, loc="upper left", fontsize=7.3); style_ax(ax2)
+    footer(fig, "Ferrite v1.1.1 · docs/perf/v1.1.1/raw/*.log")
+    save(fig, "bench-bots.png")
+
+def draw_worldgen(m):
+    sc = m["worldgen"]["scaling"]; dims = m["worldgen"]["dimensions"]
+    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(12.4, 4.4), gridspec_kw={"width_ratios": [1.45, 1.0], "wspace": 0.24})
+    fig.subplots_adjust(top=0.77, bottom=0.17, left=0.07, right=0.98)
+    header(fig, "PURE-RUST WORLDGEN  ·  v1.1.1", "Overworld scaling and dimension throughput", "Full RustGenerator (terrain, 20+ structures, jigsaw, decoration).")
+    ths = [s["threads"] for s in sc]; med = [s["cps"] for s in sc]; lo = [s["min"] for s in sc]; hi = [s["max"] for s in sc]
+    ax1.fill_between(ths, lo, hi, color=ACCENT, alpha=0.12, zorder=2, label="1.1.1 min–max")
+    ax1.plot(ths, med, color=ACCENT, linewidth=2.3, marker="o", markersize=4.8, label="1.1.1 median", zorder=4)
+    for s in sc:
+        if s["threads"] in (1, 4, 8, 12):
+            ax1.annotate(f"{s['cps']:.1f}", (s["threads"], s["cps"]), textcoords="offset points", xytext=(0, 8), ha="center", fontsize=7.2, fontweight="bold", color=INK)
+    ax1.set_xticks(ths); ax1.set_xlabel("Worker threads"); ax1.set_ylabel("Chunks / second"); ax1.set_ylim(0, max(hi) * 1.18)
+    ax1.set_title("Overworld thread scaling (256 ch × 5 reps)", loc="left", fontsize=9.2, fontweight="bold", color=INK, pad=10)
+    ax1.legend(frameon=False, loc="upper left", fontsize=7.3); style_ax(ax1)
+    order = ["Overworld", "Nether", "End"]; vals = [next(d for d in dims if d["dimension"] == name)["12"]["cps"] for name in order]
+    y = list(range(3)); ax2.barh(y, vals, height=0.52, color=[ACCENT, INDIGO, EMERALD], zorder=3)
+    ax2.set_yticks(y); ax2.set_yticklabels(["Overworld", "Nether", "The End"], fontsize=8.0, fontweight="bold", color=SLATE)
+    ax2.invert_yaxis(); ax2.set_xscale("log"); ax2.set_xlim(10, max(vals) * 3.5)
+    ax2.set_xlabel("Chunks / second (log scale, 12 threads)"); ax2.set_title("Per-dimension throughput (128 ch × 3)", loc="left", fontsize=9.2, fontweight="bold", color=INK, pad=10)
+    for i, v in enumerate(vals): ax2.text(v * 1.14, i, f"{v:,.1f} ch/s", va="center", fontsize=7.6, fontweight="bold", color=INK)
+    style_ax(ax2, "x")
+    footer(fig, "Ferrite v1.1.1 · seed 12345 · docs/perf/v1.1.1/raw/worldgen.csv")
+    save(fig, "bench-worldgen.png")
+
+def main():
+    m = json.loads((OUT / "metrics.json").read_text())
+    draw_overview(m)
+    draw_servers(m)
+    draw_bots(m)
+    draw_worldgen(m)
+    draw_extreme(m)
+    draw_progression()
+
+def draw_extreme(m):
+    by = {r["id"]: r for r in m["scenarios"]}
+    ids = ["fix200v16", "fix400v6", "fix800v6", "fix400v10", "fix800v10", "fix1000"]
+    rows = [by[i] for i in ids]
+    fig, ax = plt.subplots(figsize=(12.4, 4.3))
+    fig.subplots_adjust(top=0.77, bottom=0.18, left=0.08, right=0.98)
+    header(fig, "EXTREME LOAD  ·  v1.1.1", "View-distance scaling from 200 to 1,000 bots", "30-second walk; all clients joined and completed the run.")
+    x = list(range(len(rows))); w = 0.34
+    ax.bar([i-w/2 for i in x], [r["avgMspt"] for r in rows], width=w, color=ACCENT, label="Avg MSPT", zorder=3)
+    ax.bar([i+w/2 for i in x], [r["p99Mspt"] for r in rows], width=w, color=SLATE, alpha=0.84, label="p99 MSPT", zorder=3)
+    ax.axhline(50, color=AMBER, linestyle="--", linewidth=1.0, zorder=2)
+    for i, r in enumerate(rows):
+        ax.text(i-w/2, r["avgMspt"]+1.2, f"{r['avgMspt']:.1f}", ha="center", fontsize=7.0, fontweight="bold", color=INK)
+        ax.text(i+w/2, r["p99Mspt"]+1.2, f"{r['p99Mspt']:.1f}", ha="center", fontsize=7.0, color=SLATE)
+    ax.set_xticks(x); ax.set_xticklabels(["200\nv16", "400\nv6", "800\nv6", "400\nv10", "800\nv10", "1,000\nv2"], fontsize=7.4)
+    ax.set_ylabel("MSPT (ms)"); ax.set_ylim(0, max(r["p99Mspt"] for r in rows)*1.18)
+    ax.set_title("Server view distance / bot-count scaling", loc="left", fontsize=9.2, fontweight="bold", color=INK, pad=10)
+    ax.legend(frameon=False, loc="upper left", fontsize=7.3); style_ax(ax)
+    footer(fig, "Ferrite v1.1.1 · docs/perf/v1.1.1/raw/")
+    save(fig, "extreme-scaling.png")
+
+    fig, ax = plt.subplots(figsize=(12.4, 3.9))
+    fig.subplots_adjust(top=0.77, bottom=0.18, left=0.08, right=0.98)
+    header(fig, "EXTREME LOAD  ·  VIEW DISTANCE", "400 vs 800 bots at view 6 and 10, and 200 bots at view 16", "All runs walk for 30 seconds after the final join.")
+    v = [("400 · v6", by["fix400v6"]), ("800 · v6", by["fix800v6"]), ("400 · v10", by["fix400v10"]), ("800 · v10", by["fix800v10"]), ("200 · v16", by["fix200v16"])]
+    x = list(range(len(v))); w = 0.36
+    ax.bar([i-w/2 for i in x], [r["avgMspt"] for _, r in v], width=w, color=ACCENT, label="Avg MSPT", zorder=3)
+    ax.bar([i+w/2 for i in x], [r["p99Mspt"] for _, r in v], width=w, color=SLATE, alpha=0.84, label="p99 MSPT", zorder=3)
+    for i, (_, r) in enumerate(v):
+        ax.text(i-w/2, r["avgMspt"]+1.0, f"{r['avgMspt']:.1f}", ha="center", fontsize=7.2, fontweight="bold", color=INK)
+        ax.text(i+w/2, r["p99Mspt"]+1.0, f"{r['p99Mspt']:.1f}", ha="center", fontsize=7.2, color=SLATE)
+    ax.set_xticks(x); ax.set_xticklabels([k for k, _ in v], fontsize=8.0)
+    ax.set_ylabel("MSPT (ms)"); ax.set_ylim(0, max(r["p99Mspt"] for _, r in v)*1.18)
+    ax.set_title("Tick cost by server view distance", loc="left", fontsize=9.2, fontweight="bold", color=INK, pad=10)
+    ax.legend(frameon=False, loc="upper left", fontsize=7.3); style_ax(ax)
+    footer(fig, "Ferrite v1.1.1 · docs/perf/v1.1.1/raw/")
+    save(fig, "extreme-views.png")
+
+    fig, ax = plt.subplots(figsize=(12.4, 3.9))
+    fig.subplots_adjust(top=0.77, bottom=0.18, left=0.17, right=0.96)
+    header(fig, "EXTREME LOAD  ·  JOIN STORMS & IDLE", "Login storm resilience and steady baselines", "800 bots at a 1 ms stagger, 1,000 bots at the default stagger, and idle/steady walks.")
+    j = [("100 · superflat", by["sf100"]), ("400 · superflat", by["sf400"]), ("800 · 1 ms storm", by["storm"]), ("800 · idle", by["still"]), ("1,000 · view 2", by["fix1000"])]
+    y = list(range(len(j))); h = 0.34
+    ax.barh([i-h/2 for i in y], [r["joinP50"] for _, r in j], height=h, color=INDIGO, label="Join p50", zorder=3)
+    ax.barh([i+h/2 for i in y], [r["joinP99"] for _, r in j], height=h, color="#94a3b8", label="Join p99", zorder=3)
+    ax.set_yticks(y); ax.set_yticklabels([k for k, _ in j], fontsize=7.8, fontweight="bold", color=SLATE); ax.invert_yaxis()
+    max_v = max(r["joinP99"] for _, r in j); ax.set_xlim(0, max_v*1.16)
+    for i, (_, r) in enumerate(j):
+        ax.text(r["joinP50"]+max_v*0.012, i-h/2, f"{r['joinP50']:.2f} ms", va="center", fontsize=7.0, fontweight="bold", color=INK)
+        ax.text(r["joinP99"]+max_v*0.012, i+h/2, f"{r['joinP99']:.1f} ms", va="center", fontsize=7.0, color=MUTED)
+    ax.set_xlabel("Join latency (ms)"); ax.legend(frameon=False, loc="lower right", fontsize=7.4); style_ax(ax, "x")
+    footer(fig, "Ferrite v1.1.1 · docs/perf/v1.1.1/raw/")
+    save(fig, "extreme-joins.png")
+
+def draw_progression():
+    # Fixed historical series from the published v1.0.9 report, plus the 1.1.1 rerun.
+    versions = ["v0.5.0", "v1.0.0", "v1.0.5", "v1.0.6", "v1.0.9", "v1.1.1"]
+    series = {
+        "800 · view 10 (ms)": [58.50, 51.84, 47.62, 46.43, 32.30, 32.389],
+        "1,000 · view 2 (ms)": [9.48, 10.63, 8.67, 8.71, 9.04, 9.818],
+        "100 · superflat (ms)": [0.69, 0.66, 0.63, 0.51, 0.602, 0.550],
+    }
+    fig, ax = plt.subplots(figsize=(12.4, 4.2))
+    fig.subplots_adjust(top=0.77, bottom=0.18, left=0.08, right=0.98)
+    header(fig, "RELEASE PROGRESSION  ·  v0.5.0 → v1.1.1", "Six releases on the same shared host", "Each point is the published median; 1.1.1 is the 2026-12-08 rerun.")
+    x = list(range(len(versions)))
+    colors = [ACCENT, INDIGO, EMERALD]
+    for (label, vals), color in zip(series.items(), colors):
+        ax.plot(x, vals, marker="o", markersize=4.8, linewidth=2.0, color=color, label=label, zorder=3)
+        ax.annotate(f"{vals[-1]:.3f}".rstrip("0").rstrip("."), (x[-1], vals[-1]), textcoords="offset points", xytext=(7, 5), fontsize=7.0, fontweight="bold", color=color)
+    ax.set_xticks(x); ax.set_xticklabels(versions, fontsize=8.0); ax.set_ylabel("MSPT (ms)")
+    ax.set_title("Tick time across releases (lower is better)", loc="left", fontsize=9.2, fontweight="bold", color=INK, pad=10)
+    ax.legend(frameon=False, loc="upper right", fontsize=7.4); style_ax(ax)
+    footer(fig, "Ferrite v1.1.1 · docs/perf/{v0.5.0,v1.0.0,v1.0.5,v1.0.6,v1.0.9,v1.1.1}/metrics.json")
+    save(fig, "bench-version-delta.png")
+
+def draw_servers(m):
+    by = {r["id"]: r for r in m["scenarios"]}
+    servers = [
+        ("Ferrite 1.1.1", by["sf100"]["joinP50"], by["sf100"]["rssMb"], ACCENT),
+        ("Pumpkin 0.2.2", 113.98, 625.0, SLATE),
+        ("Vanilla 26.3", 181.73, 2095.3, FAINT),
+        ("Paper 26.3", 602.62, 2585.6, INDIGO),
+        ("Folia 26.3", 3427.2, 2526.9, EMERALD),
+    ]
+    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(12.4, 4.2), gridspec_kw={"wspace": 0.28})
+    fig.subplots_adjust(top=0.76, bottom=0.20, left=0.08, right=0.98)
+    header(fig, "CROSS-SERVER  ·  100 BOTS", "Join latency and peak memory", "Ferrite column is the 1.1.1 rerun; other servers are the published 2026-12-01 external-harness snapshot.")
+    y = list(range(len(servers)))
+    ax1.barh(y, [s[1] for s in servers], height=0.55, color=[s[3] for s in servers], zorder=3)
+    ax1.set_yticks(y); ax1.set_yticklabels([s[0] for s in servers], fontsize=7.8, fontweight="bold", color=SLATE)
+    ax1.invert_yaxis(); ax1.set_xscale("log"); ax1.set_xlim(2, 6000)
+    ax1.set_xlabel("100-bot join p50 (ms, log scale)")
+    for i, s in enumerate(servers): ax1.text(s[1] * 1.10, i, f"{s[1]:,.2f} ms", va="center", fontsize=7.4, fontweight="bold", color=INK)
+    ax1.set_title("Login-to-spawn latency", loc="left", fontsize=9.2, fontweight="bold", color=INK, pad=10); style_ax(ax1, "x")
+    ax2.barh(y, [s[2] for s in servers], height=0.55, color=[s[3] for s in servers], zorder=3)
+    ax2.set_yticks(y); ax2.set_yticklabels([s[0] for s in servers], fontsize=7.8, fontweight="bold", color=SLATE)
+    ax2.invert_yaxis(); ax2.set_xscale("log"); ax2.set_xlim(80, 5000)
+    ax2.set_xlabel("100-bot peak RSS (MiB, log scale)")
+    for i, s in enumerate(servers): ax2.text(s[2] * 1.06, i, f"{s[2]:,.1f} MiB", va="center", fontsize=7.4, fontweight="bold", color=INK)
+    ax2.set_title("Peak memory with 100 clients", loc="left", fontsize=9.2, fontweight="bold", color=INK, pad=10); style_ax(ax2, "x")
+    footer(fig, "Ferrite v1.1.1 · other servers: docs/perf/2026-12-01/README.md")
+    save(fig, "bench-servers.png")
+
+if __name__ == "__main__":
+    main()

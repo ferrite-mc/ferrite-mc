@@ -10,6 +10,8 @@ Raw logs, the worldgen CSV and the machine-readable values live in [`raw/`](raw/
 > The v1.1.1 patch changes worldgen noise batching and structure caches; this matrix did not isolate
 > a consistent speedup, and several `p99` values moved the other way. They are published as measured.
 
+![Ferrite v1.1.1 benchmark overview](bench-overview.png)
+
 ## 1. Bot matrix (13 scenarios, 30 s walk)
 
 | Scenario | Bots | View | Join `p50` / `p99` | Avg MSPT | `p99` MSPT | Max MSPT | Peak RSS | CPU | Received | Cache |
@@ -30,6 +32,14 @@ Raw logs, the worldgen CSV and the machine-readable values live in [`raw/`](raw/
 
 `storm` is a 400-bot join with a 1 ms stagger; `still` holds 800 bots still; `forceload` forces ten chunk-load cycles. The four low-view runs (superflat 100/400, fixture 100/400v2) are from the first pass; the other nine are the clean rerun.
 
+![Ferrite v1.1.1 tick latency and join latency](bench-bots.png)
+
+![Ferrite v1.1.1 extreme-load view scaling](extreme-scaling.png)
+
+![Ferrite v1.1.1 view-distance scaling](extreme-views.png)
+
+![Ferrite v1.1.1 join storm and idle baseline](extreme-joins.png)
+
 ## 2. Delta vs v1.1.0 (six published scenarios)
 
 | Scenario | v1.1.0 avg / `p99` | **v1.1.1 avg / `p99`** | Avg | `p99` | Peak RSS | Join `p50` / `p99` | Received |
@@ -42,6 +52,8 @@ Raw logs, the worldgen CSV and the machine-readable values live in [`raw/`](raw/
 | 1,000 bots · fixture · view 2 | `9.673 / 29.232 ms` | **`9.818 / 35.068 ms`** | +1.5% | +20.0% | -2.3% | 16.88 / 915.62 ms | +1.0% |
 
 Only the 100-bot superflat improved on both average (`-6.8%`) and `p99` (`-0.6%`). The 400-bot superflat average rose `18.4%`, and the 1,000-bot `p99` rose `20.0%`. The host load was not matched between the two releases, so none of these is attributed to the patch.
+
+![Ferrite release progression to v1.1.1](bench-version-delta.png)
 
 ## 3. Tick-stage breakdown (400 bots · fixture · view 6)
 
@@ -88,6 +100,8 @@ The largest self-time scopes are entity ticking and entity tracking, followed by
 
 The v1.1.1 batch-noise path did not produce a measurable gain on this bench. Raw CSV: [`raw/worldgen.csv`](raw/worldgen.csv).
 
+![Ferrite v1.1.1 worldgen scaling and dimension throughput](bench-worldgen.png)
+
 ## 5. Status listener (`status_load`, 2,000 sequential connections)
 
 | Pipeline | Requests/s | Elapsed | Mean |
@@ -133,6 +147,9 @@ SLP_PIPELINE=1 target/release/examples/status_load 2000
 target/release/examples/status_load 2000
 target/release/examples/worldgen_bench docs/perf/v1.1.1/worldgen.csv
 target/release/examples/flush_bench
+
+# Charts (reads docs/perf/v1.1.1/metrics.json)
+python3 tools/bench_charts_v1_1_1.py
 ```
 
 Common environment: `BOTS_WALK_SECS=30`, `BOTS_SEND_QUEUE_BYTES=16777216`; `ulimit -n 65535`.
@@ -142,5 +159,5 @@ Common environment: `BOTS_WALK_SECS=30`, `BOTS_SEND_QUEUE_BYTES=16777216`; `ulim
 - Shared host, no CPU pinning, no simultaneous v1.1.0 A/B. Load moved `4.44 → 16.93` across the session.
 - The nine clean reruns used the same binary as the four low-view runs but a later, busier window.
 - Windows GUI stop/progress and the WebView dashboard were compiled for Windows GNU but not run on a Windows host in this session.
-- The cross-server Paper/Folia/Pumpkin/Vanilla comparison is not part of this 1.1.1 rerun; only the Ferrite measurements above were run. It needs the external harness and a Pumpkin jar, neither of which is bundled.
+- Only the Ferrite 100-bot join/RSS figures were remeasured for 1.1.1. The other-server columns in the README comparison are the 2026-12-01 external-harness snapshot; a full 5-way rerun needs the external harness and a Pumpkin jar, neither of which is bundled.
 

@@ -1,49 +1,20 @@
-# Performance baseline (2026-11-11, base `6aca3fc`)
+# Performance benchmark reports
 
 > **Latest release rerun: [`v1.1.1/README.md`](v1.1.1/README.md).** 13 bot scenarios, worldgen,
 > SLP and storage on the 1.1.1 tag: 800 bots view 10 at `32.39 / 60.51 ms`, 1,000 bots view 2 at
 > `9.82 / 35.07 ms` with `1,088.8 MiB` RSS, worldgen `77.8 ch/s` at 12T and SLP `11,098.0 req/s`
 > pipelined. The host load moved `4.4 → 16.9`; this was not a matched-load A/B, so the deltas are
 > reported as shared-host measurements, not speedups. Raw logs and `metrics.json` are committed
-> next to the report. Previous rerun: [`v1.1.0/README.md`](v1.1.0/README.md).
->
-> **Previous full rerun: [`v1.0.9/README.md`](v1.0.9/README.md) and [`v1.0.9-extreme/README.md`](v1.0.9-extreme/README.md).**
-> All bots, worldgen, storage and status harnesses were rerun on `v1.0.9`; the 15-scenario extreme
-> matrix covers 100–1,000 bots at view 2/6/10/16. High-view streaming fell about 30% (800 bots
-> view 10: `46.43 → 32.30 ms`), 600-bot view 2 regressed (`5.66 → 6.83 ms`), and peak RSS rose
-> `+246 MiB` at 1,000 bots. Raw logs and the run-to-run repeats are committed next to the reports.
->
-> **Locator-bar sharding A/B: [`2026-12-07/README.md`](2026-12-07/README.md).** Paired 400/800-bot
-> superflat runs of `bd3443d8` against `v1.0.9` on a loaded host: the 400-bot tick `p99` and the
-> locator's CPU share drop (`11.79 → 9.06 ms`, `21.4% → 14.2%`) while the average stays flat and
-> RSS grows about `47 MiB`; the 800-bot numbers stay inside their spread. Raw logs are committed
 > next to the report.
 >
-> **Earlier extreme-load follow-up: [`2026-12-06-extreme/README.md`](2026-12-06-extreme/README.md).**
-> 100–1,000 bots, server view 2/6/10/16, join storms and `/forceload`; the harness now sets
-> `BOTS_SERVER_VIEW` explicitly. 1,000/1,000 joined and walked at view 2, while 800 bots at
-> view 10 averaged `58.50 ms` (`p99 105.55 ms`, 16.2 TPS).
+> **Previous release rerun: [`v1.1.0/README.md`](v1.1.0/README.md).** Six published scenarios and
+> the 1.1.0 delta table; use it only for the v1.1.0 → v1.1.1 comparison in the v1.1.1 report.
 >
-> **Latest repository-harness rerun: [`2026-12-06/README.md`](2026-12-06/README.md).** Bots,
-> worldgen, storage, hot paths, status and criterion were re-measured on commit `2140fbf6`, and the
-> path/palette harnesses now report per-scenario percentiles and CSV; the raw logs are committed
-> next to the report. The host was loaded and sampled in that report's `raw/env.txt`. The
-> 2026-12-05 rerun stays as the previous reference and the external five-way comparison was not
-> rerun; the 2026-12-06 report reproduces the 2026-12-01 snapshot as a dated panel, and the full
-> original stays in the [2026-12-01 report](2026-12-01/README.md).
->
-> Historical cross-server results: [Ferrite vs Folia · Leaf · Paper · Purpur — full 100/200/400-bot
-> run](2026-11-23/server-comparison.md) and the [2026-11-25 comprehensive five-way
-> report](2026-11-25/README.md). The historical baseline below is unchanged.
->
-> Latest detailed 800-bot Ferrite rerun: [`2026-11-28/800-bots.md`](2026-11-28/800-bots.md). On a
-> quiet host, 800 bots with client `view=10` (the in-process server streamed view 2) measure **6.012 ms superflat / 6.448 ms fixture** average
-> (p99 20.399 / 28.555 ms) after fixing a **17x `survival_tick` regression** introduced after
-> 2026-11-25; the same report keeps the pre-fix 105 ms numbers, the bisect and the raw data.
-
-Raw outputs are committed next to this file. The 2026-11-28 report is a within-Ferrite
-regression repair, not a cross-server speedup claim; the historical baseline below is retained
-unchanged as the reference for later work.
+> **Earlier reports:** [`v1.0.9`](v1.0.9/README.md) / [`v1.0.9-extreme`](v1.0.9-extreme/README.md),
+> the [locator-bar A/B](2026-12-07/README.md), [`2026-12-06`](2026-12-06/README.md) and
+> [`2026-12-06-extreme`](2026-12-06-extreme/README.md), and the original
+> [2026-12-01 five-way snapshot](2026-12-01/README.md). They are retained as archives; the
+> current numbers are the v1.1.1 matrix above.
 
 Machine: Linux 7.0 x86_64, Intel Xeon Platinum 8358 (12 logical CPUs), 62 GiB RAM.
 Server and bots share one process (`examples/bots.rs`), so CPU and RSS include the 800 bot
