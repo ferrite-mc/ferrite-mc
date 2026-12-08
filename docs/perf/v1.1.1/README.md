@@ -142,5 +142,5 @@ Common environment: `BOTS_WALK_SECS=30`, `BOTS_SEND_QUEUE_BYTES=16777216`; `ulim
 - Shared host, no CPU pinning, no simultaneous v1.1.0 A/B. Load moved `4.44 → 16.93` across the session.
 - The nine clean reruns used the same binary as the four low-view runs but a later, busier window.
 - Windows GUI stop/progress and the WebView dashboard were compiled for Windows GNU but not run on a Windows host in this session.
-- The 5-way Paper/Folia/Pumpkin/Vanilla snapshot remains the 2026-12-01 external-harness run; Pumpkin is not installed and the external harness is not bundled.
+- The cross-server Paper/Folia/Pumpkin/Vanilla comparison is not part of this 1.1.1 rerun; only the Ferrite measurements above were run. It needs the external harness and a Pumpkin jar, neither of which is bundled.
 

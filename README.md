@@ -32,10 +32,10 @@
 
 <div align="center">
 
-| Tick Speed (400 / 800 bots) | Worldgen (12 threads) | Vanilla 26.3 Coverage | Footprint vs Paper / Folia |
+| 800 bots · view 10 | 1,000 bots · view 2 | Worldgen (12 threads) | Chunk fan-out |
 | :---: | :---: | :---: | :---: |
-| **`4.60 ms`** (400) · **`7.88 ms`** (800) | **`77.8 ch/s`** Overworld | **`90/90`** mobs · **`161/161`** entities | **`69 ms`** boot (**193×** faster) |
-| `11.76 ms` @ 400·v6 · **`11.10k/s`** SLP | **`187.5`** Nether · **`1,361`** End | **`52/52`** structures · **`94/94`** commands | **`44 MB`** idle (**50×** less RAM) |
+| **`32.39 ms`** avg · **`60.51 ms`** p99 | **`9.82 ms`** avg · **`1,088.8 MiB`** peak RSS | **`77.8 ch/s`** Overworld | **`175.7×`** SharedFrame |
+| `11.76 ms` @ 400·v6 · **`11.10k/s`** SLP | **`187.5`** Nether · **`1,361`** End | **`52/52`** structures · **`94/94`** commands | `70.83 → 0.40 ms` fan-out |
 
 </div>
 
@@ -62,173 +62,33 @@
 > matched-load A/B, so the 13-scenario matrix is reported as measurements — see
 > [`docs/perf/v1.1.1/README.md`](docs/perf/v1.1.1/README.md).
 
-### vs. Paper, Folia, Pumpkin & Vanilla 26.3
+### Cross-server comparison
 
-<p align="center">
-  <img src="docs/perf/v1.0.9/bench-servers.png" alt="Ferrite vs Paper 26.3, Folia 26.3, Pumpkin 0.2.2 and Vanilla 26.3: cold boot, idle memory, 100-bot join latency and 100-bot peak memory" width="100%">
-</p>
+The five-way Paper/Folia/Pumpkin/Vanilla run needs the external harness and a Pumpkin jar, neither of which is bundled here. This README publishes only the **Ferrite 1.1.1** measurements below as current results; the old cross-server snapshot stays in the documentation archive and is not presented as a 1.1.1 number.
 
-| Metric | **Ferrite** | Paper 26.3 | Folia 26.3 | Pumpkin 0.2.2 | Vanilla 26.3 | **Ferrite vs Paper / Folia** |
-|---|---:|---:|---:|---:|---:|---:|
-| Cold boot to ready | **`69 ms`** | 13,331 ms | 11,646 ms | 146 ms | 9,106 ms | **193× / 169× faster** |
-| Idle `VmRSS` | **`44 MB`** | 2,210 MB | 2,255 MB | 66 MB | 1,736 MB | **50× / 51× less RAM** |
-| 100-bot join `p50` | **`45.6 ms`** | 603 ms | 3,427 ms | 114 ms | 182 ms | **13× / 75× faster** |
-| 100-bot peak `VmRSS` | **`143 MB`** | 2,586 MB | 2,527 MB | 625 MB | 2,095 MB | **18× / 18× less RAM** |
-| Status listener, `c=64` (1 proc) | **`6,493 req/s`** | 4,917 | 5,531 | 6,241 | 5,131 | **+32% / +17%** |
+### `v1.1.1` detailed matrix (13 scenarios, 30 s walk)
 
-> [!NOTE]
-> The 5-way server comparison is a **2026-12-01** snapshot using an external harness not bundled in
-> this repository (so the Ferrite column reflects that earlier build, where Pumpkin beat Ferrite on
-> 20-bot join `28.6` vs `53.1 ms`). Ferrite's join path and hot loops were optimized further; the
-> `v1.1.1` runs below measure `3.71 ms p50` at 100 bots and `4.08 ms p50` at 400 superflat bots.
-> [Full 5-way table & method](docs/perf/2026-12-01/README.md).
+Measured on `v1.1.1` (2026-12-08, shared 12-vCPU Xeon 8358, `--release`, `lto = "fat"`, `mimalloc`). All 13 runs joined every bot and walked to the deadline. Host load moved `4.4–16.9`.
 
-### `v1.1.1` Benchmark Overview
+| Scenario | Avg / `p99` | Join `p50` / `p99` | Peak RSS | Received |
+|---|---:|---:|---:|---:|
+| 100 · superflat | **`0.550 / 0.853 ms`** | `3.71 / 5.36 ms` | `129.8 MiB` | `2.18 MiB/s` |
+| 400 · superflat | **`2.173 / 12.571 ms`** | `4.08 / 32.22 ms` | `338.4 MiB` | `32.80 MiB/s` |
+| 100 · fixture | **`1.871 / 9.280 ms`** | `3.92 / 7.48 ms` | `203.2 MiB` | `3.54 MiB/s` |
+| 400 · fixture v2 | **`4.712 / 16.645 ms`** | `4.30 / 31.00 ms` | `486.4 MiB` | `35.20 MiB/s` |
+| 400 · fixture v6 | **`11.760 / 33.412 ms`** | `6.10 / 42.35 ms` | `653.8 MiB` | `50.68 MiB/s` |
+| 800 · fixture v6 | **`17.250 / 37.154 ms`** | `21.95 / 1007.14 ms` | `1022.7 MiB` | `78.25 MiB/s` |
+| 400 · fixture v10 | **`23.502 / 47.306 ms`** | `9.14 / 76.34 ms` | `702.0 MiB` | `71.68 MiB/s` |
+| 800 · fixture v10 | **`32.389 / 60.508 ms`** | `55.84 / 923.01 ms` | `1176.6 MiB` | `75.05 MiB/s` |
+| 200 · fixture v16 | **`17.013 / 36.888 ms`** | `11.22 / 54.60 ms` | `537.0 MiB` | `38.87 MiB/s` |
+| 1,000 · fixture v2 | **`9.818 / 35.068 ms`** | `16.88 / 915.62 ms` | `1088.8 MiB` | `65.08 MiB/s` |
+| 400 · 1 ms join storm | **`5.297 / 20.792 ms`** | `6.18 / 72.06 ms` | `489.6 MiB` | `37.48 MiB/s` |
+| 800 · still | **`9.306 / 27.184 ms`** | `6.95 / 41.25 ms` | `624.1 MiB` | `26.00 MiB/s` |
+| 400 · forceload ×10 | **`11.588 / 33.436 ms`** | `5.76 / 49.48 ms` | `669.3 MiB` | `50.68 MiB/s` |
 
-Measured on **`v1.1.1`** (2026-12-08) on the same shared 12-vCPU Xeon 8358
-(`--release`, `lto = "fat"`). Raw logs, all 13 scenarios and the method live in the
-[**v1.1.1 benchmark report**](docs/perf/v1.1.1/README.md).
+Worldgen `77.8 ch/s` at 12 threads (`53.1` at 4T; Nether `187.5`, End `1,361.4`), SLP `11,098.0 req/s` pipelined / `8,420.2` sequential, `.fworld` v3 LZ4 full save `53.43 ms` / cold load `0.20 ms` / decode `1.19 ms`, and chunk fan-out `70.83 → 0.40 ms` (`175.7×`).
 
-| Scenario | Avg / `p99` | Peak RSS | Received |
-|---|---:|---:|---:|
-| 100 bots · Superflat | **`0.550 / 0.853 ms`** | **`129.8 MiB`** | **`2.18 MiB/s`** |
-| 400 bots · Superflat | **`2.173 / 12.571 ms`** | **`338.4 MiB`** | **`32.80 MiB/s`** |
-| 400 bots · Fixture view 6 | **`11.760 / 33.412 ms`** | **`653.8 MiB`** | **`50.68 MiB/s`** |
-| 800 bots · Fixture view 6 | **`17.250 / 37.154 ms`** | **`1,022.7 MiB`** | **`78.25 MiB/s`** |
-| 800 bots · Fixture view 10 | **`32.389 / 60.508 ms`** | **`1,176.6 MiB`** | **`75.05 MiB/s`** |
-| 1,000 bots · Fixture view 2 | **`9.818 / 35.068 ms`** | **`1,088.8 MiB`** | **`65.08 MiB/s`** |
-
-Worldgen measured **`77.8 ch/s`** at 12 threads (`53.1` at 4T), with the Nether at
-`187.5 ch/s` and the End at `1,361.4 ch/s`; the status listener measured **`11,098.0 req/s`**
-pipelined (`8,420.2` sequential). The host was shared (load `4.4 → 16.9`) and this
-was not a matched-load A/B. The 100-bot superflat average fell `6.8%`, while the
-400-bot superflat average rose `18.4%` and the 1,000-bot `p99` rose `20.0%`; the
-patch's noise batching and cache changes did not produce a consistent matrix-level
-speedup, so these are reported as measurements rather than as a claimed improvement.
-
-### Previous release: `v1.0.9` Benchmark Overview
-
-Kept for comparison. Measured on **`v1.0.9`** (2026-12-07) on the same host
-(`--release`, `lto = "fat"`). Raw logs, machine-readable `metrics.json`, and the
-method live in the [**v1.0.9 benchmark report**](docs/perf/v1.0.9/README.md).
-
-<p align="center">
-  <img src="docs/perf/v1.0.9/bench-overview.png" alt="Ferrite v1.0.9 benchmark overview: 800 bots view 10 at 32.30 ms, 800 bots view 6 p99 32.79 ms, 1,000 bots at 1,169 MiB RAM and 85.9 chunks/s worldgen" width="100%">
-</p>
-
-- **High-view streaming is about 30% cheaper**: 800 bots at view 10 fell from `46.43` to **`32.30 ms`** (`p99 61.50 ms`, **▼ `-30.4%` / `-24.1%`**), 400 bots at view 10 to **`23.52 ms`** (**▼ `-30.7%`**), and 200 bots at view 16 to **`17.25 ms`** (**▼ `-31.6%`**). The v1.0.9 streamer inspects a bounded window of the spiral queue instead of all ~1,200 prefetched chunks per viewer per tick; view 2/6 runs stayed flat (`16.34 ms` at 800/view 6).
-- **400-bot tail improves**: superflat `p99 10.34 → 9.45 ms` (▼ `-8.6%`), fixture `18.82 → 15.60 ms` (▼ `-17.1%`), at `+5.3%` / `+8.7%` average and `+42` / `+97 MiB` RSS.
-- **1,000 bots at `9.04 ms` / `p99 27.93 ms`**: 1,000/1,000 walked. Peak RSS is **`1,169 MiB`**, `+246 MiB` over v1.0.6 because the locator keeps four receiver-sharded pair maps.
-- **600 bots regressed**: `5.66 → 6.83 ms` (`p99 19.86 → 25.39 ms`); a repeat measured `6.95 / 24.69 ms`. Reported as measured, not hidden.
-- **Worldgen & storage**: 12-thread Overworld **`85.9 ch/s`** (repeat `81.1`), Nether `191.6`, End `1,433.9`; Anvil 4-region parallel LZ4 **`64.99 ms`** (the v1.0.6 `34.12` did not reproduce; two runs measured `64.98`/`65.00`); `.fworld` v3 LZ4 full save **`55.60 ms`**; `SharedFrame` **`190–199×`** (`0.35–0.36 ms`).
-
-### Version-by-Version Performance (`v0.5.0 → v1.0.0 → v1.0.5 → v1.0.6 → v1.0.9`, historical)
-
-<p align="center">
-  <img src="docs/perf/v1.0.9/bench-version-delta.png" alt="Ferrite five-release progression v0.5.0 to v1.0.9: MSPT and throughput improvements" width="100%">
-</p>
-
-| Metric | `v0.5.0` | `v1.0.0` | `v1.0.5` | `v1.0.6` | **`v1.0.9`** | Total (`v0.5.0 → v1.0.9`) |
-|---|---:|---:|---:|---:|---:|---:|
-| **800-bot extreme · view 10** avg / `p99` | `58.50 / 105.59 ms` | `51.84 / 97.69 ms` | `47.62 / 79.24 ms` | `46.43 / 81.02 ms` | **`32.30 / 61.50 ms`** | **▼ `-44.8%` / `-41.8%`** |
-| **800-bot extreme · view 6** avg / `p99` | `22.15 / 57.39 ms` | `22.19 / 51.69 ms` | `16.87 / 40.60 ms` | `16.31 / 36.54 ms` | **`16.34 / 32.79 ms`** | **▼ `-26.2%` / `-42.9%`** |
-| **400-bot extreme · view 10** avg / `p99` | `38.48 / 76.29 ms` | `38.83 / 74.12 ms` | `35.13 / 63.19 ms` | `33.93 / 64.20 ms` | **`23.52 / 45.01 ms`** | **▼ `-38.9%` / `-41.0%`** |
-| **400-bot extreme · view 6** avg / `p99` | `14.21 / 42.18 ms` | `14.54 / 45.28 ms` | `11.35 / 32.28 ms` | `11.21 / 32.62 ms` | **`11.36 / 31.84 ms`** | **▼ `-20.1%` / `-24.5%`** |
-| **600-bot extreme · view 2** avg / `p99` | `7.60 / 26.82 ms` | `6.95 / 24.49 ms` | `6.28 / 21.67 ms` | `5.66 / 19.86 ms` | **`6.83 / 25.39 ms`** | **▼ `-10.1%` / `-5.3%`** |
-| **1,000-bot extreme · view 2** avg / RSS | `9.48 ms / 1,073 MiB` | `10.63 ms / 1,039 MiB` | `8.67 ms / 996 MiB` | `8.71 ms / 923 MiB` | **`9.04 ms / 1,169 MiB`** | **▼ `-4.7%`** / RSS `+96 MiB` |
-| **100-bot superflat** avg / `p99` | `0.69 / 1.72 ms` | `0.66 / 1.65 ms` | `0.63 / 1.29 ms` | `0.51 / 0.76 ms` | **`0.602 / 1.147 ms`** | **▼ `-12.8%` / `-33.3%`** |
-| **Anvil 4-region parallel (LZ4)** | `55.60 ms` | `54.82 ms` | `40.83 ms` | `34.12 ms` | **`64.99 ms`** | **▲ `+16.9%`** |
-
-<p align="center">
-  <img src="docs/perf/v1.0.9/bench-bots.png" alt="Ferrite v1.0.9 bot concurrency: average and p99 MSPT plus join latency at 100 and 400 bots" width="100%">
-</p>
-
-<p align="center">
-  <img src="docs/perf/v1.0.9/bench-worldgen.png" alt="Ferrite v1.0.9 pure-Rust worldgen scaling to 12 threads and per-dimension throughput" width="100%">
-</p>
-
-<details>
-<summary><b>Full v1.0.9 benchmark tables</b> — bot concurrency, storage, network fan-out, microbenchmarks</summary>
-
-<br>
-
-| Load | World | Join `p50` / `p99` | Avg MSPT | MSPT `p99` | Peak RSS |
-|---|---|---:|---:|---:|---:|
-| 100 bots | superflat | `3.69 / 6.70 ms` | **`0.602 ms`** | **`1.147 ms`** | **`132.4 MiB`** |
-| 100 bots | fixture | `3.92 / 6.89 ms` | **`1.873 ms`** | **`9.834 ms`** | **`207.8 MiB`** |
-| 400 bots | superflat | `3.96 / 53.87 ms` | **`2.064 ms`** | **`9.446 ms`** | **`330.3 MiB`** |
-| 400 bots | fixture | `4.22 / 50.56 ms` | **`4.924 ms`** | **`15.597 ms`** | **`514.5 MiB`** |
-
-| Subsystem / Microbenchmark | `v1.0.9` Result |
-|---|---:|
-| `.fworld` v3 LZ4 full save / incremental (4 ch) / cold load | **`55.60 ms`** / `1.32 ms` / `0.20 ms` |
-| `.fworld` v3 Zlib full save / incremental (4 ch) / cold load | `47.42 ms` / `2.31 ms` / **`0.24 ms`** |
-| Anvil 4-region parallel LZ4 / Zlib (64 ch) | **`64.99 ms`** / `62.93 ms` |
-| 200-player chunk fan-out (`SharedFrame`) | `68.67–69.73 ms` → **`0.35–0.36 ms`** (**`190–199×`**) |
-| Status listener, sequential / pipelined | `7,930.2` / `10,917.8 req/s` |
-
-<sub>Storage rows are two-run medians; the two raw runs differ by up to 50% on `.fworld` Zlib. Full report: [v1.0.9 report](docs/perf/v1.0.9/README.md) · prior releases: [v1.0.6](docs/perf/v1.0.6/README.md) · [v1.0.5](docs/perf/v1.0.5/README.md) · [v1.0.4](docs/perf/v1.0.4/README.md) · [v1.0.1](docs/perf/v1.0.1/README.md) · [v1.0.0](docs/perf/v1.0.0/README.md) · [v0.5.0](docs/perf/2026-12-06/README.md).</sub>
-
-</details>
-
-### Extreme load (`v1.0.9`, historical)
-
-Stressed up to **1,000 walking bots**, server view distances `2–16` (`BOTS_SERVER_VIEW`), and a
-1 ms-stagger **800-bot join storm**. Full 15-scenario matrix and raw logs:
-[**v1.0.9 extreme-load report**](docs/perf/v1.0.9-extreme/README.md).
-
-<p align="center">
-  <img src="docs/perf/v1.0.9-extreme/extreme-scaling.png" alt="Ferrite v1.0.9 extreme load: scaling from 100 to 1,000 walking bots at view 2" width="100%">
-</p>
-
-<p align="center">
-  <img src="docs/perf/v1.0.9-extreme/extreme-views.png" alt="Ferrite v1.0.9 view-distance scaling (view 2 to 16) and send-queue-bytes slow-client protection" width="100%">
-</p>
-
-<p align="center">
-  <img src="docs/perf/v1.0.9-extreme/extreme-joins.png" alt="Ferrite v1.0.9 join storm and idle baseline at 800 and 1,000 bots" width="100%">
-</p>
-
-> [!TIP]
-> **Tuning for high view distances:** At `view 6` with 800 bots, raising `network.send-queue-bytes`
-> to `16–32 MiB` keeps `800/800` connected at **`16.34 ms`** average MSPT (`p99 32.79 ms`), and
-> `800 bots · view 10` runs at **`32.30 ms`** (sub-50 ms / 20 TPS). At `view 10` with 400 bots the
-> tick is **`23.52 ms`**; the default 2 MiB budget at 800/view 6 keeps `p99` low but deliberately
-> disconnects slow clients (163/800 survived).
-
-<details>
-<summary><b>Extreme-load run matrix (<code>v0.5.0 → v1.0.0 → v1.0.5 → v1.0.6 → v1.0.9</code>)</b> — 1,000 bots, view 6–16, join storm, idle</summary>
-
-<br>
-
-| Scenario | `v0.5.0` Avg | `v1.0.0` Avg | `v1.0.5` Avg / `p99` | `v1.0.6` Avg / `p99` | **`v1.0.9` Avg / `p99`** | Total (`v0.5.0 → v1.0.9`) | Peak RSS | Outcome |
-|---|---:|---:|---:|---:|---:|---:|---:|---|
-| **600 bots · view 2** | `7.60 ms` | `6.95 ms` | `6.28 / 21.67 ms` | `5.66 / 19.86 ms` | **`6.83 / 25.39 ms`** | **▼ `-10.1%`** | **`612 MiB`** | 600/600 walked |
-| **800 bots · view 2** | `9.29 ms` | `7.71 ms` | `7.39 / 22.84 ms` | `7.67 / 26.78 ms` | **`7.44 / 25.10 ms`** | **▼ `-19.8%`** | **`1055 MiB`** | 800/800 walked |
-| **1,000 bots · view 2** | `9.48 ms` | `10.63 ms` | `8.67 / 27.00 ms` | `8.71 / 28.78 ms` | **`9.04 / 27.93 ms`** | **▼ `-4.6%`** | **`1169 MiB`** | 1000/1000 walked |
-| **800 bots · view 10** | `58.50 ms` | `51.84 ms` | `47.62 / 79.24 ms` | `46.43 / 81.02 ms` | **`32.30 / 61.50 ms`** | **▼ `-44.8%`** | **`1165 MiB`** | 800/800 walked |
-| **400 bots · view 10** | `38.48 ms` | `38.83 ms` | `35.13 / 63.19 ms` | `33.93 / 64.20 ms` | **`23.52 / 45.01 ms`** | **▼ `-38.9%`** | **`717 MiB`** | 400/400 walked |
-| **200 bots · view 16** | `27.66 ms` | `25.36 ms` | `25.22 / 46.73 ms` | `25.23 / 44.70 ms` | **`17.25 / 37.68 ms`** | **▼ `-37.6%`** | **`534 MiB`** | 200/200 walked |
-| **400 bots · view 6 · 16 MiB** | `14.21 ms` | `14.54 ms` | `11.35 / 32.28 ms` | `11.21 / 32.62 ms` | **`11.36 / 31.84 ms`** | **▼ `-20.0%`** | **`630 MiB`** | 400/400 walked |
-| **800 bots · view 6 · 16 MiB** | `22.15 ms` | `22.19 ms` | `16.87 / 40.60 ms` | `16.31 / 36.54 ms` | **`16.34 / 32.79 ms`** | **▼ `-26.2%`** | **`1003 MiB`** | 800/800 walked |
-| **800 bots · 1 ms join storm** | `8.37 ms` | `8.82 ms` | `7.36 / 28.15 ms` | `7.65 / 26.95 ms` | **`8.28 / 28.29 ms`** | **▼ `-1.1%`** | **`851 MiB`** | 800/800 walked |
-| **800 bots · idle** | `4.95 ms` | `4.49 ms` | `3.43 / 17.79 ms` | `3.68 / 18.70 ms` | **`3.94 / 17.32 ms`** | **▼ `-20.4%`** | **`433 MiB`** | 800/800 walked |
-
-<sub>Bots execute in-process on the same 12 vCPUs, so CPU and RSS include both server and clients. Each run performs a 30-second walk after the final join.</sub>
-
-</details>
-
-### Locator bar at scale (`2026-12-07`)
-
-The locator bar's `O(players²)` sync left the coordinator's critical path in `bd3443d8`: per-pair
-state is sharded by receiver and synced in parallel below 512 players, frames are batched per
-viewer, and 256–512-player servers sample the bar at 10 Hz. In paired 400-bot superflat runs the
-tick `p99` fell from `11.79` to `9.06 ms` and the locator's share of CPU from `21.4%` to `14.2%`;
-average MSPT stayed flat and RSS grew about `47 MiB`, with a persistent shard pool as the
-follow-up. 800 bots stayed inside the run-to-run spread. Method, raw logs and caveats:
-[**2026-12-07 locator A/B report**](docs/perf/2026-12-07/README.md).
-
----
+Raw logs, `metrics.json`, per-stage tick self time and the reproduce commands: [`docs/perf/v1.1.1/README.md`](docs/perf/v1.1.1/README.md).
 
 ## The Windows App
 
