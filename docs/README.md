@@ -8,7 +8,7 @@ Current as of **2026-12-05 (`v0.5.0` pre-release)**.
 |---|---|
 | [`release-notes-v0.5.0.md`](release-notes-v0.5.0.md) | 0.5.0 pre-release notes: worldgen parity, vanilla gameplay, simulation distance, plugins, performance, limitations and packages. |
 | [`release-notes-v1.0.md`](release-notes-v1.0.md) | Historical 1.0.0 notes: warm join, pipelined status replies and the first official packages. |
-| [`../README.md`](../README.md) · [`../README.ko.md`](../README.ko.md) | v0.5.0 README: benchmark charts (2026-12-05 rerun), worldgen parity, architecture, quick start and crate map. |
+| [`../README.md`](../README.md) · [`../README.ko.md`](../README.ko.md) | Current README: benchmark charts (v1.0.9 rerun), worldgen parity, architecture, quick start and crate map. |
 | [`BACKLOG.md`](BACKLOG.md) | The single open work queue. |
 | [`COMMANDS-STATUS.md`](COMMANDS-STATUS.md) | Command-tree parity and remaining command blockers. |
 
@@ -16,6 +16,7 @@ Current as of **2026-12-05 (`v0.5.0` pre-release)**.
 
 | Document | What it covers |
 |---|---|
+| [`perf/v1.0.9/README.md`](perf/v1.0.9/README.md) · [`perf/v1.0.9-extreme/README.md`](perf/v1.0.9-extreme/README.md) | v1.0.9 full rerun: 5-release progression, bots, worldgen, storage, and the 100–1,000-bot extreme matrix with raw logs. |
 | [`perf/2026-12-02/README.md`](perf/2026-12-02/README.md) | 1.0.0 benchmark rerun: bots, worldgen scaling, storage, hot paths, status and criterion (commit `076d766b`). |
 | [`perf/2026-12-05/README.md`](perf/2026-12-05/README.md) | 0.5.0 full rerun: bots, worldgen, storage, hot paths, status and criterion, plus the memoised worldgen data parse (96.6 s → 5.4 s). |
 | [`perf/2026-11-28/800-bots.md`](perf/2026-11-28/800-bots.md) | 800-bot regression repair and per-stage breakdown. |

@@ -1,12 +1,18 @@
 # Performance baseline (2026-11-11, base `6aca3fc`)
 
+> **Latest full rerun: [`v1.0.9/README.md`](v1.0.9/README.md) and [`v1.0.9-extreme/README.md`](v1.0.9-extreme/README.md).**
+> All bots, worldgen, storage and status harnesses were rerun on `v1.0.9`; the 15-scenario extreme
+> matrix covers 100–1,000 bots at view 2/6/10/16. High-view streaming fell about 30% (800 bots
+> view 10: `46.43 → 32.30 ms`), 600-bot view 2 regressed (`5.66 → 6.83 ms`), and peak RSS rose
+> `+246 MiB` at 1,000 bots. Raw logs and the run-to-run repeats are committed next to the reports.
+>
 > **Locator-bar sharding A/B: [`2026-12-07/README.md`](2026-12-07/README.md).** Paired 400/800-bot
 > superflat runs of `bd3443d8` against `v1.0.9` on a loaded host: the 400-bot tick `p99` and the
 > locator's CPU share drop (`11.79 → 9.06 ms`, `21.4% → 14.2%`) while the average stays flat and
 > RSS grows about `47 MiB`; the 800-bot numbers stay inside their spread. Raw logs are committed
 > next to the report.
 >
-> **Extreme-load follow-up: [`2026-12-06-extreme/README.md`](2026-12-06-extreme/README.md).**
+> **Earlier extreme-load follow-up: [`2026-12-06-extreme/README.md`](2026-12-06-extreme/README.md).**
 > 100–1,000 bots, server view 2/6/10/16, join storms and `/forceload`; the harness now sets
 > `BOTS_SERVER_VIEW` explicitly. 1,000/1,000 joined and walked at view 2, while 800 bots at
 > view 10 averaged `58.50 ms` (`p99 105.55 ms`, 16.2 TPS).

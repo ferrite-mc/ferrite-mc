@@ -1,0 +1,3232 @@
+
+thread 'tokio-rt-worker' (719497) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+thread 'tokio-rt-worker' (719496) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719499) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 11, 12, 46, 46, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719496) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719497) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 11, 71, 1, 1, 1, 1, 1, 1, 1, 1, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719499) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719494) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719498) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719497) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719500) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719498) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [134, 1, 134, 104, 1, 134, 1, 134, 1, 134, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719493) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719494) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719500) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719499) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719499) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719499) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 11, 12, 46, 46, 46, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719499) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719498) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [54, 85, 1, 134, 54, 85, 1, 134, 55, 85, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719494) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719497) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719496) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719494) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719498) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719498) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 11, 12, 46, 46, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719490) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719492) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719500) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719498) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719498) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719492) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719489) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719496) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719489) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719490) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [1, 134, 1, 134, 104, 1, 134, 1, 134, 1, 134, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719490) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719499) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719489) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719492) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719497) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719497) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719489) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719498) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719498) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719498) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719489) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719500) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719494) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719489) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719492) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719489) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719493) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719492) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719489) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719489) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719489) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719500) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [134, 1, 134, 104, 1, 134, 1, 134, 1, 134, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719499) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719500) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719495) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719495) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719491) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719491) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719495) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719495) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719500) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719493) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719494) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719493) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719500) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 11, 12, 46, 46, 46, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719494) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719489) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719494) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719494) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719496) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719497) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719496) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719493) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719497) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719490) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719500) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [1, 134, 1, 134, 54, 1, 134, 54, 1, 134, 54, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719495) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719492) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719500) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719493) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 46, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719495) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719495) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719493) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719497) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719492) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [134, 104, 1, 134, 54, 1, 134, 54, 1, 134, 54, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719498) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719492) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719497) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719491) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719493) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719491) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719492) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719491) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719491) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719499) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [103, 54, 1, 134, 104, 1, 134, 1, 134, 1, 134, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719500) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719497) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719500) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719499) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719491) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719500) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719500) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719489) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [134, 1, 134, 104, 1, 134, 1, 134, 1, 134, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719497) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719497) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719499) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719496) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 46, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719499) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719493) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719499) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719493) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719491) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719495) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719495) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719490) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719495) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719491) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719495) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719493) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [134, 1, 134, 104, 1, 134, 1, 134, 1, 134, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719496) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719497) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 11, 12, 46, 46, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719492) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719490) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719490) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719498) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719497) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719494) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [1, 101, 54, 8, 8, 8, 8, 8, 8, 8, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719498) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [134, 1, 134, 104, 1, 134, 1, 134, 1, 134, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719496) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719499) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719496) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719495) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719495) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719496) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719498) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719496) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719495) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719496) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [1, 134, 54, 1, 134, 55, 85, 1, 134, 54, 85, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719500) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719493) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719500) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719495) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719495) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719500) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719489) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719493) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719496) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [1, 134, 1, 134, 104, 1, 134, 1, 134, 1, 134, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719489) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719496) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719492) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719496) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719489) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719492) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 46, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719491) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719496) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719497) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719490) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719497) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719499) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719498) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 11, 12, 46, 46, 46, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719489) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719490) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 11, 71, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719490) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [1, 134, 54, 1, 134, 54, 85, 1, 134, 54, 85, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719500) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719499) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719495) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719489) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719494) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719493) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719490) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [1, 1, 1, 1, 1, 1, 1, 1, 136, 77, 75, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719492) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [134, 104, 54, 1, 134, 104, 54, 1, 134, 104, 54, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719496) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719494) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719489) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719498) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719500) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719489) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 46, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719490) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719498) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719495) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719496) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719495) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719497) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719490) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 46, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719490) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719490) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719491) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [54, 85, 1, 134, 54, 85, 1, 134, 104, 54, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719495) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719499) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 11, 12, 46, 46, 46, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719497) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719499) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719497) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719495) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719491) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [134, 104, 1, 134, 104, 1, 134, 1, 134, 1, 134, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719495) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719489) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719496) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719496) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719495) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719492) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719499) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [134, 104, 1, 134, 1, 134, 1, 134, 12, 46, 46, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719490) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719490) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719491) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719498) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719490) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 11, 12, 46, 46, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719490) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719492) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719497) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [134, 54, 1, 134, 55, 85, 1, 134, 55, 85, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719494) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719497) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719497) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719492) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719500) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719491) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719499) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719491) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719490) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719491) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 46, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719490) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719493) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [1, 101, 1, 101, 54, 1, 101, 54, 1, 101, 54, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719492) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719491) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719492) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719489) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719491) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719497) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 46, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719497) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719499) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [1, 1, 1, 1, 1, 1, 1, 136, 77, 75, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719489) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719494) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 46, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719498) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719494) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719496) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 46, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719496) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719498) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719500) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719489) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719495) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 11, 12, 46, 46, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719490) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719495) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 11, 12, 46, 46, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719494) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719496) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [1, 1, 1, 1, 1, 1, 1, 136, 77, 75, 133, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719497) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719492) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719494) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719495) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719495) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719495) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719498) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719492) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 46, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719497) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719499) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [141, 141, 141, 141, 141, 141, 141, 141, 141, 141, 141, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719490) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719492) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719490) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719500) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719495) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719498) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719498) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719500) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719500) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719490) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719499) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [1, 134, 104, 1, 134, 1, 134, 1, 134, 1, 134, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719498) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719489) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719498) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719498) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719498) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719489) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719498) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719500) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719500) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719489) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719500) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719493) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719490) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719490) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719490) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719497) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719495) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719491) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719498) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719489) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719491) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 11, 12, 46, 46, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719494) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 71, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719494) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719495) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719494) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719494) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719499) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719499) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 11, 12, 46, 46, 46, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719498) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 11, 12, 46, 46, 46, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719491) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719491) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719495) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719490) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719491) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719493) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719493) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719491) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719494) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719499) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 46, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719490) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719494) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719493) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719491) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719496) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [1, 134, 1, 134, 1, 134, 1, 134, 1, 134, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719499) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719496) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 11, 12, 46, 46, 46, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719499) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719491) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719499) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 11, 12, 46, 46, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719493) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719493) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719496) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 11, 12, 46, 46, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719500) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719491) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719496) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719491) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719491) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 46, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719493) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719495) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719491) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 11, 12, 46, 46, 46, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719490) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719490) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719491) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719493) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719490) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719491) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719491) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719491) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719491) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719497) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719491) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719491) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719491) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719491) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719489) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719498) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719490) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719490) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719500) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719489) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719489) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719489) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [1, 134, 1, 134, 1, 134, 1, 134, 12, 46, 46, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719498) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719489) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719494) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719494) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719494) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719494) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719494) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719497) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [1, 1, 1, 1, 1, 1, 1, 133, 136, 77, 75, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719490) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719495) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719500) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719490) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719500) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719500) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719497) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719497) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719497) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719493) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 46, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719490) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719492) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719496) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 46, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719493) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719492) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719489) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [101, 1, 134, 1, 134, 1, 134, 1, 134, 1, 134, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719495) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719495) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719492) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719496) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719496) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719496) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719492) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719495) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719500) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [1, 134, 1, 134, 104, 1, 134, 1, 134, 1, 134, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719499) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719494) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719497) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719492) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719492) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719497) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719494) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719494) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719494) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719490) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [134, 1, 134, 1, 134, 1, 101, 1, 134, 104, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719491) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719494) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719494) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719490) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719492) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719496) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719496) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719493) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719493) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719499) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719500) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719500) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719489) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [1, 101, 1, 101, 1, 101, 1, 101, 1, 101, 8, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719489) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719492) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 11, 12, 46, 46, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719494) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719494) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719493) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719494) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719494) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 11, 12, 46, 46, 46, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719497) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719489) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719490) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719497) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719497) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719497) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719490) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719493) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719496) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719490) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719497) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719497) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719500) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719490) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 46, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719491) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719490) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719489) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719500) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719490) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719490) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719492) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719496) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719491) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719498) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719498) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719494) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719494) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719495) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719495) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719491) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719491) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719498) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719491) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719500) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719495) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719498) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719493) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719491) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719498) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719497) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719489) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719489) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719493) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719497) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 46, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719497) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 46, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719490) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719495) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 46, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719490) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719495) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719490) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719497) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719496) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719493) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719493) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719500) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719493) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719492) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719500) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719492) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719492) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719500) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719492) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719498) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719497) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719498) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719499) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719500) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719493) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719499) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719495) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719495) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719495) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719499) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719492) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719497) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719496) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719497) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719491) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719494) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719496) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719496) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719497) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719494) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719493) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719499) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719498) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719494) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719490) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719494) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719490) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719499) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719494) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719490) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719489) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719491) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719489) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719489) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719490) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 11, 12, 46, 46, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719490) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719500) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719498) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719493) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719500) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719494) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719493) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719493) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719496) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 46, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719493) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719493) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719493) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719496) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719495) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719491) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719500) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719495) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719492) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719500) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719498) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [134, 103, 54, 1, 134, 1, 134, 104, 1, 134, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719498) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 11, 12, 46, 46, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719497) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719493) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719492) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719489) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 11, 12, 46, 46, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719499) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719493) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719498) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719494) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719495) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719492) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719495) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719493) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719498) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [1, 1, 1, 1, 1, 1, 1, 1, 1, 133, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719491) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719489) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719500) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719497) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719496) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719497) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719497) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719494) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719494) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719489) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719498) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719497) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719498) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719489) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719497) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719497) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719499) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719495) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719494) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719496) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719496) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719498) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719496) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719498) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719496) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719496) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719498) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719500) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719498) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719498) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719493) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719498) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719500) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719492) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 11, 12, 46, 46, 46, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719500) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719499) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 11, 71, 71, 124, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719497) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719489) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 46, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719496) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719497) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719497) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719490) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 11, 12, 46, 46, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719489) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719495) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 11, 71, 71, 124, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719490) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [134, 1, 134, 104, 1, 134, 54, 1, 134, 103, 54, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719489) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719497) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719497) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 11, 12, 46, 46, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719489) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 11, 12, 46, 46, 46, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719493) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719496) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [1, 134, 1, 134, 1, 134, 1, 134, 1, 134, 54, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719494) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719494) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719499) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719495) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719490) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719498) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719491) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719497) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719491) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719492) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719492) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719491) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719497) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719497) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719498) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 11, 71, 71, 124, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719492) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719493) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719490) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719500) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719500) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719500) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719490) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719493) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719493) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719495) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719493) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719493) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719495) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 46, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719489) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719493) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [1, 134, 1, 134, 1, 134, 1, 134, 1, 134, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719498) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719491) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719499) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719491) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719499) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719498) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719490) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 11, 12, 32]
+  left: 0
+ right: 0
+fixture join phase: region ticks=140, p50=10.422 ms, p90=22.054 ms, p99=26.710 ms, max=28.84 ms
+fixture join phase duration: 4.01 s, 199.6 joins/s
+
+thread 'tokio-rt-worker' (719498) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719500) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [54, 54, 54, 54, 54, 54, 54, 54, 54, 54, 12, 32]
+  left: 0
+ right: 0
+
+thread 'tokio-rt-worker' (719494) panicked at crates/ferrite-bench/src/harness.rs:82:17:
+assertion `left != right` failed: server closed the connection; last packet ids [46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 32]
+  left: 0
+ right: 0
+fixture workload: bots=800, joined=800/800, walked_to_deadline=163/800, host_cpus=12, process_threads=89, walk_s=30, stagger_ms=5, server_view=6, client_view=6, still=false, send_queue_mb=2.0, elapsed_s=34.0
+fixture bot join time: n=800, p50=3.983 ms, p90=5.522 ms, p99=7.470 ms, max=11.174 ms
+fixture mspt distribution: n=600, p50=5.568, p90=8.709, p99=12.307, max=29.692
+fixture throughput: 534.1 MiB received by the bots in 34.0 s = 15.72 MiB/s total, 20.1 KiB/s per bot
+fixture keepalive rtt (smoothed per player, server-measured): n=164, p50=0.000 ms, p90=1.000 ms, p99=4.000 ms, max=1011.000 ms
+fixture runtime timer lateness, idle: n=5876, p50=1.069 ms, p90=1.103 ms, p99=1.510 ms, max=1.983 ms
+fixture runtime timer lateness, join storm: n=7746, p50=1.049 ms, p90=1.726 ms, p99=2.366 ms, max=3.474 ms
+fixture runtime timer lateness, walk: n=56968, p50=1.123 ms, p90=1.391 ms, p99=2.542 ms, max=6.141 ms
+fixture /list round trip, idle: n=3, p50=4.083 ms, p90=4.083 ms, p99=4.083 ms, max=4.102 ms
+fixture /list round trip, join storm: n=4, p50=3.380 ms, p90=3.949 ms, p99=3.949 ms, max=4.024 ms
+fixture /list round trip, walk: n=27, p50=3.465 ms, p90=3.979 ms, p99=5.091 ms, max=5.804 ms
+fixture: bots=800, avg_mspt=5.977, p99_mspt=12.307, rss_mb=315.4, cpu_percent=130.2, samples=600, cache_hit_rate=99.8%, encodes=4245, lookups=269712
+  coordinator events: runs=26324, total=257 ms (0.8% of the run), mean=0.0098 ms, p99=0.239 ms, max=3.93 ms
+  coordinator signals: runs=31408, total=641 ms (1.9% of the run), mean=0.0204 ms, p99=0.485 ms, max=3.31 ms
+  coordinator clock: runs=740, total=232 ms (0.7% of the run), mean=0.3129 ms, p99=4.608 ms, max=7.52 ms
+  coordinator   head (before game.tick): runs=740, total=3 ms (0.0% of the run), mean=0.0047 ms, p99=0.007 ms, max=0.02 ms
+  coordinator   locator: runs=740, total=47 ms (0.1% of the run), mean=0.0630 ms, p99=0.111 ms, max=5.06 ms
+  coordinator   advancements: runs=740, total=12 ms (0.0% of the run), mean=0.0167 ms, p99=0.103 ms, max=0.78 ms
+  coordinator   recipes: runs=740, total=3 ms (0.0% of the run), mean=0.0044 ms, p99=0.041 ms, max=0.09 ms
+  coordinator   scan: runs=740, total=35 ms (0.1% of the run), mean=0.0478 ms, p99=0.281 ms, max=7.37 ms
+  coordinator   ride: runs=740, total=1 ms (0.0% of the run), mean=0.0008 ms, p99=0.001 ms, max=0.01 ms
+  coordinator   rest: runs=740, total=0 ms (0.0% of the run), mean=0.0006 ms, p99=0.002 ms, max=0.01 ms
+Timings for all regions (tick 50.00 ms, 5487.424 ms scoped)
+region-tick                               4656.639 ms 9313.3% of tick      740 calls   167.070 ms self
+  region-tick/entities                      1501.513 ms 3003.0% of tick      740 calls  1501.513 ms self
+  region-tick/track-entities                 772.128 ms 1544.3% of tick      740 calls   772.128 ms self
+  region-tick/gravity-redstone               703.727 ms 1407.5% of tick      740 calls   703.727 ms self
+  region-tick/buttons-and-block-updates      554.626 ms 1109.3% of tick      740 calls   554.626 ms self
+  region-tick/players                        485.463 ms 970.9% of tick      740 calls   199.304 ms self
+    region-tick/players/chunk-stream           231.358 ms 462.7% of tick    96291 calls   231.358 ms self
+    region-tick/players/player-update           54.801 ms 109.6% of tick    99409 calls    54.801 ms self
+  region-tick/finish                         423.553 ms 847.1% of tick      740 calls   423.553 ms self
+  region-tick/containers                      43.231 ms  86.5% of tick      740 calls    43.231 ms self
+  region-tick/vaults                           3.722 ms   7.4% of tick      740 calls     3.722 ms self
+  region-tick/hoppers                          0.845 ms   1.7% of tick      740 calls     0.845 ms self
+  region-tick/fire                             0.562 ms   1.1% of tick      740 calls     0.562 ms self
+  region-tick/explosions                       0.200 ms   0.4% of tick      740 calls     0.200 ms self
+region-random                              370.591 ms 741.2% of tick      740 calls   370.591 ms self
+global-tick                                351.913 ms 703.8% of tick      740 calls     0.771 ms self
+  global-tick/entity-tracking                351.141 ms 702.3% of tick      740 calls   351.141 ms self
+region-fluids                              108.282 ms 216.6% of tick      740 calls     7.710 ms self
+  region-fluids/advance                       98.860 ms 197.7% of tick      740 calls    98.860 ms self
+  region-fluids/updates                        1.712 ms   3.4% of tick      740 calls     1.712 ms self
+
