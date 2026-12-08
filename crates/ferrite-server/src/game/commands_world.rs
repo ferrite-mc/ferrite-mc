@@ -1535,7 +1535,7 @@ mod tests {
                 uuid::Uuid::from_u128(1),
                 (
                     super::super::WorldId::Vanilla(super::super::Dimension::Overworld),
-                    [(0, 0)].into(),
+                    std::sync::Arc::new([(0, 0)].into_iter().collect()),
                     overworld,
                 ),
             );
@@ -1543,7 +1543,7 @@ mod tests {
                 uuid::Uuid::from_u128(2),
                 (
                     super::super::WorldId::Vanilla(super::super::Dimension::Nether),
-                    [(0, 0)].into(),
+                    std::sync::Arc::new([(0, 0)].into_iter().collect()),
                     nether,
                 ),
             );

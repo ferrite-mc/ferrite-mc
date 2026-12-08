@@ -264,11 +264,11 @@ struct TickInput {
     /// Maps stable player `slot` -> index into `players` (`u32::MAX` if not present).
     slot_to_ti: Vec<u32>,
     /// Observers whose pose or world changed since the previous pass; only they need a full
-    /// candidate scan. Other observers only inspect [`Self::moved_targets`].
+    /// candidate scan. Other observers only inspect moved targets in their cell neighbourhood.
     observer_dirty: Vec<bool>,
-    /// Target slots whose pose or world changed. A static observer only has to reconsider
-    /// these targets, not its entire 3x3 grid neighbourhood.
-    moved_targets: Vec<usize>,
+    /// Whether any target moved this tick. A static observer with no movement anywhere has
+    /// nothing to add, remove, or re-send and can skip its tracking pass entirely.
+    moved_any: bool,
     /// Viewer/target pairs hidden via Bukkit `hidePlayer`.
     hidden: std::collections::HashSet<(Uuid, Uuid)>,
     /// The player count changed, so the old visible maps cannot be updated incrementally.
@@ -539,7 +539,7 @@ fn run_tracking_chunk(
         let observer_index = first + offset;
         let observer = &input.players[observer_index];
         let observer_dirty = full_scan || input.observer_dirty[observer_index];
-        if !observer_dirty && input.moved_targets.is_empty() {
+        if !observer_dirty && !input.moved_any {
             continue;
         }
         scratch.removed_ids.clear();
@@ -557,16 +557,43 @@ fn run_tracking_chunk(
         let obs_z = observer.pos[2];
 
         if !observer_dirty {
-            // Static observer: only targets that moved this tick can enter, leave, or move.
+            // Static observer: only moved targets in the 3x3 cell neighbourhood can enter,
+            // leave, or move. Scanning every moving player made each observer check all
+            // movers, which is O(players) and reached ~1M distance tests per tick at 1,000
+            // bots. The cell neighbourhood is normally ~100 entries.
+            let cell_key = cell_of(observer);
+            if scratch.last_cell != Some(cell_key) {
+                scratch.last_cell = Some(cell_key);
+                scratch.cell_near.clear();
+                let (world_id, cx, cz) = cell_key;
+                for dx in -1..=1 {
+                    for dz in -1..=1 {
+                        if let Some(near) = input.grid.get(&(world_id, cx + dx, cz + dz)) {
+                            scratch.cell_near.extend_from_slice(near);
+                        }
+                    }
+                }
+            }
             let reserve_hint = if shared_encoder.is_some() && seen.len() >= 8 {
-                seen.len().min(input.moved_targets.len()) * 18
+                seen.len().min(scratch.cell_near.len()) * 18
             } else {
                 0
             };
-            for &ti in &input.moved_targets {
-                if observer_index == ti {
+            let epoch = scratch.in_range_epoch.wrapping_add(1);
+            if epoch == 0 {
+                scratch.in_range_stamp.fill(0);
+            }
+            scratch.in_range_epoch = if epoch == 0 { 1 } else { epoch };
+            let epoch = scratch.in_range_epoch;
+            if scratch.in_range_stamp.len() < n_players {
+                scratch.in_range_stamp.resize(n_players, 0);
+            }
+            let stamps = &mut scratch.in_range_stamp;
+            for &ti in &scratch.cell_near {
+                if observer_index == ti || !input.observer_dirty[ti] {
                     continue;
                 }
+                stamps[ti] = epoch;
                 let target = &input.players[ti];
                 let hidden = has_hidden && input.hidden.contains(&(obs_uuid, target.uuid));
                 let inside = !hidden && obs_world == target.world_id && {
@@ -606,6 +633,49 @@ fn run_tracking_chunk(
                         observer_outbound,
                     );
                     seen.insert(target_slot);
+                }
+            }
+            // A moved target that left the 3x3 neighbourhood is still in `seen` but absent
+            // from `cell_near`; remove it (or send its move if it is still in range).
+            for (w_idx, word) in seen.words.iter_mut().enumerate() {
+                let mut bits = *word;
+                while bits != 0 {
+                    let tz = bits.trailing_zeros() as usize;
+                    bits &= bits - 1;
+                    let slot = (w_idx << 6) | tz;
+                    let ti = input.slot_to_ti.get(slot).copied().unwrap_or(u32::MAX);
+                    if ti == u32::MAX || stamps[ti as usize] == epoch {
+                        continue;
+                    }
+                    let ti = ti as usize;
+                    if !input.observer_dirty[ti] {
+                        continue;
+                    }
+                    stamps[ti] = epoch;
+                    let target = &input.players[ti];
+                    let hidden = has_hidden && input.hidden.contains(&(obs_uuid, target.uuid));
+                    let inside = !hidden && obs_world == target.world_id && {
+                        let dx = obs_x - target.pos[0];
+                        let dy = obs_y - target.pos[1];
+                        let dz = obs_z - target.pos[2];
+                        dx * dx + dy * dy + dz * dz <= 48.0 * 48.0
+                    };
+                    if inside {
+                        emit_move(
+                            input,
+                            has_framed,
+                            ti,
+                            reserve_hint,
+                            &mut run_start,
+                            &mut run_end,
+                            &mut framed_buf,
+                            observer_outbound,
+                        );
+                    } else {
+                        *word &= !(1u64 << tz);
+                        seen.count -= 1;
+                        scratch.removed_ids.push(VarInt(target.entity));
+                    }
                 }
             }
             flush_framed_run(
@@ -1513,9 +1583,10 @@ impl GlobalRegion {
                 input.hidden.extend(self.hidden.iter().copied());
             }
             self.hidden_dirty = false;
-            input.observer_dirty.clear();
+            // Every index is assigned in the loop below, so only the length has to be right;
+            // clearing first made this a second full pass over the dirty flags each tick.
             input.observer_dirty.resize(input.players.len(), false);
-            input.moved_targets.clear();
+            input.moved_any = false;
             input.framed_moves_buf.clear();
             input.framed_moves.clear();
             let enc = self.shared_encoder.as_deref();
@@ -1540,7 +1611,7 @@ impl GlobalRegion {
                 let changed = input.full_scan || prev.is_none_or(|last| *last != cur_tracked);
                 input.observer_dirty[i] = changed;
                 if changed {
-                    input.moved_targets.push(i);
+                    input.moved_any = true;
                     if let Some(last) = prev
                         && last.pose != cur_tracked.pose
                     {

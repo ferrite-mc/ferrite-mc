@@ -10,15 +10,22 @@
   const series = { tps: [], avg: [], p95: [], p99: [], rx: [], tx: [], cps: [], gen: [] };
   let prev = null;
 
-  const push = (arr, v) => { arr.push(v); if (arr.length > HISTORY) arr.shift(); };
+  const push = (arr, v) => {
+    const n = Number(v);
+    if (!Number.isFinite(n)) return;
+    arr.push(n);
+    if (arr.length > HISTORY) arr.shift();
+  };
   const css = (name, fallback) =>
     getComputedStyle(document.body).getPropertyValue(name).trim() || fallback;
 
   function fmtBytes(n) {
     const u = ['B', 'KB', 'MB', 'GB', 'TB'];
+    let value = Number(n);
+    if (!Number.isFinite(value) || value < 0) value = 0;
     let i = 0;
-    while (n >= 1024 && i < u.length - 1) { n /= 1024; i += 1; }
-    return `${n.toFixed(i === 0 ? 0 : 1)} ${u[i]}`;
+    while (value >= 1024 && i < u.length - 1) { value /= 1024; i += 1; }
+    return `${value.toFixed(i === 0 ? 0 : 1)} ${u[i]}`;
   }
 
   function fmtDuration(sec) {
@@ -58,7 +65,13 @@
     if (!canvas) return;
     const dpr = window.devicePixelRatio || 1;
     const w = canvas.clientWidth || 560, h = canvas.clientHeight || 170;
-    if (canvas.width !== Math.round(w * dpr)) { canvas.width = Math.round(w * dpr); canvas.height = Math.round(h * dpr); }
+    const pixelWidth = Math.round(w * dpr), pixelHeight = Math.round(h * dpr);
+    // A height-only resize (dock/window layout change) used to keep the old backing
+    // store and stretch the chart vertically.
+    if (canvas.width !== pixelWidth || canvas.height !== pixelHeight) {
+      canvas.width = pixelWidth;
+      canvas.height = pixelHeight;
+    }
     const g = canvas.getContext('2d');
     g.setTransform(dpr, 0, 0, dpr, 0, 0);
     g.clearRect(0, 0, w, h);
@@ -153,6 +166,12 @@
   }
 
   listen('server-dashboard', (e) => onDashboard(e.payload)).catch(() => {});
+  window.addEventListener('ferrite-server', (e) => {
+    if (e.detail !== 'started' && e.detail !== 'stopped') return;
+    for (const key of Object.keys(series)) series[key].length = 0;
+    prev = null;
+    render();
+  });
   window.addEventListener('ferrite-view', (e) => { if (e.detail === 'dashboard') requestAnimationFrame(render); });
   window.addEventListener('resize', () => { if (document.body.dataset.view === 'dashboard') render(); });
 

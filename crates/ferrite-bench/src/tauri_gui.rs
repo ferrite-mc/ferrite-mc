@@ -322,6 +322,14 @@ pub fn run() -> anyhow::Result<()> {
             window_toggle_maximize,
             window_close,
         ])
+        // Alt+F4 / taskbar close bypasses the custom title bar command. Reap the
+        // benchmark tree there too instead of leaving an orphaned child process.
+        .on_window_event(|window, event| {
+            if matches!(event, tauri::WindowEvent::CloseRequested { .. }) {
+                let state = window.state::<BenchGuiState>();
+                stop_child(&state);
+            }
+        })
         .run(tauri::generate_context!())
         .context("failed to start Ferrite Bench Tauri window")
 }

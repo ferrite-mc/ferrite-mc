@@ -9,17 +9,17 @@
     || localStorage.getItem("ferrite-bench-hub")
     || "https://ferrite.yxshadxw.dev";
 
-  // Official Ferrite Xeon 8358 (12 vCPU) v1.1.1 reference baselines.
+  // Official Ferrite Xeon 8358 (12 vCPU) v1.1.3 reference baselines.
   const PRESETS = {
     quick10:    { label: "50 Superflat · 빠른 점검", bots: 50, worldMode: "superflat", serverView: 2, clientView: 6, walkSecs: 8, staggerMs: 1, sendQueueMb: 16, still: false, forceload: false, ref: null },
-    quick100:   { label: "100 Superflat",        bots: 100,  worldMode: "superflat", serverView: 2,  clientView: 10, walkSecs: 30, staggerMs: 2, sendQueueMb: 16, still: false, forceload: false, ref: { avg: 0.550, p99: 0.853, rss: 129.8, joinP50: 3.71, joinP99: 5.36, max: 1.896, throughput: 2.18, cpu: 40.9 } },
-    std400:     { label: "400 Superflat",        bots: 400,  worldMode: "superflat", serverView: 2,  clientView: 10, walkSecs: 30, staggerMs: 2, sendQueueMb: 16, still: false, forceload: false, ref: { avg: 2.173, p99: 12.571, rss: 338.4, joinP50: 4.08, joinP99: 32.22, max: 51.937, throughput: 32.80, cpu: 354.0 } },
-    fix400v6:   { label: "400 Fixture · View 6", bots: 400,  worldMode: "fixture",   serverView: 6,  clientView: 6,  walkSecs: 30, staggerMs: 5, sendQueueMb: 16, still: false, forceload: false, ref: { avg: 11.760, p99: 33.412, rss: 653.8, joinP50: 6.10, joinP99: 42.35, max: 60.214, throughput: 50.68, cpu: 453.0 } },
-    fix800v6:   { label: "800 Fixture · View 6", bots: 800,  worldMode: "fixture",   serverView: 6,  clientView: 6,  walkSecs: 30, staggerMs: 5, sendQueueMb: 16, still: false, forceload: false, ref: { avg: 17.250, p99: 37.154, rss: 1022.7, joinP50: 21.95, joinP99: 1007.14, max: 61.129, throughput: 78.25, cpu: 674.7 } },
-    fix800v10:  { label: "800 Fixture · View 10",bots: 800,  worldMode: "fixture",   serverView: 10, clientView: 10, walkSecs: 30, staggerMs: 5, sendQueueMb: 16, still: false, forceload: false, ref: { avg: 32.389, p99: 60.508, rss: 1176.6, joinP50: 55.84, joinP99: 923.01, max: 108.059, throughput: 75.05, cpu: 696.8 } },
-    fix1000v2:  { label: "1,000 Fixture · View 2",bots: 1000,worldMode: "fixture",   serverView: 2,  clientView: 2,  walkSecs: 30, staggerMs: 5, sendQueueMb: 16, still: false, forceload: false, ref: { avg: 9.818, p99: 35.068, rss: 1088.8, joinP50: 16.88, joinP99: 915.62, max: 72.101, throughput: 65.08, cpu: 684.6 } },
+    quick100:   { label: "100 Superflat",        bots: 100,  worldMode: "superflat", serverView: 2,  clientView: 10, walkSecs: 30, staggerMs: 2, sendQueueMb: 16, still: false, forceload: false, ref: { avg: 0.603, p99: 1.102, rss: 139.9, joinP50: 3.69, joinP99: 5.74, max: 9.347, throughput: 2.18, cpu: 40.4 } },
+    std400:     { label: "400 Superflat",        bots: 400,  worldMode: "superflat", serverView: 2,  clientView: 10, walkSecs: 30, staggerMs: 2, sendQueueMb: 16, still: false, forceload: false, ref: { avg: 2.166, p99: 10.908, rss: 330.6, joinP50: 3.88, joinP99: 34.26, max: 50.803, throughput: 32.79, cpu: 365.5 } },
+    fix400v6:   { label: "400 Fixture · View 6", bots: 400,  worldMode: "fixture",   serverView: 6,  clientView: 6,  walkSecs: 30, staggerMs: 5, sendQueueMb: 16, still: false, forceload: false, ref: { avg: 11.434, p99: 33.208, rss: 664.5, joinP50: 5.48, joinP99: 40.50, max: 58.282, throughput: 50.16, cpu: 468.1 } },
+    fix800v6:   { label: "800 Fixture · View 6", bots: 800,  worldMode: "fixture",   serverView: 6,  clientView: 6,  walkSecs: 30, staggerMs: 5, sendQueueMb: 16, still: false, forceload: false, ref: { avg: 16.154, p99: 36.273, rss: 1294.5, joinP50: 20.11, joinP99: 998.04, max: 68.529, throughput: 74.65, cpu: 700.7 } },
+    fix800v10:  { label: "800 Fixture · View 10",bots: 800,  worldMode: "fixture",   serverView: 10, clientView: 10, walkSecs: 30, staggerMs: 5, sendQueueMb: 16, still: false, forceload: false, ref: { avg: 31.244, p99: 57.850, rss: 1325.0, joinP50: 68.80, joinP99: 1222.49, max: 84.725, throughput: 77.88, cpu: 703.7 } },
+    fix1000v2:  { label: "1,000 Fixture · View 2",bots: 1000,worldMode: "fixture",   serverView: 2,  clientView: 2,  walkSecs: 30, staggerMs: 5, sendQueueMb: 16, still: false, forceload: false, ref: { avg: 9.376, p99: 27.166, rss: 1248.7, joinP50: 19.83, joinP99: 1284.39, max: 71.321, throughput: 59.92, cpu: 669.9 } },
     storm800:   { label: "800 Join Storm (1ms)", bots: 800,  worldMode: "fixture",   serverView: 2,  clientView: 2,  walkSecs: 30, staggerMs: 1, sendQueueMb: 16, still: false, forceload: false, ref: null },
-    fix200v16:  { label: "200 Fixture · View 16",bots: 200,  worldMode: "fixture",   serverView: 16, clientView: 16, walkSecs: 30, staggerMs: 5, sendQueueMb: 16, still: false, forceload: false, ref: { avg: 17.013, p99: 36.888, rss: 537.0, joinP50: 11.22, joinP99: 54.60, max: 58.125, throughput: 38.87, cpu: 341.9 } },
+    fix200v16:  { label: "200 Fixture · View 16",bots: 200,  worldMode: "fixture",   serverView: 16, clientView: 16, walkSecs: 30, staggerMs: 5, sendQueueMb: 16, still: false, forceload: false, ref: { avg: 16.874, p99: 32.091, rss: 520.3, joinP50: 11.68, joinP99: 67.08, max: 54.788, throughput: 38.08, cpu: 341.1 } },
   };
 
   // Granular scenarios. Any number can be queued; each runs in its own child
@@ -85,7 +85,10 @@
     },
   };
 
+  const STORAGE_THEME = "ferrite-bench-theme";
+  const STORAGE_LANG = "ferrite-bench-lang";
   let lang = "ko";
+  try { if (localStorage.getItem(STORAGE_LANG) === "en") lang = "en"; } catch (_) {}
   let activePresetKey = "quick100";
   let running = false;
   let startTime = 0;
@@ -127,6 +130,7 @@
   } catch (_) {}
 
   const $ = (id) => document.getElementById(id);
+  const finiteNumber = (value) => (value == null || value === "" ? null : Number.isFinite(Number(value)) ? Number(value) : null);
   const escapeHtml = (value) => String(value).replace(/[&<>"']/g, (ch) => ({
     "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
   }[ch]));
@@ -227,6 +231,8 @@
   }
 
   function setCompareMetric(barMineId, barRefId, valMineId, valRefId, deltaId, mine, ref, unit, higherIsBetter = false) {
+    mine = finiteNumber(mine);
+    ref = finiteNumber(ref);
     const digits = unit === "MiB" ? 0 : unit === "%" ? 1 : 2;
     const refText = ref != null ? `${ref.toFixed(digits)} ${unit}` : "—";
     $(valRefId).textContent = refText;
@@ -582,42 +588,48 @@
   }
 
   function uploadCell(entry, index) {
-    if (!entry.uploaded?.length) {
+    const uploaded = Array.isArray(entry.uploaded) ? entry.uploaded.filter((r) => r && r.rank != null) : [];
+    if (!uploaded.length) {
       return `<button class="mini-upload" type="button" data-upload="${index}">업로드</button>`;
     }
-    return entry.uploaded.map((r) =>
-      `<span class="rank-chip" title="${r.integrity === "sha256" ? "SHA-256 receipt verified" : "unverified"}">${r.integrity === "sha256" ? "✓ " : ""}#${r.rank}</span>`
+    return uploaded.map((r) =>
+      `<span class="rank-chip" title="${r.integrity === "sha256" ? "SHA-256 receipt verified" : "unverified"}">${r.integrity === "sha256" ? "✓ " : ""}#${escapeHtml(r.rank)}</span>`
     ).join(" ");
   }
 
   function renderHistory() {
     const body = $("historyBody");
+    history = history.filter((entry) => entry && typeof entry === "object");
     if (!history.length) {
-      body.innerHTML = `<tr class="empty-row"><td colspan="8">아직 완료된 벤치마크 기록이 없습니다.</td></tr>`;
+      body.innerHTML = `<tr class="empty-row"><td colspan="8">${lang === "en" ? "No completed benchmark runs yet." : "아직 완료된 벤치마크 기록이 없습니다."}</td></tr>`;
       return;
     }
-    body.innerHTML = history.map((h, index) => `
+    body.innerHTML = history.map((h, index) => {
+      const avg = finiteNumber(h.avgMspt);
+      const p99 = finiteNumber(h.p99Mspt);
+      const rss = finiteNumber(h.rssMb);
+      return `
       <tr>
-        <td>${escapeHtml(h.time)}</td>
-        <td>${escapeHtml(h.label)}</td>
-        <td>${h.avgMspt != null ? h.avgMspt.toFixed(2) + " ms" : "—"}</td>
-        <td>${h.p99Mspt != null ? h.p99Mspt.toFixed(2) + " ms" : "—"}</td>
+        <td>${escapeHtml(h.time || "—")}</td>
+        <td>${escapeHtml(h.label || "—")}</td>
+        <td>${avg != null ? avg.toFixed(2) + " ms" : "—"}</td>
+        <td>${p99 != null ? p99.toFixed(2) + " ms" : "—"}</td>
         <td>${escapeHtml(h.officialDelta || "—")}</td>
-        <td>${h.rssMb != null ? h.rssMb.toFixed(1) + " MiB" : "—"}</td>
+        <td>${rss != null ? rss.toFixed(1) + " MiB" : "—"}</td>
         <td>${escapeHtml(h.walked || "—")}</td>
         <td>${uploadCell(h, index)}</td>
-      </tr>
-    `).join("");
+      </tr>`;
+    }).join("");
   }
 
   function historyWorlds(entry) {
     if (entry.worlds && Object.keys(entry.worlds).length) {
       return Object.fromEntries(
-        Object.entries(entry.worlds).filter(([, metrics]) => metrics && metrics.avgMspt != null)
+        Object.entries(entry.worlds).filter(([, metrics]) => metrics && finiteNumber(metrics.avgMspt) != null)
       );
     }
     if (entry.worldMode === "both") return {};
-    if (entry.avgMspt == null) return {};
+    if (finiteNumber(entry.avgMspt) == null) return {};
     return {
       [entry.worldMode || "superflat"]: {
         avgMspt: entry.avgMspt,
@@ -637,6 +649,8 @@
 
   async function proofFor(payload) {
     if (!globalThis.crypto?.subtle) return "";
+    const values = [payload.avgMspt, payload.p99Mspt, payload.rssMb, payload.cpuPct, payload.joinP50, payload.joinP99, payload.throughput];
+    if (values.some((value) => !Number.isFinite(Number(value)))) return "";
     const canonical = [
       payload.version,
       payload.runId,
@@ -660,41 +674,50 @@
     const worlds = historyWorlds(entry);
     const names = Object.keys(worlds);
     if (!names.length) throw new Error("업로드할 월드 지표가 없습니다 (Both 실행은 각 월드 완료 후 다시 시도).");
-    const results = [];
+    const results = Array.isArray(entry.uploaded) ? entry.uploaded.slice() : [];
+    const alreadyUploaded = new Set(results.map((result) => result?.world));
     const baseRunId = entry.runId || makeRunId();
-    for (const world of names) {
-      const metrics = worlds[world];
-      const labelBots = Number((entry.label || "").match(/^(\d+)b/)?.[1]);
-      const payload = {
-        version: benchMeta.version || "1.1.1",
-        runId: `${baseRunId}-${world}`.slice(0, 64),
-        bots: entry.bots || labelBots || 100,
-        world,
-        serverView: entry.serverView || 2,
-        clientView: entry.clientView || 10,
-        avgMspt: metrics.avgMspt,
-        p99Mspt: metrics.p99Mspt ?? metrics.avgMspt,
-        rssMb: metrics.rssMb ?? 0,
-        cpuPct: metrics.cpuPct ?? 0,
-        joinP50: metrics.joinP50 ?? 0,
-        joinP99: metrics.joinP99 ?? 0,
-        throughput: metrics.throughput ?? 0,
-        label: entry.label,
-        machine: `${navigator.platform || "PC"} · ${benchMeta.cpus || "?"}T`,
-        note: `${entry.presetLabel || "Custom"} · ${entry.time}`,
-      };
-      payload.proof = await proofFor(payload);
-      const response = await fetch(`${HUB_URL}/api/benchmarks`, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify(payload),
-      });
-      const body = await response.json().catch(() => ({}));
-      if (!response.ok) throw new Error(body.error || `HTTP ${response.status}`);
-      results.push({ world, rank: body.rank, total: body.scenarioCount, integrity: body.integrity || "unverified" });
+    try {
+      for (const world of names.filter((name) => !alreadyUploaded.has(name))) {
+        const metrics = worlds[world];
+        const labelBots = Number((entry.label || "").match(/^(\d+)b/)?.[1]);
+        const payload = {
+          version: benchMeta.version || "1.1.1",
+          runId: `${baseRunId}-${world}`.slice(0, 64),
+          bots: finiteNumber(entry.bots) || finiteNumber(labelBots) || 100,
+          world,
+          serverView: finiteNumber(entry.serverView) || 2,
+          clientView: finiteNumber(entry.clientView) || 10,
+          avgMspt: finiteNumber(metrics.avgMspt),
+          p99Mspt: finiteNumber(metrics.p99Mspt) ?? finiteNumber(metrics.avgMspt),
+          rssMb: finiteNumber(metrics.rssMb) ?? 0,
+          cpuPct: finiteNumber(metrics.cpuPct) ?? 0,
+          joinP50: finiteNumber(metrics.joinP50) ?? 0,
+          joinP99: finiteNumber(metrics.joinP99) ?? 0,
+          throughput: finiteNumber(metrics.throughput) ?? 0,
+          label: entry.label,
+          machine: `${navigator.platform || "PC"} · ${benchMeta.cpus || "?"}T`,
+          note: `${entry.presetLabel || "Custom"} · ${entry.time}`,
+        };
+        payload.proof = await proofFor(payload);
+        const response = await fetch(`${HUB_URL}/api/benchmarks`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(payload),
+        });
+        const body = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(body.error || `HTTP ${response.status}`);
+        results.push({ world, rank: body.rank, total: body.scenarioCount, integrity: body.integrity || "unverified" });
+        // Keep successful world uploads even if a later world fails: the hub already
+        // accepted them and a retry must not create a second entry for the same run.
+        entry.uploaded = results.slice();
+        persistHistory();
+      }
+    } catch (error) {
+      entry.uploaded = results.slice();
+      persistHistory();
+      throw error;
     }
-    entry.uploaded = results;
-    persistHistory();
     return results;
   }
 
@@ -711,17 +734,22 @@
       refreshRanking(true);
     } catch (error) {
       $("uploadStatus").textContent = `업로드 실패: ${error.message}`;
+      persistHistory();
+      renderHistory();
     }
   }
 
   async function uploadAll() {
-    const pending = history.map((entry, index) => ({ entry, index })).filter(({ entry }) => !entry.uploaded?.length);
+    const pending = history.filter((entry) => {
+      const uploaded = new Set((Array.isArray(entry.uploaded) ? entry.uploaded : []).map((result) => result?.world));
+      return Object.keys(historyWorlds(entry)).some((world) => !uploaded.has(world));
+    });
     if (!pending.length) {
       $("uploadStatus").textContent = "업로드할 새 기록이 없습니다.";
       return;
     }
     let done = 0;
-    for (const { entry } of pending) {
+    for (const entry of pending) {
       $("uploadStatus").textContent = `업로드 중 ${done + 1}/${pending.length}…`;
       try {
         await uploadEntry(entry);
@@ -729,6 +757,7 @@
         $("uploadStatus").textContent = `업로드 실패 (${done}/${pending.length}): ${error.message}`;
         persistHistory();
         renderHistory();
+        refreshRanking(true);
         return;
       }
       done += 1;
@@ -859,6 +888,10 @@
       running = false;
       starting = false;
       stopping = false;
+      queue = [];
+      queueActive = false;
+      queueTotal = 0;
+      queueDone = 0;
       clearTimeout(startTimer);
       clearInterval(timerId);
       setPhase("error");
@@ -927,15 +960,27 @@
   }
 
   function applyLang(next) {
-    lang = next;
+    lang = next === "en" ? "en" : "ko";
+    try { localStorage.setItem(STORAGE_LANG, lang); } catch (_) {}
     document.querySelectorAll("[data-i18n]").forEach((el) => {
       const k = el.dataset.i18n;
       if (I18N[lang][k]) el.textContent = I18N[lang][k];
     });
+    $("langSelect").value = lang;
+    document.documentElement.lang = lang;
     setPhase(document.body.dataset.phase || "idle");
     refreshComparison(currentRun);
     renderItems();
+    renderHistory();
+    renderWorldPresets();
+    if (ranking.records.length) renderRanking();
     updateNavIndicator();
+  }
+
+  function applyTheme(next) {
+    const theme = next === "light" ? "light" : "dark";
+    document.body.dataset.theme = theme;
+    try { localStorage.setItem(STORAGE_THEME, theme); } catch (_) {}
   }
 
   document.querySelectorAll(".dock-tab").forEach((b) => b.addEventListener("click", () => switchView(b.dataset.view)));
@@ -945,7 +990,7 @@
   $("stopButton").addEventListener("click", stopRun);
   $("langSelect").addEventListener("change", (e) => applyLang(e.target.value));
   $("themeButton").addEventListener("click", () => {
-    document.body.dataset.theme = document.body.dataset.theme === "dark" ? "light" : "dark";
+    applyTheme(document.body.dataset.theme === "dark" ? "light" : "dark");
   });
   $("minimizeButton").addEventListener("click", () => invoke?.("window_minimize"));
   $("maximizeButton").addEventListener("click", () => invoke?.("window_toggle_maximize"));
@@ -1015,9 +1060,11 @@
   });
 
   window.addEventListener("resize", updateNavIndicator);
-  renderHistory();
-  renderItems();
-  renderWorldPresets();
+  try {
+    const savedTheme = localStorage.getItem(STORAGE_THEME);
+    applyTheme(savedTheme === "light" ? "light" : "dark");
+  } catch (_) { applyTheme("dark"); }
+  applyLang(lang);
   applyPreset("quick100");
   updateNavIndicator();
   refreshRanking(true);

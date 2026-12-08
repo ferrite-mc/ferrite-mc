@@ -206,7 +206,10 @@ const GRID_CELL: f64 = 64.0;
 struct ViewerGrid {
     all: usize,
     cells: FastMap<(i32, i32), Vec<usize>>,
-    index_of: FastMap<ViewerKey, usize>,
+    /// Built only when a stale `viewer_hint` forces the fallback path. Pairings normally
+    /// resolve by hint, so eagerly filling this map cost one hash insert per viewer per
+    /// region tick for a lookup that almost never ran.
+    index_of: std::sync::OnceLock<FastMap<ViewerKey, usize>>,
 }
 
 impl ViewerGrid {
@@ -217,8 +220,9 @@ impl ViewerGrid {
     fn new<S>(viewers: &[Viewer<'_, S>]) -> Self {
         let mut grid = Self {
             all: viewers.len(),
-            cells: Default::default(),
-            index_of: Default::default(),
+            // Reserve the cell buckets up front: the grid is rebuilt every region tick.
+            cells: FastMap::with_capacity_and_hasher(viewers.len().div_ceil(8), Default::default()),
+            index_of: std::sync::OnceLock::new(),
         };
         if viewers.len() >= GRID_MIN_VIEWERS {
             for (i, viewer) in viewers.iter().enumerate() {
@@ -226,7 +230,6 @@ impl ViewerGrid {
                     .entry((Self::cell(viewer.pos.x), Self::cell(viewer.pos.z)))
                     .or_default()
                     .push(i);
-                grid.index_of.insert(viewer.key, i);
             }
         }
         grid
@@ -234,11 +237,19 @@ impl ViewerGrid {
 
     #[inline]
     fn index_of_viewer<S>(&self, viewers: &[Viewer<'_, S>], key: ViewerKey) -> Option<usize> {
-        if self.cells.is_empty() {
-            viewers.iter().position(|v| v.key == key)
-        } else {
-            self.index_of.get(&key).copied()
+        if let Some(index) = self.index_of.get() {
+            return index.get(&key).copied();
         }
+        let found = viewers.iter().position(|v| v.key == key)?;
+        // A stale hint is rare; build the lookup once so a join/leave reorder does not
+        // degrade every remaining pairing in this tick to a linear scan.
+        let index: FastMap<ViewerKey, usize> = viewers
+            .iter()
+            .enumerate()
+            .map(|(i, viewer)| (viewer.key, i))
+            .collect();
+        let _ = self.index_of.set(index);
+        Some(found)
     }
 
     /// Viewers within `range` of `pos`, plus previously paired viewers that must receive a
@@ -526,18 +537,36 @@ pub fn track_arc_batched<S: std::hash::BuildHasher + Sync>(
         }
         let vis_words = viewers.len().div_ceil(64);
         for &p in pos {
-            let chunk = chunk_of(p);
-            chunk_vis.entry(chunk).or_insert_with(|| {
+            chunk_vis.entry(chunk_of(p)).or_insert_with(|| {
                 let mut words = vis_pool.pop().unwrap_or_default();
                 words.clear();
                 words.resize(vis_words, 0);
-                for (vi, v) in viewers.iter().enumerate() {
-                    if v.chunks.contains(&chunk) {
-                        words[vi >> 6] |= 1u64 << (vi & 63);
-                    }
-                }
                 words
             });
+        }
+        // Pick the cheaper direction: scan every viewer for each unique entity chunk, or walk
+        // each viewer's loaded chunks once. The old form always did the former; 1,000 bots at
+        // view 2 have far more viewer/chunk pairs than loaded chunks.
+        let unique_chunks = chunk_vis.len();
+        let loaded_total: usize = viewers.iter().map(|viewer| viewer.chunks.len()).sum();
+        if unique_chunks.saturating_mul(viewers.len()) <= loaded_total {
+            for (chunk, bits) in chunk_vis.iter_mut() {
+                for (vi, viewer) in viewers.iter().enumerate() {
+                    if viewer.chunks.contains(chunk) {
+                        bits[vi >> 6] |= 1u64 << (vi & 63);
+                    }
+                }
+            }
+        } else {
+            for (vi, viewer) in viewers.iter().enumerate() {
+                let bit = 1u64 << (vi & 63);
+                let word = vi >> 6;
+                for &chunk in viewer.chunks {
+                    if let Some(bits) = chunk_vis.get_mut(&chunk) {
+                        bits[word] |= bit;
+                    }
+                }
+            }
         }
         let shared_vis_ref: &FastMap<(i32, i32), Vec<u64>> = chunk_vis;
 

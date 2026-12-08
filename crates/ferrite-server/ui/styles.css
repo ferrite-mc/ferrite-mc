@@ -282,7 +282,9 @@ body[data-theme="dark"] .icon-pill .icon-sun { display: block; }
 
 /* VIEW 1: Full-Bleed Console with Floating Glass Bars -------------------- */
 .view-console {
-  position: relative;
+  /* Must stay absolute: a relative view grows with its log content and pushes the
+     floating command dock below the stage once enough lines arrive. */
+  position: absolute;
   background: var(--surface);
 }
 

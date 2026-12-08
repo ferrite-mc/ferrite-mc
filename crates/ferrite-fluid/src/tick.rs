@@ -123,12 +123,14 @@ impl FluidTicks {
     }
     pub fn schedule(&mut self, pos: Position, delay: u64) {
         let due = self.now.saturating_add(delay);
-        if self.pending.contains_key(&pos) {
-            return;
-        }
         let seq = self.seq;
+        match self.pending.entry(pos) {
+            std::collections::hash_map::Entry::Occupied(_) => return,
+            std::collections::hash_map::Entry::Vacant(slot) => {
+                slot.insert((due, seq));
+            }
+        }
         self.seq += 1;
-        self.pending.insert(pos, (due, seq));
         if delay < 64 {
             let slot = (due & 63) as usize;
             self.wheel[slot].push((due, seq, pos));

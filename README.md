@@ -3,7 +3,7 @@
 <img src="docs/assets/ferrite-hero.svg" width="100%" alt="Ferrite — a Minecraft Java 26.3 server written in Rust">
 
 <p>
-  <a href="https://github.com/yxshadxw/ferrite-mc/releases"><img src="https://img.shields.io/badge/release-v1.1.2-e11d48?style=flat-square" alt="v1.1.2"></a>
+  <a href="https://github.com/yxshadxw/ferrite-mc/releases"><img src="https://img.shields.io/badge/release-v1.1.3-e11d48?style=flat-square" alt="v1.1.3"></a>
   <a href="https://www.rust-lang.org"><img src="https://img.shields.io/badge/Rust-Edition%202024-3f3f46?style=flat-square&logo=rust&logoColor=white" alt="Rust Edition 2024"></a>
   <a href="https://minecraft.net"><img src="https://img.shields.io/badge/Minecraft-26.3%20%C2%B7%20Proto%20777-3f3f46?style=flat-square" alt="Minecraft 26.3, protocol 777"></a>
   <a href="#workspace-28-crates"><img src="https://img.shields.io/badge/workspace-28%20crates-3f3f46?style=flat-square" alt="28 workspace crates"></a>
@@ -34,7 +34,7 @@
 
 | 800 bots · view 10 | 1,000 bots · view 2 | Worldgen (12 threads) | Chunk fan-out |
 | :---: | :---: | :---: | :---: |
-| **`32.96 ms`** avg · **`61.94 ms`** p99 | **`9.66 ms`** avg · **`33.47 ms`** p99 · **`1,300.3 MiB`** peak RSS | **`81.0 ch/s`** Overworld | **`199.2×`** SharedFrame |
+| **`31.24 ms`** avg · **`57.85 ms`** p99 | **`9.38 ms`** avg · **`27.17 ms`** p99 · **`1,248.7 MiB`** peak RSS | **`80.1 ch/s`** Overworld | **`206.3×`** SharedFrame |
 | `11.46 ms` @ 400·v6 · **`12.24k/s`** SLP | **`208.3`** Nether · **`1,399`** End | **`52/52`** structures · **`94/94`** commands | `72.01 → 0.36 ms` fan-out |
 
 </div>
@@ -55,59 +55,60 @@
 
 ## Performance
 
-> **v1.1.2 release benchmark:** 800 bots · view 10 at **`32.96 ms`** avg / **`61.94 ms`** p99,
-> 1,000 bots · view 2 at **`9.66 ms`** / **`33.47 ms`** p99 with **`1,300.3 MiB`** peak RSS; the
-> 400-bot superflat tail fell from `12.57` to **`7.54 ms`** p99. This is the **full 13-scenario
-> matrix**, plus worldgen (`81.0 ch/s`), SLP (`12,239 req/s`) and storage reruns. The shared host's
-> load moved `5.08–14.90`; one clean run per scenario, so this is not a matched-load A/B — see
-> [`docs/perf/v1.1.2/README.md`](docs/perf/v1.1.2/README.md).
+> **v1.1.3 release benchmark:** 800 bots · view 10 at **`31.24 ms`** avg / **`57.85 ms`** p99,
+> 1,000 bots · view 2 at **`9.38 ms`** / **`27.17 ms`** p99 with **`1,248.7 MiB`** peak RSS, and
+> 800 still at **`8.78 ms`** / **`23.76 ms`** p99. This is the **full 13-scenario matrix**, plus
+> worldgen (`80.1 ch/s`), SLP (`11,885 req/s`) and storage reruns. The shared host's load moved
+> `5.22–16.64`; one clean run per scenario, so this is not a matched-load A/B — see
+> [`docs/perf/v1.1.3/README.md`](docs/perf/v1.1.3/README.md).
 
-### `v1.1.2` Full Benchmark
+### `v1.1.3` Full Benchmark
 
-Measured on **`v1.1.2`** (2026-12-08) on the same shared 12-vCPU Xeon 8358 (`--release`,
+Measured on **`v1.1.3`** (2026-12-08) on the same shared 12-vCPU Xeon 8358 (`--release`,
 `lto = "fat"`). Raw logs, all 13 scenarios, per-scenario `p99.9`, peak RSS, CPU and network:
-[**v1.1.2 report**](docs/perf/v1.1.2/README.md).
+[**v1.1.3 report**](docs/perf/v1.1.3/README.md).
 
 <p align="center">
-  <img src="docs/perf/v1.1.2/bench-overview.png" alt="Ferrite v1.1.2 overview: 800 bots view 10 at 32.96 ms, 1,000 bots at 1,300 MiB peak RSS, 81 chunks/s worldgen" width="100%">
+  <img src="docs/perf/v1.1.3/bench-overview.png" alt="Ferrite v1.1.3 overview: 800 bots view 10 at 31.24 ms, 1,000 bots at 1,249 MiB peak RSS, 80 chunks/s worldgen" width="100%">
 </p>
 
-| Scenario | Avg / `p99` / `p99.9` | Join `p50` / `p99` | Peak RSS | CPU | Δ `p99` vs 1.1.1 |
+| Scenario | Avg / `p99` / `p99.9` | Join `p50` / `p99` | Peak RSS | CPU | Δ `p99` vs 1.1.2 |
 |---|---:|---:|---:|---:|---:|
-| 200 bots · Fixture view 16 | **`17.371 / 36.656 / 42.987 ms`** | `10.70 / 45.02 ms` | `531.4 MiB` | 325.3% | — |
-| 400 bots · Fixture view 6 | **`11.458 / 32.795 / 40.389 ms`** | `5.44 / 39.39 ms` | `671.4 MiB` | 462.0% | -1.8% |
-| 800 bots · Fixture view 6 | **`17.124 / 35.674 / 48.279 ms`** | `20.05 / 859.87 ms` | `1,251.0 MiB` | 714.0% | -4.0% |
-| 400 bots · Fixture view 10 | **`23.482 / 45.745 / 57.693 ms`** | `10.54 / 80.96 ms` | `746.6 MiB` | 642.0% | -3.3% |
-| 800 bots · Fixture view 10 | **`32.963 / 61.936 / 69.482 ms`** | `52.84 / 1,255.63 ms` | `1,329.1 MiB` | 711.1% | +2.4% |
-| 1,000 bots · Fixture view 2 | **`9.655 / 33.468 / 44.784 ms`** | `15.95 / 869.78 ms` | `1,300.3 MiB` | 679.1% | -4.6% |
-| 400 bots · Superflat | **`1.924 / 7.542 / 8.689 ms`** | `4.03 / 44.38 ms` | `340.4 MiB` | 361.7% | -40.0% |
-| 100 bots · Superflat | **`0.586 / 0.859 / 3.411 ms`** | `3.64 / 6.81 ms` | `142.6 MiB` | 38.3% | +0.7% |
-| 400 bots · 1 ms join storm | **`4.806 / 19.039 / 22.935 ms`** | `6.22 / 68.11 ms` | `527.1 MiB` | 407.3% | — |
+| 200 bots · Fixture view 16 | **`16.874 / 32.091 / 52.281 ms`** | `11.68 / 67.08 ms` | `520.3 MiB` | 341.1% | -12.5% |
+| 400 bots · Fixture view 6 | **`11.434 / 33.208 / 38.030 ms`** | `5.48 / 40.50 ms` | `664.5 MiB` | 468.1% | +1.3% |
+| 800 bots · Fixture view 6 | **`16.154 / 36.273 / 50.984 ms`** | `20.11 / 998.04 ms` | `1,294.5 MiB` | 700.7% | +1.7% |
+| 400 bots · Fixture view 10 | **`23.027 / 46.868 / 62.343 ms`** | `11.12 / 94.00 ms` | `734.0 MiB` | 643.3% | +2.5% |
+| 800 bots · Fixture view 10 | **`31.244 / 57.850 / 72.625 ms`** | `68.80 / 1,222.49 ms` | `1,325.0 MiB` | 703.7% | **-6.6%** |
+| 1,000 bots · Fixture view 2 | **`9.376 / 27.166 / 52.915 ms`** | `19.83 / 1,284.39 ms` | `1,248.7 MiB` | 669.9% | **-18.8%** |
+| 400 bots · Superflat | **`2.166 / 10.908 / 17.979 ms`** | `3.88 / 34.26 ms` | `330.6 MiB` | 365.5% | +44.6% |
+| 100 bots · Superflat | **`0.603 / 1.102 / 2.324 ms`** | `3.69 / 5.74 ms` | `139.9 MiB` | 40.4% | +28.3% |
+| 400 bots · 1 ms join storm | **`4.878 / 16.632 / 22.143 ms`** | `6.74 / 63.79 ms` | `473.8 MiB` | 401.6% | -12.6% |
 
-`p99` improved in four of the seven comparable 1.1.1 rows; 800/view 10 moved `+2.4%` on a busier
-window and is not claimed as an improvement. The 100-bot `0.9 ms` p99 is within run-to-run noise.
-All 13 runs joined every bot and walked to the deadline; the full table also includes fixture
-v2, 100 bots, 800 still and forceload.
+`p99` improved at 800/view 10 (`61.94 → 57.85 ms`), 1,000/view 2 (`33.47 → 27.17 ms`) and 800
+still (`25.57 → 23.76 ms`); the small superflat runs moved up (`400`: `7.54 → 10.91 ms`) on a
+busier window and are not claimed as an improvement. `p99.9` was worse on several rows while the
+1-minute load peaked at `16.64`. All 13 runs joined every bot and walked to the deadline; the full
+table also includes fixture v2, 100 bots, 800 still and forceload.
 
 ### vs. Paper, Folia, Pumpkin & Vanilla 26.3
 
-| Metric | **Ferrite 1.1.2** | Paper 26.3 | Folia 26.3 | Pumpkin 0.2.2 | Vanilla 26.3 | **Ferrite vs Paper / Folia** |
+| Metric | **Ferrite 1.1.3** | Paper 26.3 | Folia 26.3 | Pumpkin 0.2.2 | Vanilla 26.3 | **Ferrite vs Paper / Folia** |
 |---|---:|---:|---:|---:|---:|---:|
-| 100-bot join `p50` | **`3.64 ms`** | 603 ms | 3,427 ms | 114 ms | 182 ms | **166× / 942× faster** |
-| 100-bot peak `VmRSS` | **`142.6 MiB`** | 2,586 MiB | 2,527 MiB | 625 MiB | 2,095 MiB | **18.1× / 17.7× less RAM** |
+| 100-bot join `p50` | **`3.69 ms`** | 603 ms | 3,427 ms | 114 ms | 182 ms | **163× / 929× faster** |
+| 100-bot peak `VmRSS` | **`139.9 MiB`** | 2,586 MiB | 2,527 MiB | 625 MiB | 2,095 MiB | **18.5× / 18.1× less RAM** |
 
 > [!NOTE]
-> The Ferrite column is the **2026-12-08 v1.1.2 full rerun**. The other four columns are the published
+> The Ferrite column is the **2026-12-08 v1.1.3 full rerun**. The other four columns are the published
 > **2026-12-01** external-harness snapshot, which is not bundled here; cold-boot and idle-memory
-> figures were not part of the 1.1.2 run and are therefore not repeated; the Ferrite join is the
-> 1.1.2 `3.64 ms p50` measurement.
+> figures were not part of the 1.1.3 run and are therefore not repeated; the Ferrite join is the
+> 1.1.3 `3.69 ms p50` measurement.
 > [5-way method & original table](docs/perf/2026-12-01/README.md).
 
 ### Previous benchmarks
 
-The 1.1.1 13-scenario matrix is archived at
-[`docs/perf/v1.1.1/README.md`](docs/perf/v1.1.1/README.md) for historical comparison. v1.1.2
-reran the full matrix, including worldgen, storage, SLP and extreme load, so no 1.1.1 row is
+The 1.1.2 13-scenario matrix is archived at
+[`docs/perf/v1.1.2/README.md`](docs/perf/v1.1.2/README.md) for historical comparison. v1.1.3
+reran the full matrix, including worldgen, storage, SLP and extreme load, so no 1.1.2 row is
 presented as a current number.
 
 ## The Windows App
@@ -115,7 +116,10 @@ presented as a current number.
 Ferrite compiles a native **Tauri 2 desktop window** (`1080×720` frameless shell) directly into
 `ferrite-server.exe` on Windows. The UI communicates with Rust over 11 IPC commands while the game
 loop runs on its own thread and Tokio runtime, so UI repaints or closing the console never stall a
-tick.
+tick. In 1.1.3 the console scrolls inside the stage instead of pushing the command dock below the
+fold, a webview reload recovers the live server phase and uptime, the dashboard chart backing
+stores follow height-only resizes, and the benchmark app persists its theme and language, retries
+partial uploads without duplicating records, and reaps its child process on Alt+F4.
 
 <p align="center">
   <img src="docs/assets/ui/ui-console-dark.png" alt="Ferrite Windows app console: live logs, telemetry chips, filters and a command dock" width="100%">
@@ -341,6 +345,7 @@ Copy [`ferrite.toml.example`](ferrite.toml.example) to `ferrite.toml` in your wo
 | [`docs/CONFIG.md`](docs/CONFIG.md) · [`docs/CONFIG-PAPER.md`](docs/CONFIG-PAPER.md) | `ferrite.toml` & Paper/Bukkit configuration reference |
 | [`docs/COMMANDS-STATUS.md`](docs/COMMANDS-STATUS.md) | Full 94-root command coverage tracker |
 | [`docs/OPTIMIZATIONS.md`](docs/OPTIMIZATIONS.md) | Performance engineering & hot-path optimization log |
+| [`docs/perf/v1.1.3/README.md`](docs/perf/v1.1.3/README.md) | `v1.1.3` full matrix: 13 bot scenarios, tick stages, worldgen, SLP, storage, p99.9/peak RSS/CPU/network and deltas |
 | [`docs/perf/v1.1.2/README.md`](docs/perf/v1.1.2/README.md) | `v1.1.2` full matrix: 13 bot scenarios, extreme load, worldgen, SLP, storage, p99.9/peak RSS/CPU/network and deltas |
 | [`docs/perf/v1.1.1/README.md`](docs/perf/v1.1.1/README.md) | `v1.1.1` release matrix: 13 bot scenarios, per-stage tick timing, worldgen, SLP and storage |
 | [`docs/perf/v1.1.0/README.md`](docs/perf/v1.1.0/README.md) | `v1.1.0` release matrix: 100–1,000 bots, received throughput, worldgen and SLP (previous) |

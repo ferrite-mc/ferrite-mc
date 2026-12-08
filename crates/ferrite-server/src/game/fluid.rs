@@ -43,11 +43,11 @@ impl ChunkReadCache {
             .as_ref()
             .is_some_and(|(k, _)| *k == (cx, cz))
         {
-            let arc = match self.chunks.get(&(cx, cz)) {
-                Some(cached) => Arc::clone(cached),
-                None => {
+            let arc = match self.chunks.entry((cx, cz)) {
+                std::collections::hash_map::Entry::Occupied(cached) => Arc::clone(cached.get()),
+                std::collections::hash_map::Entry::Vacant(slot) => {
                     let loaded = source.chunk_arc(cx, cz)?;
-                    self.chunks.insert((cx, cz), Arc::clone(&loaded));
+                    slot.insert(Arc::clone(&loaded));
                     loaded
                 }
             };
@@ -315,10 +315,6 @@ impl FluidWorld for RegionFluidWorld<'_> {
             block_state: ferrite_protocol::VarInt(state as i32),
         };
         let chunk = (x.div_euclid(16), z.div_euclid(16));
-        let message = ferrite_net::game::packet(&packet);
-        let Outbound::Packet(bytes) = message else {
-            return;
-        };
         if self.batch_updates {
             let pending = &mut self.pending_updates;
             let world_id = self.source.world_id();
@@ -330,6 +326,15 @@ impl FluidWorld for RegionFluidWorld<'_> {
                     .map(|(uuid, (_, _, outbound))| (*uuid, outbound.clone()))
                     .collect()
             });
+            // A fluid change in a chunk no player can see still has to update the world, but
+            // encoding the block-update packet for zero recipients is pure waste.
+            if viewers.is_empty() {
+                return;
+            }
+            let message = ferrite_net::game::packet(&packet);
+            let Outbound::Packet(bytes) = message else {
+                return;
+            };
             for (uuid, outbound) in viewers.iter() {
                 pending
                     .entry(*uuid)
@@ -338,6 +343,10 @@ impl FluidWorld for RegionFluidWorld<'_> {
                     .push(Arc::clone(&bytes));
             }
         } else {
+            let message = ferrite_net::game::packet(&packet);
+            let Outbound::Packet(bytes) = message else {
+                return;
+            };
             super::region::broadcast_tracked_chunk(
                 &self.tracking.lock().unwrap(),
                 self.source.world_id(),

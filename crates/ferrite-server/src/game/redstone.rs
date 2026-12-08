@@ -1019,6 +1019,8 @@ pub struct Redstone {
     /// Recent off->on transitions for `RedstoneTorchBlock` burnout.
     toggles: FxMap<[i32; 3], VecDeque<u64>>,
     plates: FxSet<[i32; 3]>,
+    /// Distinct feet positions seen by the current `probe_plates` pass.
+    probe_seen: FxSet<[i32; 3]>,
     daylights: FxSet<[i32; 3]>,
     primed: Vec<([i32; 3], i32)>,
     /// Note blocks whose signal turned on this tick, with the state they are played in
@@ -1976,16 +1978,18 @@ impl Redstone {
         mut read: impl FnMut([i32; 3]) -> Option<u16>,
         positions: impl IntoIterator<Item = [f64; 3]>,
     ) {
-        let mut last_feet = [i32::MIN; 3];
+        // Bots cluster: the old consecutive-only dedupe still read the same crowded feet
+        // block once per bot. Deduplicate every distinct feet position for this probe.
+        let mut seen = std::mem::take(&mut self.probe_seen);
+        seen.clear();
         for pos_f in positions {
             let bx = pos_f[0].floor() as i32;
             let by = pos_f[1].floor() as i32;
             let bz = pos_f[2].floor() as i32;
             let feet = [bx, by, bz];
-            if feet == last_feet {
+            if !seen.insert(feet) {
                 continue;
             }
-            last_feet = feet;
             if read(feet).is_some_and(is_pressure_plate) {
                 self.plates.insert(feet);
             }
@@ -1994,6 +1998,7 @@ impl Redstone {
                 self.plates.insert(below);
             }
         }
+        self.probe_seen = seen;
     }
 
     /// Keep tick data with the half of the region that still owns it (`RegionData::split`).

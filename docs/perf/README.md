@@ -1,14 +1,15 @@
 # Performance benchmark reports
 
-> **Latest release rerun: [`v1.1.1/README.md`](v1.1.1/README.md).** 13 bot scenarios, worldgen,
-> SLP and storage on the 1.1.1 tag: 800 bots view 10 at `32.39 / 60.51 ms`, 1,000 bots view 2 at
-> `9.82 / 35.07 ms` with `1,088.8 MiB` RSS, worldgen `77.8 ch/s` at 12T and SLP `11,098.0 req/s`
-> pipelined. The host load moved `4.4 → 16.9`; this was not a matched-load A/B, so the deltas are
+> **Latest release rerun: [`v1.1.3/README.md`](v1.1.3/README.md).** 13 bot scenarios, worldgen,
+> SLP and storage on the 1.1.3 tag: 800 bots view 10 at `31.24 / 57.85 ms`, 1,000 bots view 2 at
+> `9.38 / 27.17 ms` with `1,248.7 MiB` peak RSS, worldgen `80.1 ch/s` at 12T and SLP `11,885.1 req/s`
+> pipelined. The host load moved `5.22 → 16.64`; this was not a matched-load A/B, so the deltas are
 > reported as shared-host measurements, not speedups. Raw logs and `metrics.json` are committed
 > next to the report.
 >
-> **Previous release rerun: [`v1.1.0/README.md`](v1.1.0/README.md).** Six published scenarios and
-> the 1.1.0 delta table; use it only for the v1.1.0 → v1.1.1 comparison in the v1.1.1 report.
+> **Previous release rerun: [`v1.1.2/README.md`](v1.1.2/README.md).** 13 scenarios, the full
+> extreme-load, worldgen, SLP and storage rerun; use it for the v1.1.2 → v1.1.3 comparison.
+> **Earlier:** [`v1.1.1/README.md`](v1.1.1/README.md) and [`v1.1.0/README.md`](v1.1.0/README.md).
 >
 > **Earlier reports:** [`v1.0.9`](v1.0.9/README.md) / [`v1.0.9-extreme`](v1.0.9-extreme/README.md),
 > the [locator-bar A/B](2026-12-07/README.md), [`2026-12-06`](2026-12-06/README.md) and

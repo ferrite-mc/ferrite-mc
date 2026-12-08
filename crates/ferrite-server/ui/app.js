@@ -416,8 +416,15 @@
   });
 
   listen('server-log', (e) => appendLog(e.payload)).catch(() => {});
-  listen('server-started', () => setPhase('running')).catch(() => {});
-  listen('server-stopped', () => { setPhase('stopped'); appendLog('서버가 종료되었습니다.'); }).catch(() => {});
+  listen('server-started', () => {
+    setPhase('running');
+    window.dispatchEvent(new CustomEvent('ferrite-server', { detail: 'started' }));
+  }).catch(() => {});
+  listen('server-stopped', () => {
+    setPhase('stopped');
+    appendLog('서버가 종료되었습니다.');
+    window.dispatchEvent(new CustomEvent('ferrite-server', { detail: 'stopped' }));
+  }).catch(() => {});
   listen('server-metrics', (e) => {
     const m = e.payload;
     if (!m || !el.metricsChip) return;
@@ -544,4 +551,12 @@
   }
 
   setPhase('stopped');
+  // The webview can be reloaded while the Rust server keeps running. Recover the live
+  // phase and uptime instead of showing a stopped server with an enabled Start button.
+  invoke('dashboard_snapshot').then((dashboard) => {
+    if (!dashboard?.running) return;
+    const uptime = Number(dashboard.uptimeSecs);
+    if (Number.isFinite(uptime) && uptime > 0) state.startedAt = Date.now() - uptime * 1000;
+    setPhase('running');
+  }).catch(() => {});
 })();

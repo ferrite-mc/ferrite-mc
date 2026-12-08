@@ -523,7 +523,10 @@ pub enum Command {
     },
 }
 pub type Mailbox = Arc<Mutex<VecDeque<Command>>>;
-pub type ChunkObservers = HashMap<Uuid, (super::WorldId, HashSet<(i32, i32)>, OutboundSender)>;
+/// Loaded chunk sets are shared copy-on-write. `track_entities` snapshots a remote viewer's
+/// set for the duration of one tick; without `Arc` every tick deep-copied one `HashSet` per
+/// remote viewer, which at 1,000 bots was tens of thousands of entries per second.
+pub type ChunkObservers = HashMap<Uuid, (super::WorldId, Arc<FxSet<(i32, i32)>>, OutboundSender)>;
 pub type Tracking = Arc<Mutex<ChunkObservers>>;
 
 type ViewerMetaMap = ferrite_math::fx::FxMap<Uuid, (u64, i32, String)>;
@@ -1783,11 +1786,18 @@ pub struct Region {
     /// Entities of chunks outside the simulation distance, set aside while the tick runs so no
     /// entity system touches them; put back before they are tracked.
     parked: EntityStore,
+    /// Whether any `TrackerState.passengers` list was published by the previous track pass.
+    /// Without it, every region tick walked every entity just to clear lists that were already
+    /// empty (the common case: no boats, minecarts or saddled mobs in the region).
+    tracker_passengers: bool,
     scratch_centers: Vec<(i32, i32)>,
     scratch_forced: Vec<(i32, i32)>,
     /// Ticks each held chunk has been inhabited by a player, vanilla `ChunkAccess.inhabitedTime`.
     /// Local difficulty reads it; a region split carries the counters with the chunks.
     inhabited: HashMap<ChunkPos, i64>,
+    /// Per-chunk inhabited increments for the current tick. Aggregating first keeps crowded
+    /// regions from taking the `inhabited` map lock/hash path once per player.
+    scratch_inhabited: FxMap<ChunkPos, i64>,
     /// Difficulty id, game time and day time of the last mob tick, for `/summon`'s local
     /// difficulty roll (`None` until the region has ticked).
     summon_env: Option<(i32, i64, i64)>,
@@ -1809,6 +1819,11 @@ pub struct Region {
     universal_anger: bool,
     /// UUIDs this region last published into `TickContext::command_entities`.
     published_entities: super::entity_index::OwnedSet,
+    /// Empty UUID set used to build the next command snapshot; swapped with the previous set
+    /// by `apply_prepared` so a steady region does not allocate per tick.
+    scratch_present_entities: super::entity_index::OwnedSet,
+    /// Empty payload buffer used to build the next command snapshot, refilled in place each tick.
+    scratch_prepared_entities: Vec<super::entity_index::PreparedEntityEntry>,
     /// Entity UUIDs this region last published into the command index.
     published_facts: HashSet<Uuid>,
     /// Hives destroyed by anything but a player, with the occupants taken when the block entity
@@ -1829,6 +1844,10 @@ pub struct Region {
     scratch_mob_positions: Vec<ferrite_math::Vec3>,
     scratch_holder_positions: Vec<(Uuid, ferrite_math::Vec3)>,
     scratch_mob_falling: Vec<(ferrite_entity::EntityKey, f32)>,
+    /// Last feet block probed for pressure plates, per player. A stationary player only
+    /// needs a new probe when a chunk loads or their feet block changes.
+    redstone_probe_feet: FxMap<Uuid, [i32; 3]>,
+    scratch_redstone_probe: Vec<[f64; 3]>,
     ai_scratch: ai::AiScratch,
     /// The mob whose blast is being applied, named in the death message of a player it kills.
     explosion_source: Option<Uuid>,
@@ -1847,6 +1866,7 @@ impl RegionData for Region {
             *entry = (*entry).max(ticks);
         }
         self.pending_chunk_loads.extend(other.pending_chunk_loads);
+        self.tracker_passengers |= other.tracker_passengers;
         self.gravity.merge(other.gravity);
         self.fire.merge(other.fire);
         self.buttons.merge(other.buttons);
@@ -1979,15 +1999,19 @@ impl RegionData for Region {
             held_epoch: 0,
             ticking: Default::default(),
             parked: EntityStore::default(),
+            tracker_passengers: self.tracker_passengers,
             scratch_centers: Vec::new(),
             scratch_forced: Vec::new(),
             inhabited: HashMap::new(),
+            scratch_inhabited: FxMap::default(),
             summon_env: None,
             pending_chunk_loads: Vec::new(),
             gen_checked: HashSet::new(),
             profile_slot: None,
             timings: self.timings.clone(),
             published_entities: Default::default(),
+            scratch_present_entities: Default::default(),
+            scratch_prepared_entities: Vec::new(),
             published_facts: HashSet::new(),
             pending_hive_breaks: hive_breaks,
             scratch_ids: Vec::new(),
@@ -2002,6 +2026,8 @@ impl RegionData for Region {
             scratch_mob_sleepers: FxSet::default(),
             scratch_mob_positions: Vec::new(),
             scratch_holder_positions: Vec::new(),
+            redstone_probe_feet: FxMap::default(),
+            scratch_redstone_probe: Vec::new(),
             explosion_source: None,
             scratch_mob_falling: Vec::new(),
             ai_scratch: ai::AiScratch::default(),
@@ -2602,6 +2628,7 @@ impl Player {
             {
                 let mut tracking = self.tracking.lock().unwrap();
                 if let Some((_, loaded, _)) = tracking.get_mut(&self.uuid) {
+                    let loaded = Arc::make_mut(loaded);
                     for chunk in &released {
                         loaded.remove(&(chunk.0, chunk.1));
                     }
@@ -2840,7 +2867,7 @@ impl Player {
         }
         // Held only for this insert: loading and encoding above must not serialize the regions.
         if let Some((_, loaded, _)) = self.tracking.lock().unwrap().get_mut(&self.uuid) {
-            loaded.extend(held.iter().map(|c| (c.0, c.1)));
+            Arc::make_mut(loaded).extend(held.iter().map(|c| (c.0, c.1)));
         }
         let replay = if moving_pistons.is_empty() {
             Vec::new()
@@ -5851,7 +5878,7 @@ impl Player {
             });
         }
         if let Some((_, loaded, _)) = self.tracking.lock().unwrap().get_mut(&self.uuid) {
-            loaded.clear();
+            Arc::make_mut(loaded).clear();
         }
         // The client discards every chunk and resets its chunk-batch ack state on `Respawn`.
         // Clearing `queue`/`prefetched`/`awaiting_batch` prevents chunk streaming from stalling
@@ -6035,7 +6062,7 @@ impl Player {
         }
         if let Some((tracked_world, loaded, _)) = self.tracking.lock().unwrap().get_mut(&self.uuid)
         {
-            loaded.clear();
+            Arc::make_mut(loaded).clear();
             *tracked_world = world;
         }
         self.dimension = dimension;
@@ -7802,11 +7829,28 @@ impl Region {
     /// Vanilla `ChunkMap`: a chunk's inhabited time grows for every tick a player is inside it.
     /// Local difficulty uses it, so a freshly visited area starts easier than a long-settled one.
     fn tick_inhabited(&mut self) {
+        // With a handful of players the direct path is already cheap and avoids the second
+        // pass. Crowded regions cluster players in far fewer chunks than there are players, so
+        // aggregate there and touch the long-lived map once per chunk.
+        if self.players.len() < 32 {
+            for player in self.players.values() {
+                if self.held_chunks.contains_key(&player.chunk) {
+                    *self.inhabited.entry(player.chunk).or_default() += 1;
+                }
+            }
+            return;
+        }
+        let mut delta = std::mem::take(&mut self.scratch_inhabited);
+        delta.clear();
         for player in self.players.values() {
             if self.held_chunks.contains_key(&player.chunk) {
-                *self.inhabited.entry(player.chunk).or_default() += 1;
+                *delta.entry(player.chunk).or_default() += 1;
             }
         }
+        for (chunk, count) in delta.drain() {
+            *self.inhabited.entry(chunk).or_default() += count;
+        }
+        self.scratch_inhabited = delta;
     }
 
     /// Works out which held chunks are inside the simulation distance (vanilla's entity and block
@@ -19468,6 +19512,32 @@ impl Region {
 
     /// Ticks the region's redstone network after this tick's block changes, mirroring
     /// `Level.tickBlockEntities` + `Level.tickBlocks` + scheduled block ticks.
+    /// Fills the pressure-plate probe list. Stationary players are skipped unless a chunk
+    /// loaded (which can introduce a plate under them) or their feet block changed. Entity
+    /// positions are always included; `probe_plates` deduplicates shared feet blocks.
+    fn fill_redstone_probe(&mut self, out: &mut Vec<[f64; 3]>) {
+        out.clear();
+        let reloaded = !self.pending_chunk_loads.is_empty();
+        for p in self.players.values() {
+            let feet = [
+                p.pos[0].floor() as i32,
+                p.pos[1].floor() as i32,
+                p.pos[2].floor() as i32,
+            ];
+            if reloaded || self.redstone_probe_feet.get(&p.uuid) != Some(&feet) {
+                self.redstone_probe_feet.insert(p.uuid, feet);
+                out.push(p.pos);
+            }
+        }
+        self.redstone_probe_feet
+            .retain(|uuid, _| self.players.contains_key(uuid));
+        for &key in self.entities.keys() {
+            if let Some(at) = self.entities.pos(key) {
+                out.push([at.x, at.y, at.z]);
+            }
+        }
+    }
+
     fn tick_redstone(
         &mut self,
         ctx: &TickContext,
@@ -19491,6 +19561,8 @@ impl Region {
             && (!has_item_frame || item_frame_outputs(&self.entities).is_empty())
         {
             self.moving_pistons.advance();
+            let mut probe = std::mem::take(&mut self.scratch_redstone_probe);
+            self.fill_redstone_probe(&mut probe);
             let held = &self.held_chunks;
             let mut last_chunk = (i32::MIN, i32::MIN, false);
             let mut read_owned = |pos: [i32; 3]| {
@@ -19508,16 +19580,9 @@ impl Region {
                 }
                 blocks.block_state(pos[0], pos[1], pos[2])
             };
-            self.redstone.probe_plates(
-                &mut read_owned,
-                self.players
-                    .values()
-                    .map(|p| p.pos)
-                    .chain(self.entities.keys().iter().filter_map(|&key| {
-                        let at = self.entities.pos(key)?;
-                        Some([at.x, at.y, at.z])
-                    })),
-            );
+            self.redstone
+                .probe_plates(&mut read_owned, probe.iter().copied());
+            self.scratch_redstone_probe = probe;
             if self.redstone.is_idle() {
                 self.redstone.advance_idle_clock();
                 return;
@@ -21340,10 +21405,12 @@ impl Region {
         }
         // Vanilla sends a vehicle's passenger list in `ServerEntity.sendPairingData`. The ride
         // table is keyed by UUID; publish the network ids on the tracker state before pairing.
-        for data in self.entities.tracking_slices_mut().3 {
-            if !data.tracker.passengers.is_empty() {
+        // Skip the full entity walk when the previous pass published no passenger list at all.
+        if self.tracker_passengers {
+            for data in self.entities.tracking_slices_mut().3 {
                 data.tracker.passengers.clear();
             }
+            self.tracker_passengers = false;
         }
         if !super::ride::is_empty() {
             let table = super::ride::passenger_table();
@@ -21367,6 +21434,9 @@ impl Region {
                         data.tracker
                             .passengers
                             .extend(riders.iter().filter_map(|rider| ids.get(rider).copied()));
+                        if !data.tracker.passengers.is_empty() {
+                            self.tracker_passengers = true;
+                        }
                     }
                 }
             }
@@ -21383,8 +21453,12 @@ impl Region {
                 .unwrap_or_else(|e| e.into_inner());
             for p in self.players.values() {
                 if let Some(entry) = meta.get_mut(&p.uuid) {
-                    entry.0 = p.session;
-                    entry.1 = p.view;
+                    // Session and view distance rarely change; avoid dirtying the shared
+                    // cross-region cache line for every local player on every tick.
+                    if entry.0 != p.session || entry.1 != p.view {
+                        entry.0 = p.session;
+                        entry.1 = p.view;
+                    }
                 } else {
                     meta.insert(p.uuid, (p.session, p.view, p.name.clone()));
                 }
@@ -21408,7 +21482,7 @@ impl Region {
             session: u64,
             pos: ferrite_math::Vec3,
             view_distance: i32,
-            chunks: ferrite_math::fx::FxSet<(i32, i32)>,
+            chunks: Arc<FxSet<(i32, i32)>>,
             outbound: OutboundSender,
         }
         let mut remote_owned: Vec<RemoteViewerOwned> = Vec::new();
@@ -21455,7 +21529,7 @@ impl Region {
                             session,
                             pos: ferrite_math::Vec3::new(p[0], p[1], p[2]),
                             view_distance,
-                            chunks: loaded.iter().copied().collect(),
+                            chunks: Arc::clone(loaded),
                             outbound: outbound.clone(),
                         });
                     }
@@ -23565,11 +23639,17 @@ impl Region {
         if self.entities.is_empty() && self.published_entities.is_empty() {
             return;
         }
-        let prepared = super::entity_index::EntityIndex::prepare_sync(&self.entities, dimension);
-        index
-            .lock()
-            .unwrap()
-            .apply_prepared(&mut self.published_entities, prepared);
+        super::entity_index::EntityIndex::prepare_sync_into(
+            &self.entities,
+            dimension,
+            &mut self.scratch_present_entities,
+            &mut self.scratch_prepared_entities,
+        );
+        index.lock().unwrap().apply_prepared(
+            &mut self.published_entities,
+            &mut self.scratch_present_entities,
+            &mut self.scratch_prepared_entities,
+        );
     }
 
     /// Marks one entity for removal (`/kill`). The tracker still sends the remove packet and
@@ -25243,7 +25323,7 @@ mod tests {
             player,
             (
                 super::super::WorldId::Vanilla(super::super::Dimension::Overworld),
-                HashSet::new(),
+                Arc::new(FxSet::default()),
                 outbound,
             ),
         );
@@ -25278,7 +25358,7 @@ mod tests {
             player,
             (
                 super::super::WorldId::Vanilla(super::super::Dimension::Overworld),
-                HashSet::new(),
+                Arc::new(FxSet::default()),
                 outbound,
             ),
         );
@@ -25350,7 +25430,7 @@ mod tests {
             player,
             (
                 super::super::WorldId::Vanilla(super::super::Dimension::Overworld),
-                HashSet::new(),
+                Arc::new(FxSet::default()),
                 outbound,
             ),
         );
@@ -25440,7 +25520,7 @@ mod tests {
             player,
             (
                 super::super::WorldId::Vanilla(super::super::Dimension::Overworld),
-                HashSet::new(),
+                Arc::new(FxSet::default()),
                 outbound,
             ),
         );
@@ -26733,7 +26813,7 @@ mod tests {
             Uuid::from_u128(0xB0B),
             (
                 super::super::WorldId::Vanilla(super::super::Dimension::Overworld),
-                HashSet::from([(0, 0)]),
+                Arc::new([(0, 0)].into_iter().collect()),
                 outbound,
             ),
         );
@@ -28244,7 +28324,7 @@ mod tests {
                 viewer,
                 (
                     super::super::WorldId::Vanilla(Overworld),
-                    HashSet::new(),
+                    Arc::new(FxSet::default()),
                     sender,
                 ),
             ),
@@ -28252,7 +28332,7 @@ mod tests {
                 Uuid::from_u128(3),
                 (
                     super::super::WorldId::Vanilla(Nether),
-                    HashSet::new(),
+                    Arc::new(FxSet::default()),
                     nether,
                 ),
             ),
@@ -28316,7 +28396,7 @@ mod tests {
             uuid,
             (
                 ctx.world_id,
-                std::collections::HashSet::from([(0, 0)]),
+                Arc::new([(0, 0)].into_iter().collect()),
                 outbound,
             ),
         );
@@ -28354,7 +28434,7 @@ mod tests {
             viewer,
             (
                 ctx.world_id,
-                std::collections::HashSet::from([(0, 0)]),
+                Arc::new([(0, 0)].into_iter().collect()),
                 outbound,
             ),
         );
@@ -28474,7 +28554,7 @@ mod tests {
                 Uuid::from_u128(2),
                 (
                     super::super::WorldId::Vanilla(Overworld),
-                    HashSet::new(),
+                    Arc::new(FxSet::default()),
                     first,
                 ),
             ),
@@ -28482,7 +28562,7 @@ mod tests {
                 Uuid::from_u128(3),
                 (
                     super::super::WorldId::Vanilla(Overworld),
-                    HashSet::new(),
+                    Arc::new(FxSet::default()),
                     second,
                 ),
             ),
@@ -28490,7 +28570,7 @@ mod tests {
                 Uuid::from_u128(4),
                 (
                     super::super::WorldId::Vanilla(Nether),
-                    HashSet::new(),
+                    Arc::new(FxSet::default()),
                     nether,
                 ),
             ),
@@ -28543,7 +28623,7 @@ mod tests {
                 Uuid::from_u128(2),
                 (
                     super::super::WorldId::Vanilla(Overworld),
-                    HashSet::new(),
+                    Arc::new(FxSet::default()),
                     viewer,
                 ),
             ),
@@ -28551,7 +28631,7 @@ mod tests {
                 Uuid::from_u128(3),
                 (
                     super::super::WorldId::Vanilla(Nether),
-                    HashSet::new(),
+                    Arc::new(FxSet::default()),
                     nether,
                 ),
             ),
@@ -29089,7 +29169,7 @@ mod tests {
             Uuid::from_u128(1),
             (
                 super::super::WorldId::Vanilla(super::super::Dimension::Overworld),
-                HashSet::from([(0, 0)]),
+                Arc::new([(0, 0)].into_iter().collect()),
                 overworld,
             ),
         );
@@ -29097,7 +29177,7 @@ mod tests {
             Uuid::from_u128(2),
             (
                 super::super::WorldId::Vanilla(super::super::Dimension::Nether),
-                HashSet::from([(0, 0)]),
+                Arc::new([(0, 0)].into_iter().collect()),
                 nether,
             ),
         );
@@ -30733,7 +30813,11 @@ mod tests {
             .insert(player_id, [259.5, 65.0, 0.5]);
         ctx.tracking.lock().unwrap().insert(
             player_id,
-            (ctx.world_id, HashSet::new(), OutboundSender::channel(16).0),
+            (
+                ctx.world_id,
+                Arc::new(FxSet::default()),
+                OutboundSender::channel(16).0,
+            ),
         );
 
         let mut west = Region {
@@ -30839,7 +30923,11 @@ mod tests {
             .insert(player_id, [259.5, 64.0, 0.5]);
         ctx.tracking.lock().unwrap().insert(
             player_id,
-            (ctx.world_id, HashSet::new(), OutboundSender::channel(16).0),
+            (
+                ctx.world_id,
+                Arc::new(FxSet::default()),
+                OutboundSender::channel(16).0,
+            ),
         );
 
         let mut west = Region::default();
@@ -34086,7 +34174,7 @@ mod sapling_growth_tests {
             Uuid::new_v4(),
             (
                 crate::game::WorldId::Vanilla(Dimension::Overworld),
-                HashSet::from([(0, 0)]),
+                Arc::new([(0, 0)].into_iter().collect()),
                 out_tx,
             ),
         );
@@ -34172,7 +34260,7 @@ mod sapling_growth_tests {
             Uuid::new_v4(),
             (
                 crate::game::WorldId::Vanilla(Dimension::Overworld),
-                HashSet::from([(1, 0)]),
+                Arc::new([(1, 0)].into_iter().collect()),
                 east_tx,
             ),
         );

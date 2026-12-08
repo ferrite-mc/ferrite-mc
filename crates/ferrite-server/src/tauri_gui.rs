@@ -138,10 +138,18 @@ fn stop_server(state: State<'_, GuiState>) -> Result<(), String> {
         return Ok(());
     }
     state.stopping.store(true, Ordering::SeqCst);
-    state
-        .sender()?
-        .send(Action::Stop)
-        .map_err(|_| "서버 종료 요청을 전달하지 못했습니다.".to_owned())
+    let result = state.sender().and_then(|sender| {
+        sender
+            .send(Action::Stop)
+            .map_err(|_| "서버 종료 요청을 전달하지 못했습니다.".to_owned())
+    });
+    if result.is_err() {
+        // The manager thread is gone; without this the UI would stay disabled forever
+        // waiting for a `server-stopped` event that can never arrive.
+        state.active.store(false, Ordering::SeqCst);
+        state.stopping.store(false, Ordering::SeqCst);
+    }
+    result
 }
 
 #[tauri::command]

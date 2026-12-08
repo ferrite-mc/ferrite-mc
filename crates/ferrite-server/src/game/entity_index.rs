@@ -64,33 +64,40 @@ impl CommandEntity {
     }
 }
 
-/// The command-visible entity snapshot, keyed by UUID.
+/// Everything the index publishes for one entity. One map entry per entity per tick keeps the
+/// publish to a single tree lookup instead of six map updates, and keeps the payloads that only
+/// a command reads (save NBT, equipment) beside the selector view they belong to.
 #[derive(Debug, Default)]
-pub struct EntityIndex {
-    entries: BTreeMap<Uuid, CommandEntity>,
-    /// Who created each entity (`TraceableEntity.getOwner` for `/execute on origin`): the shooter
-    /// of an arrow or trident, the thrower of an item, the owner of a fishing bobber. Kept beside
-    /// `entries` so `CommandEntity` literals elsewhere stay unchanged.
-    origins: FxMap<Uuid, Uuid>,
+struct Published {
+    entity: Option<CommandEntity>,
+    /// Who created the entity (`TraceableEntity.getOwner` for `/execute on origin`): the shooter
+    /// of an arrow or trident, the thrower of an item, the owner of a fishing bobber.
+    origin: Option<Uuid>,
     /// Item slots the owning region published for an entity (`/execute if items|slots entity`):
     /// the vanilla slot name and the item id of a stack of one. Only what `ferrite-entity`
     /// actually models is published (the horse armour in `armor.body`); an absent slot is empty
     /// or unmodelled, never guessed.
-    slots: FxMap<Uuid, Vec<(&'static str, ferrite_item::ItemStack)>>,
+    slots: Vec<(&'static str, ferrite_item::ItemStack)>,
     /// Save-NBT materialized only when a command asks for it. Building every entity's full NBT
     /// each tick dominated command-index sync; the snapshot below is enough to do it lazily.
-    nbt: FxMap<Uuid, ferrite_nbt::Compound>,
+    nbt: Option<ferrite_nbt::Compound>,
     /// Per-entity save snapshot from the region's last tick. `nbt_of` serializes it on demand.
-    /// Lookup order is irrelevant here, so a hash map avoids a tree insert per entity per tick.
-    snapshots: FxMap<Uuid, ferrite_entity::EntityRecord>,
+    snapshot: Option<ferrite_entity::EntityRecord>,
+    /// Six-slot entity equipment snapshot published per tick for `entity.state_get`.
+    equipment: Option<ferrite_entity::Equipment>,
+}
+
+/// The command-visible entity snapshot, keyed by UUID.
+#[derive(Debug, Default)]
+pub struct EntityIndex {
+    published: BTreeMap<Uuid, Published>,
     /// Player inventories read through each player's mailbox for the command being run
     /// (`publish_player_slots`): `(slot index as `slot_ops::player_slots` numbers it, stack)`
     /// for every non-empty slot. A player with no entry has not been read for this command.
     player_slots: FxMap<Uuid, Vec<(i16, ferrite_item::ItemStack)>>,
-    /// Six-slot entity equipment snapshot published per tick for `entity.state_get`.
-    equipment: FxMap<Uuid, ferrite_entity::Equipment>,
 }
 
+/// One entity's publish payload, filled by `prepare_sync_into` outside the index lock.
 pub struct PreparedEntityEntry {
     uuid: Uuid,
     entity: CommandEntity,
@@ -98,11 +105,6 @@ pub struct PreparedEntityEntry {
     body_armor: Option<u16>,
     equipment: Option<ferrite_entity::Equipment>,
     record: ferrite_entity::EntityRecord,
-}
-
-pub struct PreparedRegionSync {
-    present: OwnedSet,
-    items: Vec<PreparedEntityEntry>,
 }
 
 /// Every player slot index `slot_ops::player_slots` can name: the selected hotbar slot (`-1`),
@@ -166,48 +168,59 @@ pub fn publish_player_slots<'a>(
 
 impl EntityIndex {
     pub fn entries(&self) -> impl Iterator<Item = &CommandEntity> {
-        self.entries.values()
+        self.published
+            .values()
+            .filter_map(|entry| entry.entity.as_ref())
     }
 
     pub fn get(&self, uuid: Uuid) -> Option<&CommandEntity> {
-        self.entries.get(&uuid)
+        self.published
+            .get(&uuid)
+            .and_then(|entry| entry.entity.as_ref())
     }
 
     pub fn equipment_of(&self, uuid: Uuid) -> Option<&ferrite_entity::Equipment> {
-        self.equipment.get(&uuid)
+        self.published
+            .get(&uuid)
+            .and_then(|entry| entry.equipment.as_ref())
     }
 
     /// Records who created `entity` (used by `sync` and by tests).
     pub fn set_origin(&mut self, entity: Uuid, origin: Uuid) {
-        self.origins.insert(entity, origin);
+        self.published.entry(entity).or_default().origin = Some(origin);
     }
 
     /// Records one published item slot of `entity`.
     pub fn set_slot(&mut self, entity: Uuid, slot: &'static str, item: u16) {
-        self.slots
+        self.published
             .entry(entity)
             .or_default()
+            .slots
             .push((slot, ferrite_item::ItemStack::new(item)));
     }
 
     /// The item slots published for `uuid` as `(slot name, stack)`.
     pub fn slots_of(&self, uuid: Uuid) -> &[(&'static str, ferrite_item::ItemStack)] {
-        self.slots.get(&uuid).map_or(&[], Vec::as_slice)
+        self.published
+            .get(&uuid)
+            .map_or(&[], |entry| entry.slots.as_slice())
     }
 
     /// The save-NBT compound for `uuid`, materialized from this tick's snapshot when a command
     /// reads it. Repeated reads after a command write return the written compound directly.
     pub fn nbt_of(&self, uuid: Uuid) -> Option<ferrite_nbt::Compound> {
-        self.nbt.get(&uuid).cloned().or_else(|| {
-            self.snapshots
-                .get(&uuid)
+        let entry = self.published.get(&uuid)?;
+        entry.nbt.clone().or_else(|| {
+            entry
+                .snapshot
+                .as_ref()
                 .and_then(super::entity_save::entity_to_nbt)
         })
     }
 
     /// Updates the published save-NBT compound for `uuid` after a command write.
     pub fn set_nbt(&mut self, uuid: Uuid, nbt: ferrite_nbt::Compound) {
-        self.nbt.insert(uuid, nbt);
+        self.published.entry(uuid).or_default().nbt = Some(nbt);
     }
 
     /// The non-empty slots read for player `uuid` as `(slot index, stack)`; `None` when the
@@ -230,35 +243,39 @@ impl EntityIndex {
 
     /// The entity that created `uuid`, when the region published one.
     pub fn origin_of(&self, uuid: Uuid) -> Option<Uuid> {
-        self.origins.get(&uuid).copied()
+        self.published.get(&uuid).and_then(|entry| entry.origin)
     }
 
     /// Withdraws one entry (a provisional `execute summon` entry whose spawn was refused).
     pub fn forget(&mut self, uuid: Uuid) {
-        self.entries.remove(&uuid);
-        self.origins.remove(&uuid);
-        self.slots.remove(&uuid);
-        self.equipment.remove(&uuid);
-        self.nbt.remove(&uuid);
-        self.snapshots.remove(&uuid);
+        self.published.remove(&uuid);
     }
 
     /// Adds or replaces one snapshot entry (used by tests and by `sync`).
     pub fn insert(&mut self, entity: CommandEntity) {
-        self.entries.insert(entity.uuid, entity);
+        let uuid = entity.uuid;
+        self.published.entry(uuid).or_default().entity = Some(entity);
     }
 
     /// Replaces this region's entries with a fresh snapshot of `store`. `dimension` is stamped
     /// on every entry so leash resolution can reject holders outside the local dimension.
     ///
-    /// `owned` is the set of UUIDs this index currently holds for the region; it is cleared
-    /// and filled with the entities the store owns after the update, so a removed entity
-    /// disappears from the command view on the next tick.
     /// Builds a region's entity snapshot outside the global `EntityIndex` mutex so multiple
     /// regions can clone their entity records concurrently without lock contention.
-    pub fn prepare_sync(store: &EntityStore, dimension: super::Dimension) -> PreparedRegionSync {
-        let mut present = OwnedSet::with_capacity_and_hasher(store.len(), Default::default());
-        let mut items = Vec::with_capacity(store.len());
+    ///
+    /// `present` and `items` are caller-owned buffers: both are cleared and refilled, so a steady
+    /// region never allocates the publish buffers per tick. `present` ends up holding this
+    /// region's UUIDs and is swapped into the index by [`Self::apply_prepared`].
+    pub fn prepare_sync_into(
+        store: &EntityStore,
+        dimension: super::Dimension,
+        present: &mut OwnedSet,
+        items: &mut Vec<PreparedEntityEntry>,
+    ) {
+        present.clear();
+        present.reserve(store.len());
+        items.clear();
+        items.reserve(store.len());
         // The columns are parallel in dense order, so walk them together instead of resolving
         // each key through the slot table five times.
         for (((data, flags), pos), vel) in store
@@ -366,32 +383,30 @@ impl EntityIndex {
                 record,
             });
         }
-        PreparedRegionSync { present, items }
     }
 
-    /// Publishes a pre-built [`PreparedRegionSync`] under the `EntityIndex` lock.
-    pub fn apply_prepared(&mut self, owned: &mut OwnedSet, prepared: PreparedRegionSync) {
-        let PreparedRegionSync { present, items } = prepared;
-        for item in items {
+    /// Publishes the entries `prepare_sync_into` built, then swaps this tick's UUID set into
+    /// `owned` and the set it replaces into `present`, so both buffers stay allocated.
+    pub fn apply_prepared(
+        &mut self,
+        owned: &mut OwnedSet,
+        present: &mut OwnedSet,
+        items: &mut Vec<PreparedEntityEntry>,
+    ) {
+        for item in items.drain(..) {
             let uuid = item.uuid;
-            if !self.nbt.is_empty() {
-                self.nbt.remove(&uuid);
-            }
-            self.entries.insert(uuid, item.entity);
-            if !self.origins.is_empty() {
-                self.origins.remove(&uuid);
-            }
-            if let Some(origin) = item.origin {
-                self.set_origin(uuid, origin);
-            }
-            if !self.slots.is_empty() {
-                self.slots.remove(&uuid);
-            }
+            let entry = self.published.entry(uuid).or_default();
+            // Every published payload is rebuilt from this tick's snapshot; a command-written
+            // save compound only lives until the next publish.
+            entry.nbt = None;
+            entry.slots.clear();
+            entry.equipment = None;
+            entry.entity = Some(item.entity);
+            entry.origin = item.origin;
             if let Some(armor) = item.body_armor {
-                self.set_slot(uuid, "armor.body", armor);
-            }
-            if !self.equipment.is_empty() {
-                self.equipment.remove(&uuid);
+                entry
+                    .slots
+                    .push(("armor.body", ferrite_item::ItemStack::new(armor)));
             }
             if let Some(eq) = item.equipment {
                 for (slot, stack) in eq.iter() {
@@ -409,28 +424,22 @@ impl EntityIndex {
                             ferrite_entity::EquipmentSlot::Body => "armor.body",
                             ferrite_entity::EquipmentSlot::Saddle => "saddle",
                         };
-                        self.slots
-                            .entry(uuid)
-                            .or_default()
-                            .push((name, stack.clone()));
+                        entry.slots.push((name, stack.clone()));
                     }
                 }
-                self.equipment.insert(uuid, eq);
+                entry.equipment = Some(eq);
             }
-            self.snapshots.insert(uuid, item.record);
+            entry.snapshot = Some(item.record);
         }
-        for uuid in owned.iter() {
-            if present.contains(uuid) {
-                continue;
+        // `owned` becomes this tick's set; `present` takes the previous one and is emptied, so it
+        // is ready to be refilled next tick without reallocating.
+        std::mem::swap(owned, present);
+        for uuid in present.iter() {
+            if !owned.contains(uuid) {
+                self.published.remove(uuid);
             }
-            self.entries.remove(uuid);
-            self.origins.remove(uuid);
-            self.slots.remove(uuid);
-            self.nbt.remove(uuid);
-            self.snapshots.remove(uuid);
-            self.equipment.remove(uuid);
         }
-        *owned = present;
+        present.clear();
     }
 
     #[cfg(test)]
@@ -443,9 +452,11 @@ impl EntityIndex {
         if store.is_empty() && owned.is_empty() {
             return;
         }
-        let prepared = Self::prepare_sync(store, dimension);
+        let mut present = OwnedSet::default();
+        let mut items = Vec::new();
+        Self::prepare_sync_into(store, dimension, &mut present, &mut items);
         let mut fast: OwnedSet = owned.iter().copied().collect();
-        self.apply_prepared(&mut fast, prepared);
+        self.apply_prepared(&mut fast, &mut present, &mut items);
         *owned = fast.into_iter().collect();
     }
 }
