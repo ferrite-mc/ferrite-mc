@@ -42,6 +42,177 @@ static CHUNK_GEN_NANOS: AtomicU64 = AtomicU64::new(0);
 static CHUNK_GEN_LAST_NANOS: AtomicU64 = AtomicU64::new(0);
 static CHUNK_GEN_MAX_NANOS: AtomicU64 = AtomicU64::new(0);
 
+/// Live pregeneration progress. The generator thread owns the counters while `running` is true.
+static PREGEN: Mutex<Option<PregenProgress>> = Mutex::new(None);
+
+#[derive(Debug, Clone, Default, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PregenProgress {
+    pub running: bool,
+    pub dimension: String,
+    pub start_x: i32,
+    pub start_z: i32,
+    pub width: i32,
+    pub total: u64,
+    pub done: u64,
+    pub percent: f64,
+    pub chunks_per_sec: f64,
+    pub elapsed_secs: f64,
+    pub eta_secs: f64,
+}
+
+/// Starts a new pregeneration status; `total` is the number of chunks the job will visit.
+pub fn begin_pregen(dimension: &str, start_x: i32, start_z: i32, width: i32, total: u64) {
+    if let Ok(mut slot) = PREGEN.lock() {
+        *slot = Some(PregenProgress {
+            running: true,
+            dimension: dimension.to_owned(),
+            start_x,
+            start_z,
+            width,
+            total,
+            ..PregenProgress::default()
+        });
+    }
+}
+
+/// Records `count` finished chunks and recomputes the live rate/ETA.
+pub fn record_pregen(count: u64, elapsed_secs: f64) {
+    let Ok(mut slot) = PREGEN.lock() else {
+        return;
+    };
+    let Some(progress) = slot.as_mut() else {
+        return;
+    };
+    progress.done = progress.done.saturating_add(count);
+    progress.elapsed_secs = elapsed_secs;
+    progress.percent = if progress.total == 0 {
+        0.0
+    } else {
+        (progress.done as f64 / progress.total as f64 * 100.0).min(100.0)
+    };
+    progress.chunks_per_sec = if elapsed_secs > 0.0 {
+        progress.done as f64 / elapsed_secs
+    } else {
+        0.0
+    };
+    progress.eta_secs = if progress.chunks_per_sec > 0.0 {
+        (progress.total.saturating_sub(progress.done)) as f64 / progress.chunks_per_sec
+    } else {
+        0.0
+    };
+}
+
+/// Marks the current job finished and keeps the final counter visible to the UI.
+pub fn finish_pregen(elapsed_secs: f64) {
+    if let Ok(mut slot) = PREGEN.lock()
+        && let Some(progress) = slot.as_mut()
+    {
+        progress.elapsed_secs = elapsed_secs;
+        progress.chunks_per_sec = if elapsed_secs > 0.0 {
+            progress.done as f64 / elapsed_secs
+        } else {
+            0.0
+        };
+        progress.running = false;
+        progress.percent = 100.0;
+        progress.eta_secs = 0.0;
+    }
+}
+
+pub fn pregen() -> Option<PregenProgress> {
+    PREGEN.lock().ok().and_then(|slot| slot.clone())
+}
+
+/// One item in a live player inventory.
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PlayerItem {
+    pub slot: i32,
+    pub item: String,
+    pub count: i32,
+}
+
+/// Everything the desktop player panel shows for one online player.
+#[derive(Debug, Clone, Default, PartialEq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LivePlayer {
+    pub uuid: String,
+    pub name: String,
+    pub gamemode: i32,
+    pub dimension: String,
+    pub pos: [f64; 3],
+    pub health: f64,
+    pub max_health: f64,
+    pub food: i32,
+    pub saturation: f64,
+    pub xp_level: i32,
+    pub inventory: Vec<PlayerItem>,
+}
+
+/// Published by region ticks; the map keeps the newest value per player.
+static PLAYERS: Mutex<Option<std::collections::HashMap<uuid::Uuid, (LivePlayer, Instant)>>> =
+    Mutex::new(None);
+/// Per-region last publish. The gate lives here instead of inside `publish_players` so the
+/// caller can skip building 41 inventory slots per player on ticks that will not publish.
+static PLAYERS_LAST: Mutex<Option<std::collections::HashMap<u64, Instant>>> = Mutex::new(None);
+
+/// Whether `region` may publish its live-player snapshot now. Each region gets its own 500 ms
+/// window, so a busy region no longer starves the others (the old global window let one region
+/// publish per half second and left the rest stale for seconds).
+pub fn players_due(region: u64) -> bool {
+    let now = Instant::now();
+    let Ok(mut slot) = PLAYERS_LAST.lock() else {
+        return true;
+    };
+    let map = slot.get_or_insert_with(Default::default);
+    if map.len() > 64 {
+        map.retain(|_, last| now.duration_since(*last).as_secs() < 60);
+    }
+    let due = map
+        .get(&region)
+        .is_none_or(|last| now.duration_since(*last).as_millis() >= 500);
+    if due {
+        map.insert(region, now);
+    }
+    due
+}
+
+/// Updates the live player table. Callers gate this with [`players_due`]; entries from other
+/// regions stay until they go stale.
+pub fn publish_players(players: impl IntoIterator<Item = LivePlayer>) {
+    let now = Instant::now();
+    let Ok(mut slot) = PLAYERS.lock() else {
+        return;
+    };
+    let table = slot.get_or_insert_with(Default::default);
+    for player in players {
+        let Ok(uuid) = uuid::Uuid::parse_str(&player.uuid) else {
+            continue;
+        };
+        table.insert(uuid, (player, now));
+    }
+    table.retain(|_, (_, at)| now.duration_since(*at).as_secs() < 15);
+}
+
+/// Online players as of the last region publish, sorted by name for a stable UI.
+pub fn players() -> Vec<LivePlayer> {
+    let mut out: Vec<LivePlayer> = PLAYERS
+        .lock()
+        .ok()
+        .and_then(|slot| {
+            slot.as_ref().map(|table| {
+                table
+                    .values()
+                    .map(|(player, _)| player.clone())
+                    .collect::<Vec<_>>()
+            })
+        })
+        .unwrap_or_default();
+    out.sort_by_key(|left| left.name.to_lowercase());
+    out
+}
+
 /// Records one freshly generated chunk's wall time (called by the chunk workers).
 pub fn record_chunk_gen(elapsed: std::time::Duration) {
     let nanos = u64::try_from(elapsed.as_nanos()).unwrap_or(u64::MAX);
@@ -81,6 +252,8 @@ pub struct Dashboard {
     pub threads: u64,
     /// Slowest tick scopes by self time, refreshed at the dashboard cadence.
     pub stage_rows: Vec<StageMetric>,
+    /// The current/last chunk pregeneration job, if one was started from the GUI or `/pregen`.
+    pub pregen: Option<PregenProgress>,
 }
 
 /// One row of the live tick-scope breakdown.
@@ -132,6 +305,7 @@ pub fn dashboard() -> Dashboard {
         chunk_gen_total_ms: CHUNK_GEN_NANOS.load(Ordering::Relaxed) as f64 / 1.0e6,
         chunk_gen_last_ms: CHUNK_GEN_LAST_NANOS.load(Ordering::Relaxed) as f64 / 1.0e6,
         chunk_gen_max_ms: CHUNK_GEN_MAX_NANOS.load(Ordering::Relaxed) as f64 / 1.0e6,
+        pregen: pregen(),
         ..Dashboard::default()
     };
     if let Some(profiler) = current() {
@@ -313,6 +487,51 @@ mod tests {
     fn only_get_metrics_is_served() {
         assert!(respond("POST /metrics HTTP/1.1\r\n\r\n").starts_with("HTTP/1.1 405"));
         assert!(respond("GET /other HTTP/1.1\r\n\r\n").starts_with("HTTP/1.1 404"));
+    }
+
+    #[test]
+    fn pregeneration_progress_reports_rate_and_finishes_at_100_percent() {
+        begin_pregen("overworld", 10, -4, 3, 100);
+        record_pregen(50, 2.0);
+        let live = pregen().unwrap();
+        assert!(live.running);
+        assert_eq!(live.percent, 50.0);
+        assert!((live.chunks_per_sec - 25.0).abs() < 1e-9);
+        assert!((live.eta_secs - 2.0).abs() < 1e-9);
+        finish_pregen(4.0);
+        let done = pregen().unwrap();
+        assert!(!done.running);
+        assert_eq!(done.percent, 100.0);
+    }
+
+    #[test]
+    fn live_player_publication_is_per_region_and_throttled() {
+        // Unique ids: the gate is process-global and other tests may publish too.
+        assert!(players_due(0xFEFE_0001));
+        assert!(!players_due(0xFEFE_0001));
+        assert!(players_due(0xFEFE_0002));
+        assert!(!players_due(0xFEFE_0002));
+    }
+
+    #[test]
+    fn live_players_are_sorted_and_keep_empty_inventory_slots_out() {
+        let uuid = "11111111-2222-3333-4444-555555555555";
+        publish_players([LivePlayer {
+            uuid: uuid.into(),
+            name: "Zed".into(),
+            health: 19.5,
+            food: 18,
+            inventory: vec![PlayerItem {
+                slot: 0,
+                item: "minecraft:stone".into(),
+                count: 3,
+            }],
+            ..LivePlayer::default()
+        }]);
+        let found = players().into_iter().find(|p| p.uuid == uuid).unwrap();
+        assert_eq!(found.name, "Zed");
+        assert_eq!(found.inventory.len(), 1);
+        assert_eq!(found.inventory[0].slot, 0);
     }
 
     #[tokio::test]

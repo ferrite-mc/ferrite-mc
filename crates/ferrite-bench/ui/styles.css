@@ -462,6 +462,10 @@ body[data-theme="light"] .compare-badge.slower { color: #b45309; }
 
 @media (max-width: 980px) {
   .items-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .compare-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 560px) {
+  .compare-grid { grid-template-columns: minmax(0, 1fr); }
 }
 @media (max-width: 760px) {
   .items-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }

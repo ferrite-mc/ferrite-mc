@@ -32,6 +32,9 @@
         <span class="dock-indicator" id="navIndicator" aria-hidden="true"></span>
         <button class="dock-tab active" type="button" data-view="console">콘솔</button>
         <button class="dock-tab" type="button" data-view="dashboard">대시보드</button>
+        <button class="dock-tab" type="button" data-view="plugins">플러그인</button>
+        <button class="dock-tab" type="button" data-view="players">플레이어</button>
+        <button class="dock-tab" type="button" data-view="world">월드</button>
         <button class="dock-tab" type="button" data-view="settings">설정</button>
         <button class="dock-tab" type="button" data-view="config">고급</button>
       </nav>
@@ -94,7 +97,7 @@
             </span>
             <span class="meta-chip">
               <span class="chip-k">VER</span>
-              <strong id="versionValue">1.1.1</strong>
+              <strong id="versionValue">1.1.2</strong>
             </span>
             <span class="meta-chip" id="metricsChip" hidden>
               <span class="chip-k">TPS</span>
@@ -137,7 +140,11 @@
             <div class="quick-chips">
               <button class="chip-btn" type="button" data-cmd="list" disabled>list</button>
               <button class="chip-btn" type="button" data-cmd="tps" disabled>tps</button>
+              <button class="chip-btn" type="button" data-cmd="mspt" disabled>mspt</button>
               <button class="chip-btn" type="button" data-cmd="save-all" disabled>save-all</button>
+              <button class="chip-btn" type="button" data-cmd="difficulty normal" disabled>난이도 보통</button>
+              <button class="chip-btn" type="button" data-cmd="time set day" disabled>낮으로</button>
+              <button class="chip-btn" type="button" data-cmd="weather clear" disabled>맑게</button>
               <button class="chip-btn" type="button" data-cmd="plugins" disabled>plugins</button>
               <button class="chip-btn" type="button" data-cmd="help" disabled>help</button>
             </div>
@@ -280,6 +287,67 @@
                 </div>
               </div>
             </article>
+
+            <article class="bento-card glass">
+              <h3>월드 · 서버 기본값</h3>
+              <div class="field-list">
+                <div class="field-row">
+                  <div><label for="motdInput">MOTD</label><span>서버 목록에 표시할 문구</span></div>
+                  <input id="motdInput" class="field-input wide" type="text" maxlength="120" placeholder="A Ferrite server">
+                </div>
+                <div class="field-row">
+                  <div><label for="maxPlayersInput">최대 인원</label><span>동시 접속 제한</span></div>
+                  <input id="maxPlayersInput" class="field-input num" type="number" min="1" max="10000" value="20">
+                </div>
+                <div class="field-row">
+                  <div><label for="viewDistanceInput">시야 거리</label><span>2–32 청크</span></div>
+                  <input id="viewDistanceInput" class="field-input num" type="number" min="2" max="32" value="10">
+                </div>
+                <div class="field-row">
+                  <div><label for="difficultySelect">난이도</label><span>level.dat에 기록 · 실행 중에는 즉시 적용</span></div>
+                  <select id="difficultySelect" class="field-input">
+                    <option value="0">Peaceful</option>
+                    <option value="1">Easy</option>
+                    <option value="2" selected>Normal</option>
+                    <option value="3">Hard</option>
+                  </select>
+                </div>
+                <div class="field-row">
+                  <div><label for="gamemodeSelect">기본 게임 모드</label><span>새 플레이어 기본값</span></div>
+                  <select id="gamemodeSelect" class="field-input">
+                    <option value="survival">Survival</option>
+                    <option value="creative">Creative</option>
+                  </select>
+                </div>
+                <div class="field-row">
+                  <div><label for="onlineModeInput">온라인 모드</label><span>Mojang 인증 사용</span></div>
+                  <label class="ios-switch"><input id="onlineModeInput" type="checkbox" checked><span class="ios-track"></span></label>
+                </div>
+                <div class="field-row">
+                  <div><label for="whitelistInput">화이트리스트</label><span>whitelist.json 강제</span></div>
+                  <label class="ios-switch"><input id="whitelistInput" type="checkbox"><span class="ios-track"></span></label>
+                </div>
+                <div class="field-row">
+                  <div><label for="generatorSelect">월드 생성기</label><span>rust = 바닐라 지형</span></div>
+                  <select id="generatorSelect" class="field-input">
+                    <option value="rust">rust (vanilla terrain)</option>
+                    <option value="superflat">superflat</option>
+                  </select>
+                </div>
+                <div class="field-row">
+                  <div><label for="worldPathInput">월드 폴더</label><span>상대 경로는 서버 폴더 기준</span></div>
+                  <input id="worldPathInput" class="field-input wide" type="text" value="world">
+                </div>
+                <div class="field-row">
+                  <div><label for="backupIntervalInput">자동 백업 (분)</label><span>0 = 끔</span></div>
+                  <input id="backupIntervalInput" class="field-input num" type="number" min="0" max="1440" value="0">
+                </div>
+              </div>
+              <div class="settings-actions">
+                <button id="applyDifficultyButton" class="ghost-pill" type="button" disabled>난이도 즉시 적용</button>
+                <button id="reloadConfigButton" class="ghost-pill" type="button">파일에서 다시 읽기</button>
+              </div>
+            </article>
           </div>
 
           <div class="eula-banner glass">
@@ -328,6 +396,85 @@
         </div>
       </section>
 
+      <!-- PLUGIN MANAGER -->
+      <section class="view view-plugins" id="viewPlugins" aria-label="플러그인 관리">
+        <div class="settings-wrap">
+          <div class="settings-head">
+            <div>
+              <h2>플러그인 관리</h2>
+              <p id="pluginSummary">JVM 호스트와 Rust 네이티브 플러그인 상태를 불러오는 중입니다.</p>
+            </div>
+            <div class="settings-actions">
+              <button id="pluginRefreshButton" class="ghost-pill" type="button">새로고침</button>
+              <button id="pluginConvertAllButton" class="send-pill" type="button">JVM → Rust 변환</button>
+            </div>
+          </div>
+          <div id="pluginGrid" class="plugin-grid"></div>
+          <div id="pluginEditor" class="plugin-editor glass" hidden>
+            <div class="panel-head">
+              <div><h3 id="pluginEditorTitle">플러그인 설정</h3><p id="pluginEditorPath" class="panel-hint"></p></div>
+              <button id="pluginEditorClose" class="ghost-pill" type="button">닫기</button>
+            </div>
+            <textarea id="pluginConfigText" class="config-editor" spellcheck="false" placeholder="config.yml 내용을 입력하세요"></textarea>
+            <div class="config-actions">
+              <button id="pluginConfigSave" class="send-pill" type="button">설정 저장</button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- WORLD PREGENERATION -->
+      <section class="view view-world" id="viewWorld" aria-label="월드 프리젠">
+        <div class="settings-wrap">
+          <div class="settings-head">
+            <div>
+              <h2>월드 청크 프리젠</h2>
+              <p>지정한 청크 좌표에서 시작해 원하는 수량만큼 미리 생성합니다. 진행률·속도·남은 시간은 실시간으로 갱신됩니다.</p>
+            </div>
+          </div>
+          <div class="pregen-layout">
+            <article class="bento-card glass">
+              <h3>생성 범위</h3>
+              <div class="field-list">
+                <div class="field-row"><div><label for="pregenXInput">시작 X (청크)</label><span>예: 0 = 블록 0–15</span></div><input id="pregenXInput" class="field-input num" type="number" value="0"></div>
+                <div class="field-row"><div><label for="pregenZInput">시작 Z (청크)</label><span>예: 0 = 블록 0–15</span></div><input id="pregenZInput" class="field-input num" type="number" value="0"></div>
+                <div class="field-row"><div><label for="pregenCountInput">청크 수</label><span>1–65,536 · 정사각형 행으로 생성</span></div><input id="pregenCountInput" class="field-input num" type="number" min="1" max="65536" value="1024"></div>
+                <div class="field-row"><div><label for="pregenDimensionSelect">차원</label><span>오버월드 · 네더 · 엔드</span></div>
+                  <select id="pregenDimensionSelect" class="field-input"><option value="overworld">Overworld</option><option value="nether">Nether</option><option value="end">End</option></select>
+                </div>
+              </div>
+              <div class="settings-actions"><button id="pregenStartButton" class="send-pill" type="button" disabled>프리젠 시작</button></div>
+            </article>
+            <article class="bento-card glass">
+              <h3>실시간 진행</h3>
+              <div class="pregen-percent" id="pregenPercent">대기 중</div>
+              <div class="pregen-track"><div class="pregen-fill" id="pregenFill"></div></div>
+              <div class="pregen-stats">
+                <span>진행 <b id="pregenDone">—</b></span>
+                <span>속도 <b id="pregenRate">—</b></span>
+                <span>경과 <b id="pregenElapsed">—</b></span>
+                <span>남은 시간 <b id="pregenEta">—</b></span>
+              </div>
+              <p class="panel-hint" id="pregenHint">서버 실행 중에만 시작할 수 있습니다.</p>
+            </article>
+          </div>
+        </div>
+      </section>
+
+      <!-- LIVE PLAYERS -->
+      <section class="view view-players" id="viewPlayers" aria-label="플레이어 상태">
+        <div class="settings-wrap">
+          <div class="settings-head">
+            <div><h2>플레이어 상태</h2><p>체력·배고픔·위치·인벤토리를 실시간으로 읽고, 슬롯을 바로 수정할 수 있습니다.</p></div>
+            <span class="lock-badge" id="playerCountBadge">0명 온라인</span>
+          </div>
+          <div class="player-layout">
+            <div id="playerList" class="player-list glass"><div class="stage-empty">서버에 접속한 플레이어가 없습니다.</div></div>
+            <div id="playerDetail" class="player-detail glass"><div class="stage-empty">왼쪽에서 플레이어를 선택하세요.</div></div>
+          </div>
+        </div>
+      </section>
+
       <!-- VIEW 4: ADVANCED ferrite.toml EDITOR -->
       <section class="view view-config" id="viewConfig" aria-label="고급 설정">
         <div class="config-wrap">
@@ -352,5 +499,6 @@
   <script src="i18n.js"></script>
   <script src="app.js"></script>
   <script src="dashboard.js"></script>
+  <script src="extras.js"></script>
 </body>
 </html>

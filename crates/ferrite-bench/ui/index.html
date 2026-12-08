@@ -83,7 +83,7 @@
                 <button class="mode-btn active" type="button" data-mode="basic" data-i18n="modeBasic">기본 벤치</button>
                 <button class="mode-btn" type="button" data-mode="detailed" data-i18n="modeDetailed">상세 벤치</button>
               </div>
-              <span class="meta-chip"><span class="chip-k">VER</span><strong id="verValue">1.1.1</strong></span>
+              <span class="meta-chip"><span class="chip-k">VER</span><strong id="verValue">1.1.2</strong></span>
               <span class="meta-chip"><span class="chip-k">MC</span><strong>26.3</strong><span class="chip-dim" id="protoValue">#777</span></span>
               <span class="meta-chip"><span class="chip-k">CPU</span><strong id="cpuCountValue">-</strong></span>
               <span class="meta-chip"><span class="chip-k">DATA</span><strong id="dataStatusValue">확인중</strong></span>
@@ -171,6 +171,56 @@
                 <div class="compare-bars">
                   <div class="cbar-line"><span>내 PC</span><div class="cbar-track"><div class="cbar-fill mine" id="barMineRss"></div></div><em id="valMineRss">—</em></div>
                   <div class="cbar-line"><span>공식</span><div class="cbar-track"><div class="cbar-fill ref" id="barRefRss"></div></div><em id="valRefRss">—</em></div>
+                </div>
+              </div>
+              <div class="compare-metric">
+                <div class="compare-row">
+                  <span class="compare-k" data-i18n="cmpJoinP50">접속 p50</span>
+                  <strong class="compare-delta" id="cmpJoinP50Delta">—</strong>
+                </div>
+                <div class="compare-bars">
+                  <div class="cbar-line"><span>내 PC</span><div class="cbar-track"><div class="cbar-fill mine" id="barMineJoinP50"></div></div><em id="valMineJoinP50">—</em></div>
+                  <div class="cbar-line"><span>공식</span><div class="cbar-track"><div class="cbar-fill ref" id="barRefJoinP50"></div></div><em id="valRefJoinP50">—</em></div>
+                </div>
+              </div>
+              <div class="compare-metric">
+                <div class="compare-row">
+                  <span class="compare-k" data-i18n="cmpJoinP99">접속 p99</span>
+                  <strong class="compare-delta" id="cmpJoinP99Delta">—</strong>
+                </div>
+                <div class="compare-bars">
+                  <div class="cbar-line"><span>내 PC</span><div class="cbar-track"><div class="cbar-fill mine" id="barMineJoinP99"></div></div><em id="valMineJoinP99">—</em></div>
+                  <div class="cbar-line"><span>공식</span><div class="cbar-track"><div class="cbar-fill ref" id="barRefJoinP99"></div></div><em id="valRefJoinP99">—</em></div>
+                </div>
+              </div>
+              <div class="compare-metric">
+                <div class="compare-row">
+                  <span class="compare-k" data-i18n="cmpMax">max MSPT</span>
+                  <strong class="compare-delta" id="cmpMaxDelta">—</strong>
+                </div>
+                <div class="compare-bars">
+                  <div class="cbar-line"><span>내 PC</span><div class="cbar-track"><div class="cbar-fill mine" id="barMineMax"></div></div><em id="valMineMax">—</em></div>
+                  <div class="cbar-line"><span>공식</span><div class="cbar-track"><div class="cbar-fill ref" id="barRefMax"></div></div><em id="valRefMax">—</em></div>
+                </div>
+              </div>
+              <div class="compare-metric">
+                <div class="compare-row">
+                  <span class="compare-k" data-i18n="cmpThroughput">수신 처리량</span>
+                  <strong class="compare-delta" id="cmpThroughputDelta">—</strong>
+                </div>
+                <div class="compare-bars">
+                  <div class="cbar-line"><span>내 PC</span><div class="cbar-track"><div class="cbar-fill mine" id="barMineThroughput"></div></div><em id="valMineThroughput">—</em></div>
+                  <div class="cbar-line"><span>공식</span><div class="cbar-track"><div class="cbar-fill ref" id="barRefThroughput"></div></div><em id="valRefThroughput">—</em></div>
+                </div>
+              </div>
+              <div class="compare-metric">
+                <div class="compare-row">
+                  <span class="compare-k" data-i18n="cmpCpu">CPU 사용률</span>
+                  <strong class="compare-delta" id="cmpCpuDelta">—</strong>
+                </div>
+                <div class="compare-bars">
+                  <div class="cbar-line"><span>내 PC</span><div class="cbar-track"><div class="cbar-fill mine" id="barMineCpu"></div></div><em id="valMineCpu">—</em></div>
+                  <div class="cbar-line"><span>공식</span><div class="cbar-track"><div class="cbar-fill ref" id="barRefCpu"></div></div><em id="valRefCpu">—</em></div>
                 </div>
               </div>
             </div>
@@ -370,7 +420,7 @@
           <div class="panel glass" id="rankingPanel">
             <div class="panel-head">
               <h2 data-i18n="rankingTitle">글로벌 랭킹</h2>
-              <span class="panel-hint" id="rankingMeta">공식 v1.1.1 기준</span>
+              <span class="panel-hint" id="rankingMeta">공식 v1.1.2 기준</span>
             </div>
             <div class="ranking-toolbar">
               <select id="rankingScenario" class="pill-input">

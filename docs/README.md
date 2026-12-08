@@ -1,16 +1,17 @@
 # Documentation map
 
-Current as of **2026-12-08 (`v1.1.1`)**.
+Current as of **2026-12-08 (`v1.1.2`)**.
 
 ## Start here
 
 | Document | What it covers |
 |---|---|
+| [`release-notes-v1.1.2.md`](release-notes-v1.1.2.md) | 1.1.2 notes: plugin hot-swap/config/icon panel, live players and inventory edits, persistent dimension-aware pre-generation, full `ferrite.toml`/difficulty controls, lower 1,000-bot p99. |
 | [`release-notes-v1.1.1.md`](release-notes-v1.1.1.md) | 1.1.1 notes: portable/Windows registry-path fix, automatic vanilla setup, flat archives, bench progress/stop, integrity checks and the server dashboard. |
 | [`release-notes-v1.1.0.md`](release-notes-v1.1.0.md) | 1.1.0 notes: granular bench items, world presets, upload/ranking, landing site, hub, CI fix and the release matrix. |
 | [`release-notes-v0.5.0.md`](release-notes-v0.5.0.md) | 0.5.0 pre-release notes: worldgen parity, vanilla gameplay, simulation distance, plugins, performance, limitations and packages. |
 | [`release-notes-v1.0.md`](release-notes-v1.0.md) | Historical 1.0.0 notes: warm join, pipelined status replies and the first official packages. |
-| [`../README.md`](../README.md) · [`../README.ko.md`](../README.ko.md) | Current README: benchmark charts (v1.1.1 rerun), worldgen parity, architecture, quick start and crate map. |
+| [`../README.md`](../README.md) · [`../README.ko.md`](../README.ko.md) | Current README: v1.1.2 core benchmark, worldgen parity, architecture, quick start and crate map. |
 | [`BACKLOG.md`](BACKLOG.md) | The single open work queue. |
 | [`COMMANDS-STATUS.md`](COMMANDS-STATUS.md) | Command-tree parity and remaining command blockers. |
 
@@ -18,6 +19,7 @@ Current as of **2026-12-08 (`v1.1.1`)**.
 
 | Document | What it covers |
 |---|---|
+| [`perf/v1.1.2/README.md`](perf/v1.1.2/README.md) | v1.1.2 core seven-scenario rerun with raw logs, per-metric medians, delta vs 1.1.1 and the tail-latency changes. |
 | [`perf/v1.1.1/README.md`](perf/v1.1.1/README.md) | v1.1.1 release matrix: 13 bot scenarios, per-stage tick timing, worldgen, SLP and storage, with raw logs and `metrics.json`. |
 | [`perf/v1.1.0/README.md`](perf/v1.1.0/README.md) | Previous v1.1.0 release matrix: 100–1,000 bots, received throughput, worldgen and SLP. |
 | [`perf/v1.0.9/README.md`](perf/v1.0.9/README.md) · [`perf/v1.0.9-extreme/README.md`](perf/v1.0.9-extreme/README.md) | v1.0.9 full rerun: 5-release progression, bots, worldgen, storage, and the 100–1,000-bot extreme matrix with raw logs. |

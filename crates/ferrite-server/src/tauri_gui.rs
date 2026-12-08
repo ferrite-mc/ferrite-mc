@@ -300,6 +300,147 @@ fn write_config_file(text: String, state: State<'_, GuiState>) -> Result<(), Str
 }
 
 #[tauri::command]
+fn plugins_snapshot() -> ferrite_server::gui_plugins::PluginSnapshot {
+    ferrite_server::gui_plugins::snapshot()
+}
+
+#[tauri::command]
+fn set_plugin_enabled(file: String, enabled: bool) -> Result<String, String> {
+    ferrite_server::gui_plugins::set_enabled(&file, enabled)
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct PluginConfigFile {
+    path: String,
+    text: String,
+}
+
+#[tauri::command]
+fn plugin_config_read(name: String) -> Result<PluginConfigFile, String> {
+    let (path, text) = ferrite_server::gui_plugins::read_config(&name)?;
+    Ok(PluginConfigFile { path, text })
+}
+
+#[tauri::command]
+fn plugin_config_write(name: String, text: String) -> Result<String, String> {
+    ferrite_server::gui_plugins::write_config(&name, &text)
+}
+
+#[tauri::command]
+fn plugin_convert(file: String) -> Result<(), String> {
+    ferrite_server::gui_plugins::start_conversion(&file)
+}
+
+#[tauri::command]
+fn players_snapshot() -> Vec<ferrite_server::metrics::LivePlayer> {
+    ferrite_server::metrics::players()
+}
+
+/// Every value currently in `ferrite.toml`, so the GUI can edit the whole file without a
+/// hand-written field for each key.
+#[tauri::command]
+fn read_config_values() -> Result<toml::Value, String> {
+    let raw = std::fs::read_to_string("ferrite.toml")
+        .unwrap_or_else(|_| super::DEFAULT_CONFIG.to_owned());
+    toml::from_str(&raw).map_err(|error| format!("ferrite.toml 파싱 오류: {error}"))
+}
+
+fn json_to_toml(value: serde_json::Value) -> Result<toml::Value, String> {
+    Ok(match value {
+        serde_json::Value::Null => return Err("null 값은 설정할 수 없습니다.".into()),
+        serde_json::Value::Bool(value) => toml::Value::Boolean(value),
+        serde_json::Value::Number(value) => {
+            if let Some(integer) = value.as_i64() {
+                toml::Value::Integer(integer)
+            } else if let Some(float) = value.as_f64() {
+                toml::Value::Float(float)
+            } else {
+                return Err("숫자 범위를 벗어났습니다.".into());
+            }
+        }
+        serde_json::Value::String(value) => toml::Value::String(value),
+        serde_json::Value::Array(values) => toml::Value::Array(
+            values
+                .into_iter()
+                .map(json_to_toml)
+                .collect::<Result<_, _>>()?,
+        ),
+        serde_json::Value::Object(values) => {
+            let mut table = toml::Table::new();
+            for (key, value) in values {
+                table.insert(key, json_to_toml(value)?);
+            }
+            toml::Value::Table(table)
+        }
+    })
+}
+
+fn merge_config(
+    table: &mut toml::Table,
+    updates: &serde_json::Map<String, serde_json::Value>,
+) -> Result<(), String> {
+    for (key, value) in updates {
+        if key.contains('.') {
+            let mut parts = key.split('.');
+            let Some(first) = parts.next() else { continue };
+            let rest: Vec<&str> = parts.collect();
+            let entry = table
+                .entry(first.to_owned())
+                .or_insert_with(|| toml::Value::Table(toml::Table::new()));
+            let Some(child) = entry.as_table_mut() else {
+                return Err(format!("{first}은(는) 테이블이 아닙니다."));
+            };
+            let nested = rest.join(".");
+            merge_config(
+                child,
+                &serde_json::Map::from_iter([(nested, value.clone())]),
+            )?;
+            continue;
+        }
+        if let serde_json::Value::Object(children) = value {
+            let entry = table
+                .entry(key.clone())
+                .or_insert_with(|| toml::Value::Table(toml::Table::new()));
+            let Some(child) = entry.as_table_mut() else {
+                return Err(format!("{key}은(는) 테이블이 아닙니다."));
+            };
+            merge_config(child, children)?;
+        } else {
+            table.insert(key.clone(), json_to_toml(value.clone())?);
+        }
+    }
+    Ok(())
+}
+
+/// Merges GUI edits into `ferrite.toml` and validates the result as the real `Config`.
+#[tauri::command]
+fn save_config_values(
+    updates: serde_json::Value,
+    state: State<'_, GuiState>,
+) -> Result<(), String> {
+    if state.active.load(Ordering::SeqCst) {
+        return Err("서버가 실행 중일 때는 설정 파일을 저장할 수 없습니다.".to_owned());
+    }
+    let raw = std::fs::read_to_string("ferrite.toml")
+        .unwrap_or_else(|_| super::DEFAULT_CONFIG.to_owned());
+    let mut table: toml::Table =
+        toml::from_str(&raw).map_err(|error| format!("ferrite.toml 파싱 오류: {error}"))?;
+    let object = updates
+        .as_object()
+        .ok_or_else(|| "설정 업데이트는 객체여야 합니다.".to_owned())?;
+    merge_config(&mut table, object)?;
+    let rendered =
+        toml::to_string_pretty(&table).map_err(|error| format!("TOML 직렬화 오류: {error}"))?;
+    toml::from_str::<super::Config>(&rendered)
+        .map_err(|error| format!("설정 검증 오류: {error}"))?;
+    if std::path::Path::new("ferrite.toml").exists() {
+        let _ = std::fs::copy("ferrite.toml", "ferrite.toml.bak");
+    }
+    std::fs::write("ferrite.toml", rendered).map_err(|error| format!("저장 실패: {error}"))
+}
+
+#[tauri::command]
 fn request_close(app: AppHandle) {
     begin_shutdown(&app);
 }
@@ -506,6 +647,7 @@ fn forward_messages(app: AppHandle, messages: Receiver<UiMessage>) {
                     "server-metrics",
                     serde_json::json!({ "tps": dashboard.tps_5s, "mspt": dashboard.mspt_avg }),
                 );
+                let _ = metrics_app.emit("server-players", ferrite_server::metrics::players());
             }
             let _ = metrics_app.emit("server-dashboard", dashboard);
         }
@@ -570,6 +712,14 @@ pub(super) fn run() -> anyhow::Result<()> {
             dashboard_snapshot,
             read_config_file,
             write_config_file,
+            plugins_snapshot,
+            set_plugin_enabled,
+            plugin_config_read,
+            plugin_config_write,
+            plugin_convert,
+            players_snapshot,
+            read_config_values,
+            save_config_values,
             request_close
         ])
         .setup(move |app| {

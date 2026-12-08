@@ -24,7 +24,9 @@ mod structure_template;
 mod targeting;
 mod variants;
 mod waypoints;
-pub use anvil::{AnvilChunkSource, read_spawn as load_spawn, write_spawn};
+pub use anvil::{
+    AnvilChunkSource, read_difficulty, read_spawn as load_spawn, write_difficulty, write_spawn,
+};
 #[cfg(test)]
 mod block_tests;
 mod block_ticks;
@@ -2544,41 +2546,82 @@ fn pregen_dimension(name: Option<&str>) -> (Dimension, &'static str) {
     }
 }
 
-/// Spawns a non-blocking chunk pregeneration job over `(-radius..=radius)^2` and logs throughput.
+/// Spawns a non-blocking chunk pregeneration job over `(-radius..=radius)^2`.
 fn spawn_pregen_job(
-    source: Option<Arc<anvil::AnvilChunkSource>>,
+    dimensions: Arc<DimensionRegistry>,
     radius: i32,
     dim_name: Option<String>,
 ) -> String {
-    let Some(terrain) = source.as_ref().and_then(|s| s.terrain()) else {
+    let radius = radius.clamp(1, 64);
+    spawn_pregen_area(
+        dimensions,
+        -radius,
+        -radius,
+        (radius * 2 + 1).pow(2) as usize,
+        dim_name,
+    )
+}
+
+/// Generates `count` chunks from an exact chunk coordinate, row by row, while publishing
+/// live progress to the dashboard. The job runs off the tick thread.
+fn spawn_pregen_area(
+    dimensions: Arc<DimensionRegistry>,
+    start_x: i32,
+    start_z: i32,
+    count: usize,
+    dim_name: Option<String>,
+) -> String {
+    // Pick the dimension's own source: the old code always loaded the overworld source while
+    // labelling the job `nether`/`end`, so those jobs wrote overworld chunks.
+    let (dim, label) = pregen_dimension(dim_name.as_deref());
+    let source = dimensions.source(dim).clone();
+    if source.terrain().is_none() {
         return "Pregen unavailable: server has no active terrain generator (flat/memory mode)."
             .to_owned();
-    };
-    let (dim, label) = pregen_dimension(dim_name.as_deref());
-    let radius = radius.clamp(1, 64);
-    let side = (radius * 2 + 1) as usize;
-    let total = side * side;
+    }
+    let count = count.clamp(1, 65_536);
+    let width = (count as f64).sqrt().ceil() as i32;
+    crate::metrics::begin_pregen(label, start_x, start_z, width, count as u64);
+    // `ChunkGenerator::generate` returns blocks but never persists them. Load through the real
+    // chunk source so the surrounding terrain/structure tickets run, then flush the generated
+    // columns to Anvil/FWorld every batch; a direct `generate` used to leave no file at all.
+    let runtime = tokio::runtime::Handle::try_current().ok();
     std::thread::spawn(move || {
         let t0 = std::time::Instant::now();
         let mut ok = 0usize;
-        for cz in -radius..=radius {
-            for cx in -radius..=radius {
-                if terrain.generate(dim, cx, cz).is_ok() {
-                    ok += 1;
-                }
+        let mut reported = 0usize;
+        for index in 0..count {
+            let cx = start_x + (index as i32 % width);
+            let cz = start_z + (index as i32 / width);
+            if source.ensure_chunk_loaded(cx, cz, std::time::Duration::from_secs(30)) {
+                ok += 1;
+            }
+            if (index % 256 == 255 || index + 1 == count)
+                && let Some(runtime) = &runtime
+            {
+                let _ = runtime.block_on(source.flush_all());
+            }
+            if index % 16 == 15 || index + 1 == count {
+                let finished = index + 1 - reported;
+                reported = index + 1;
+                crate::metrics::record_pregen(finished as u64, t0.elapsed().as_secs_f64());
             }
         }
         let secs = t0.elapsed().as_secs_f64().max(1e-6);
+        crate::metrics::finish_pregen(secs);
         tracing::info!(
             dimension = label,
-            radius,
+            start_x,
+            start_z,
             generated = ok,
-            total,
+            total = count,
             chunks_per_sec = format!("{:.1}", ok as f64 / secs),
             "chunk pregeneration finished"
         );
     });
-    format!("Started {label} pregen: radius={radius} ({total} chunks).")
+    format!(
+        "Started {label} pregen from ({start_x},{start_z}): {count} chunks ({width}x{width} rows)."
+    )
 }
 
 type RecipeSnapshot = (
@@ -3465,9 +3508,32 @@ async fn run(
                        }
                    }
                    emit(&outbound, &SetHeldSlot { slot: VarInt(start_inventory.selected_slot() as i32) });
-                   // Vanilla sends the health bar and experience right after the join position.
-                   emit(&outbound, &SetHealth { health: 20.0, food: VarInt(20), saturation: 5.0 });
-                   emit(&outbound, &SetExperience { progress: 0.0, level: VarInt(0), total: VarInt(0) });
+                   // Vanilla sends the saved health bar and experience right after the join position;
+                   // hard-coding 20/0 made a GUI or command heal revert on the next relog.
+                   let join_vitals = saved
+                       .as_ref()
+                       .and_then(|s| s.vitals.clone())
+                       .and_then(|v| v.sanitized(20.0));
+                   let join_vitals = join_vitals.unwrap_or(crate::game::playerdata::Vitals {
+                       health: 20.0,
+                       absorption: 0.0,
+                       food: 20,
+                       saturation: 5.0,
+                       exhaustion: 0.0,
+                       xp_level: 0,
+                       xp_progress: 0.0,
+                       xp_total: 0,
+                   });
+                   emit(&outbound, &SetHealth {
+                       health: join_vitals.health,
+                       food: VarInt(join_vitals.food),
+                       saturation: join_vitals.saturation,
+                   });
+                   emit(&outbound, &SetExperience {
+                       progress: join_vitals.xp_progress,
+                       level: VarInt(join_vitals.xp_level),
+                       total: VarInt(join_vitals.xp_total),
+                   });
                    emit(&outbound,&PositionSync{teleport_id:VarInt(1),x:start_pos[0],y:start_pos[1],z:start_pos[2],velocity_x:0.0,velocity_y:0.0,velocity_z:0.0,yaw:start_yaw,pitch:start_pitch,flags:0});
                    emit(&outbound,&DefaultSpawn{dimension:start_dimension.key().into(),position:ferrite_protocol::types::BlockPos::new(dimension_spawn[0],dimension_spawn[1],dimension_spawn[2]).pack(),yaw:0.0,pitch:0.0});
                    emit(&outbound, &join_time_pkt);
@@ -3956,7 +4022,13 @@ async fn run(
                           commands::Action::Stop => stop = true,
                           commands::Action::Tps => for line in profiler.tps_lines_plain() { tracing::info!("{line}"); },
                           commands::Action::Mspt => for line in profiler.mspt_lines_plain() { tracing::info!("{line}"); },
-                          commands::Action::Pregen { radius, dimension } => { let msg = spawn_pregen_job(source.clone(), radius, dimension); tracing::info!("{msg}"); },
+                          commands::Action::Pregen { radius, start, count, dimension } => {
+                              let msg = match (start, count) {
+                                  (Some((x, z)), Some(total)) => spawn_pregen_area(Arc::clone(&dimensions), x, z, total, dimension),
+                                  _ => spawn_pregen_job(Arc::clone(&dimensions), radius, dimension),
+                              };
+                              tracing::info!("{msg}");
+                          },
                           commands::Action::ProfileStart => if let Err(error) = profiler.start_profile() { tracing::warn!(%error, "profile start failed"); } else { tracing::info!("profiling started; run profile stop to dump the slowest systems"); },
                           commands::Action::ProfileStop => match profiler.stop_profile() {
                               Ok(report) => for line in report.lines() { tracing::info!("{line}"); },
@@ -7631,8 +7703,18 @@ impl CommandRuntime<'_> {
                 }
                 false
             }
-            Action::Pregen { radius, dimension } => {
-                let msg = spawn_pregen_job(self.source.clone(), radius, dimension);
+            Action::Pregen {
+                radius,
+                start,
+                count,
+                dimension,
+            } => {
+                let msg = match (start, count) {
+                    (Some((x, z)), Some(total)) => {
+                        spawn_pregen_area(self.dimensions.clone(), x, z, total, dimension)
+                    }
+                    _ => spawn_pregen_job(self.dimensions.clone(), radius, dimension),
+                };
                 self.reply.text(&msg);
                 false
             }

@@ -1918,7 +1918,9 @@ impl RegionData for Region {
             .collect();
         let random_ticks = self.random_ticks.split(in_sections);
         let mut result = Self {
-            census_id: 0,
+            // Give split regions their own metrics window immediately; sharing id 0 would make
+            // every freshly split region fight over one 500 ms player-publish slot.
+            census_id: SPAWN_CENSUS_IDS.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
             queued_explosions: Vec::new(),
             potion_clouds,
             gateway_beams,
@@ -9420,6 +9422,36 @@ impl Region {
                         .values()
                         .map(|p| (p.uuid, Self::player_snapshot(p))),
                 );
+            }
+            // Desktop player panel. Gate before building the 41-slot inventory snapshot: each
+            // region gets its own 500 ms window, and the metrics store keeps stale entries for
+            // 15 s so another region's publish never removes them.
+            if crate::metrics::players_due(self.census_id) {
+                crate::metrics::publish_players(self.players.values().map(|p| {
+                    let inventory = (0..ferrite_inventory::SIZE)
+                        .filter_map(|slot| {
+                            let stack = p.inventory.get(slot);
+                            (!stack.is_empty()).then(|| crate::metrics::PlayerItem {
+                                slot: slot as i32,
+                                item: stack.name().unwrap_or("minecraft:air").to_owned(),
+                                count: stack.count,
+                            })
+                        })
+                        .collect();
+                    crate::metrics::LivePlayer {
+                        uuid: p.uuid.to_string(),
+                        name: p.name.clone(),
+                        gamemode: p.gamemode,
+                        dimension: format!("{:?}", p.dimension),
+                        pos: p.pos,
+                        health: f64::from(p.survival.health),
+                        max_health: f64::from(p.survival.max_health),
+                        food: p.survival.food.food,
+                        saturation: f64::from(p.survival.food.saturation),
+                        xp_level: p.experience_level,
+                        inventory,
+                    }
+                }));
             }
         }
 

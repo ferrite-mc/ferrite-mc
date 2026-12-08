@@ -155,6 +155,7 @@ fn start_bench(
         }
     };
 
+    let pid = child.id();
     let stdout = child.stdout.take();
     let stderr = child.stderr.take();
     {
@@ -171,6 +172,10 @@ fn start_bench(
         state.running.store(false, Ordering::SeqCst);
         return Ok(());
     }
+    // Confirm the spawn independently of the invoke response. The UI can leave
+    // its "starting worker" state even if the command response is delayed, and
+    // the pid makes an orphaned process easy to find in Task Manager.
+    let _ = app.emit("bench-started", pid);
 
     let app_out = app.clone();
     if let Some(out) = stdout {

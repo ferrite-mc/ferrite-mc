@@ -1,6 +1,7 @@
 pub mod backup;
 pub mod eula;
 pub mod game;
+pub mod gui_plugins;
 pub mod metrics;
 pub mod plugin_host;
 pub mod rcon;

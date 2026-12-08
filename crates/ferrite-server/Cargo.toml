@@ -17,6 +17,7 @@ ferrite-jvm = { path = "../ferrite-jvm" }
 ferrite-dynamic-plugins = { path = "../ferrite-dynamic-plugins" }
 ferrite-plugin-convert = { path = "../ferrite-plugin-convert" }
 ferrite-plugin-host = { path = "../ferrite-plugin-host" }
+ferrite-plugin-meta = { path = "../ferrite-plugin-meta" }
 mimalloc = "0.1"
 serde.workspace = true
 serde_json.workspace = true
@@ -29,6 +30,7 @@ ferrite-worldgen.workspace = true
 ferrite-light.workspace = true
 ferrite-nbt.workspace = true
 base64 = "0.22"
+zip = { version = "9", default-features = false, features = ["deflate"] }
 rsa = { version = "0.10", features = ["pkcs1v15"] }
 sha1 = "0.10"
 sha2 = "0.10"
@@ -62,4 +64,3 @@ tauri-build = { version = "2", features = [] }
 tempfile = "3"
 rand = "0.8"
 getrandom = "0.4"
-zip = { version = "9", default-features = false, features = ["deflate"] }

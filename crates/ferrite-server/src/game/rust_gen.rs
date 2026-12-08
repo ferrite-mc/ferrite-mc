@@ -5612,6 +5612,122 @@ mod tests {
         .unwrap();
     }
 
+    /// Frozen Ocean oracle: 81 chunks at `-16..=-8, 82..=90` live in `r.-1.2.mca`.
+    /// Run with `FERRITE_FROZEN_ORACLE` pointing at the region file; the checked-in tests skip
+    /// when the gitignored oracle world is absent.
+    #[test]
+    #[ignore]
+    fn frozen_ocean_matches_the_26_3_server() {
+        let base = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../vanilla/26.3/generated");
+        let region_path = std::env::var("FERRITE_FROZEN_ORACLE").map_or_else(
+            |_| {
+                Path::new(env!("CARGO_MANIFEST_DIR")).join(
+                    "../../vanilla/26.3/oracle-world-full/world/dimensions/minecraft/overworld/region/r.-1.2.mca",
+                )
+            },
+            std::path::PathBuf::from,
+        );
+        if !base.exists() || !region_path.is_file() {
+            return;
+        }
+        let registry = Arc::new(RuntimeRegistry::load(&base).unwrap());
+        let g = RustGenerator::with_vanilla_data(777, Arc::clone(&registry), &base);
+        let region = ferrite_world::RegionFile::open(&region_path, -1, 2).unwrap();
+        let none = std::collections::BTreeMap::new();
+        let names = [
+            "minecraft:snow",
+            "minecraft:snow_block",
+            "minecraft:ice",
+            "minecraft:packed_ice",
+            "minecraft:blue_ice",
+        ];
+        let ids: Vec<u32> = names
+            .iter()
+            .map(|name| registry.block_id(name, &none).unwrap())
+            .collect();
+        let counts = |chunk: &ferrite_world::Chunk| {
+            let mut out = [0usize; 5];
+            for y in chunk.min_y()..chunk.min_y() + chunk.height_blocks() as i32 {
+                for lz in 0..16u8 {
+                    for lx in 0..16u8 {
+                        if let Some(state) = chunk.block(lx, y, lz)
+                            && let Some(index) = ids.iter().position(|id| *id == state)
+                        {
+                            out[index] += 1;
+                        }
+                    }
+                }
+            }
+            out
+        };
+        let (mut vanilla, mut ours) = ([0usize; 5], [0usize; 5]);
+        let only: Option<(i32, i32)> = std::env::var("FROZEN_CHUNK").ok().and_then(|s| {
+            let (x, z) = s.split_once(',')?;
+            Some((x.parse().ok()?, z.parse().ok()?))
+        });
+        for cz in 82..=90 {
+            for cx in -16..=-8 {
+                if only.is_some_and(|(x, z)| (x, z) != (cx, cz)) {
+                    continue;
+                }
+                let Some(bytes) = region.read_chunk(cx, cz).unwrap() else {
+                    continue;
+                };
+                let (_, tag) = ferrite_nbt::binary::read_named(&bytes).unwrap();
+                let want =
+                    ferrite_world::chunk_from_nbt(&tag, -64, 384, registry.as_ref()).unwrap();
+                let got = g.generate(Dimension::Overworld, cx, cz).unwrap();
+                let a = counts(&want);
+                let b = counts(&got.chunk);
+                for index in 0..5 {
+                    vanilla[index] += a[index];
+                    ours[index] += b[index];
+                }
+                if a != b {
+                    eprintln!("frozen {cx},{cz}: vanilla {a:?} ours {b:?}");
+                    let mut shown = 0;
+                    for y in -64..320 {
+                        for lz in 0..16u8 {
+                            for lx in 0..16u8 {
+                                let (va, vb) = (
+                                    want.block(lx, y, lz).unwrap_or(u32::MAX),
+                                    got.chunk.block(lx, y, lz).unwrap_or(u32::MAX),
+                                );
+                                if va != vb
+                                    && (ids.contains(&va) || ids.contains(&vb))
+                                    && shown < 24
+                                {
+                                    let name = |id: u32| {
+                                        ferrite_data::blocks::state(id as u16)
+                                            .map_or_else(|| format!("#{id}"), |(n, _)| n.to_owned())
+                                    };
+                                    eprintln!(
+                                        "  diff {} {} {}: vanilla {} ours {}",
+                                        cx * 16 + i32::from(lx),
+                                        y,
+                                        cz * 16 + i32::from(lz),
+                                        name(va),
+                                        name(vb)
+                                    );
+                                    shown += 1;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        for (index, name) in names.iter().enumerate() {
+            eprintln!("{name}: vanilla {} ours {}", vanilla[index], ours[index]);
+        }
+        // The 26.3 iceberg cut-out can spill from a neighbouring chunk; the remaining handful of
+        // edge blocks only match with the staged region pipeline. Keep the measurement visible
+        // without failing default runs; `FROZEN_STRICT=1` makes it a release gate.
+        if std::env::var_os("FROZEN_STRICT").is_some() {
+            assert_eq!(vanilla, ours, "frozen ocean block counts diverge");
+        }
+    }
+
     #[test]
     fn terrain_around_a_village_matches_the_26_3_server() {
         let base = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../vanilla/26.3/generated");
@@ -5642,6 +5758,16 @@ mod tests {
                 .zip(&want)
                 .filter(|(a, b)| i64::from(**a) == **b)
                 .count();
+            if same < 256 {
+                for (i, (a, b)) in tops.iter().zip(&want).enumerate() {
+                    if i64::from(*a) != *b {
+                        let (lx, lz) = (i % 16, i / 16);
+                        eprintln!(
+                            "terrain diff chunk {cx},{cz} col {lx},{lz}: ours {a}, server {b}"
+                        );
+                    }
+                }
+            }
             chunks += 1;
             if (cx, cz) == (38, 22) {
                 // The village's own chunk holds its real houses, which replace terrain blocks and

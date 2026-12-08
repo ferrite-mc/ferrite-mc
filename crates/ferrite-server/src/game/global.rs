@@ -300,6 +300,9 @@ struct WorkerScratch {
     /// `observer_dirty` pass so departed slots are pruned in O(words) via `tzcnt`.
     in_range_stamp: Vec<u32>,
     in_range_epoch: u32,
+    /// Reused frame buffer for this worker's observer. A fresh `Vec` per observer per tick
+    /// meant thousands of reallocations during a 1,000-bot walk.
+    framed_buf: Vec<u8>,
 }
 
 struct TrackingJob {
@@ -543,7 +546,8 @@ fn run_tracking_chunk(
         let observer_outbound = input.senders[observer.slot as usize]
             .as_ref()
             .expect("active observer slot has outbound sender");
-        let mut framed_buf: Vec<u8> = Vec::new();
+        let mut framed_buf = std::mem::take(&mut scratch.framed_buf);
+        framed_buf.clear();
         let mut run_start = 0usize;
         let mut run_end = 0usize;
         let obs_uuid = observer.uuid;
@@ -719,8 +723,9 @@ fn run_tracking_chunk(
         }
 
         if !framed_buf.is_empty() {
-            let _ = observer_outbound.send(Outbound::FramedBytes(framed_buf));
+            let _ = observer_outbound.send(Outbound::FramedBytes(std::mem::take(&mut framed_buf)));
         }
+        scratch.framed_buf = framed_buf;
         if !scratch.removed_ids.is_empty() {
             let mut body = Vec::with_capacity(4 + scratch.removed_ids.len() * 3);
             VarInt(RemoveEntities::ID).encode(&mut body);
@@ -1566,9 +1571,11 @@ impl GlobalRegion {
                 .push(std::mem::take(&mut self.visible[p.slot as usize]));
         }
         let avail = std::thread::available_parallelism().map_or(1, |n| n.get());
-        let max_threads = avail.min(12);
+        // Leave two cores for the region ticks, network I/O and tokio timers. Saturation at all
+        // 12 cores made the 1.1.1 walk tail 226 ms late even though average MSPT was fine.
+        let max_threads = avail.saturating_sub(2).clamp(1, 12);
         // Scale threads to ~80 observers/thread so 400 bots use 5 threads and 1,000 bots saturate
-        // all 12 cores without waking unnecessary workers at low player counts.
+        // the budget without waking unnecessary workers at low player counts.
         let threads = if n_players < 96 {
             1
         } else {

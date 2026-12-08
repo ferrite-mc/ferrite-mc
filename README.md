@@ -3,7 +3,7 @@
 <img src="docs/assets/ferrite-hero.svg" width="100%" alt="Ferrite — a Minecraft Java 26.3 server written in Rust">
 
 <p>
-  <a href="https://github.com/yxshadxw/ferrite-mc/releases"><img src="https://img.shields.io/badge/release-v1.1.1-e11d48?style=flat-square" alt="v1.1.1"></a>
+  <a href="https://github.com/yxshadxw/ferrite-mc/releases"><img src="https://img.shields.io/badge/release-v1.1.2-e11d48?style=flat-square" alt="v1.1.2"></a>
   <a href="https://www.rust-lang.org"><img src="https://img.shields.io/badge/Rust-Edition%202024-3f3f46?style=flat-square&logo=rust&logoColor=white" alt="Rust Edition 2024"></a>
   <a href="https://minecraft.net"><img src="https://img.shields.io/badge/Minecraft-26.3%20%C2%B7%20Proto%20777-3f3f46?style=flat-square" alt="Minecraft 26.3, protocol 777"></a>
   <a href="#workspace-28-crates"><img src="https://img.shields.io/badge/workspace-28%20crates-3f3f46?style=flat-square" alt="28 workspace crates"></a>
@@ -34,8 +34,8 @@
 
 | 800 bots · view 10 | 1,000 bots · view 2 | Worldgen (12 threads) | Chunk fan-out |
 | :---: | :---: | :---: | :---: |
-| **`32.39 ms`** avg · **`60.51 ms`** p99 | **`9.82 ms`** avg · **`1,088.8 MiB`** peak RSS | **`77.8 ch/s`** Overworld | **`175.7×`** SharedFrame |
-| `11.76 ms` @ 400·v6 · **`11.10k/s`** SLP | **`187.5`** Nether · **`1,361`** End | **`52/52`** structures · **`94/94`** commands | `70.83 → 0.40 ms` fan-out |
+| **`32.34 ms`** avg · **`59.20 ms`** p99 | **`9.38 ms`** avg · **`31.38 ms`** p99 · **`1,106.1 MiB`** peak RSS | **`77.8 ch/s`** Overworld | **`175.7×`** SharedFrame |
+| `11.57 ms` @ 400·v6 · **`11.10k/s`** SLP | **`187.5`** Nether · **`1,361`** End | **`52/52`** structures · **`94/94`** commands | `70.83 → 0.40 ms` fan-out |
 
 </div>
 
@@ -55,12 +55,33 @@
 
 ## Performance
 
-> **v1.1.1 release benchmark:** 800 bots · view 10 at **`32.39 ms`** avg / **`60.51 ms`** p99,
-> 1,000 bots · view 2 at **`9.82 ms`** / **`35.07 ms`** with **`1,088.8 MiB`** peak RSS, and
-> **`65.08 MiB/s`** received throughput. Worldgen **`77.8 ch/s`** at 12 threads; SLP
-> **`11,098.0 req/s`** pipelined. The host was shared (load `4.4–16.9`) and this was not a
-> matched-load A/B, so the 13-scenario matrix is reported as measurements — see
-> [`docs/perf/v1.1.1/README.md`](docs/perf/v1.1.1/README.md).
+> **v1.1.2 release benchmark:** 800 bots · view 10 at **`32.34 ms`** avg / **`59.20 ms`** p99,
+> 1,000 bots · view 2 at **`9.38 ms`** / **`31.38 ms`** p99 with **`1,106.1 MiB`** peak RSS; the
+> 400-bot superflat tail fell from `12.57` to **`9.18 ms`** p99. The core seven-scenario rerun ran
+> on a shared host (load `4.19–13.79`) and is not a matched-load A/B; repeats use the per-metric
+> median — see [`docs/perf/v1.1.2/README.md`](docs/perf/v1.1.2/README.md). Worldgen (`77.8 ch/s`)
+> and SLP (`11,098.0 req/s`) were not rerun and keep their v1.1.1 values.
+
+### `v1.1.2` Core Benchmark
+
+Measured on **`v1.1.2`** (2026-12-08) on the same shared 12-vCPU Xeon 8358 (`--release`,
+`lto = "fat"`). Raw logs, repeats and method: [**v1.1.2 report**](docs/perf/v1.1.2/README.md).
+
+| Scenario | Avg / `p99` | Join `p50` / `p99` | Peak RSS | Received | Δ `p99` |
+|---|---:|---:|---:|---:|---:|
+| 100 bots · Superflat | **`0.600 / 0.913 ms`** | `3.79 / 7.91 ms` | **`130.1 MiB`** | **`2.18 MiB/s`** | +7.0% |
+| 400 bots · Superflat | **`1.805 / 9.184 ms`** | `4.10 / 31.80 ms` | **`334.4 MiB`** | **`32.79 MiB/s`** | -26.9% |
+| 400 bots · Fixture view 6 | **`11.570 / 31.901 ms`** | `5.41 / 43.10 ms` | **`622.8 MiB`** | **`50.40 MiB/s`** | -4.5% |
+| 800 bots · Fixture view 6 | **`16.068 / 35.888 ms`** | `18.48 / 826.12 ms` | **`1,049.4 MiB`** | **`80.35 MiB/s`** | -3.4% |
+| 400 bots · Fixture view 10 | **`23.608 / 43.776 ms`** | `13.02 / 96.71 ms` | **`702.4 MiB`** | **`72.53 MiB/s`** | -7.5% |
+| 800 bots · Fixture view 10 | **`32.342 / 59.203 ms`** | `48.43 / 1328.47 ms` | **`1,184.3 MiB`** | **`76.38 MiB/s`** | -2.2% |
+| 1,000 bots · Fixture view 2 | **`9.383 / 31.383 ms`** | `19.00 / 1368.53 ms` | **`1,106.1 MiB`** | **`60.77 MiB/s`** | -10.5% |
+
+`p99` improved in six of seven scenarios. The 100-bot row is `0.9 ms` p99 on a `0.6 ms` average
+and is within run-to-run noise. The 1,000-bot walk timer `p99` fell from `226.3` to `194.2 ms`.
+Join `p99` was worse on this busier window for the 1,000-bot and 800/view-10 runs, so no join
+speedup is claimed. The `v1.1.1` sections below are the historical 13-scenario matrix and remain
+the latest numbers for worldgen, storage and SLP.
 
 ### vs. Paper, Folia, Pumpkin & Vanilla 26.3
 
@@ -68,16 +89,16 @@
   <img src="docs/perf/v1.1.1/bench-servers.png" alt="Ferrite 1.1.1 vs Paper 26.3, Folia 26.3, Pumpkin 0.2.2 and Vanilla 26.3: 100-bot join latency and peak memory" width="100%">
 </p>
 
-| Metric | **Ferrite 1.1.1** | Paper 26.3 | Folia 26.3 | Pumpkin 0.2.2 | Vanilla 26.3 | **Ferrite vs Paper / Folia** |
+| Metric | **Ferrite 1.1.2** | Paper 26.3 | Folia 26.3 | Pumpkin 0.2.2 | Vanilla 26.3 | **Ferrite vs Paper / Folia** |
 |---|---:|---:|---:|---:|---:|---:|
-| 100-bot join `p50` | **`3.71 ms`** | 603 ms | 3,427 ms | 114 ms | 182 ms | **162× / 924× faster** |
-| 100-bot peak `VmRSS` | **`129.8 MiB`** | 2,586 MiB | 2,527 MiB | 625 MiB | 2,095 MiB | **19.9× / 19.5× less RAM** |
+| 100-bot join `p50` | **`3.79 ms`** | 603 ms | 3,427 ms | 114 ms | 182 ms | **159× / 904× faster** |
+| 100-bot peak `VmRSS` | **`130.1 MiB`** | 2,586 MiB | 2,527 MiB | 625 MiB | 2,095 MiB | **19.9× / 19.4× less RAM** |
 
 > [!NOTE]
-> The Ferrite column is the **2026-12-08 v1.1.1 rerun**. The other four columns are the published
+> The Ferrite column is the **2026-12-08 v1.1.2 core rerun**. The other four columns are the published
 > **2026-12-01** external-harness snapshot, which is not bundled here; cold-boot and idle-memory
-> figures were not part of the 1.1.1 rerun and are therefore not repeated; the Ferrite join is the
-> 1.1.1 `3.71 ms p50` measurement.
+> figures were not part of the 1.1.2 run and are therefore not repeated; the Ferrite join is the
+> 1.1.2 `3.79 ms p50` measurement.
 > [5-way method & original table](docs/perf/2026-12-01/README.md).
 
 ### `v1.1.1` Benchmark Overview
@@ -237,7 +258,10 @@ tick.
 
 | Surface | Capabilities |
 |---|---|
-| **Console** | Full-window ANSI-stripped log viewer batched per animation frame (capped at 2,500 rows), floating telemetry bar (address, protocol, version, live TPS/MSPT), level filters (`ALL`/`WARN+`/`ERROR`), `Ctrl+F` search, quick command chips (`list`, `tps`, `save-all`, `plugins`, `help`), and `↑`/`↓` command history. |
+| **Console** | Full-window ANSI-stripped log viewer batched per animation frame (capped at 2,500 rows), floating telemetry bar (address, protocol, version, live TPS/MSPT), level filters (`ALL`/`WARN+`/`ERROR`), `Ctrl+F` search, quick command chips (`list`, `tps`, `mspt`, `save-all`, difficulty, time, weather, `plugins`, `help`), and `↑`/`↓` command history. |
+| **Plugins** | Reads real jar metadata and icons, shows JVM/native runtime and loaded/failed state, hot-enables/disables through the JVM host, edits `config.yml`, and starts a manual Rust conversion with live queued/running/built status. |
+| **Players** | Live health, food, XP, gamemode, dimension, position and 41-slot inventory; edits run the same commands as the console, and the panel preserves a field being typed while it refreshes. |
+| **World pregen** | Exact chunk origin, chunk count and dimension, with live chunks/s, percent and ETA. Generated columns are flushed to the dimension's Anvil/FWorld storage every 256 chunks. |
 | **Live Dashboard** | 1 Hz Rust metrics feed driving 6 KPI cards (5 s TPS, avg MSPT, p95/p99 MSPT, connections, RX/TX, worldgen rate) and 4 rolling 120-second canvas charts with cumulative counters. |
 | **Race-Free Settings** | Bento grid for `.fworld`/Anvil storage, compression, worker threads, `--lighting-pool`, `--gpu-accel`, network pipeline knobs, and one-click **Snapshot backup** into `backups/` (retains ≥6). Runtime-unsafe controls lock while running; saves validate and keep `ferrite.toml.bak`. |
 | **Advanced Editor** | Raw `ferrite.toml` editor (`Ctrl+S` to save, `Tab` = 2 spaces) validated against the real Rust `Config` parser before replacing the file. |
@@ -440,6 +464,7 @@ Copy [`ferrite.toml.example`](ferrite.toml.example) to `ferrite.toml` in your wo
 | [`docs/CONFIG.md`](docs/CONFIG.md) · [`docs/CONFIG-PAPER.md`](docs/CONFIG-PAPER.md) | `ferrite.toml` & Paper/Bukkit configuration reference |
 | [`docs/COMMANDS-STATUS.md`](docs/COMMANDS-STATUS.md) | Full 94-root command coverage tracker |
 | [`docs/OPTIMIZATIONS.md`](docs/OPTIMIZATIONS.md) | Performance engineering & hot-path optimization log |
+| [`docs/perf/v1.1.2/README.md`](docs/perf/v1.1.2/README.md) | `v1.1.2` core matrix: seven bot scenarios, medians, delta vs 1.1.1 and tail-latency changes |
 | [`docs/perf/v1.1.1/README.md`](docs/perf/v1.1.1/README.md) | `v1.1.1` release matrix: 13 bot scenarios, per-stage tick timing, worldgen, SLP and storage |
 | [`docs/perf/v1.1.0/README.md`](docs/perf/v1.1.0/README.md) | `v1.1.0` release matrix: 100–1,000 bots, received throughput, worldgen and SLP (previous) |
 | [`docs/perf/v1.0.9/README.md`](docs/perf/v1.0.9/README.md) · [`v1.0.9-extreme`](docs/perf/v1.0.9-extreme/README.md) | `v1.0.9` benchmark, 5-version progression & 1,000-bot extreme-load archive. |

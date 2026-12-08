@@ -12,14 +12,14 @@
   // Official Ferrite Xeon 8358 (12 vCPU) v1.1.1 reference baselines.
   const PRESETS = {
     quick10:    { label: "50 Superflat · 빠른 점검", bots: 50, worldMode: "superflat", serverView: 2, clientView: 6, walkSecs: 8, staggerMs: 1, sendQueueMb: 16, still: false, forceload: false, ref: null },
-    quick100:   { label: "100 Superflat",        bots: 100,  worldMode: "superflat", serverView: 2,  clientView: 10, walkSecs: 30, staggerMs: 2, sendQueueMb: 16, still: false, forceload: false, ref: { avg: 0.550, p99: 0.853, rss: 129.8 } },
-    std400:     { label: "400 Superflat",        bots: 400,  worldMode: "superflat", serverView: 2,  clientView: 10, walkSecs: 30, staggerMs: 2, sendQueueMb: 16, still: false, forceload: false, ref: { avg: 2.173, p99: 12.571, rss: 338.4 } },
-    fix400v6:   { label: "400 Fixture · View 6", bots: 400,  worldMode: "fixture",   serverView: 6,  clientView: 6,  walkSecs: 30, staggerMs: 5, sendQueueMb: 16, still: false, forceload: false, ref: { avg: 11.760, p99: 33.412, rss: 653.8 } },
-    fix800v6:   { label: "800 Fixture · View 6", bots: 800,  worldMode: "fixture",   serverView: 6,  clientView: 6,  walkSecs: 30, staggerMs: 5, sendQueueMb: 16, still: false, forceload: false, ref: { avg: 17.250, p99: 37.154, rss: 1022.7 } },
-    fix800v10:  { label: "800 Fixture · View 10",bots: 800,  worldMode: "fixture",   serverView: 10, clientView: 10, walkSecs: 30, staggerMs: 5, sendQueueMb: 16, still: false, forceload: false, ref: { avg: 32.389, p99: 60.508, rss: 1176.6 } },
-    fix1000v2:  { label: "1,000 Fixture · View 2",bots: 1000,worldMode: "fixture",   serverView: 2,  clientView: 2,  walkSecs: 30, staggerMs: 5, sendQueueMb: 16, still: false, forceload: false, ref: { avg: 9.818, p99: 35.068, rss: 1088.8 } },
+    quick100:   { label: "100 Superflat",        bots: 100,  worldMode: "superflat", serverView: 2,  clientView: 10, walkSecs: 30, staggerMs: 2, sendQueueMb: 16, still: false, forceload: false, ref: { avg: 0.550, p99: 0.853, rss: 129.8, joinP50: 3.71, joinP99: 5.36, max: 1.896, throughput: 2.18, cpu: 40.9 } },
+    std400:     { label: "400 Superflat",        bots: 400,  worldMode: "superflat", serverView: 2,  clientView: 10, walkSecs: 30, staggerMs: 2, sendQueueMb: 16, still: false, forceload: false, ref: { avg: 2.173, p99: 12.571, rss: 338.4, joinP50: 4.08, joinP99: 32.22, max: 51.937, throughput: 32.80, cpu: 354.0 } },
+    fix400v6:   { label: "400 Fixture · View 6", bots: 400,  worldMode: "fixture",   serverView: 6,  clientView: 6,  walkSecs: 30, staggerMs: 5, sendQueueMb: 16, still: false, forceload: false, ref: { avg: 11.760, p99: 33.412, rss: 653.8, joinP50: 6.10, joinP99: 42.35, max: 60.214, throughput: 50.68, cpu: 453.0 } },
+    fix800v6:   { label: "800 Fixture · View 6", bots: 800,  worldMode: "fixture",   serverView: 6,  clientView: 6,  walkSecs: 30, staggerMs: 5, sendQueueMb: 16, still: false, forceload: false, ref: { avg: 17.250, p99: 37.154, rss: 1022.7, joinP50: 21.95, joinP99: 1007.14, max: 61.129, throughput: 78.25, cpu: 674.7 } },
+    fix800v10:  { label: "800 Fixture · View 10",bots: 800,  worldMode: "fixture",   serverView: 10, clientView: 10, walkSecs: 30, staggerMs: 5, sendQueueMb: 16, still: false, forceload: false, ref: { avg: 32.389, p99: 60.508, rss: 1176.6, joinP50: 55.84, joinP99: 923.01, max: 108.059, throughput: 75.05, cpu: 696.8 } },
+    fix1000v2:  { label: "1,000 Fixture · View 2",bots: 1000,worldMode: "fixture",   serverView: 2,  clientView: 2,  walkSecs: 30, staggerMs: 5, sendQueueMb: 16, still: false, forceload: false, ref: { avg: 9.818, p99: 35.068, rss: 1088.8, joinP50: 16.88, joinP99: 915.62, max: 72.101, throughput: 65.08, cpu: 684.6 } },
     storm800:   { label: "800 Join Storm (1ms)", bots: 800,  worldMode: "fixture",   serverView: 2,  clientView: 2,  walkSecs: 30, staggerMs: 1, sendQueueMb: 16, still: false, forceload: false, ref: null },
-    fix200v16:  { label: "200 Fixture · View 16",bots: 200,  worldMode: "fixture",   serverView: 16, clientView: 16, walkSecs: 30, staggerMs: 5, sendQueueMb: 16, still: false, forceload: false, ref: null },
+    fix200v16:  { label: "200 Fixture · View 16",bots: 200,  worldMode: "fixture",   serverView: 16, clientView: 16, walkSecs: 30, staggerMs: 5, sendQueueMb: 16, still: false, forceload: false, ref: { avg: 17.013, p99: 36.888, rss: 537.0, joinP50: 11.22, joinP99: 54.60, max: 58.125, throughput: 38.87, cpu: 341.9 } },
   };
 
   // Granular scenarios. Any number can be queued; each runs in its own child
@@ -35,6 +35,9 @@
     { id: "fix800v10",group: "Extreme",   label: "800 · view 10", config: { bots: 800,  worldMode: "fixture",   serverView: 10, clientView: 10, walkSecs: 30, staggerMs: 5, sendQueueMb: 16, still: false, forceload: false } },
     { id: "fix200v16",group: "Extreme",   label: "200 · view 16", config: { bots: 200,  worldMode: "fixture",   serverView: 16, clientView: 16, walkSecs: 30, staggerMs: 5, sendQueueMb: 16, still: false, forceload: false } },
     { id: "fix1000",  group: "Extreme",   label: "1,000 · view 2",config: { bots: 1000, worldMode: "fixture",   serverView: 2,  clientView: 2,  walkSecs: 30, staggerMs: 5, sendQueueMb: 16, still: false, forceload: false } },
+    { id: "fix800v2", group: "Extreme",   label: "800 · view 2",  config: { bots: 800,  worldMode: "fixture",   serverView: 2,  clientView: 2,  walkSecs: 30, staggerMs: 5, sendQueueMb: 16, still: false, forceload: false } },
+    { id: "sf1000",   group: "Superflat", label: "1,000 · view 2",config: { bots: 1000, worldMode: "superflat", serverView: 2,  clientView: 10, walkSecs: 30, staggerMs: 2, sendQueueMb: 16, still: false, forceload: false } },
+    { id: "storm800", group: "Pattern",   label: "Join storm · 800",config: { bots: 800, worldMode: "fixture",   serverView: 2,  clientView: 2,  walkSecs: 30, staggerMs: 1, sendQueueMb: 16, still: false, forceload: false } },
     { id: "storm",    group: "Pattern",   label: "Join storm · 1 ms", config: { bots: 400, worldMode: "fixture", serverView: 2, clientView: 2, walkSecs: 30, staggerMs: 1, sendQueueMb: 16, still: false, forceload: false } },
     { id: "still",    group: "Pattern",   label: "Still · 800",   config: { bots: 800, worldMode: "fixture", serverView: 6, clientView: 6, walkSecs: 30, staggerMs: 5, sendQueueMb: 16, still: true, forceload: false } },
     { id: "forceload",group: "Pattern",   label: "Forceload ×10", config: { bots: 400, worldMode: "fixture", serverView: 6, clientView: 6, walkSecs: 30, staggerMs: 5, sendQueueMb: 16, still: false, forceload: true } },
@@ -56,6 +59,7 @@
       tickBudget: "틱 예산 (50 ms / 20 TPS)",
       kpiAvgMspt: "평균 MSPT", kpiP99Mspt: "p99 MSPT", kpiRss: "피크 메모리 (RSS)", kpiJoin: "접속 지연 (p50 / p99)",
       officialTitle: "공식 기록 대비 성능 비교", cmpAvg: "평균 MSPT", cmpP99: "p99 MSPT", cmpRss: "피크 RSS",
+      cmpJoinP50: "접속 p50", cmpJoinP99: "접속 p99", cmpMax: "max MSPT", cmpThroughput: "수신 처리량", cmpCpu: "CPU 사용률",
       presetsTitle: "벤치마크 프리셋", presetsHint: "프리셋 선택 후 상단 실행 버튼을 누르세요",
       worldPresetsTitle: "월드 프리셋", worldPresetsHint: "자주 쓰는 구성을 저장하고 한 번에 적용",
       itemsTitle: "세부 벤치 항목", uploadHistory: "기록 업로드", refreshRanking: "랭킹 새로고침",
@@ -71,6 +75,7 @@
       tickBudget: "Tick Budget (50 ms / 20 TPS)",
       kpiAvgMspt: "Avg MSPT", kpiP99Mspt: "p99 MSPT", kpiRss: "Peak RSS", kpiJoin: "Join Latency (p50 / p99)",
       officialTitle: "vs Official Ferrite Baseline", cmpAvg: "Avg MSPT", cmpP99: "p99 MSPT", cmpRss: "Peak RSS",
+      cmpJoinP50: "Join p50", cmpJoinP99: "Join p99", cmpMax: "Max MSPT", cmpThroughput: "Received Throughput", cmpCpu: "CPU Usage",
       presetsTitle: "Benchmark Presets", presetsHint: "Select a preset and click Run",
       worldPresetsTitle: "World Presets", worldPresetsHint: "Save a configuration and apply it in one click",
       itemsTitle: "Detailed Items", uploadHistory: "Upload Runs", refreshRanking: "Refresh Ranking",
@@ -98,6 +103,7 @@
   let starting = false;
   let stopping = false;
   let stopTimer = null;
+  let startTimer = null;
   let logRenderTimer = null;
   let ranking = { records: [], scenarios: [] };
   let customPresets = [];
@@ -220,11 +226,12 @@
     if (view === "history") refreshRanking(true);
   }
 
-  function setCompareMetric(barMineId, barRefId, valMineId, valRefId, deltaId, mine, ref, unit) {
-    const refText = ref != null ? `${ref.toFixed(unit === "MiB" ? 0 : 2)} ${unit}` : "—";
+  function setCompareMetric(barMineId, barRefId, valMineId, valRefId, deltaId, mine, ref, unit, higherIsBetter = false) {
+    const digits = unit === "MiB" ? 0 : unit === "%" ? 1 : 2;
+    const refText = ref != null ? `${ref.toFixed(digits)} ${unit}` : "—";
     $(valRefId).textContent = refText;
     if (mine == null || ref == null) {
-      $(valMineId).textContent = mine != null ? `${mine.toFixed(unit === "MiB" ? 0 : 2)} ${unit}` : "—";
+      $(valMineId).textContent = mine != null ? `${mine.toFixed(digits)} ${unit}` : "—";
       $(barMineId).style.width = "0%";
       $(barRefId).style.width = ref != null ? "60%" : "0%";
       $(deltaId).textContent = "—";
@@ -234,13 +241,21 @@
     const maxV = Math.max(mine, ref, 0.01);
     $(barMineId).style.width = `${Math.max(4, (mine / maxV) * 100).toFixed(1)}%`;
     $(barRefId).style.width = `${Math.max(4, (ref / maxV) * 100).toFixed(1)}%`;
-    $(valMineId).textContent = `${mine.toFixed(unit === "MiB" ? 0 : 2)} ${unit}`;
+    $(valMineId).textContent = `${mine.toFixed(digits)} ${unit}`;
     const pct = ((mine - ref) / ref) * 100;
-    const faster = mine <= ref;
-    const ratio = ref / Math.max(mine, 0.001);
+    const better = higherIsBetter ? mine >= ref : mine <= ref;
+    const ratio = higherIsBetter ? mine / Math.max(ref, 0.001) : ref / Math.max(mine, 0.001);
     $(deltaId).textContent = `${pct >= 0 ? "+" : ""}${pct.toFixed(1)}% (${ratio.toFixed(2)}×)`;
-    $(deltaId).className = `compare-delta ${faster ? "faster" : "slower"}`;
-    return { pct, ratio, faster };
+    $(deltaId).className = `compare-delta ${better ? "faster" : "slower"}`;
+    return { pct, ratio, faster: better };
+  }
+
+  function renderWalkedChip() {
+    const walked = currentRun?.walked || "—";
+    const rate = currentRun?.joinsPerSecond;
+    $("kpiWalked").textContent = rate != null
+      ? `완주 ${walked} · ${rate.toFixed(1)} joins/s`
+      : `완주 ${walked}`;
   }
 
   function refreshComparison(run) {
@@ -251,6 +266,11 @@
     const avgCmp = setCompareMetric("barMineAvg", "barRefAvg", "valMineAvg", "valRefAvg", "cmpAvgDelta", run?.avgMspt, ref?.avg, "ms");
     setCompareMetric("barMineP99", "barRefP99", "valMineP99", "valRefP99", "cmpP99Delta", run?.p99Mspt, ref?.p99, "ms");
     setCompareMetric("barMineRss", "barRefRss", "valMineRss", "valRefRss", "cmpRssDelta", run?.rssMb, ref?.rss, "MiB");
+    setCompareMetric("barMineJoinP50", "barRefJoinP50", "valMineJoinP50", "valRefJoinP50", "cmpJoinP50Delta", run?.joinP50, ref?.joinP50, "ms");
+    setCompareMetric("barMineJoinP99", "barRefJoinP99", "valMineJoinP99", "valRefJoinP99", "cmpJoinP99Delta", run?.joinP99, ref?.joinP99, "ms");
+    setCompareMetric("barMineMax", "barRefMax", "valMineMax", "valRefMax", "cmpMaxDelta", run?.maxMspt, ref?.max, "ms");
+    setCompareMetric("barMineThroughput", "barRefThroughput", "valMineThroughput", "valRefThroughput", "cmpThroughputDelta", run?.throughput, ref?.throughput, "MiB/s", true);
+    setCompareMetric("barMineCpu", "barRefCpu", "valMineCpu", "valRefCpu", "cmpCpuDelta", run?.cpuPct, ref?.cpu, "%");
 
     const badge = $("officialBadge");
     if (!avgCmp) {
@@ -480,7 +500,7 @@
       const metrics = worldMetrics(m[1]);
       metrics.walked = `${m[5]}/${m[6]}`;
       currentRun.walked = metrics.walked;
-      $("kpiWalked").textContent = `완주 ${metrics.walked}`;
+      renderWalkedChip();
     }
     if ((m = line.match(/^(superflat|fixture) bot join time:.*p50=([\d.]+)\s*ms.*p99=([\d.]+)\s*ms/))) {
       const metrics = worldMetrics(m[1]);
@@ -490,29 +510,52 @@
       currentRun.joinP99 = metrics.joinP99;
       $("kpiJoin").textContent = `${metrics.joinP50.toFixed(1)} / ${metrics.joinP99.toFixed(1)} ms`;
     }
-    if ((m = line.match(/^(superflat|fixture) mspt distribution:.*max=([\d.]+)/))) {
-      worldMetrics(m[1]).maxMspt = Number(m[2]);
-      currentRun.maxMspt = Number(m[2]);
-      $("kpiMaxMspt").textContent = `max ${Number(m[2]).toFixed(2)} ms`;
+    if ((m = line.match(/^(superflat|fixture) mspt distribution:.*p50=([\d.]+),\s*p90=([\d.]+),\s*p99=([\d.]+),\s*p99_9=([\d.]+),\s*max=([\d.]+)/))) {
+      const metrics = worldMetrics(m[1]);
+      Object.assign(metrics, {
+        p50Mspt: Number(m[2]), p90Mspt: Number(m[3]), p99Mspt: Number(m[4]),
+        p999Mspt: Number(m[5]), maxMspt: Number(m[6]),
+      });
+      currentRun.p50Mspt = metrics.p50Mspt;
+      currentRun.p90Mspt = metrics.p90Mspt;
+      currentRun.p999Mspt = metrics.p999Mspt;
+      currentRun.maxMspt = metrics.maxMspt;
+      $("kpiMaxMspt").textContent = `p50 ${metrics.p50Mspt.toFixed(2)} · p90 ${metrics.p90Mspt.toFixed(2)} · max ${metrics.maxMspt.toFixed(2)} ms`;
     }
     if ((m = line.match(/^(superflat|fixture) throughput:.*=\s*([\d.]+)\s*MiB\/s total/))) {
       worldMetrics(m[1]).throughput = Number(m[2]);
       currentRun.throughput = Number(m[2]);
       $("throughputChip").textContent = `처리량: ${Number(m[2]).toFixed(2)} MiB/s`;
     }
-    if ((m = line.match(/^(superflat|fixture): bots=(\d+),\s*avg_mspt=([\d.]+),\s*p99_mspt=([\d.]+),\s*rss_mb=([\d.]+),\s*cpu_percent=([\d.]+)/))) {
+    if ((m = line.match(/join phase duration: ([\d.]+) s, ([\d.]+) joins\/s/))) {
+      currentRun.joinSeconds = Number(m[1]);
+      currentRun.joinsPerSecond = Number(m[2]);
+      renderWalkedChip();
+    }
+    if ((m = line.match(/^(superflat|fixture): bots=(\d+),\s*avg_mspt=([\d.]+),\s*p50_mspt=([\d.]+),\s*p90_mspt=([\d.]+),\s*p99_mspt=([\d.]+),\s*p99_9_mspt=([\d.]+),\s*rss_mb=([\d.]+),\s*cpu_percent=([\d.]+)/))) {
       const metrics = worldMetrics(m[1]);
       Object.assign(metrics, {
         bots: Number(m[2]),
         avgMspt: Number(m[3]),
-        p99Mspt: Number(m[4]),
-        rssMb: Number(m[5]),
-        cpuPct: Number(m[6]),
+        p50Mspt: Number(m[4]),
+        p90Mspt: Number(m[5]),
+        p99Mspt: Number(m[6]),
+        p999Mspt: Number(m[7]),
+        rssMb: Number(m[8]),
+        cpuPct: Number(m[9]),
       });
       currentRun.avgMspt = metrics.avgMspt;
+      currentRun.p50Mspt = metrics.p50Mspt;
+      currentRun.p90Mspt = metrics.p90Mspt;
       currentRun.p99Mspt = metrics.p99Mspt;
+      currentRun.p999Mspt = metrics.p999Mspt;
       currentRun.rssMb = metrics.rssMb;
       currentRun.cpuPct = metrics.cpuPct;
+      const received = line.match(/received_mb=([\d.]+),\s*received_kib_per_bot=([\d.]+)/);
+      if (received) {
+        currentRun.receivedMb = Number(received[1]);
+        currentRun.receivedKibPerBot = Number(received[2]);
+      }
       $("kpiAvgMspt").textContent = `${currentRun.avgMspt.toFixed(2)} ms`;
       $("kpiP99Mspt").textContent = `${currentRun.p99Mspt.toFixed(2)} ms`;
       $("kpiRss").textContent = `${currentRun.rssMb.toFixed(1)} MiB`;
@@ -766,7 +809,9 @@
       sendQueueMb: config.sendQueueMb,
       still: config.still,
       forceload: config.forceload,
-      avgMspt: null, p99Mspt: null, rssMb: null, cpuPct: null, walked: null, officialDelta: null,
+      avgMspt: null, p50Mspt: null, p90Mspt: null, p99Mspt: null, p999Mspt: null,
+      maxMspt: null, rssMb: null, cpuPct: null, throughput: null, receivedMb: null,
+      receivedKibPerBot: null, joinSeconds: null, joinsPerSecond: null, walked: null, officialDelta: null,
       worlds: {},
     };
     profilerStages = [];
@@ -778,6 +823,21 @@
     refreshComparison(currentRun);
     running = true;
     starting = true;
+    clearTimeout(startTimer);
+    startTimer = setTimeout(() => {
+      if (!starting) return;
+      starting = false;
+      logLines.push("[ERROR] worker start timed out after 12 s — the GUI never received bench-started. Forcing the run back to idle.");
+      renderLogs();
+      if (running) {
+        running = false;
+        stopping = false;
+        clearInterval(timerId);
+        setPhase("error");
+        finishProgress(false, false);
+        invoke("stop_bench").catch(() => {});
+      }
+    }, 12000);
     startTime = Date.now();
     setPhase("running");
     clearInterval(timerId);
@@ -793,11 +853,13 @@
         },
       });
       starting = false;
+      clearTimeout(startTimer);
       if (running) setPhase("running");
     } catch (err) {
       running = false;
       starting = false;
       stopping = false;
+      clearTimeout(startTimer);
       clearInterval(timerId);
       setPhase("error");
       finishProgress(false, false);
@@ -833,6 +895,7 @@
   async function stopRun() {
     if (!invoke || !running || stopping || starting) return;
     stopping = true;
+    clearTimeout(startTimer);
     queue = [];
     queueActive = false;
     setPhase("stopping");
@@ -985,10 +1048,20 @@
       // 1,000-bot log rates that made the GUI itself look like the bottleneck.
       scheduleRenderLogs();
     });
+    listen("bench-started", (ev) => {
+      if (!running) return;
+      clearTimeout(startTimer);
+      starting = false;
+      if (ev.payload != null) logLines.push(`[Ferrite Bench] Worker process started (pid ${ev.payload}).`);
+      renderLogs();
+      if (running && !stopping) setPhase("running");
+    });
     listen("bench-stopping", () => setPhase("stopping"));
     listen("bench-done", (ev) => {
       running = false;
+      starting = false;
       stopping = false;
+      clearTimeout(startTimer);
       clearTimeout(stopTimer);
       clearInterval(timerId);
       const { ok, stopped } = ev.payload || {};

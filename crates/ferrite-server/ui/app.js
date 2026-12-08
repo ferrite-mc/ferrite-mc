@@ -100,13 +100,13 @@
   }
 
   function setView(viewName) {
-    const views = ['console', 'settings', 'dashboard', 'config'];
+    const views = ['console', 'settings', 'dashboard', 'config', 'plugins', 'players', 'world'];
     state.view = views.includes(viewName) ? viewName : 'console';
     document.body.dataset.view = state.view;
-    el.viewConsole.classList.toggle('active', state.view === 'console');
-    el.viewSettings.classList.toggle('active', state.view === 'settings');
-    $('#viewDashboard')?.classList.toggle('active', state.view === 'dashboard');
-    $('#viewConfig')?.classList.toggle('active', state.view === 'config');
+    for (const view of views) {
+      const id = `view${view[0].toUpperCase()}${view.slice(1)}`;
+      document.getElementById(id)?.classList.toggle('active', state.view === view);
+    }
     for (const tab of el.navTabs) {
       const active = tab.dataset.view === state.view;
       tab.classList.toggle('active', active);
@@ -459,6 +459,35 @@
     }
   }).catch(() => {});
 
+  function fillWorldSettings(config) {
+    if (!config) return;
+    const set = (id, value) => {
+      const node = document.getElementById(id);
+      if (!node || value === undefined || value === null) return;
+      if (node.type === 'checkbox') node.checked = Boolean(value);
+      else node.value = String(value);
+    };
+    set('motdInput', config.motd);
+    set('maxPlayersInput', config['max-players']);
+    set('viewDistanceInput', config['view-distance']);
+    set('difficultySelect', config.difficulty ?? 2);
+    set('gamemodeSelect', config.gamemode);
+    set('onlineModeInput', config['online-mode']);
+    set('whitelistInput', config.whitelist);
+    set('generatorSelect', config.generator);
+    set('worldPathInput', config.world);
+    set('backupIntervalInput', config['backup-interval-mins']);
+  }
+
+  async function loadWorldSettings() {
+    try {
+      const config = await invoke('read_config_values');
+      fillWorldSettings(config);
+    } catch (err) {
+      toast(errorText(err));
+    }
+  }
+
   if (el.saveSettings) {
     el.saveSettings.addEventListener('click', async () => {
       const p = (input, fallback) => {
@@ -478,14 +507,30 @@
         maxConnections: Math.max(0, p(el.maxConnections, 4096)),
         lightingPool: Boolean(el.lightingPool?.checked),
       };
+      const updates = {
+        motd: document.getElementById('motdInput')?.value ?? '',
+        'max-players': Math.max(1, p(document.getElementById('maxPlayersInput'), 20)),
+        'view-distance': Math.max(2, Math.min(32, p(document.getElementById('viewDistanceInput'), 10))),
+        difficulty: Math.max(0, Math.min(3, p(document.getElementById('difficultySelect'), 2))),
+        gamemode: document.getElementById('gamemodeSelect')?.value ?? 'survival',
+        'online-mode': Boolean(document.getElementById('onlineModeInput')?.checked),
+        whitelist: Boolean(document.getElementById('whitelistInput')?.checked),
+        generator: document.getElementById('generatorSelect')?.value ?? 'rust',
+        world: document.getElementById('worldPathInput')?.value || 'world',
+        'backup-interval-mins': Math.max(0, p(document.getElementById('backupIntervalInput'), 0)),
+      };
       try {
         await invoke('save_settings', { options });
+        await invoke('save_config_values', { updates });
         toast('설정이 ferrite.toml에 저장되었습니다.');
       } catch (err) {
         toast(errorText(err));
       }
     });
   }
+
+  document.getElementById('reloadConfigButton')?.addEventListener('click', loadWorldSettings);
+  loadWorldSettings();
 
   if (el.snapshot) {
     el.snapshot.addEventListener('click', async () => {

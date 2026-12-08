@@ -5,9 +5,9 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="dark">
   <title data-i18n="meta.title">Ferrite — Rust로 다시 쓴 Minecraft 26.3 서버</title>
-  <meta name="description" content="Ferrite는 Minecraft Java 26.3(protocol 777)을 위한 Folia-style 리전 멀티스레딩 Rust 서버입니다. 800봇 view 10에서 32.39 ms, 청크 팬아웃 175.7배, 순수 Rust 월드젠.">
+  <meta name="description" content="Ferrite는 Minecraft Java 26.3(protocol 777)을 위한 Folia-style 리전 멀티스레딩 Rust 서버입니다. 800봇 view 10에서 32.34 ms, 1,000봇 p99 31.38 ms, 순수 Rust 월드젠.">
   <meta property="og:title" content="Ferrite — Rust Minecraft 26.3 서버">
-  <meta property="og:description" content="Folia-style 리전 멀티스레딩, 순수 Rust 월드젠과 .fworld v3 스토리지. v1.1.1 실측 벤치마크.">
+  <meta property="og:description" content="Folia-style 리전 멀티스레딩, 순수 Rust 월드젠과 .fworld v3 스토리지. v1.1.2 실측 벤치마크.">
   <meta property="og:type" content="website">
   <link rel="icon" href="/assets/logo.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/assets/styles.css">
@@ -52,7 +52,7 @@
         </p>
         <div class="hero-actions">
           <a class="btn primary" href="https://github.com/yxshadxw/ferrite-mc/releases" target="_blank" rel="noreferrer">
-            <span data-i18n="hero.download">v1.1.1 받기</span>
+            <span data-i18n="hero.download">v1.1.2 받기</span>
             <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2v8m0 0 3.2-3.2M8 10 4.8 6.8M3 12.5h10"/></svg>
           </a>
           <a class="btn ghost" href="#benchmarks" data-i18n="hero.bench">벤치마크 기록</a>
@@ -75,13 +75,13 @@
 <span class="dim">fixture join phase:</span> 5.05 s, 158.4 joins/s
 <span class="dim">fixture mspt distribution:</span>
   p50=<span class="ok">31.14</span>  p90=<span class="ok">46.15</span>
-  p99=<span class="warn">60.51</span>  max=108.06
-<span class="dim">fixture:</span> bots=800, avg_mspt=<span class="hot">32.39</span>,
-  rss_mb=1176.6, samples=599
+  p99=<span class="warn">59.20</span>  max=65.42
+<span class="dim">fixture:</span> bots=800, avg_mspt=<span class="hot">32.34</span>,
+  rss_mb=1184.3, samples=600
 <span class="dim">shared frame fan-out:</span> <span class="ok">0.40 ms</span> (175.7×)</pre>
           <div class="terminal-foot">
-            <span><b>32.39 ms</b> avg MSPT</span>
-            <span><b>60.51 ms</b> p99</span>
+            <span><b>32.34 ms</b> avg MSPT</span>
+            <span><b>59.20 ms</b> p99</span>
             <span class="ok" data-i18n="hero.finished">800/800 완주</span>
           </div>
         </div>
@@ -96,12 +96,12 @@
     <section class="stats" aria-label="주요 수치" data-i18n-aria="stats.aria">
       <div class="stat glass">
         <span class="stat-k" data-i18n="stats.800.label">800봇 · view 10</span>
-        <strong>32.39<span>ms</span></strong>
-        <span class="stat-sub" data-i18n="stats.800.sub">평균 MSPT · p99 60.51 ms</span>
+        <strong>32.34<span>ms</span></strong>
+        <span class="stat-sub" data-i18n="stats.800.sub">평균 MSPT · p99 59.20 ms</span>
       </div>
       <div class="stat glass">
         <span class="stat-k" data-i18n="stats.1000.label">1,000봇 · view 2</span>
-        <strong>35.07<span>ms</span></strong>
+        <strong>31.38<span>ms</span></strong>
         <span class="stat-sub" data-i18n="stats.1000.sub">p99 MSPT · 1,000/1,000 완주</span>
       </div>
       <div class="stat glass">
@@ -165,6 +165,14 @@
         </article>
         <article class="feature glass">
           <div class="feature-icon">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="14" rx="2"/><path d="M8 21h8M12 18v3M7 8h4M7 12h8"/></svg>
+          </div>
+          <h3 data-i18n="feature.desktop.title">데스크톱 운영 콘솔</h3>
+          <p data-i18n-html="feature.desktop.body">플러그인 핫스왑·<code>config.yml</code> 편집, 실시간 플레이어 체력·인벤토리 수정, 시작점 지정 월드 프리젠, <code>ferrite.toml</code> 설정과 서버 명령 버튼을 한 화면에 모았습니다.</p>
+          <span class="feature-meta">plugins · players · pregen · settings</span>
+        </article>
+        <article class="feature glass">
+          <div class="feature-icon">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 19V5m0 14h16"/><path d="m7 15 4-5 3 3 5-7"/></svg>
           </div>
           <h3 data-i18n="feature.bench.title">벤치마크가 제품에 포함</h3>
@@ -178,7 +186,7 @@
       <div class="section-head split">
         <div>
           <span class="kicker">MEASURED, NOT MARKETED</span>
-          <h2 data-i18n="perf.title">v1.1.1 실측 성능</h2>
+          <h2 data-i18n="perf.title">v1.1.2 실측 성능</h2>
         </div>
         <p data-i18n-html="perf.lede">공유 12-vCPU Xeon 8358, <code>--release</code>, <code>lto = "fat"</code>. 절대값은 세션마다 흔들리며, 원시 로그와 재측정을 모두 공개합니다.</p>
       </div>
@@ -186,30 +194,31 @@
       <div class="perf-layout">
         <div class="perf-table glass">
           <table>
-            <caption class="sr-only" data-i18n="perf.caption">Ferrite v1.1.1 봇 부하별 평균 및 p99 MSPT</caption>
+            <caption class="sr-only" data-i18n="perf.caption">Ferrite v1.1.2 봇 부하별 평균 및 p99 MSPT</caption>
             <thead>
               <tr><th data-i18n="perf.th.scenario">시나리오</th><th data-i18n="perf.th.avg">평균</th><th data-i18n="perf.th.p99">p99</th><th data-i18n="perf.th.rss">RSS</th></tr>
             </thead>
             <tbody>
-              <tr class="highlight"><td><span class="row-badge">EXTREME</span>800 · view 10</td><td><b>32.39 ms</b></td><td>60.51 ms</td><td>1,176.6 MiB</td></tr>
-              <tr><td>800 · view 6</td><td>17.25 ms</td><td>37.15 ms</td><td>1,022.7 MiB</td></tr>
-              <tr><td>1,000 · view 2</td><td>9.82 ms</td><td>35.07 ms</td><td>1,088.8 MiB</td></tr>
-              <tr><td>400 · Fixture view 6</td><td>11.76 ms</td><td>33.41 ms</td><td>653.8 MiB</td></tr>
-              <tr><td>400 · Superflat</td><td>2.17 ms</td><td>12.57 ms</td><td>338.4 MiB</td></tr>
-              <tr><td>100 · Superflat</td><td>0.55 ms</td><td>0.85 ms</td><td>129.8 MiB</td></tr>
+              <tr class="highlight"><td><span class="row-badge">EXTREME</span>800 · view 10</td><td><b>32.34 ms</b></td><td>59.20 ms</td><td>1,184.3 MiB</td></tr>
+              <tr><td>800 · view 6</td><td>16.07 ms</td><td>35.89 ms</td><td>1,049.4 MiB</td></tr>
+              <tr><td>1,000 · view 2</td><td>9.38 ms</td><td>31.38 ms</td><td>1,106.1 MiB</td></tr>
+              <tr><td>400 · Fixture view 6</td><td>11.57 ms</td><td>31.90 ms</td><td>622.8 MiB</td></tr>
+              <tr><td>400 · Fixture view 10</td><td>23.61 ms</td><td>43.78 ms</td><td>702.4 MiB</td></tr>
+              <tr><td>400 · Superflat</td><td>1.81 ms</td><td>9.18 ms</td><td>334.4 MiB</td></tr>
+              <tr><td>100 · Superflat</td><td>0.60 ms</td><td>0.91 ms</td><td>130.1 MiB</td></tr>
             </tbody>
           </table>
           <div class="table-foot">
             <span data-i18n="perf.foot">30초 주행 · 서버 view 2(별도 표기 제외) · 클라이언트 view 10</span>
-            <a href="https://github.com/yxshadxw/ferrite-mc/blob/main/docs/perf/v1.1.1/README.md" target="_blank" rel="noreferrer" data-i18n="perf.report">전체 리포트 →</a>
+            <a href="https://github.com/yxshadxw/ferrite-mc/blob/main/docs/perf/v1.1.2/README.md" target="_blank" rel="noreferrer" data-i18n="perf.report">전체 리포트 →</a>
           </div>
         </div>
 
         <div class="perf-cards">
           <div class="mini glass">
             <span class="mini-k" data-i18n="perf.mini.stream.k">800봇 · view 10</span>
-            <strong>32.39 <em>ms</em></strong>
-            <p data-i18n="perf.mini.stream.body">800봇 view 10 평균. p99 60.51 ms. 1.1.0과 호스트 부하가 달라 코드 개선으로 단정하지 않습니다.</p>
+            <strong>32.34 <em>ms</em></strong>
+            <p data-i18n="perf.mini.stream.body">800봇 view 10 평균. p99 59.20 ms. 공유 호스트 로드가 달라 수치만으로 코드 개선을 단정하지 않습니다.</p>
           </div>
           <div class="mini glass">
             <span class="mini-k" data-i18n="perf.mini.worldgen.k">월드젠 12 threads</span>
@@ -230,9 +239,10 @@
       </div>
 
       <p class="fineprint" data-i18n="perf.fineprint">
-        v1.1.1 매트릭스는 공유 호스트 1분 로드 4.4–16.9 사이에서 13개 시나리오로 측정됐습니다.
-        400 Superflat 평균은 1.835 → 2.173 ms, 1,000봇 p99는 29.23 → 35.07 ms로 움직였고,
-        동일 부하 A/B가 아니므로 코드 개선이나 회귀로 단정하지 않고 원시 로그를 함께 공개합니다.
+        v1.1.2 핵심 7개 시나리오는 공유 호스트 1분 로드 4.19–13.79 사이에서 측정됐습니다.
+        1,000봇 p99는 35.07 → 31.38 ms로, 400 Superflat p99는 12.57 → 9.18 ms로 내려갔고
+        100봇은 0.91 ms로 실행 간 잡음 범위입니다. 동일 부하 A/B가 아니므로 원시 로그와
+        반복 측정 중앙값을 함께 공개합니다.
       </p>
     </section>
 
@@ -273,7 +283,7 @@
           </table>
         </div>
         <div class="board-foot">
-          <span id="boardStatus" data-i18n="bench.status">공식 v1.1.1 기록이 기준선으로 포함됩니다.</span>
+          <span id="boardStatus" data-i18n="bench.status">공식 v1.1.2 기록이 기준선으로 포함됩니다.</span>
           <a href="https://github.com/yxshadxw/ferrite-mc/releases" target="_blank" rel="noreferrer" data-i18n="bench.upload">앱에서 기록 올리기 →</a>
         </div>
       </div>
@@ -317,7 +327,7 @@
             <button class="copy" type="button" data-copy="quickstart" data-i18n="start.copy">복사</button>
           </div>
           <pre id="quickstart"><span class="dim"># Linux / macOS</span>
-tar -xzf Ferrite-v1.1.1-ubuntu-x86_64.tar.gz
+tar -xzf Ferrite-v1.1.2-ubuntu-x86_64.tar.gz
 cd package
 echo "eula=true" > eula.txt
 ./ferrite-server --headless

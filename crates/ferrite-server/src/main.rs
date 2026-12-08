@@ -41,6 +41,8 @@ struct Config {
     /// Enable batched parallel chunk relighting via `ferrite-light`'s `LightPool`.
     lighting_pool: bool,
     gamemode: GameMode,
+    /// World difficulty (`0` peaceful .. `3` hard). Applied to `level.dat` on start.
+    difficulty: u8,
     /// Log output language (`"auto"`, `"en"`, `"ko"`, `"ja"`, `"zh"`, `"es"`).
     log_language: String,
     ops: Vec<OpConfig>,
@@ -361,6 +363,7 @@ impl Default for Config {
             threads: None,
             lighting_pool: false,
             gamemode: GameMode::Survival,
+            difficulty: 2,
             log_language: "auto".into(),
             ops: Vec::new(),
             whitelist: false,
@@ -412,6 +415,8 @@ lighting-pool = false
 backup-interval-mins = 0
 backup-keep = 6
 gamemode = "survival"
+# Difficulty: 0 peaceful, 1 easy, 2 normal, 3 hard. Written to level.dat on start.
+difficulty = 2
 # Log language: "auto" (uses FERRITE_LANG / LANG), "en", "ko", "ja", "zh", or "es".
 log-language = "auto"
 
@@ -910,6 +915,12 @@ async fn run_server(
             .or(config.world)
             .unwrap_or_else(|| std::path::PathBuf::from("world")),
     );
+    if let Some(world) = &effective_world
+        && world.join("level.dat").is_file()
+    {
+        game::write_difficulty(world, i32::from(config.difficulty.min(3)))
+            .context("writing the configured difficulty")?;
+    }
     let view_distance = effective_view_distance(config.view_distance);
     // STARTUP plugins load before the world/region initialization below. A host failure is
     // logged and the server continues without plugins.

@@ -3,7 +3,7 @@
 <img src="docs/assets/ferrite-hero.svg" width="100%" alt="Ferrite — Rust로 작성한 Minecraft Java 26.3 서버">
 
 <p>
-  <a href="https://github.com/yxshadxw/ferrite-mc/releases"><img src="https://img.shields.io/badge/release-v1.1.1-e11d48?style=flat-square" alt="v1.1.1"></a>
+  <a href="https://github.com/yxshadxw/ferrite-mc/releases"><img src="https://img.shields.io/badge/release-v1.1.2-e11d48?style=flat-square" alt="v1.1.2"></a>
   <a href="https://www.rust-lang.org"><img src="https://img.shields.io/badge/Rust-Edition%202024-3f3f46?style=flat-square&logo=rust&logoColor=white" alt="Rust Edition 2024"></a>
   <a href="https://minecraft.net"><img src="https://img.shields.io/badge/Minecraft-26.3%20%C2%B7%20Proto%20777-3f3f46?style=flat-square" alt="Minecraft 26.3, 프로토콜 777"></a>
   <a href="#워크스페이스-28개-크레이트"><img src="https://img.shields.io/badge/workspace-28%20crates-3f3f46?style=flat-square" alt="28개 워크스페이스 크레이트"></a>
@@ -34,8 +34,8 @@
 
 | 800봇 · view 10 | 1,000봇 · view 2 | 월드젠 (12스레드) | 청크 팬아웃 |
 | :---: | :---: | :---: | :---: |
-| **`32.39 ms`** 평균 · **`60.51 ms`** p99 | **`9.82 ms`** 평균 · **`1,088.8 MiB`** 피크 RSS | **`77.8 ch/s`** 오버월드 | **`175.7×`** SharedFrame |
-| `11.76 ms` @ 400·v6 · **`11.10k/s`** SLP | 네더 **`187.5`** · 엔드 **`1,361`** | 구조물 **`52/52`** · 명령어 **`94/94`** | `70.83 → 0.40 ms` 팬아웃 |
+| **`32.34 ms`** 평균 · **`59.20 ms`** p99 | **`9.38 ms`** 평균 · **`31.38 ms`** p99 · **`1,106.1 MiB`** 피크 RSS | **`77.8 ch/s`** 오버월드 | **`175.7×`** SharedFrame |
+| `11.57 ms` @ 400·v6 · **`11.10k/s`** SLP | 네더 **`187.5`** · 엔드 **`1,361`** | 구조물 **`52/52`** · 명령어 **`94/94`** | `70.83 → 0.40 ms` 팬아웃 |
 
 </div>
 
@@ -55,21 +55,44 @@
 
 ## 성능
 
+> **v1.1.2 릴리스 벤치마크:** 800봇 view 10 **`32.34 ms`** 평균 / **`59.20 ms`** p99, 1,000봇 view 2
+> **`9.38 ms`** / **`31.38 ms`** p99, 피크 RSS **`1,106.1 MiB`**. 400봇 superflat p99는 `12.57 → 9.18 ms`로
+> 내려갔습니다. 핵심 7개 시나리오는 공유 호스트(load `4.19–13.79`)에서 측정했고 동일 부하 A/B가
+> 아니므로, 반복 실행은 지표별 중앙값을 씁니다 — [v1.1.2 리포트](docs/perf/v1.1.2/README.md).
+> 월드젠(`77.8 ch/s`)과 SLP(`11,098.0 req/s`)는 1.1.2에서 다시 측정하지 않아 1.1.1 값을 유지합니다.
+
+### `v1.1.2` 핵심 벤치마크
+
+| 시나리오 | 평균 / `p99` | 접속 `p50` / `p99` | 피크 RSS | 수신 | Δ `p99` |
+|---|---:|---:|---:|---:|---:|
+| 100봇 · Superflat | **`0.600 / 0.913 ms`** | `3.79 / 7.91 ms` | **`130.1 MiB`** | **`2.18 MiB/s`** | +7.0% |
+| 400봇 · Superflat | **`1.805 / 9.184 ms`** | `4.10 / 31.80 ms` | **`334.4 MiB`** | **`32.79 MiB/s`** | -26.9% |
+| 400봇 · Fixture view 6 | **`11.570 / 31.901 ms`** | `5.41 / 43.10 ms` | **`622.8 MiB`** | **`50.40 MiB/s`** | -4.5% |
+| 800봇 · Fixture view 6 | **`16.068 / 35.888 ms`** | `18.48 / 826.12 ms` | **`1,049.4 MiB`** | **`80.35 MiB/s`** | -3.4% |
+| 400봇 · Fixture view 10 | **`23.608 / 43.776 ms`** | `13.02 / 96.71 ms` | **`702.4 MiB`** | **`72.53 MiB/s`** | -7.5% |
+| 800봇 · Fixture view 10 | **`32.342 / 59.203 ms`** | `48.43 / 1328.47 ms` | **`1,184.3 MiB`** | **`76.38 MiB/s`** | -2.2% |
+| 1,000봇 · Fixture view 2 | **`9.383 / 31.383 ms`** | `19.00 / 1368.53 ms` | **`1,106.1 MiB`** | **`60.77 MiB/s`** | -10.5% |
+
+`p99`는 7개 중 6개 시나리오에서 개선됐습니다. 100봇은 `0.6 ms` 평균에 `0.9 ms` p99라 실행 간
+잡음 범위입니다. 1,000봇 walk 타이머 `p99`는 `226.3 → 194.2 ms`로 줄었습니다. 이번 윈도우는
+호스트가 더 바빠 800 view 10과 1,000봇 접속 `p99`가 나빠졌으므로 접속 속도 개선은 주장하지 않습니다.
+아래 1.1.1 섹션은 13개 시나리오 역사 기록이며 월드젠·스토리지·SLP의 최신 값입니다.
+
 ### Paper · Folia · Pumpkin · Vanilla 26.3 비교
 
 <p align="center">
   <img src="docs/perf/v1.1.1/bench-servers.png" alt="Ferrite 1.1.1 vs Paper 26.3, Folia 26.3, Pumpkin 0.2.2, Vanilla 26.3 100봇 접속 지연·피크 메모리 비교" width="100%">
 </p>
 
-| 지표 | **Ferrite 1.1.1** | Paper 26.3 | Folia 26.3 | Pumpkin 0.2.2 | Vanilla 26.3 | **Ferrite vs Paper / Folia** |
+| 지표 | **Ferrite 1.1.2** | Paper 26.3 | Folia 26.3 | Pumpkin 0.2.2 | Vanilla 26.3 | **Ferrite vs Paper / Folia** |
 |---|---:|---:|---:|---:|---:|---:|
-| 100봇 접속 `p50` | **`3.71 ms`** | 603 ms | 3,427 ms | 114 ms | 182 ms | **162× / 924× 빠름** |
-| 100봇 피크 `VmRSS` | **`129.8 MiB`** | 2,586 MiB | 2,527 MiB | 625 MiB | 2,095 MiB | **19.9× / 19.5× 메모리 절감** |
+| 100봇 접속 `p50` | **`3.79 ms`** | 603 ms | 3,427 ms | 114 ms | 182 ms | **159× / 904× 빠름** |
+| 100봇 피크 `VmRSS` | **`130.1 MiB`** | 2,586 MiB | 2,527 MiB | 625 MiB | 2,095 MiB | **19.9× / 19.4× 메모리 절감** |
 
 > [!NOTE]
-> Ferrite 열은 **2026-12-08 v1.1.1 재측정**입니다. 나머지 네 서버는 저장소에 포함되지 않은 외부
-> 하니스로 측정한 **2026-12-01** 스냅샷이며, 콜드 부트·유휴 메모리는 1.1.1 재측정 범위가 아니므로
-> 다시 적지 않았습니다. Ferrite 접속 값은 1.1.1에서 측정한 **`3.71 ms p50`**입니다.
+> Ferrite 열은 **2026-12-08 v1.1.2 핵심 재측정**입니다. 나머지 네 서버는 저장소에 포함되지 않은 외부
+> 하니스로 측정한 **2026-12-01** 스냅샷이며, 콜드 부트·유휴 메모리는 1.1.2 측정 범위가 아니므로
+> 다시 적지 않았습니다. Ferrite 접속 값은 1.1.2에서 측정한 **`3.79 ms p50`**입니다.
 > [5종 비교 방법·원본 표](docs/perf/2026-12-01/README.md).
 
 ### `v1.1.1` 벤치마크 개요
@@ -224,7 +247,10 @@ Windows에서는 `ferrite-server.exe`에 네이티브 **Tauri 2 데스크톱 창
 
 | 화면 | 주요 기능 |
 |---|---|
-| **콘솔** | 전체 창 ANSI 제거 로그 뷰어(애니메이션 프레임 배치, 최대 2,500행 제한), 플로팅 텔레메트리 바(주소·프로토콜·버전·실시간 TPS/MSPT), 레벨 필터(`ALL`/`WARN+`/`ERROR`), `Ctrl+F` 검색, 원클릭 명령(`list`, `tps`, `save-all`, `plugins`, `help`), `↑`/`↓` 히스토리. |
+| **콘솔** | 전체 창 ANSI 제거 로그 뷰어(애니메이션 프레임 배치, 최대 2,500행 제한), 플로팅 텔레메트리 바(주소·프로토콜·버전·실시간 TPS/MSPT), 레벨 필터(`ALL`/`WARN+`/`ERROR`), `Ctrl+F` 검색, 원클릭 명령(`list`, `tps`, `mspt`, `save-all`, 난이도, 시간, 날씨, `plugins`, `help`), `↑`/`↓` 히스토리. |
+| **플러그인** | 실제 jar 메타데이터·아이콘, JVM/네이티브 런타임과 로드·실패 상태, JVM 호스트 핫 on/off, `config.yml` 편집, 수동 Rust 변환의 대기/실행/완료 상태. |
+| **플레이어** | 체력·배고픔·XP·게임모드·차원·좌표와 41칸 인벤토리를 실시간 표시. 수정은 콘솔과 같은 명령으로 실행하며, 입력 중인 필드는 1초 갱신이 덮어쓰지 않습니다. |
+| **월드 프리젠** | 시작 청크 좌표·개수·차원을 직접 지정하고 초당 청크·진행률·ETA를 표시. 생성분은 256청크마다 해당 차원의 Anvil/FWorld에 flush됩니다. |
 | **실시간 대시보드** | Rust 메트릭 1 Hz 스냅샷으로 6개 KPI 카드(5초 TPS, 평균 MSPT, p95/p99 MSPT, 연결 수, RX/TX, 월드젠 속도)와 120초 히스토리 캔버스 차트 4종·누적 카운터 표시. |
 | **충돌 없는 설정** | `.fworld`/Anvil 스토리지, 압축, 워커 스레드, `--lighting-pool`, `--gpu-accel`, 네트워크 파이프라인 설정을 벤토 그리드로 제공. 실행 중 위험 항목은 잠금 처리되며 저장 시 검증 후 `ferrite.toml.bak` 백업 유지. **스냅샷 백업**으로 `backups/`에 즉시 저장(최소 6개 보관). |
 | **고급 편집기** | `ferrite.toml` 원문 편집(`Ctrl+S` 저장, `Tab` 공백 2칸). 실제 Rust `Config` 파서로 사전 검증 후 교체. |

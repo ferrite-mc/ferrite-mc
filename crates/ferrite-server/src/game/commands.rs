@@ -955,9 +955,11 @@ pub enum Action {
     },
     Tps,
     Mspt,
-    /// `/pregen <radius> [dimension]`: generate a square of chunks in the background.
+    /// `/pregen <radius> [dimension]` or `/pregen from <x> <z> <count> [dimension]`.
     Pregen {
         radius: i32,
+        start: Option<(i32, i32)>,
+        count: Option<usize>,
         dimension: Option<String>,
     },
     /// `/summon`: create a mob at an absolute position.
@@ -2504,9 +2506,46 @@ pub fn dispatcher() -> CommandDispatcher<Source> {
     tree.register(literal::<Source>("tps").executes(|ctx| send(ctx.source(), Action::Tps)));
     tree.register(literal::<Source>("mspt").executes(|ctx| send(ctx.source(), Action::Mspt)));
     // `/pregen <radius> [overworld|nether|end]`: ferrite-only chunk pregeneration.
+    // `/pregen from <x> <z> <count>` starts at an exact chunk and walks a square-ish area.
+    let pregen_from = literal::<Source>("from").then(
+        argument("x", ArgumentType::integer()).then(
+            argument("z", ArgumentType::integer()).then(
+                argument("count", ArgumentType::integer_range(1, 65_536))
+                    .executes(|ctx| {
+                        send(
+                            ctx.source(),
+                            Action::Pregen {
+                                radius: 0,
+                                start: Some((
+                                    ctx.integer("x").unwrap_or(0),
+                                    ctx.integer("z").unwrap_or(0),
+                                )),
+                                count: Some(ctx.integer("count").unwrap_or(1) as usize),
+                                dimension: None,
+                            },
+                        )
+                    })
+                    .then(argument("dimension", ArgumentType::word()).executes(|ctx| {
+                        send(
+                            ctx.source(),
+                            Action::Pregen {
+                                radius: 0,
+                                start: Some((
+                                    ctx.integer("x").unwrap_or(0),
+                                    ctx.integer("z").unwrap_or(0),
+                                )),
+                                count: Some(ctx.integer("count").unwrap_or(1) as usize),
+                                dimension: ctx.string("dimension").map(str::to_owned),
+                            },
+                        )
+                    })),
+            ),
+        ),
+    );
     tree.register(
         literal::<Source>("pregen")
             .requires(|s| s.permission >= 2)
+            .then(pregen_from)
             .then(
                 argument("radius", ArgumentType::integer_range(1, 64))
                     .executes(|ctx| {
@@ -2515,6 +2554,8 @@ pub fn dispatcher() -> CommandDispatcher<Source> {
                             ctx.source(),
                             Action::Pregen {
                                 radius,
+                                start: None,
+                                count: None,
                                 dimension: None,
                             },
                         )
@@ -2522,7 +2563,15 @@ pub fn dispatcher() -> CommandDispatcher<Source> {
                     .then(argument("dimension", ArgumentType::word()).executes(|ctx| {
                         let radius = ctx.integer("radius").unwrap_or(1);
                         let dimension = ctx.string("dimension").map(str::to_owned);
-                        send(ctx.source(), Action::Pregen { radius, dimension })
+                        send(
+                            ctx.source(),
+                            Action::Pregen {
+                                radius,
+                                start: None,
+                                count: None,
+                                dimension,
+                            },
+                        )
                     })),
             ),
     );
@@ -4476,7 +4525,18 @@ mod tests {
         tree.execute("pregen 3 end", operator.clone()).unwrap();
         assert!(matches!(
             received.try_recv().unwrap(),
-            Action::Pregen { radius: 3, dimension: Some(d) } if d == "end"
+            Action::Pregen { radius: 3, dimension: Some(d), .. } if d == "end"
+        ));
+        tree.execute("pregen from 5 -3 100 nether", operator.clone())
+            .unwrap();
+        assert!(matches!(
+            received.try_recv().unwrap(),
+            Action::Pregen {
+                start: Some((5, -3)),
+                count: Some(100),
+                dimension: Some(d),
+                ..
+            } if d == "nether"
         ));
         let (guest2, _) = player_source(0, Some((ALICE, "Alice")), state_with(&[]));
         assert!(tree.execute("pregen 3", guest2).is_err());

@@ -611,7 +611,10 @@ async fn run_world(path: Option<std::path::PathBuf>, n: usize) {
     let mut samples = world.tick_samples.lock().unwrap().clone();
     samples.sort_by(f64::total_cmp);
     let avg = samples.iter().sum::<f64>() / samples.len() as f64;
+    let p50 = samples[((samples.len() - 1) as f64 * 0.50) as usize];
+    let p90 = samples[((samples.len() - 1) as f64 * 0.90) as usize];
     let p99 = samples[((samples.len() - 1) as f64 * 0.99) as usize];
+    let p999 = samples[((samples.len() - 1) as f64 * 0.999) as usize];
     let cache = world.cache_stats();
     println!(
         "{label} workload: bots={n}, joined={}/{n}, walked_to_deadline={walked}/{n}, host_cpus={}, \
@@ -631,7 +634,7 @@ async fn run_world(path: Option<std::path::PathBuf>, n: usize) {
     {
         let (mspt50, mspt90, _, mspt_max) = dist(&samples);
         println!(
-            "{label} mspt distribution: n={}, p50={mspt50:.3}, p90={mspt90:.3}, p99={p99:.3}, max={mspt_max:.3}",
+            "{label} mspt distribution: n={}, p50={mspt50:.3}, p90={mspt90:.3}, p99={p99:.3}, p99_9={p999:.3}, max={mspt_max:.3}",
             samples.len()
         );
     }
@@ -675,14 +678,16 @@ async fn run_world(path: Option<std::path::PathBuf>, n: usize) {
             print_dist(&format!("{label} {name}, walk"), phase(v, walk_start, end));
         }
     }
+    let received_mb = received as f64 / 1048576.0;
     println!(
-        "{label}: bots={n}, avg_mspt={avg:.3}, p99_mspt={p99:.3}, rss_mb={:.1}, cpu_percent={:.1}, samples={}, cache_hit_rate={:.1}%, encodes={}, lookups={}",
+        "{label}: bots={n}, avg_mspt={avg:.3}, p50_mspt={p50:.3}, p90_mspt={p90:.3}, p99_mspt={p99:.3}, p99_9_mspt={p999:.3}, rss_mb={:.1}, cpu_percent={:.1}, samples={}, cache_hit_rate={:.1}%, encodes={}, lookups={}, received_mb={received_mb:.2}, received_kib_per_bot={:.1}, threads={threads_at_peak}",
         rss as f64 / 1048576.0,
         (cpu_end - cpu_start) as f64 / 10_000_000.0 / elapsed * 100.0,
         samples.len(),
         cache.hit_rate() * 100.0,
         cache.encodes,
-        cache.lookups
+        cache.lookups,
+        received_mb * 1024.0 / n.max(1) as f64,
     );
     {
         let arms = ferrite_server::game::COORDINATOR_MS.lock().unwrap();
