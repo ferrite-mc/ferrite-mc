@@ -80,14 +80,37 @@
 > The 5-way server comparison is a **2026-12-01** snapshot using an external harness not bundled in
 > this repository (so the Ferrite column reflects that earlier build, where Pumpkin beat Ferrite on
 > 20-bot join `28.6` vs `53.1 ms`). Ferrite's join path and hot loops were optimized further; the
-> `v1.0.9` runs below measure `3.69–3.92 ms p50` at 100 bots and `3.96–4.22 ms p50` at 400 bots.
+> `v1.1.0` runs below measure `3.72 ms p50` at 100 bots and `4.21 ms p50` at 400 superflat bots.
 > [Full 5-way table & method](docs/perf/2026-12-01/README.md).
 
-### `v1.0.9` Benchmark Overview
+### `v1.1.0` Benchmark Overview
 
-Measured on **`v1.0.9`** (2026-12-07) on a shared 12-vCPU Xeon 8358 (`--release`, `lto = "fat"`).
-Raw logs, machine-readable `metrics.json`, and the method live in the
-[**v1.0.9 benchmark report**](docs/perf/v1.0.9/README.md).
+Measured on **`v1.1.0`** (2026-12-08) on the same shared 12-vCPU Xeon 8358
+(`--release`, `lto = "fat"`). Raw logs and the method live in the
+[**v1.1.0 benchmark report**](docs/perf/v1.1.0/README.md).
+
+| Scenario | Avg / `p99` | Peak RSS | Received |
+|---|---:|---:|---:|
+| 100 bots · Superflat | **`0.590 / 0.858 ms`** | **`136.5 MiB`** | **`2.18 MiB/s`** |
+| 400 bots · Superflat | **`1.835 / 11.265 ms`** | **`339.2 MiB`** | **`32.79 MiB/s`** |
+| 400 bots · Fixture view 6 | **`11.399 / 32.313 ms`** | **`616.2 MiB`** | **`50.28 MiB/s`** |
+| 800 bots · Fixture view 6 | **`17.136 / 36.939 ms`** | **`989.7 MiB`** | **`76.89 MiB/s`** |
+| 800 bots · Fixture view 10 | **`32.192 / 56.595 ms`** | **`1,072.8 MiB`** | **`78.11 MiB/s`** |
+| 1,000 bots · Fixture view 2 | **`9.673 / 29.232 ms`** | **`1,113.9 MiB`** | **`64.46 MiB/s`** |
+
+Worldgen measured **`82.0 ch/s`** at 12 threads (`51.0` at 4T), the Nether
+`190.5` and the End `1,439.5`; the status listener measured **`11,818.3 req/s`**
+pipelined (`8,407.4` sequential). The release has **no server tick-path changes**,
+and the host was shared (load `5.0 → 19.5`), so these are reported as measurements
+rather than as a speedup. The 800/view-10 average is flat versus `v1.0.9`
+(`32.30 → 32.19 ms`); the 1,000-bot received rate rose `13.0%` while peak RSS fell
+`55 MiB`, both without a corresponding code change.
+
+### Previous release: `v1.0.9` Benchmark Overview
+
+Kept for comparison. Measured on **`v1.0.9`** (2026-12-07) on the same host
+(`--release`, `lto = "fat"`). Raw logs, machine-readable `metrics.json`, and the
+method live in the [**v1.0.9 benchmark report**](docs/perf/v1.0.9/README.md).
 
 <p align="center">
   <img src="docs/perf/v1.0.9/bench-overview.png" alt="Ferrite v1.0.9 benchmark overview: 800 bots view 10 at 32.30 ms, 800 bots view 6 p99 32.79 ms, 1,000 bots at 1,169 MiB RAM and 85.9 chunks/s worldgen" width="100%">
@@ -99,7 +122,7 @@ Raw logs, machine-readable `metrics.json`, and the method live in the
 - **600 bots regressed**: `5.66 → 6.83 ms` (`p99 19.86 → 25.39 ms`); a repeat measured `6.95 / 24.69 ms`. Reported as measured, not hidden.
 - **Worldgen & storage**: 12-thread Overworld **`85.9 ch/s`** (repeat `81.1`), Nether `191.6`, End `1,433.9`; Anvil 4-region parallel LZ4 **`64.99 ms`** (the v1.0.6 `34.12` did not reproduce; two runs measured `64.98`/`65.00`); `.fworld` v3 LZ4 full save **`55.60 ms`**; `SharedFrame` **`190–199×`** (`0.35–0.36 ms`).
 
-### Version-by-Version Performance (`v0.5.0 → v1.0.0 → v1.0.5 → v1.0.6 → v1.0.9`)
+### Version-by-Version Performance (`v0.5.0 → v1.0.0 → v1.0.5 → v1.0.6 → v1.0.9`, historical)
 
 <p align="center">
   <img src="docs/perf/v1.0.9/bench-version-delta.png" alt="Ferrite five-release progression v0.5.0 to v1.0.9: MSPT and throughput improvements" width="100%">
@@ -148,7 +171,7 @@ Raw logs, machine-readable `metrics.json`, and the method live in the
 
 </details>
 
-### Extreme load (`v1.0.9`)
+### Extreme load (`v1.0.9`, historical)
 
 Stressed up to **1,000 walking bots**, server view distances `2–16` (`BOTS_SERVER_VIEW`), and a
 1 ms-stagger **800-bot join storm**. Full 15-scenario matrix and raw logs:
@@ -425,7 +448,8 @@ Copy [`ferrite.toml.example`](ferrite.toml.example) to `ferrite.toml` in your wo
 | [`docs/CONFIG.md`](docs/CONFIG.md) · [`docs/CONFIG-PAPER.md`](docs/CONFIG-PAPER.md) | `ferrite.toml` & Paper/Bukkit configuration reference |
 | [`docs/COMMANDS-STATUS.md`](docs/COMMANDS-STATUS.md) | Full 94-root command coverage tracker |
 | [`docs/OPTIMIZATIONS.md`](docs/OPTIMIZATIONS.md) | Performance engineering & hot-path optimization log |
-| [`docs/perf/v1.0.9/README.md`](docs/perf/v1.0.9/README.md) · [`v1.0.9-extreme`](docs/perf/v1.0.9-extreme/README.md) | `v1.0.9` benchmark, 5-version progression & 1,000-bot extreme-load reports |
+| [`docs/perf/v1.1.0/README.md`](docs/perf/v1.1.0/README.md) | `v1.1.0` release matrix: 100–1,000 bots, received throughput, worldgen and SLP |
+| [`docs/perf/v1.0.9/README.md`](docs/perf/v1.0.9/README.md) · [`v1.0.9-extreme`](docs/perf/v1.0.9-extreme/README.md) | `v1.0.9` benchmark, 5-version progression & 1,000-bot extreme-load reports (historical) |
 | [`docs/perf/v1.0.6/README.md`](docs/perf/v1.0.6/README.md) · [`v1.0.6-extreme`](docs/perf/v1.0.6-extreme/README.md) | `v1.0.6` benchmark and extreme-load report (historical) |
 | [`docs/perf/2026-12-07/README.md`](docs/perf/2026-12-07/README.md) | Locator-bar sharding A/B (400/800 bots, paired runs, raw logs) |
 | [`docs/BACKLOG.md`](docs/BACKLOG.md) | Open work and milestone history |
