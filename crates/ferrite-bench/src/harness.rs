@@ -898,7 +898,38 @@ async fn run_cli_async(n: usize) {
     // The stand-alone release binary must find vanilla data next to itself or in the working
     // directory; a path baked in at build time only works on the build machine. With Java 25
     // installed this extracts the official server jar on the first run, like ferrite-server does.
-    if let Err(err) = ferrite_server::vanilla_setup::ensure_vanilla_generated(None).await {
+    // Without a log subscriber the first-run jar download + Java extraction is silent and can
+    // take minutes, which the desktop app showed as a permanent "starting worker". Say so, and
+    // keep a heartbeat going until the data is ready.
+    let progress = std::env::var("BOTS_PROGRESS").is_ok_and(|v| v == "1");
+    println!(
+        "[ferrite-bench] preparing vanilla 26.3 data (first run downloads the server jar and runs Java extraction; this can take several minutes)..."
+    );
+    if progress {
+        println!("PROGRESS phase=prepare joined=0/{n} elapsed_s=0.0 walk_elapsed_s=0.0");
+    }
+    let prep_start = std::time::Instant::now();
+    let heartbeat = tokio::spawn(async move {
+        let mut ticker = tokio::time::interval(std::time::Duration::from_secs(5));
+        loop {
+            ticker.tick().await;
+            let secs = prep_start.elapsed().as_secs_f64();
+            if progress {
+                println!(
+                    "PROGRESS phase=prepare joined=0/{n} elapsed_s={secs:.1} walk_elapsed_s=0.0"
+                );
+            } else {
+                println!("[ferrite-bench] still preparing vanilla data... {secs:.0}s");
+            }
+        }
+    });
+    let prepared = ferrite_server::vanilla_setup::ensure_vanilla_generated(None).await;
+    heartbeat.abort();
+    println!(
+        "[ferrite-bench] vanilla data ready ({:.1}s)",
+        prep_start.elapsed().as_secs_f64()
+    );
+    if let Err(err) = prepared {
         eprintln!("ferrite-bench: vanilla 26.3 data is required: {err:#}");
         eprintln!(
             "Place vanilla/26.3/generated next to this binary, set FERRITE_VANILLA_ROOT, \

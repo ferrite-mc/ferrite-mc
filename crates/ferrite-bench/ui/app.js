@@ -185,6 +185,12 @@
     const pct = phase === "walk"
       ? 44 + Math.min(1, walkElapsed / walkSecs) * 56
       : Math.min(44, total ? (joined / total) * 44 : 0);
+    if (phase === "prepare") {
+      $("progressPhase").textContent = tr("데이터 준비 중", "Preparing data");
+      $("progressDetail").textContent = tr(`바닐라 데이터 준비 중 (최초 1회, 수 분 소요) · 경과 ${elapsed.toFixed(0)}s`, `preparing vanilla data (first run, can take minutes) · ${elapsed.toFixed(0)}s`);
+      $("progressEta").textContent = tr(`경과 ${elapsed.toFixed(0)}s`, `${elapsed.toFixed(0)}s elapsed`);
+      return;
+    }
     if (currentRun) currentRun.progressPct = pct;
     $("progressPhase").textContent = phase === "walk"
       ? tr("주행 측정", "Measured walk")
@@ -498,7 +504,7 @@
   function parseMetrics(line) {
     if (!currentRun) return;
     let m;
-    if ((m = line.match(/^PROGRESS phase=(join|walk) joined=(\d+)\/(\d+) elapsed_s=([\d.]+) walk_elapsed_s=([\d.]+)/))) {
+    if ((m = line.match(/^PROGRESS phase=(prepare|join|walk) joined=(\d+)\/(\d+) elapsed_s=([\d.]+) walk_elapsed_s=([\d.]+)/))) {
       updateProgress(m[1], Number(m[2]), Number(m[3]), Number(m[4]), Number(m[5]));
       return;
     }
