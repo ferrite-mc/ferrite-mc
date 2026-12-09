@@ -2582,13 +2582,12 @@ fn spawn_pregen_area(
     let count = count.clamp(1, 65_536);
     let width = (count as f64).sqrt().ceil() as i32;
     crate::metrics::begin_pregen(label, start_x, start_z, width, count as u64);
-    // `ChunkGenerator::generate` returns blocks but never persists them. Load through the real
-    // chunk source so the surrounding terrain/structure tickets run, then flush the generated
-    // columns to Anvil/FWorld every batch; a direct `generate` used to leave no file at all.
+    // Generation writes each column straight to the backing store: pregen does not need the
+    // cache or a wire frame, and flushing the whole `.fworld` blob every 256 chunks rewrote
+    // gigabytes that had not changed. One flush at the end commits the batch once.
     let runtime = tokio::runtime::Handle::try_current().ok();
-    // One chunk at a time left the generator pool idle (each load waited on the previous one),
-    // so run a worker per core: workers pull chunk indices from a shared counter and the
-    // flush/progress bookkeeping is driven by the shared completion count.
+    // Workers pull chunk indices from a shared counter; the generator itself runs on the
+    // source's chunk-generation pool.
     std::thread::spawn(move || {
         use std::sync::atomic::{AtomicUsize, Ordering};
         let t0 = std::time::Instant::now();
@@ -2609,15 +2608,10 @@ fn spawn_pregen_area(
                         }
                         let cx = start_x + (index as i32 % width);
                         let cz = start_z + (index as i32 / width);
-                        if source.ensure_chunk_loaded(cx, cz, std::time::Duration::from_secs(30)) {
+                        if source.pregenerate_chunk(cx, cz).unwrap_or(false) {
                             ok.fetch_add(1, Ordering::Relaxed);
                         }
                         let finished = done.fetch_add(1, Ordering::AcqRel) + 1;
-                        if (finished.is_multiple_of(256) || finished == count)
-                            && let Some(runtime) = &runtime
-                        {
-                            let _ = runtime.block_on(source.flush_all());
-                        }
                         if finished.is_multiple_of(16) || finished == count {
                             let before = reported.fetch_max(finished, Ordering::AcqRel);
                             if finished > before {
@@ -2631,6 +2625,9 @@ fn spawn_pregen_area(
                 });
             }
         });
+        if let Some(runtime) = &runtime {
+            let _ = runtime.block_on(source.flush_all());
+        }
         let ok = ok.load(Ordering::Relaxed);
         let secs = t0.elapsed().as_secs_f64().max(1e-6);
         crate::metrics::finish_pregen(secs);

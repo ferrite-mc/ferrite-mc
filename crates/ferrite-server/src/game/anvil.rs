@@ -1077,6 +1077,62 @@ impl AnvilChunkSource {
             std::thread::sleep(std::time::Duration::from_millis(2));
         }
     }
+    /// Generates one column and writes it straight to the backing store without caching a wire
+    /// frame. Pregeneration only needs the persisted chunk: encoding a `level_chunk_with_light`
+    /// packet for every chunk (and rewriting the whole `.fworld` blob every 256 chunks) was pure
+    /// duplicate work. Returns whether a new column was written.
+    pub fn pregenerate_chunk(&self, x: i32, z: i32) -> anyhow::Result<bool> {
+        if self.path.is_none() && self.fworld.is_none() {
+            return Ok(false);
+        }
+        let already_stored = if let Some(fworld) = &self.fworld {
+            if !fworld.has_chunks.load(Ordering::Acquire) {
+                false
+            } else {
+                fworld.world.read().unwrap().get_raw(x, z)?.is_some()
+            }
+        } else if let Some(path) = &self.path {
+            read_column(path, &self.registry, self.dimension, x, z)?.is_some()
+        } else {
+            false
+        };
+        if already_stored {
+            return Ok(false);
+        }
+        let terrain = self
+            .terrain
+            .as_ref()
+            .ok_or_else(|| anyhow::anyhow!("pregen needs a terrain generator"))?;
+        let started = std::time::Instant::now();
+        let generated = terrain.generate(self.dimension, x, z)?;
+        crate::metrics::record_chunk_gen(started.elapsed());
+        let light = if self.lighting_pool.load(Ordering::Relaxed) {
+            super::lighting::compute_initial_light(self.dimension, x, z, &generated.chunk)
+        } else {
+            generated.light
+        };
+        let bytes = serialize_column_nbt(
+            x,
+            z,
+            &generated.chunk,
+            &light,
+            self.dimension,
+            &self.registry,
+        )?;
+        if let Some(fworld) = &self.fworld {
+            fworld.world.write().unwrap().insert_raw(x, z, &bytes)?;
+            fworld.has_chunks.store(true, Ordering::Release);
+            fworld.dirty.store(true, Ordering::Release);
+        } else if let Some(path) = &self.path {
+            let dir = path.join(self.dimension.region_dir());
+            std::fs::create_dir_all(&dir)?;
+            let rx = x.div_euclid(32);
+            let rz = z.div_euclid(32);
+            let region = RegionFile::open(dir.join(format!("r.{rx}.{rz}.mca")), rx, rz)?;
+            region.write_chunk(x, z, &bytes, self.region_compression)?;
+        }
+        Ok(true)
+    }
     /// Claims the chunk-generation animal spawn (`NaturalSpawner.spawnMobsForChunkGeneration`)
     /// of a chunk. `None` while the chunk is not cached yet; `Some(true)` exactly once for a
     /// chunk this server generated (rather than read from disk), `Some(false)` otherwise.
