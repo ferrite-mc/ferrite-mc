@@ -1,0 +1,14 @@
+pregen 512 chunks, 12 workers, zstd fworld
+old: 512 chunks in 8.29s = 61.8 chunks/s, blob 4.2 MiB
+new: 512 chunks in 4.63s = 110.6 chunks/s, blob 4.2 MiB
+speedup: 1.79x
+
+pregen 1024 chunks, 12 workers, zstd fworld
+old: 1024 chunks in 13.82s = 74.1 chunks/s, blob 8.1 MiB
+new: 1024 chunks in 9.11s = 112.4 chunks/s, blob 8.1 MiB
+speedup: 1.52x
+
+pregen 2048 chunks, 12 workers, zstd fworld
+old: 2048 chunks in 24.39s = 84.0 chunks/s, blob 15.5 MiB
+new: 2048 chunks in 17.56s = 116.6 chunks/s, blob 15.5 MiB
+speedup: 1.39x
