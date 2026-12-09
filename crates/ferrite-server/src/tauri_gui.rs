@@ -201,6 +201,7 @@ fn save_settings(options: LaunchOptions, state: State<'_, GuiState>) -> Result<(
     if let Some(comp) = options.compression {
         let s = match comp {
             CompressionMode::Auto => "auto",
+            CompressionMode::Zstd => "zstd",
             CompressionMode::Lz4 => "lz4",
             CompressionMode::Zlib => "zlib",
             CompressionMode::Gzip => "gzip",

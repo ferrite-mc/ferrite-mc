@@ -1,17 +1,19 @@
-//! Ferrite single-blob compressed world storage (`.fworld` / `FWRD` v3 format).
+//! Ferrite single-blob compressed world storage (`.fworld` / `FWRD` v4 format).
 //!
 //! Stores all chunks of a world/dimension and its spawn point in one integrity-checked binary
 //! blob loaded wholly into RAM on startup, eliminating per-chunk region file seeks and locks.
 //!
-//! Format (`FWRD` v3, big-endian, with v2 decode compatibility):
+//! New files are written as v4; v3 and legacy v2 files remain readable.
+//!
+//! Format (`FWRD` v4, big-endian):
 //! - `0..4`: magic `b"FWRD"`
-//! - `4..6`: format version (`3u16`, or `2u16` legacy whole-blob)
-//! - `6`: [`BlobCompression`] id (`0=None, 1=Lz4, 2=Zlib, 3=Gzip`)
+//! - `4..6`: format version (`4u16`; v3 and v2 are decode-only)
+//! - `6`: [`BlobCompression`] id (`0=None, 1=Lz4, 2=Zlib, 3=Gzip, 4=Zstd`)
 //! - `7`: header flags (`FLAG_CHECKSUM_XXH32 = 1`)
 //! - `8..20`: `spawn[0..3]` (`3 * i32`)
 //! - `20..24`: `chunk_count` (`u32`)
-//! - `24..28`: `total_raw_len` (`u32`, pre-checked against limit before any allocation)
-//! - `28..`: `chunk_count` independent compressed chunk records:
+//! - `24..32`: `total_raw_len` (`u64`, pre-checked against limit before any allocation)
+//! - `32..`: `chunk_count` independent compressed chunk records:
 //!   `[x: i32, z: i32, raw_len: u32, stored_len: u32, xxh32: u32, payload: [u8; stored_len]]`
 //!
 //! Storing per-chunk compressed records enables multi-core parallel encode/decode, clean-chunk
@@ -52,10 +54,11 @@ pub const MAX_FWORLD_FILE_UNCOMPRESSED_BYTES: usize = 16usize.saturating_mul(102
 #[repr(u8)]
 pub enum BlobCompression {
     None = 0,
-    #[default]
     Lz4 = 1,
     Zlib = 2,
     Gzip = 3,
+    #[default]
+    Zstd = 4,
 }
 
 impl BlobCompression {
@@ -65,6 +68,7 @@ impl BlobCompression {
             1 => Ok(Self::Lz4),
             2 => Ok(Self::Zlib),
             3 => Ok(Self::Gzip),
+            4 => Ok(Self::Zstd),
             other => Err(BlobError::UnsupportedCompression(other)),
         }
     }
@@ -447,7 +451,13 @@ impl FworldColdStore {
         Ok(out)
     }
 
+    /// Writes the store as `FWRD` v4, the format every new world uses.
     pub fn encode_into_writer(&self, writer: &mut impl std::io::Write) -> Result<(), BlobError> {
+        self.encode_into_writer_v4(writer)
+    }
+
+    /// Writes the legacy `FWRD` v3 header (`u32` total) while the payload fits 4 GiB.
+    pub fn encode_into_writer_v3(&self, writer: &mut impl std::io::Write) -> Result<(), BlobError> {
         let mut entries: Vec<(&(i32, i32), &CompressedChunkRecord)> = self.chunks.iter().collect();
         entries.sort_by_key(|&(&(x, z), _)| (z, x));
         let mut total_raw = 0usize;
@@ -486,8 +496,13 @@ impl FworldColdStore {
         Ok(())
     }
 
+    /// Atomically writes a new `FWRD` v4 file.
     pub fn write_file_atomic(&self, path: impl AsRef<Path>) -> Result<(), BlobError> {
-        use std::io::Write as _;
+        self.write_file_atomic_v4(path)
+    }
+
+    /// Atomically writes a legacy `FWRD` v3 file.
+    pub fn write_file_atomic_v3(&self, path: impl AsRef<Path>) -> Result<(), BlobError> {
         let path = path.as_ref();
         if let Some(parent) = path.parent()
             && !parent.as_os_str().is_empty()
@@ -498,7 +513,7 @@ impl FworldColdStore {
         {
             let file = std::fs::File::create(&tmp)?;
             let mut writer = std::io::BufWriter::with_capacity(256 * 1024, file);
-            self.encode_into_writer(&mut writer)?;
+            self.encode_into_writer_v3(&mut writer)?;
             writer.flush()?;
             writer
                 .into_inner()
@@ -1080,6 +1095,9 @@ fn compress_payload(compression: BlobCompression, raw: &[u8]) -> Result<Vec<u8>,
             enc.write_all(raw)?;
             Ok(enc.finish()?)
         }
+        BlobCompression::Zstd => {
+            zstd::bulk::compress(raw, 3).map_err(|err| BlobError::Io(std::io::Error::other(err)))
+        }
     }
 }
 
@@ -1128,6 +1146,16 @@ fn decompress_payload(
             declared_len,
             max_uncompressed_bytes,
         ),
+        BlobCompression::Zstd => {
+            let cap = declared_len.max(1).min(max_uncompressed_bytes);
+            let out = zstd::bulk::decompress(data, cap).map_err(|_| BlobError::Truncated)?;
+            if out.len() > max_uncompressed_bytes {
+                return Err(BlobError::PayloadTooLarge {
+                    max: max_uncompressed_bytes,
+                });
+            }
+            Ok(out)
+        }
     }
 }
 
@@ -1166,6 +1194,7 @@ mod tests {
             BlobCompression::Lz4,
             BlobCompression::Zlib,
             BlobCompression::Gzip,
+            BlobCompression::Zstd,
         ] {
             let encoded = world.encode_to_bytes(mode).unwrap();
             assert_eq!(&encoded[0..4], b"FWRD");
@@ -1191,6 +1220,25 @@ mod tests {
             reloaded.get_raw(1, -2).unwrap().unwrap(),
             vec![0x5Au8; 4096]
         );
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn atomic_writes_default_to_v4_with_zstd() {
+        let path =
+            std::env::temp_dir().join(format!("ferrite-v4-default-{}.fworld", std::process::id()));
+        let mut store = FworldColdStore::new([4, 70, -4], BlobCompression::Zstd);
+        store.insert_raw(2, 3, &vec![0x3Cu8; 8192]).unwrap();
+        store.write_file_atomic(&path).unwrap();
+        let bytes = std::fs::read(&path).unwrap();
+        assert_eq!(&bytes[0..4], MAGIC);
+        assert_eq!(u16::from_be_bytes([bytes[4], bytes[5]]), VERSION_V4);
+        assert_eq!(
+            BlobCompression::from_u8(bytes[6]).unwrap(),
+            BlobCompression::Zstd
+        );
+        let reloaded = FworldColdStore::read_file(&path, BlobCompression::Zstd).unwrap();
+        assert_eq!(reloaded.get_raw(2, 3).unwrap().unwrap(), vec![0x3Cu8; 8192]);
         let _ = std::fs::remove_file(path);
     }
 
@@ -1239,6 +1287,7 @@ mod tests {
             BlobCompression::Lz4,
             BlobCompression::Zlib,
             BlobCompression::Gzip,
+            BlobCompression::Zstd,
         ] {
             let encoded = world.encode_to_bytes(mode).unwrap();
             assert!(matches!(

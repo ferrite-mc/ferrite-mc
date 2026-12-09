@@ -278,9 +278,10 @@ pub(crate) enum StorageMode {
 #[derive(Debug, Clone, Copy, Default, Deserialize, serde::Serialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub(crate) enum CompressionMode {
-    /// Uses `zlib` for Anvil regions and `lz4` for `.fworld` blobs.
+    /// Uses `zlib` for Anvil regions and `zstd` for `.fworld` blobs.
     #[default]
     Auto,
+    Zstd,
     Lz4,
     Zlib,
     Gzip,
@@ -289,7 +290,7 @@ pub(crate) enum CompressionMode {
 impl CompressionMode {
     fn to_region(self) -> ferrite_world::RegionCompression {
         match self {
-            Self::Auto | Self::Zlib => ferrite_world::RegionCompression::Zlib,
+            Self::Auto | Self::Zstd | Self::Zlib => ferrite_world::RegionCompression::Zlib,
             Self::Lz4 => ferrite_world::RegionCompression::Lz4,
             Self::Gzip => ferrite_world::RegionCompression::Gzip,
             Self::None => ferrite_world::RegionCompression::None,
@@ -298,7 +299,8 @@ impl CompressionMode {
 
     fn to_fworld(self) -> ferrite_world::BlobCompression {
         match self {
-            Self::Auto | Self::Lz4 => ferrite_world::BlobCompression::Lz4,
+            Self::Auto | Self::Zstd => ferrite_world::BlobCompression::Zstd,
+            Self::Lz4 => ferrite_world::BlobCompression::Lz4,
             Self::Zlib => ferrite_world::BlobCompression::Zlib,
             Self::Gzip => ferrite_world::BlobCompression::Gzip,
             Self::None => ferrite_world::BlobCompression::None,
@@ -405,6 +407,8 @@ world = "world"
 generator = "rust"
 # Storage backend: "fworld" (single compressed .fworld blob in RAM, default) or "anvil".
 storage = "fworld"
+# .fworld compression: "auto"/"zstd" (default), "lz4", "zlib", "gzip" or "none".
+# compression = "zstd"
 # Chunk compression: "auto" (zlib for anvil, lz4 for fworld), "lz4", "zlib", "gzip", or "none".
 compression = "auto"
 # Worker thread count for Tokio and region schedulers (0 = hardware parallelism).
@@ -585,6 +589,7 @@ fn parse_storage_mode(value: &str) -> anyhow::Result<StorageMode> {
 fn parse_compression_mode(value: &str) -> anyhow::Result<CompressionMode> {
     match value.to_ascii_lowercase().as_str() {
         "auto" => Ok(CompressionMode::Auto),
+        "zstd" => Ok(CompressionMode::Zstd),
         "lz4" => Ok(CompressionMode::Lz4),
         "zlib" => Ok(CompressionMode::Zlib),
         "gzip" => Ok(CompressionMode::Gzip),

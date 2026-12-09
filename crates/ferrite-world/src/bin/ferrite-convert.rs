@@ -17,12 +17,13 @@ USAGE:
   ferrite-convert fworld-to-anvil <IN_FWORLD> <WORLD_DIR>  [--compression <zlib|lz4|gzip|none>]
   ferrite-convert snapshot        <IN_FWORLD> <BACKUP_DIR> [--keep <N>]
   ferrite-convert verify          <IN_FWORLD>
-  ferrite-convert recompress      <IN_FWORLD> <OUT_FWORLD> [--compression <lz4|zlib|gzip|none>]
+  ferrite-convert recompress      <IN_FWORLD> <OUT_FWORLD> [--compression <zstd|lz4|zlib|gzip|none>]
 
 NOTES:
   - Automatically handles Overworld (region/), Nether (DIM-1/region/ <-> <stem>.nether.fworld),
     and The End (DIM1/region/ <-> <stem>.end.fworld) when present.
-  - Defaults: anvil-to-fworld/recompress use lz4; fworld-to-anvil uses zlib; snapshot keeps 5.";
+  - Defaults: anvil-to-fworld/recompress use zstd and write FWRD v4; fworld-to-anvil uses zlib;
+    snapshot keeps 5.";
 
 #[derive(Clone, Copy)]
 enum DimKind {
@@ -82,12 +83,13 @@ impl DimKind {
 
 fn parse_blob_compression(s: &str) -> Result<BlobCompression, String> {
     match s.to_ascii_lowercase().as_str() {
+        "zstd" => Ok(BlobCompression::Zstd),
         "lz4" => Ok(BlobCompression::Lz4),
         "zlib" => Ok(BlobCompression::Zlib),
         "gzip" => Ok(BlobCompression::Gzip),
         "none" => Ok(BlobCompression::None),
         _ => Err(format!(
-            "invalid compression '{s}' (expected lz4|zlib|gzip|none)"
+            "invalid compression '{s}' (expected zstd|lz4|zlib|gzip|none)"
         )),
     }
 }
@@ -478,7 +480,7 @@ fn run(args: &[String]) -> Result<(), String> {
             let comp = compression_arg
                 .map(parse_blob_compression)
                 .transpose()?
-                .unwrap_or(BlobCompression::Lz4);
+                .unwrap_or(BlobCompression::Zstd);
             recompress_fworld(Path::new(positional[0]), Path::new(positional[1]), comp)
         }
         "anvil-to-fworld" => {
@@ -488,7 +490,7 @@ fn run(args: &[String]) -> Result<(), String> {
             let comp = compression_arg
                 .map(parse_blob_compression)
                 .transpose()?
-                .unwrap_or(BlobCompression::Lz4);
+                .unwrap_or(BlobCompression::Zstd);
             convert_anvil_to_fworld(Path::new(positional[0]), Path::new(positional[1]), comp)
         }
         "fworld-to-anvil" => {

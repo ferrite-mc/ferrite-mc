@@ -95,6 +95,7 @@ async fn main() {
 
     // 2) .fworld (FWRD v3) across compression modes + incremental flush (4/64 dirty chunks)
     for (mode_name, comp) in [
+        ("Zstd", BlobCompression::Zstd),
         ("LZ4", BlobCompression::Lz4),
         ("Zlib", BlobCompression::Zlib),
         ("Gzip", BlobCompression::Gzip),
