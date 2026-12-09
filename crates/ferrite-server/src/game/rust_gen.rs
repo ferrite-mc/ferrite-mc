@@ -20,7 +20,7 @@ use std::hash::{Hash, Hasher};
 use parking_lot::RwLock;
 
 use super::Dimension;
-use super::fx::{FxHasher, FxMap};
+use super::fx::{FxHasher, FxMap, FxSet};
 use super::generator::{ChunkGenerator, Generated, Placed, StructureStart, TreeContext};
 
 const WORLDGEN_CACHE_SHARDS: usize = 16;
@@ -242,23 +242,32 @@ struct Prebuilt {
     mineshafts_placed: bool,
 }
 
-/// The chunk of the last terrain lookup of an [`OreHost`] and its terrain.
-type LastTerrain = ((i32, i32), Arc<Terrain>);
+/// The chunk of the last terrain lookup of an [`OreHost`] and a pointer into the `Arc` kept
+/// alive by `seen`. The host is single-threaded and never removes `seen` entries, so the pointer
+/// stays valid until the host is dropped.
+type LastTerrain = ((i32, i32), *const Terrain);
 
 /// The world around an overworld chunk as the ore features see it.
 struct OreHost<'a> {
     generator: &'a RustGenerator,
-    seen: std::cell::RefCell<HashMap<(i32, i32), Arc<Terrain>>>,
+    seen: std::cell::RefCell<FxMap<(i32, i32), Arc<Terrain>>>,
     /// The chunk the last lookup hit: the features read many neighbouring blocks in a row.
-    last: std::cell::RefCell<Option<LastTerrain>>,
+    last: std::cell::Cell<Option<LastTerrain>>,
+    /// Biome-name sets of the 3×3 neighbourhood. Building one scans a chunk's full 24k biome
+    /// cells, and every decoration step asks for the same nine chunks again.
+    biome_sets: std::cell::RefCell<FxMap<(i32, i32), std::collections::HashSet<String>>>,
 }
 
 impl OreHost<'_> {
-    fn terrain(&self, chunk: (i32, i32)) -> Arc<Terrain> {
-        if let Some((at, terrain)) = &*self.last.borrow()
-            && *at == chunk
+    /// Runs `f` against a neighbouring chunk's terrain without cloning its `Arc` on every block
+    /// read. The `seen` cache owns the allocation for the host's whole lifetime.
+    fn with_terrain<R>(&self, chunk: (i32, i32), f: impl FnOnce(&Terrain) -> R) -> R {
+        if let Some((at, ptr)) = self.last.get()
+            && at == chunk
         {
-            return terrain.clone();
+            // SAFETY: `seen` holds the only `Arc` and never removes entries; `r` keeps it alive
+            // for the duration of `f`.
+            return f(unsafe { &*ptr });
         }
         let terrain = self
             .seen
@@ -266,8 +275,9 @@ impl OreHost<'_> {
             .entry(chunk)
             .or_insert_with(|| self.generator.terrain_for_features(chunk.0, chunk.1))
             .clone();
-        *self.last.borrow_mut() = Some((chunk, terrain.clone()));
-        terrain
+        let ptr = Arc::as_ptr(&terrain);
+        self.last.set(Some((chunk, ptr)));
+        f(unsafe { &*ptr })
     }
 }
 
@@ -275,44 +285,48 @@ impl ore_features::Host for OreHost<'_> {
     fn ocean_floor(&self, origin: (i32, i32), x: i32, z: i32) -> i32 {
         let chunk = (x.div_euclid(16), z.div_euclid(16));
         let column = (z.rem_euclid(16) * 16 + x.rem_euclid(16)) as usize;
-        let terrain = self.terrain(chunk);
-        // The origin chunk's structures are placed before its ores; a neighbour's only if it was
-        // decorated first, which is taken as not.
-        if chunk == origin {
-            terrain.built_floors[column]
-        } else {
-            terrain.floors[column]
-        }
+        self.with_terrain(chunk, |terrain| {
+            // The origin chunk's structures are placed before its ores; a neighbour's only if it
+            // was decorated first, which is taken as not.
+            if chunk == origin {
+                terrain.built_floors[column]
+            } else {
+                terrain.floors[column]
+            }
+        })
     }
 
     fn block(&self, x: i32, y: i32, z: i32) -> Option<u16> {
         let chunk = (x.div_euclid(16), z.div_euclid(16));
-        let terrain = self.terrain(chunk);
-        let layer = usize::try_from(y - terrain.min_y).ok()?;
         let column = (z.rem_euclid(16) * 16 + x.rem_euclid(16)) as usize;
-        // Above the generated sections the terrain is air.
-        Some(
-            terrain
-                .blocks
-                .get(layer * 256 + column)
-                .copied()
-                .unwrap_or(self.generator.deco.air as u16),
-        )
+        self.with_terrain(chunk, |terrain| {
+            let layer = usize::try_from(y - terrain.min_y).ok()?;
+            // Above the generated sections the terrain is air.
+            Some(
+                terrain
+                    .blocks
+                    .get(layer * 256 + column)
+                    .copied()
+                    .unwrap_or(self.generator.deco.air as u16),
+            )
+        })
     }
 
     fn biome(&self, x: i32, y: i32, z: i32) -> String {
         let quart = zoomed_quart(self.generator.zoom_seed, x, y, z);
         let chunk = (quart.0.div_euclid(4), quart.2.div_euclid(4));
-        let terrain = self.terrain(chunk);
-        let block_y = quart.1 * 4 - terrain.min_y;
-        if block_y >= 0 {
+        if let Some(id) = self.with_terrain(chunk, |terrain| {
+            let block_y = quart.1 * 4 - terrain.min_y;
+            if block_y < 0 {
+                return None;
+            }
             let section = (block_y >> 4) as usize;
             let index = section * 64
                 + (((block_y >> 2) & 3) * 4 + quart.2.rem_euclid(4)) as usize * 4
                 + quart.0.rem_euclid(4) as usize;
-            if let Some(&id) = terrain.biomes.get(index) {
-                return self.generator.biome_name_of(id);
-            }
+            terrain.biomes.get(index).copied()
+        }) {
+            return self.generator.biome_name_of(id);
         }
         self.generator
             .biome_at(Dimension::Overworld, quart.0 * 4, quart.1 * 4, quart.2 * 4)
@@ -320,22 +334,29 @@ impl ore_features::Host for OreHost<'_> {
     }
 
     fn chunk_biomes(&self, cx: i32, cz: i32) -> Option<std::collections::HashSet<String>> {
-        let terrain = self.terrain((cx, cz));
-        let mut seen_ids = std::collections::HashSet::new();
-        let mut names = std::collections::HashSet::new();
-        for &id in &terrain.biomes {
-            if seen_ids.insert(id) {
-                names.insert(self.generator.biome_name_of(id));
-            }
+        if let Some(cached) = self.biome_sets.borrow().get(&(cx, cz)) {
+            return Some(cached.clone());
         }
+        let names = self.with_terrain((cx, cz), |terrain| {
+            let mut seen_ids = FxSet::default();
+            let mut names = std::collections::HashSet::new();
+            for &id in &terrain.biomes {
+                if seen_ids.insert(id) {
+                    names.insert(self.generator.biome_name_of(id));
+                }
+            }
+            names
+        });
+        self.biome_sets.borrow_mut().insert((cx, cz), names.clone());
         Some(names)
     }
 
     fn block_top_y(&self, x: i32, z: i32) -> Option<i32> {
         let chunk = (x.div_euclid(16), z.div_euclid(16));
-        let terrain = self.terrain(chunk);
-        let layers = (terrain.blocks.len() / 256) as i32;
-        Some(terrain.min_y + layers - 1)
+        self.with_terrain(chunk, |terrain| {
+            let layers = (terrain.blocks.len() / 256) as i32;
+            Some(terrain.min_y + layers - 1)
+        })
     }
 }
 
@@ -1193,7 +1214,7 @@ struct StructureFeatures<'a> {
     host: &'a dyn ore_features::Host,
     /// The chunk's `_WG` heightmaps, frozen before the `FEATURES` status.
     frozen: Option<&'a ore_features::WorldgenHeights>,
-    overlay: &'a mut HashMap<[i32; 3], u16>,
+    overlay: &'a mut FxMap<[i32; 3], u16>,
 }
 
 /// Which steps' structures [`RustGenerator::place_structure_blocks`] writes.
@@ -3061,10 +3082,14 @@ impl RustGenerator {
             overworld_features: std::sync::OnceLock::new(),
             nether_features: std::sync::OnceLock::new(),
             end_features: std::sync::OnceLock::new(),
-            floors: ShardedOnceCache::new(1024),
-            portal_spills: ShardedMap::new(256),
-            portal_terrain: ShardedMap::new(256),
-            prebuilt: ShardedMap::new(512),
+            // A chunk's feature pass builds terrain for its 3×3 neighbours, and the worker that
+            // owns a neighbour later consumes that `prebuilt` entry. Shard eviction is
+            // all-or-nothing, so size these for a full 16×16 generation batch (plus its border)
+            // instead of clearing half-built neighbours under concurrent workers.
+            floors: ShardedOnceCache::new(4096),
+            portal_spills: ShardedMap::new(1024),
+            portal_terrain: ShardedMap::new(1024),
+            prebuilt: ShardedMap::new(2048),
             stronghold: std::sync::OnceLock::new(),
             nether_terrain: std::sync::Mutex::new(HashMap::new()),
             zoom_seed: zoom_seed_of(seed),
@@ -3888,9 +3913,9 @@ impl ChunkGenerator for RustGenerator {
         // read is the snapshot before both (`terrain_of` cannot place them without recursing), so
         // the result does not depend on which chunk was generated first.
         let mut feature_entities = Vec::new();
-        let mut cross_chunk_overlay = HashMap::new();
+        let mut cross_chunk_overlay = FxMap::default();
         let shared_ore_host = exact_ores.then(|| {
-            let mut seen = HashMap::new();
+            let mut seen = FxMap::default();
             if let (Some(blocks_snap), Some(floors), Some(biomes)) =
                 (&terrain_only, &terrain_floors, &own_biomes)
             {
@@ -3902,7 +3927,8 @@ impl ChunkGenerator for RustGenerator {
             OreHost {
                 generator: self,
                 seen: std::cell::RefCell::new(seen),
-                last: std::cell::RefCell::new(None),
+                last: std::cell::Cell::new(None),
+                biome_sets: std::cell::RefCell::new(FxMap::default()),
             }
         });
         if let (Some(host), Some(ow)) = (&shared_ore_host, ow_feats)

@@ -17,6 +17,8 @@ use std::sync::Arc;
 use ferrite_worldgen::random::XoroshiroRandom;
 use serde_json::Value;
 
+use crate::game::fx::FxMap;
+
 /// `GenerationStep.Decoration.RAW_GENERATION`.
 pub(super) const RAW_GENERATION_STEP: usize = 0;
 /// `GenerationStep.Decoration.LAKES`.
@@ -1975,7 +1977,7 @@ pub(super) fn place_bone_meal_feature(
     };
     let mut blocks = vec![0u16; 256];
     let mut scratch = Scratch::default();
-    let mut overlay = HashMap::new();
+    let mut overlay = FxMap::default();
     let mut world = World {
         seed,
         // Off the target chunk: the whole placement goes through `host` and `overlay`.
@@ -2810,7 +2812,7 @@ impl Features {
         blocks: &mut [u16],
         host: &dyn Host,
         frozen: Option<&WorldgenHeights>,
-        overlay: &mut HashMap<[i32; 3], u16>,
+        overlay: &mut FxMap<[i32; 3], u16>,
         random: &mut WorldgenRandom,
         pos: [i32; 3],
     ) {
@@ -2843,7 +2845,7 @@ impl Features {
         blocks: &mut [u16],
         host: &dyn Host,
     ) -> Vec<([i32; 3], super::decorate::DecoratedBlockEntity)> {
-        let mut overlay = HashMap::new();
+        let mut overlay = FxMap::default();
         self.apply_with_overlay(seed, chunk, min_y, depth, blocks, host, None, &mut overlay)
     }
 
@@ -2860,7 +2862,7 @@ impl Features {
         blocks: &mut [u16],
         host: &dyn Host,
         frozen: Option<&WorldgenHeights>,
-        overlay: &mut HashMap<[i32; 3], u16>,
+        overlay: &mut FxMap<[i32; 3], u16>,
     ) -> Vec<([i32; 3], super::decorate::DecoratedBlockEntity)> {
         let mut scratch = Scratch::default();
         // Pre-collect the union of biomes present in the 3×3 neighborhood so biome-restricted
@@ -2897,9 +2899,11 @@ impl Features {
             let base_overlay = overlay.clone();
             let mut merged_blocks = base_blocks.clone();
             let mut merged_overlay = base_overlay.clone();
+            scratch.track_writes = true;
             for (ox, oz) in replay_order(chunk) {
                 let mut origin_blocks = base_blocks.clone();
                 let mut origin_overlay = base_overlay.clone();
+                scratch.writes.clear();
                 for &entry in &active_entries {
                     if entry.local_only && (ox, oz) != chunk {
                         continue;
@@ -2921,12 +2925,8 @@ impl Features {
                     };
                     world.run(entry, &mut random, 0, [ox * 16, min_y, oz * 16]);
                 }
-                for (idx, (&new_st, &old_st)) in
-                    origin_blocks.iter().zip(base_blocks.iter()).enumerate()
-                {
-                    if new_st != old_st {
-                        merged_blocks[idx] = new_st;
-                    }
+                for &idx in &scratch.writes {
+                    merged_blocks[idx] = origin_blocks[idx];
                 }
                 for (pos, st) in origin_overlay {
                     if base_overlay.get(&pos) != Some(&st) {
@@ -2934,9 +2934,11 @@ impl Features {
                     }
                 }
             }
+            scratch.track_writes = false;
             blocks.copy_from_slice(&merged_blocks);
             *overlay = merged_overlay;
         } else {
+            scratch.track_writes = false;
             for (ox, oz) in replay_order(chunk) {
                 for &entry in &active_entries {
                     if entry.local_only && (ox, oz) != chunk {
@@ -2979,6 +2981,12 @@ fn replay_order(chunk: (i32, i32)) -> impl Iterator<Item = (i32, i32)> {
 #[derive(Default)]
 struct Scratch {
     tested: Vec<u64>,
+    /// Reused `[x, y, z, radius]` lane buffer for ore placement.
+    ore_data: Vec<f64>,
+    /// Blocks written in this chunk by the running replay, so the vegetarian branch can merge
+    /// only real changes instead of rescanning every block of every origin.
+    writes: Vec<usize>,
+    track_writes: bool,
     /// The geode noise (`NormalNoise.createParity(-4, 1.0)` on `LegacyRandomSource(seed)`).
     geode_noise: Option<Arc<ferrite_worldgen::noise::NormalNoise>>,
     /// Block entities emitted by features placed inside this chunk (e.g. dungeon spawners/chests).
@@ -2999,7 +3007,7 @@ struct World<'a> {
     frozen: Option<&'a WorldgenHeights>,
     scratch: &'a mut Scratch,
     climates: &'a HashMap<String, BiomeClimate>,
-    overlay: &'a mut HashMap<[i32; 3], u16>,
+    overlay: &'a mut FxMap<[i32; 3], u16>,
 }
 
 fn temperature_noise() -> &'static ferrite_worldgen::noise::SimplexNoise {
@@ -3543,7 +3551,12 @@ impl World<'_> {
     /// neighbor overlay so subsequent steps in the 3×3 neighborhood observe it.
     fn set_world_block(&mut self, x: i32, y: i32, z: i32, state: u16) {
         if let Some(at) = self.index(x, y, z) {
-            self.blocks[at] = state;
+            if self.blocks[at] != state {
+                self.blocks[at] = state;
+                if self.scratch.track_writes {
+                    self.scratch.writes.push(at);
+                }
+            }
         } else if y >= self.min_y && y < self.min_y + self.depth {
             self.overlay.insert([x, y, z], state);
         }
@@ -3556,7 +3569,8 @@ impl World<'_> {
     }
 
     fn is_air(&self, x: i32, y: i32, z: i32) -> bool {
-        self.name_at(x, y, z).is_some_and(is_air_block)
+        self.block_at(x, y, z)
+            .is_some_and(|state| ferrite_data::block_props::get(state).is_air)
     }
 
     /// The block ids of `FEATURES_CANNOT_REPLACE`, read once.
@@ -4788,7 +4802,7 @@ impl World<'_> {
         if !touches_packed {
             return;
         }
-        let mut overlay: HashMap<[i32; 3], u16> = HashMap::new();
+        let mut overlay: FxMap<[i32; 3], u16> = FxMap::default();
         overlay.insert(origin, blue_ice);
         self.set_world_block(origin[0], origin[1], origin[2], blue_ice);
         for _ in 0..200 {
@@ -8466,7 +8480,7 @@ impl World<'_> {
         let radius_top = (height + random.next_i32_bound(7) - random.next_i32_bound(5)).min(11);
         let max_r = if is_ellipse { ellipse_a } else { 11 };
 
-        let mut overlay: HashMap<[i32; 3], u16> = HashMap::new();
+        let mut overlay: FxMap<[i32; 3], u16> = FxMap::default();
         let states = IcebergStates::load(main_block);
 
         for dx in -max_r..max_r {
@@ -8562,14 +8576,14 @@ impl World<'_> {
         }
     }
 
-    fn iceberg_get(&self, overlay: &HashMap<[i32; 3], u16>, p: [i32; 3]) -> Option<u16> {
+    fn iceberg_get(&self, overlay: &FxMap<[i32; 3], u16>, p: [i32; 3]) -> Option<u16> {
         overlay
             .get(&p)
             .copied()
             .or_else(|| self.block_at(p[0], p[1], p[2]))
     }
 
-    fn iceberg_set(&mut self, overlay: &mut HashMap<[i32; 3], u16>, p: [i32; 3], state: u16) {
+    fn iceberg_set(&mut self, overlay: &mut FxMap<[i32; 3], u16>, p: [i32; 3], state: u16) {
         overlay.insert(p, state);
         self.set_world_block(p[0], p[1], p[2], state);
     }
@@ -8577,7 +8591,7 @@ impl World<'_> {
     #[allow(clippy::too_many_arguments)]
     fn iceberg_gen_block(
         &mut self,
-        overlay: &mut HashMap<[i32; 3], u16>,
+        overlay: &mut FxMap<[i32; 3], u16>,
         states: &IcebergStates,
         random: &mut WorldgenRandom,
         pos: [i32; 3],
@@ -8628,7 +8642,7 @@ impl World<'_> {
     #[allow(clippy::too_many_arguments)]
     fn iceberg_set_block(
         &mut self,
-        overlay: &mut HashMap<[i32; 3], u16>,
+        overlay: &mut FxMap<[i32; 3], u16>,
         states: &IcebergStates,
         p: [i32; 3],
         random: &mut WorldgenRandom,
@@ -8663,7 +8677,7 @@ impl World<'_> {
     #[allow(clippy::too_many_arguments)]
     fn iceberg_smooth(
         &mut self,
-        overlay: &mut HashMap<[i32; 3], u16>,
+        overlay: &mut FxMap<[i32; 3], u16>,
         states: &IcebergStates,
         pos: [i32; 3],
         radius_top: i32,
@@ -8716,7 +8730,7 @@ impl World<'_> {
     #[allow(clippy::too_many_arguments)]
     fn iceberg_cutout(
         &mut self,
-        overlay: &mut HashMap<[i32; 3], u16>,
+        overlay: &mut FxMap<[i32; 3], u16>,
         states: &IcebergStates,
         random: &mut WorldgenRandom,
         radius_top: i32,
@@ -8768,7 +8782,7 @@ impl World<'_> {
     #[allow(clippy::too_many_arguments)]
     fn iceberg_carve(
         &mut self,
-        overlay: &mut HashMap<[i32; 3], u16>,
+        overlay: &mut FxMap<[i32; 3], u16>,
         states: &IcebergStates,
         radius: i32,
         dy: i32,
@@ -8999,7 +9013,9 @@ impl World<'_> {
         let bits = (size_xz * size_y * size_xz) as usize;
         self.scratch.tested.clear();
         self.scratch.tested.resize(bits.div_ceil(64), 0);
-        let mut data = vec![0.0f64; size * 4];
+        let mut data = std::mem::take(&mut self.scratch.ore_data);
+        data.clear();
+        data.resize(size * 4, 0.0);
         for i in 0..size {
             let step = i as f32 / size as f32;
             let s = f64::from(step);
@@ -9074,6 +9090,7 @@ impl World<'_> {
                 }
             }
         }
+        self.scratch.ore_data = data;
     }
 
     fn try_block(&mut self, ore: &Ore, random: &mut WorldgenRandom, pos: [i32; 3]) {
@@ -9472,7 +9489,7 @@ mod tests {
             frozen: None,
             scratch: &mut scratch,
             climates: &HashMap::new(),
-            overlay: &mut HashMap::new(),
+            overlay: &mut FxMap::default(),
         };
         let water_set = HashSet::from(["minecraft:water".to_owned()]);
         let column = BlockColumn {
@@ -9548,7 +9565,7 @@ mod tests {
                 frozen: None,
                 scratch: &mut scratch,
                 climates: &HashMap::new(),
-                overlay: &mut HashMap::new(),
+                overlay: &mut FxMap::default(),
             };
             let mut random = WorldgenRandom::new(7);
             assert!(
@@ -9761,7 +9778,7 @@ mod tests {
         let mut blocks = vec![stone; 16 * 32];
         let host = BorderHost(stone);
         let mut scratch = Scratch::default();
-        let mut overlay = HashMap::new();
+        let mut overlay = FxMap::default();
         let mut world = World {
             seed: 1,
             chunk: (0, 0),
@@ -9785,7 +9802,7 @@ mod tests {
         let mut cannot = vec![false; usize::from(bedrock) + 1];
         cannot[usize::from(bedrock)] = true;
         let host = BorderHost(bedrock);
-        let mut overlay = HashMap::new();
+        let mut overlay = FxMap::default();
         let mut world = World {
             seed: 1,
             chunk: (0, 0),
@@ -9845,7 +9862,7 @@ mod tests {
             frozen: None,
             scratch: &mut scratch,
             climates: &HashMap::new(),
-            overlay: &mut HashMap::new(),
+            overlay: &mut FxMap::default(),
         };
         let mut rng = WorldgenRandom::new(12345);
         world.place_iceberg(packed_ice, &mut rng, [8, 0, 8]);
@@ -9939,7 +9956,7 @@ mod tests {
                     }
                 }
             }
-            let mut overlay = HashMap::new();
+            let mut overlay = FxMap::default();
             let mut scratch = Scratch::default();
             let mut world = World {
                 seed,
@@ -10013,7 +10030,7 @@ mod tests {
         };
         let host = StoneHost(stone);
         let mut blocks = vec![stone; 16 * 256];
-        let mut overlay = HashMap::new();
+        let mut overlay = FxMap::default();
         let mut scratch = Scratch::default();
         let mut world = World {
             seed: 777,
@@ -10136,7 +10153,7 @@ mod tests {
             frozen: None,
             scratch: &mut scratch,
             climates: &HashMap::new(),
-            overlay: &mut HashMap::new(),
+            overlay: &mut FxMap::default(),
         };
         let mut random = WorldgenRandom::new(1);
         world.place_simple_block(&StateProvider::Simple(potent), &mut random, [4, 8, 4]);
@@ -10174,7 +10191,7 @@ mod tests {
                 frozen: None,
                 scratch: &mut scratch,
                 climates: &HashMap::new(),
-                overlay: &mut HashMap::new(),
+                overlay: &mut FxMap::default(),
             };
             // Only one neighbour is a base block, so the tip direction is fixed.
             let mut random = WorldgenRandom::new(7);
@@ -10210,7 +10227,7 @@ mod tests {
         let run = || {
             let mut blocks = cave_blocks(24, 7, 20, sulfur, air);
             let mut scratch = Scratch::default();
-            let mut overlay = HashMap::new();
+            let mut overlay = FxMap::default();
             let mut world = World {
                 seed: 1,
                 chunk: (0, 0),
@@ -10289,7 +10306,7 @@ mod tests {
         let run = |seed: u64| {
             let mut blocks = cave_blocks(16, 4, 12, stone, air);
             let mut scratch = Scratch::default();
-            let mut overlay = HashMap::new();
+            let mut overlay = FxMap::default();
             let mut world = World {
                 seed: 1,
                 chunk: (0, 0),
@@ -10444,7 +10461,7 @@ mod tests {
             frozen: None,
             scratch: &mut scratch,
             climates: &HashMap::new(),
-            overlay: &mut HashMap::new(),
+            overlay: &mut FxMap::default(),
         };
         let mut rng = WorldgenRandom::new(42);
         world.place_lake(&cfg, &mut rng, [8, 16, 8]);
@@ -10475,7 +10492,7 @@ mod tests {
             frozen: None,
             scratch: &mut scratch,
             climates: &HashMap::new(),
-            overlay: &mut HashMap::new(),
+            overlay: &mut FxMap::default(),
         };
         let mut rng2 = WorldgenRandom::new(42);
         world2.place_lake(&cfg, &mut rng2, [8, 16, 8]);
@@ -10536,7 +10553,7 @@ mod tests {
         };
         let host = FlatHost(grass, air);
         let mut scratch = Scratch::default();
-        let mut overlay = HashMap::new();
+        let mut overlay = FxMap::default();
         overlay.insert([40, 19, 40], stone);
         let world = World {
             seed: 777,
@@ -10601,7 +10618,7 @@ mod tests {
             frozen: None,
             scratch: &mut scratch,
             climates: &HashMap::new(),
-            overlay: &mut HashMap::new(),
+            overlay: &mut FxMap::default(),
         };
         let mut rng = WorldgenRandom::new(1);
         world.place_simple_block(&StateProvider::Simple(short_grass), &mut rng, [4, 10, 4]);
@@ -10696,7 +10713,7 @@ mod tests {
                 frozen: None,
                 scratch: &mut scratch,
                 climates: &HashMap::new(),
-                overlay: &mut HashMap::new(),
+                overlay: &mut FxMap::default(),
             };
             let mut rng = WorldgenRandom::new(99);
             world.place_tree(&tree, &mut rng, [8, 10, 8]);
@@ -10753,7 +10770,7 @@ mod tests {
             for col in 0..256usize {
                 blocks[9 * 256 + col] = grass;
             }
-            let mut overlay = HashMap::new();
+            let mut overlay = FxMap::default();
             let mut random = WorldgenRandom::new(seed);
             features.place_standalone(
                 &feature,
@@ -10791,7 +10808,7 @@ mod tests {
 
         // `origin.getY() < minY + 5` places nothing.
         let mut blocks = vec![air; 32 * 256];
-        let mut overlay = HashMap::new();
+        let mut overlay = FxMap::default();
         features.place_standalone(
             &feature,
             777,
@@ -10843,7 +10860,7 @@ mod tests {
             frozen: None,
             scratch: &mut scratch,
             climates: &HashMap::new(),
-            overlay: &mut HashMap::new(),
+            overlay: &mut FxMap::default(),
         };
         let mut random = WorldgenRandom::new(3);
         let mut mirror = WorldgenRandom::new(3);
@@ -11015,7 +11032,7 @@ mod tests {
         let mut rng = WorldgenRandom::new(42);
         let mut scratch = Scratch::default();
         let climates = HashMap::new();
-        let mut overlay = HashMap::new();
+        let mut overlay = FxMap::default();
         {
             let mut world = World {
                 seed: 42,
