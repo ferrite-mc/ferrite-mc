@@ -55,81 +55,78 @@
 
 ## Performance
 
-> **v1.2.2 release benchmark:** 800 bots · view 10 at **`30.53 ms`** avg / **`56.44 ms`** p99
-> (best of four), 800 view 6 at **`15.68 ms`** avg / **`31.57 ms`** p99, and world generation at
-> **`113.4 chunks/s`** on 12 threads (`19.4` on one). `.fworld` zstd full save is **`45.68 ms`**
-> for 64 chunks and SLP reaches **`12,218.7 req/s`** pipelined. The full 13-scenario matrix ran
-> under host load `5.28–15.82`; see
-> [`docs/perf/v1.2.2/README.md`](docs/perf/v1.2.2/README.md).
-
-### `v1.2.2` Full Benchmark
-
-Measured on the **`v1.2.2`** release tree (2026-12-09) on the same shared 12-vCPU Xeon 8358
-(`--release`, `lto = "fat"`). Raw logs, all 13 scenarios, per-scenario `p99.9`, peak RSS and CPU:
-[**v1.2.2 report**](docs/perf/v1.2.2/README.md).
+**v1.2.2, 2026-12-09, shared 12-vCPU Xeon 8358.** 800 bots view 10: **30.53 ms** average,
+**56.44 ms** p99. 800 view 6: **15.68 / 31.57 ms**. Worldgen: **113.4 chunks/s** on 12 threads.
+Full logs, all 13 scenarios and eight charts: [v1.2.2 report](docs/perf/v1.2.2/README.md).
 
 <p align="center">
-  <img src="docs/perf/v1.2.2/latency-tail.png" alt="Ferrite v1.2.2 average, p99 and p99.9 tick time for all 13 scenarios on a log scale" width="100%">
+  <img src="docs/perf/v1.2.2/latency-tail.png" alt="Ferrite v1.2.2 average, p99 and p99.9 tick time for all 13 scenarios" width="100%">
 </p>
 
-| Scenario | Avg / `p99` / `p99.9` | Join `p50` / `p99` | Peak RSS | CPU | Δ `p99` vs 1.2.1 |
-|---|---:|---:|---:|---:|---:|
-| 800 bots · Fixture view 10 | **`30.533 / 56.439 / 66.566 ms`** | `35.11 / 808.01 ms` | `1,207.4 MiB` | 681.4% | +4.7% |
-| 1,000 bots · Fixture view 2 | **`9.196 / 28.265 / 39.728 ms`** | `16.65 / 674.87 ms` | `1,270.7 MiB` | 644.9% | -3.8% |
-| 800 bots · Fixture view 6 | **`15.680 / 31.571 / 43.261 ms`** | `14.31 / 606.06 ms` | `1,131.5 MiB` | 661.9% | **-9.6%** |
-| 400 bots · Fixture view 10 | **`22.131 / 44.651 / 54.133 ms`** | `9.49 / 54.58 ms` | `674.6 MiB` | 615.3% | -2.8% |
-| 400 bots · Fixture view 6 | **`10.516 / 29.955 / 35.142 ms`** | `5.15 / 42.22 ms` | `609.6 MiB` | 450.0% | +8.1% |
-| 200 bots · Fixture view 16 | **`17.426 / 35.623 / 43.524 ms`** | `11.35 / 71.78 ms` | `498.3 MiB` | 303.0% | -6.0% |
-| 400 bots · 10 forceloaded chunks | **`11.032 / 30.888 / 36.981 ms`** | `5.49 / 41.89 ms` | `617.9 MiB` | 423.8% | -0.4% |
-| 800 bots · standing still | **`9.380 / 24.279 / 28.594 ms`** | `6.16 / 35.78 ms` | `762.3 MiB` | 236.1% | -1.3% |
-| 400 bots · 1 ms join storm | **`4.808 / 17.663 / 24.217 ms`** | `5.46 / 69.44 ms` | `442.4 MiB` | 378.0% | +0.8% |
-| 400 bots · Fixture view 2 | **`4.614 / 15.688 / 19.524 ms`** | `4.15 / 25.35 ms` | `428.7 MiB` | 341.1% | +5.8% |
-| 100 bots · Fixture view 2 | **`1.989 / 10.440 / 15.567 ms`** | `3.83 / 6.07 ms` | `182.1 MiB` | 45.6% | -5.3% |
-| 400 bots · Superflat | **`2.078 / 11.102 / 24.430 ms`** | `4.22 / 40.77 ms` | `305.9 MiB` | 342.9% | +12.5% |
-| 100 bots · Superflat | **`0.645 / 2.084 / 4.610 ms`** | `3.65 / 6.04 ms` | `130.4 MiB` | 36.3% | +45.0% |
+### Compared with Paper, Folia, Pumpkin and Vanilla
+
+| Server | 100-bot join p50 | 100-bot peak RSS |
+|---|---:|---:|
+| **Ferrite 1.2.2** | **3.65 ms** | **130.4 MiB** |
+| Paper 26.3 | 603 ms | 2,586 MiB |
+| Folia 26.3 | 3,427 ms | 2,527 MiB |
+| Pumpkin 0.2.2 | 114 ms | 625 MiB |
+| Vanilla 26.3 | 182 ms | 2,095 MiB |
+
+Ferrite joins **165× faster than Paper and 939× faster than Folia**, with **19.8× / 19.4× less
+memory**. The Ferrite column is the 2026-12-09 1.2.2 run; the other four are the published
+2026-12-01 external-harness snapshot. [Method and original table](docs/perf/2026-12-01/README.md).
+
+### Release matrix
+
+| Scenario | Average | p99 | Peak RSS |
+|---|---:|---:|---:|
+| 800 bots · Fixture view 10 | **30.53 ms** | **56.44 ms** | 1,207 MiB |
+| 800 bots · Fixture view 6 | **15.68 ms** | **31.57 ms** | 1,132 MiB |
+| 1,000 bots · Fixture view 2 | 9.20 ms | 28.27 ms | 1,271 MiB |
+| 400 bots · Fixture view 6 | 10.52 ms | 29.96 ms | 610 MiB |
+| 400 bots · Fixture view 10 | 22.13 ms | 44.65 ms | 675 MiB |
+| 200 bots · Fixture view 16 | 17.43 ms | 35.62 ms | 498 MiB |
+| 400 bots · forceload ×10 | 11.03 ms | 30.89 ms | 618 MiB |
+| 800 bots · standing still | 9.38 ms | 24.28 ms | 762 MiB |
+| 400 bots · 1 ms join storm | 4.81 ms | 17.66 ms | 442 MiB |
+| 400 bots · Fixture view 2 | 4.61 ms | 15.69 ms | 429 MiB |
+| 100 bots · Fixture view 2 | 1.99 ms | 10.44 ms | 182 MiB |
+| 400 bots · Superflat | 2.08 ms | 11.10 ms | 306 MiB |
+| 100 bots · Superflat | 0.65 ms | 2.08 ms | 130 MiB |
 
 <p align="center">
-  <img src="docs/perf/v1.2.2/bench-version-delta.png" alt="Tick time across v0.5.0 through v1.2.2 for 800 bots view 10, 1,000 bots view 2 and 100 bots superflat" width="100%">
+  <img src="docs/perf/v1.2.2/bench-version-delta.png" alt="Tick time across eleven releases on the same shared host" width="49%">
+  <img src="docs/perf/v1.2.2/bench-worldgen.png" alt="Worldgen thread scaling and per-dimension throughput" width="49%">
 </p>
 
-<sub>Release progression on the same shared host: 800/view 10 falls from 58.50 ms at v0.5.0 to 30.53 ms here. Each point is the published median; the full report has the per-scenario charts.</sub>
+The 800/view-10 row is flat to about 5% slower than 1.2.1 (30.53 vs 29.22 ms; four samples
+30.53–31.03 ms). The clear wins are 800/view 6 (−7.3% average, −9.6% p99) and peak RSS at
+800/view 10 (1,418 → 1,207 MiB). Most rows are single runs, not a matched-load A/B.
 
-The 800-view-10 headline is **flat to about 5% slower** than 1.2.1: the best of four samples is
-`30.53 / 56.44 ms` against `29.22 / 53.89 ms`, and the other three land at `31.01–31.03 ms` under
-load `12.9–17.2` (1.2.1's extra samples were `30.4–30.6 ms` at `16.5–19.6`). This is not a
-matched-load A/B. The clearest wins are 800/view 6 (`-7.3%` average, `-9.6%` `p99`) and the
-1,000/view 2 join `p99` (`897.98 → 674.87 ms`). Peak RSS falls to `1,207.4 MiB` at 800/view 10
-(from `1,418.1`). The 100-bot superflat `p99` (`1.44 → 2.08 ms`) is timer-resolution noise on a
-`0.645 ms` average. Most rows are single runs; the full report carries the raw logs and all four
-800-view-10 samples.
+<p align="center">
+  <img src="docs/perf/v1.2.2/bench-stages.png" alt="Per-region-tick stage breakdown for v1.2.1 and v1.2.2" width="100%">
+</p>
 
-World generation was rerun with `worldgen_bench`: **`19.4 cps` on one thread, `68.1` on four and
-`113.4` on twelve** (1.2.1: `15.5 / 51.8 / 81.7`), with `193.0 cps` in the Nether and `1,858.2`
-in the End. Pre-generation measures `118.2 / 106.7 / 113.8 cps` for 512/1,024/2,048 chunks
-(`1.86× / 1.49× / 1.41×` over the cached path). `.fworld` v4 zstd saves 64 chunks in `45.68 ms`
-with a `1.78 ms` incremental flush, a `0.15 ms` cold load and a `502,795 B` blob.
+### Microbenchmarks
 
-### vs. Paper, Folia, Pumpkin & Vanilla 26.3
+| Workload | Baseline | v1.2.2 |
+|---|---:|---:|
+| Worldgen, 1 / 12 threads | 15.5 / 81.7 cps | **19.4 / 113.4 cps** |
+| Pregen, 512 / 1,024 / 2,048 chunks | 63.4 / 71.6 / 80.5 cps | **118.2 / 106.7 / 113.8 cps** |
+| `.fworld` full save, 64 chunks | 56.9 ms (zlib) | **45.7 ms (zstd)** |
+| SLP sequential / pipelined | 8,628.6 / 10,937.0 req/s | **8,881.5 / 12,218.7 req/s** |
 
-| Metric | **Ferrite 1.2.2** | Paper 26.3 | Folia 26.3 | Pumpkin 0.2.2 | Vanilla 26.3 | **Ferrite vs Paper / Folia** |
-|---|---:|---:|---:|---:|---:|---:|
-| 100-bot join `p50` | **`3.65 ms`** | 603 ms | 3,427 ms | 114 ms | 182 ms | **165× / 939× faster** |
-| 100-bot peak `VmRSS` | **`130.4 MiB`** | 2,586 MiB | 2,527 MiB | 625 MiB | 2,095 MiB | **19.8× / 19.4× less RAM** |
-
-> [!NOTE]
-> The Ferrite column is the **2026-12-09 v1.2.2 matrix**. The other four columns are the published
-> **2026-12-01** external-harness snapshot, which is not bundled here; cold-boot and idle-memory
-> figures were not part of the 1.2.2 run and are therefore not repeated; the Ferrite join is the
-> 1.2.2 `3.65 ms p50` measurement.
-> [5-way method & original table](docs/perf/2026-12-01/README.md).
+Worldgen scales 5.86× on 6 physical cores; the Nether reaches 193.0 cps and the End 1,858.2 cps
+at 12 threads. Pre-generation is 1.86× / 1.49× / 1.41× faster than the cached path. The zstd save
+keeps incremental flushes at 1.78 ms with a 0.15 ms cold load. Baselines are 1.2.1 except pregen
+(cached path in this run) and SLP (1.2.0, the last SLP rerun).
 
 ### Previous benchmarks
 
-The 1.2.1 13-scenario matrix is archived at
-[`docs/perf/v1.2.1/README.md`](docs/perf/v1.2.1/README.md); the 1.1.3 and 1.1.4 matrices are at
-[`v1.1.3`](docs/perf/v1.1.3/README.md) and [`v1.1.4`](docs/perf/v1.1.4/README.md). The
-[1.2.0 report](docs/perf/v1.2.0/README.md) remains the reference for the earlier microbenchmarks.
-So no older row is presented as a current number.
+The [1.2.1 report](docs/perf/v1.2.1/README.md) is the previous full matrix; [1.2.0](docs/perf/v1.2.0/README.md)
+remains the reference for the earlier microbenchmarks. 1.1.3 and 1.1.4 are archived under
+[`docs/perf/`](docs/perf/README.md).
 
 ## The Windows App
 
