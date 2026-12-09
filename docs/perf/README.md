@@ -1,16 +1,18 @@
 # Performance benchmark reports
 
-> **Latest release rerun: [`v1.2.0/README.md`](v1.2.0/README.md).** 13 bot scenarios, worldgen,
-> SLP and storage: 800 bots view 10 at `30.25 / 54.01 ms`, 1,000 bots view 2 at
-> `8.90 / 26.73 ms` with `1,327.8 MiB` peak RSS, worldgen `81.8 ch/s` at 12T and SLP
-> `10,937.0 req/s` pipelined. The host load moved `5.50 → 13.35`; this was not a matched-load A/B.
-> The headline extremal loads improved (800 view 10 average and p99, 1,000 p99 by 11.6%, 800 view 6
-> average by 4.8%), while 400 view 6 average and 800-still p99 moved up. Raw logs and `metrics.json`
-> are committed next to the report, and embedded charts cover the full latency matrix, resources,
-> 1.1.4 deltas, tick stages, storage, worldgen, cross-server and the release progression.
+> **Latest release rerun: [`v1.2.1/README.md`](v1.2.1/README.md).** The same 13 scenarios on the
+> 1.2.1 release tree: 800 bots view 10 at `29.22 / 53.89 ms` (best of three), 1,000 bots view 2 at
+> `9.32 / 29.39 ms`, and a controlled worldgen `terrain_bench` A/B of `5.01 → 4.37 ms/chunk`
+> (-13%) with an identical block hash. The host load moved `4.54 → 19.59`; single runs, not a
+> matched-load A/B. Raw logs, `metrics.json` and the full latency/delta/progression charts are
+> committed next to the report.
 >
-> **Previous release rerun: [`v1.1.4/README.md`](v1.1.4/README.md).** Use it for the
-> v1.1.4 → v1.2.0 comparison.
+> **Previous release rerun: [`v1.2.0/README.md`](v1.2.0/README.md).** 800 view 10 at
+> `30.25 / 54.01 ms`, 1,000 view 2 at `8.90 / 26.73 ms`, worldgen `81.8 ch/s` at 12T and SLP
+> `10,937.0 req/s` pipelined. Worldgen and storage were not rerun in 1.2.1, so 1.2.0 remains the
+> reference for those microbenchmarks.
+>
+> **Previous: [`v1.1.4/README.md`](v1.1.4/README.md).** Use it for the v1.1.4 → v1.2.0 comparison.
 >
 > **Earlier release rerun: [`v1.1.3/README.md`](v1.1.3/README.md).** 13 scenarios, the full
 > extreme-load, worldgen, SLP and storage rerun.
@@ -21,7 +23,7 @@
 > the [locator-bar A/B](2026-12-07/README.md), [`2026-12-06`](2026-12-06/README.md) and
 > [`2026-12-06-extreme`](2026-12-06-extreme/README.md), and the original
 > [2026-12-01 five-way snapshot](2026-12-01/README.md). They are retained as archives; the
-> current numbers are the v1.2.0 matrix above.
+> current numbers are the v1.2.1 matrix above.
 
 Machine: Linux 7.0 x86_64, Intel Xeon Platinum 8358 (12 logical CPUs), 62 GiB RAM.
 Server and bots share one process (`examples/bots.rs`), so CPU and RSS include the 800 bot
