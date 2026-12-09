@@ -210,7 +210,7 @@ fn zoomed_quart(zoom_seed: i64, x: i32, y: i32, z: i32) -> (i32, i32, i32) {
 /// The raw terrain of an overworld chunk (before any feature) and its ocean floor heights.
 struct Terrain {
     min_y: i32,
-    blocks: Vec<u16>,
+    blocks: Arc<[u16]>,
     floors: [i32; 256],
     /// The heights once the chunk's own structures stand on it (the chunk's own decoration).
     built_floors: [i32; 256],
@@ -2304,7 +2304,7 @@ impl RustGenerator {
         let mut out = Vec::new();
         for (nx, nz) in neighbours {
             let terrain = self.terrain_of(nx, nz);
-            let mut blocks = terrain.blocks.clone();
+            let mut blocks = terrain.blocks.to_vec();
             blocks.resize(height_blocks as usize * 256, self.deco.air as u16);
             self.place_template_structures(
                 dimension,
@@ -2342,7 +2342,7 @@ impl RustGenerator {
         let result = if spills.is_empty() && !own {
             raw
         } else {
-            let mut blocks = raw.blocks.clone();
+            let mut blocks = raw.blocks.to_vec();
             blocks.resize(HEIGHT_BLOCKS as usize * 256, self.deco.air as u16);
             if own {
                 self.place_template_structures(
@@ -3204,7 +3204,7 @@ impl RustGenerator {
 
     fn terrain_from(
         &self,
-        blocks: Vec<u16>,
+        blocks: impl Into<Arc<[u16]>>,
         floors: [i32; 256],
         built_floors: [i32; 256],
         min_y: i32,
@@ -3215,7 +3215,7 @@ impl RustGenerator {
             floors,
             built_floors,
             biomes,
-            blocks,
+            blocks: blocks.into(),
         })
     }
 
@@ -3898,7 +3898,8 @@ impl ChunkGenerator for RustGenerator {
             mineshaft_entities =
                 self.place_mineshafts(x, z, min_y, height_blocks, &mut raw_blocks, &floors, biomes);
         }
-        let terrain_only = exact_ores.then(|| raw_blocks[..active_sections * 4096].to_vec());
+        let terrain_only =
+            exact_ores.then(|| Arc::<[u16]>::from(&raw_blocks[..active_sections * 4096]));
         // `OCEAN_FLOOR_WG`/`WORLD_SURFACE_WG` are frozen before the `FEATURES` status writes
         // anything (`ChunkStatus.FEATURES` only tracks `FINAL_HEIGHTMAPS`), so feature heightmap
         // modifiers must read the terrain heights, never pieces or previous features.
@@ -3921,7 +3922,13 @@ impl ChunkGenerator for RustGenerator {
             {
                 seen.insert(
                     (x, z),
-                    self.terrain_from(blocks_snap.clone(), *floors, *floors, min_y, biomes.clone()),
+                    self.terrain_from(
+                        Arc::clone(blocks_snap),
+                        *floors,
+                        *floors,
+                        min_y,
+                        biomes.clone(),
+                    ),
                 );
             }
             OreHost {
