@@ -1,8 +1,8 @@
-# Worldgen snapshot-sharing experiment (unreleased)
+# Worldgen snapshot-sharing experiment
 
-This is a development measurement on branch `perf/tracker-hotpath`, not a release benchmark.
-No release or tag was created. The host load was not sampled, so treat small timing differences as
-noise.
+This was a development measurement on branch `perf/tracker-hotpath`; the change shipped in the
+1.2.2 release tree (PR #30). It is not a release benchmark and the host load was not sampled, so
+treat small timing differences as noise.
 
 ## Change
 

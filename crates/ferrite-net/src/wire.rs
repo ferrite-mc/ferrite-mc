@@ -93,6 +93,22 @@ pub(crate) trait BatchWriter {
         }
     }
 
+    /// Attempts a non-blocking vectored write of `slices`.
+    /// Returns `Ok(None)` when all slices are written, or `Ok(Some((index, offset)))`
+    /// where the socket would block.
+    fn try_write_vectored_slices(
+        &mut self,
+        _slices: &[&[u8]],
+    ) -> std::io::Result<Option<(usize, usize)>> {
+        Ok(Some((0, 0)))
+    }
+
+    /// Attempts a non-blocking write of pre-encrypted/plaintext `batch`,
+    /// returning the number of leading bytes written.
+    fn try_write_raw_batch(&mut self, _batch: &[u8]) -> std::io::Result<usize> {
+        Ok(0)
+    }
+
     fn has_cipher(&self) -> bool {
         false
     }
@@ -127,6 +143,17 @@ impl BatchWriter for WireWriter {
         slices: &'a [&'a [u8]],
     ) -> impl std::future::Future<Output = std::io::Result<()>> + 'a {
         WireWriter::write_vectored_slices(self, slices)
+    }
+
+    fn try_write_vectored_slices(
+        &mut self,
+        slices: &[&[u8]],
+    ) -> std::io::Result<Option<(usize, usize)>> {
+        WireWriter::try_write_vectored_slices(self, slices)
+    }
+
+    fn try_write_raw_batch(&mut self, batch: &[u8]) -> std::io::Result<usize> {
+        WireWriter::try_write_raw_batch(self, batch)
     }
 
     fn has_cipher(&self) -> bool {
@@ -193,6 +220,72 @@ impl WireWriter {
             cipher.encrypt(batch);
         }
         self.write_raw_batch(batch).await
+    }
+
+    /// Non-blocking vectored write fast-path for unencrypted pre-framed slices.
+    pub fn try_write_vectored_slices(
+        &mut self,
+        slices: &[&[u8]],
+    ) -> std::io::Result<Option<(usize, usize)>> {
+        debug_assert!(self.cipher.is_none());
+        let mut index = 0usize;
+        let mut offset = 0usize;
+        while index < slices.len() {
+            let mut io_slices = [std::io::IoSlice::new(&[]); 64];
+            let mut count = 0usize;
+            while index + count < slices.len() && count < io_slices.len() {
+                let slice = if count == 0 {
+                    &slices[index][offset..]
+                } else {
+                    slices[index + count]
+                };
+                io_slices[count] = std::io::IoSlice::new(slice);
+                count += 1;
+            }
+            match self.stream.try_write_vectored(&io_slices[..count]) {
+                Ok(0) => {
+                    return Err(std::io::Error::new(
+                        std::io::ErrorKind::WriteZero,
+                        "try_write_vectored wrote 0 bytes",
+                    ));
+                }
+                Ok(written) => {
+                    let mut remaining = written;
+                    while remaining > 0 && index < slices.len() {
+                        let available = slices[index].len() - offset;
+                        if remaining >= available {
+                            remaining -= available;
+                            index += 1;
+                            offset = 0;
+                        } else {
+                            offset += remaining;
+                            remaining = 0;
+                        }
+                    }
+                }
+                Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => {
+                    return Ok(Some((index, offset)));
+                }
+                Err(err) => return Err(err),
+            }
+        }
+        Ok(None)
+    }
+
+    /// Non-blocking write fast-path for an already-encrypted (or plaintext) batch.
+    pub fn try_write_raw_batch(&mut self, batch: &[u8]) -> std::io::Result<usize> {
+        if batch.is_empty() {
+            return Ok(0);
+        }
+        match self.stream.try_write(batch) {
+            Ok(0) => Err(std::io::Error::new(
+                std::io::ErrorKind::WriteZero,
+                "try_write wrote 0 bytes",
+            )),
+            Ok(n) => Ok(n),
+            Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => Ok(0),
+            Err(err) => Err(err),
+        }
     }
 
     /// Write an already-encrypted (or plaintext) batch to the socket.

@@ -288,6 +288,7 @@ struct TickInput {
     /// tracking range of every other player, a static observer can receive this run as one
     /// message instead of walking every target and copying each frame into its own buffer.
     all_moves: Vec<u8>,
+    all_moves_arc: Option<Arc<[u8]>>,
     /// Every pair of players is in the same world and within the 48-block tracking radius.
     all_pairs_in_range: bool,
 }
@@ -563,8 +564,8 @@ fn run_tracking_chunk(
             && has_framed
             && seen.count + 1 == n_players
         {
-            if !input.all_moves.is_empty() {
-                let _ = observer_outbound.send(Outbound::FramedBytes(input.all_moves.clone()));
+            if let Some(shared) = &input.all_moves_arc {
+                let _ = observer_outbound.send(Outbound::SharedFramedBytes(Arc::clone(shared)));
             }
             continue;
         }
@@ -1677,6 +1678,7 @@ impl GlobalRegion {
                 }
             }
             input.all_moves.clear();
+            input.all_moves_arc = None;
             if input.all_pairs_in_range {
                 let TickInput {
                     framed_moves_buf,
@@ -1689,6 +1691,9 @@ impl GlobalRegion {
                         let start = start as usize;
                         all_moves.extend_from_slice(&framed_moves_buf[start..start + len as usize]);
                     }
+                }
+                if !all_moves.is_empty() {
+                    input.all_moves_arc = Some(Arc::from(all_moves.as_slice()));
                 }
             }
         }
@@ -2123,7 +2128,12 @@ mod tests {
         assert!(g.tick_input.all_pairs_in_range);
         assert!(!g.tick_input.all_moves.is_empty());
         let framed = std::iter::from_fn(|| ar.try_recv())
-            .filter(|msg| matches!(msg, Outbound::FramedBytes(_)))
+            .filter(|msg| {
+                matches!(
+                    msg,
+                    Outbound::FramedBytes(_) | Outbound::SharedFramedBytes(_)
+                )
+            })
             .count();
         assert_eq!(
             framed, 1,

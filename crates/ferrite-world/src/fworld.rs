@@ -20,7 +20,7 @@
 //! zero-recompression incremental flushes, and cold compressed storage in RAM.
 
 use std::collections::HashMap;
-use std::io::{Read, Write};
+use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::Path;
 
 use xxhash_rust::xxh32::xxh32;
@@ -30,6 +30,10 @@ const VERSION_V2: u16 = 2;
 const VERSION_V3: u16 = 3;
 /// [PATCH NOTE] `.fworld` v4 widens `total_raw_len` from `u32` (4 GiB cap) to `u64` (32-byte header).
 const VERSION_V4: u16 = 4;
+const VERSION_V5: u16 = 5;
+const TOC_MAGIC_V5: &[u8; 4] = b"FTOC";
+const TOC_ENTRY_LEN_V5: usize = 24;
+const FOOTER_TRAILER_LEN_V5: usize = 16;
 const HEADER_LEN_V2: usize = 16;
 const HEADER_LEN_V3: usize = 28;
 const HEADER_LEN_V4: usize = 32;
@@ -244,7 +248,7 @@ impl FworldColdStore {
                         MAX_FWORLD_FILE_UNCOMPRESSED_BYTES,
                     );
                 }
-            } else if version == VERSION_V4 {
+            } else if version == VERSION_V4 || version == VERSION_V5 {
                 let file_compression = BlobCompression::from_u8(hdr[6])?;
                 if file_compression == target_compression {
                     let mut tail = [0u8; HEADER_LEN_V4 - HEADER_LEN_V3];
@@ -556,6 +560,78 @@ impl FworldColdStore {
         Ok(())
     }
 
+    /// Encodes this store in `FWRD` v5 format (v4 stream + O(1) random-access Footer TOC).
+    pub fn encode_into_writer_v5(&self, writer: &mut impl std::io::Write) -> Result<(), BlobError> {
+        let mut entries: Vec<(&(i32, i32), &CompressedChunkRecord)> = self.chunks.iter().collect();
+        entries.sort_by_key(|&(&(x, z), _)| (z, x));
+        let mut total_raw = 0u64;
+        for (_, rec) in &entries {
+            total_raw = total_raw.saturating_add(u64::from(rec.raw_len));
+        }
+        let mut hdr = [0u8; HEADER_LEN_V4];
+        hdr[0..4].copy_from_slice(MAGIC);
+        hdr[4..6].copy_from_slice(&VERSION_V5.to_be_bytes());
+        hdr[6] = self.compression as u8;
+        hdr[7] = FLAG_CHECKSUM_XXH32;
+        hdr[8..12].copy_from_slice(&self.spawn[0].to_be_bytes());
+        hdr[12..16].copy_from_slice(&self.spawn[1].to_be_bytes());
+        hdr[16..20].copy_from_slice(&self.spawn[2].to_be_bytes());
+        hdr[20..24].copy_from_slice(&(entries.len() as u32).to_be_bytes());
+        hdr[24..32].copy_from_slice(&total_raw.to_be_bytes());
+        writer.write_all(&hdr)?;
+
+        let mut offset = HEADER_LEN_V4 as u64;
+        let mut toc = Vec::with_capacity(entries.len() * TOC_ENTRY_LEN_V5 + FOOTER_TRAILER_LEN_V5);
+        for (&(x, z), rec) in entries {
+            let mut rec_hdr = [0u8; RECORD_HEADER_LEN_V3];
+            rec_hdr[0..4].copy_from_slice(&x.to_be_bytes());
+            rec_hdr[4..8].copy_from_slice(&z.to_be_bytes());
+            rec_hdr[8..12].copy_from_slice(&rec.raw_len.to_be_bytes());
+            rec_hdr[12..16].copy_from_slice(&(rec.stored.len() as u32).to_be_bytes());
+            rec_hdr[16..20].copy_from_slice(&rec.checksum.to_be_bytes());
+            writer.write_all(&rec_hdr)?;
+            writer.write_all(&rec.stored)?;
+
+            toc.extend_from_slice(&x.to_be_bytes());
+            toc.extend_from_slice(&z.to_be_bytes());
+            toc.extend_from_slice(&offset.to_be_bytes());
+            toc.extend_from_slice(&rec.raw_len.to_be_bytes());
+            toc.extend_from_slice(&(rec.stored.len() as u32).to_be_bytes());
+            offset = offset
+                .saturating_add(RECORD_HEADER_LEN_V3 as u64)
+                .saturating_add(rec.stored.len() as u64);
+        }
+        toc.extend_from_slice(&offset.to_be_bytes());
+        toc.extend_from_slice(TOC_MAGIC_V5);
+        toc.extend_from_slice(&VERSION_V5.to_be_bytes());
+        toc.extend_from_slice(&0u16.to_be_bytes());
+        writer.write_all(&toc)?;
+        Ok(())
+    }
+
+    /// Atomically writes `FWRD` v5 with O(1) random-access Footer TOC.
+    pub fn write_file_atomic_v5(&self, path: impl AsRef<Path>) -> Result<(), BlobError> {
+        let path = path.as_ref();
+        if let Some(parent) = path.parent()
+            && !parent.as_os_str().is_empty()
+        {
+            std::fs::create_dir_all(parent)?;
+        }
+        let tmp = path.with_extension("fworld.tmp");
+        {
+            let file = std::fs::File::create(&tmp)?;
+            let mut writer = std::io::BufWriter::with_capacity(256 * 1024, file);
+            self.encode_into_writer_v5(&mut writer)?;
+            writer.flush()?;
+            writer
+                .into_inner()
+                .map_err(|e| e.into_error())?
+                .sync_all()?;
+        }
+        replace_file(&tmp, path)?;
+        Ok(())
+    }
+
     /// Atomically writes `FWRD` v4 (`u64` total size) with `BufWriter` streaming + `sync_all()`.
     pub fn write_file_atomic_v4(&self, path: impl AsRef<Path>) -> Result<(), BlobError> {
         let path = path.as_ref();
@@ -717,7 +793,7 @@ impl Fworld {
         }
         let version = u16::from_be_bytes([data[4], data[5]]);
         match version {
-            VERSION_V4 => decode_v3_or_v4(data, HEADER_LEN_V4, max_uncompressed_bytes),
+            VERSION_V5 | VERSION_V4 => decode_v3_or_v4(data, HEADER_LEN_V4, max_uncompressed_bytes),
             VERSION_V3 => decode_v3_or_v4(data, HEADER_LEN_V3, max_uncompressed_bytes),
             VERSION_V2 => decode_v2(data, max_uncompressed_bytes),
             other => Err(BlobError::UnsupportedVersion(other)),
@@ -745,6 +821,133 @@ impl Fworld {
         std::fs::write(&tmp, encoded)?;
         replace_file(&tmp, path)?;
         Ok(())
+    }
+}
+
+/// Random-access on-demand reader for `.fworld` v5 files.
+///
+/// Reads only the 32-byte header and the footer TOC on open, avoiding loading and
+/// decompressing the entire world into RAM at startup.
+pub struct FworldIndexV5 {
+    file: std::fs::File,
+    pub spawn: [i32; 3],
+    pub compression: BlobCompression,
+    pub total_raw_len: u64,
+    entries: HashMap<(i32, i32), TocEntryV5>,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct TocEntryV5 {
+    offset: u64,
+    raw_len: u32,
+    stored_len: u32,
+}
+
+impl FworldIndexV5 {
+    pub fn open(path: impl AsRef<Path>) -> Result<Self, BlobError> {
+        let mut file = std::fs::File::open(path.as_ref())?;
+        let mut hdr = [0u8; HEADER_LEN_V4];
+        file.read_exact(&mut hdr)?;
+        if &hdr[0..4] != MAGIC {
+            return Err(BlobError::BadMagic);
+        }
+        let version = u16::from_be_bytes([hdr[4], hdr[5]]);
+        if version != VERSION_V5 {
+            return Err(BlobError::UnsupportedVersion(version));
+        }
+        let compression = BlobCompression::from_u8(hdr[6])?;
+        let spawn = [
+            i32::from_be_bytes(hdr[8..12].try_into().unwrap()),
+            i32::from_be_bytes(hdr[12..16].try_into().unwrap()),
+            i32::from_be_bytes(hdr[16..20].try_into().unwrap()),
+        ];
+        let count = u32::from_be_bytes(hdr[20..24].try_into().unwrap()) as usize;
+        let total_raw_len = u64::from_be_bytes(hdr[24..32].try_into().unwrap());
+        if total_raw_len > MAX_FWORLD_FILE_UNCOMPRESSED_BYTES as u64 {
+            return Err(BlobError::PayloadTooLarge {
+                max: MAX_FWORLD_FILE_UNCOMPRESSED_BYTES,
+            });
+        }
+
+        let file_len = file.seek(SeekFrom::End(0))?;
+        let expected_trailer_start = file_len
+            .checked_sub(FOOTER_TRAILER_LEN_V5 as u64)
+            .ok_or(BlobError::Truncated)?;
+        file.seek(SeekFrom::Start(expected_trailer_start))?;
+        let mut trailer = [0u8; FOOTER_TRAILER_LEN_V5];
+        file.read_exact(&mut trailer)?;
+        if &trailer[8..12] != TOC_MAGIC_V5
+            || u16::from_be_bytes([trailer[12], trailer[13]]) != VERSION_V5
+        {
+            return Err(BlobError::Truncated);
+        }
+        let toc_offset = u64::from_be_bytes(trailer[0..8].try_into().unwrap());
+        let expected_toc_bytes = count
+            .checked_mul(TOC_ENTRY_LEN_V5)
+            .ok_or(BlobError::Truncated)? as u64;
+        if toc_offset + expected_toc_bytes != expected_trailer_start {
+            return Err(BlobError::Truncated);
+        }
+
+        file.seek(SeekFrom::Start(toc_offset))?;
+        let mut toc_buf = vec![0u8; expected_toc_bytes as usize];
+        file.read_exact(&mut toc_buf)?;
+        let mut entries = HashMap::with_capacity(count);
+        for chunk in toc_buf.as_chunks::<TOC_ENTRY_LEN_V5>().0 {
+            let x = i32::from_be_bytes(chunk[0..4].try_into().unwrap());
+            let z = i32::from_be_bytes(chunk[4..8].try_into().unwrap());
+            let offset = u64::from_be_bytes(chunk[8..16].try_into().unwrap());
+            let raw_len = u32::from_be_bytes(chunk[16..20].try_into().unwrap());
+            let stored_len = u32::from_be_bytes(chunk[20..24].try_into().unwrap());
+            entries.insert(
+                (x, z),
+                TocEntryV5 {
+                    offset,
+                    raw_len,
+                    stored_len,
+                },
+            );
+        }
+
+        Ok(Self {
+            file,
+            spawn,
+            compression,
+            total_raw_len,
+            entries,
+        })
+    }
+
+    pub fn chunk_count(&self) -> usize {
+        self.entries.len()
+    }
+
+    pub fn contains_chunk(&self, x: i32, z: i32) -> bool {
+        self.entries.contains_key(&(x, z))
+    }
+
+    pub fn read_chunk(&mut self, x: i32, z: i32) -> Result<Option<Vec<u8>>, BlobError> {
+        let Some(&entry) = self.entries.get(&(x, z)) else {
+            return Ok(None);
+        };
+        if entry.raw_len as usize > MAX_FWORLD_UNCOMPRESSED_BYTES {
+            return Err(BlobError::PayloadTooLarge {
+                max: MAX_FWORLD_UNCOMPRESSED_BYTES,
+            });
+        }
+        self.file.seek(SeekFrom::Start(entry.offset))?;
+        let mut rec_hdr = [0u8; RECORD_HEADER_LEN_V3];
+        self.file.read_exact(&mut rec_hdr)?;
+        let checksum = u32::from_be_bytes(rec_hdr[16..20].try_into().unwrap());
+        let mut stored = vec![0u8; entry.stored_len as usize];
+        self.file.read_exact(&mut stored)?;
+        let rec = CompressedChunkRecord {
+            raw_len: entry.raw_len,
+            checksum,
+            stored,
+        };
+        rec.decompress(self.compression, MAX_FWORLD_UNCOMPRESSED_BYTES)
+            .map(Some)
     }
 }
 
@@ -1203,6 +1406,27 @@ mod tests {
             assert_eq!(decoded.spawn, world.spawn);
             assert_eq!(decoded.chunks, world.chunks);
         }
+    }
+
+    #[test]
+    fn v5_footer_toc_reader_roundtrips_chunks() {
+        let path =
+            std::env::temp_dir().join(format!("ferrite_fworld_v5_{}.fworld", std::process::id()));
+        let mut cold = FworldColdStore::new([3, 64, -5], BlobCompression::Lz4);
+        cold.insert_raw(0, 0, &[7u8; 1024]).unwrap();
+        cold.insert_raw(-2, 3, &[9u8; 2048]).unwrap();
+        cold.write_file_atomic_v5(&path).unwrap();
+
+        let mut index = FworldIndexV5::open(&path).unwrap();
+        assert_eq!(index.spawn, [3, 64, -5]);
+        assert_eq!(index.chunk_count(), 2);
+        assert!(index.contains_chunk(0, 0));
+        assert!(index.contains_chunk(-2, 3));
+        assert!(!index.contains_chunk(1, 1));
+        assert_eq!(index.read_chunk(0, 0).unwrap().unwrap(), vec![7u8; 1024]);
+        assert_eq!(index.read_chunk(-2, 3).unwrap().unwrap(), vec![9u8; 2048]);
+        assert!(index.read_chunk(1, 1).unwrap().is_none());
+        let _ = std::fs::remove_file(&path);
     }
 
     #[test]

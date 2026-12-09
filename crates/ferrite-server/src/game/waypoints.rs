@@ -7,7 +7,7 @@ use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
-use super::fx::FxMap;
+use super::fx::{FxMap, FxSet};
 use ferrite_protocol::packets::play::{TrackedWaypoint, WaypointData};
 use ferrite_protocol::{Encode, Packet, VarInt};
 use uuid::Uuid;
@@ -25,8 +25,16 @@ struct Sent {
     data: WaypointData,
     style: Cow<'static, str>,
     color: Option<u32>,
-    /// Locator generation that last touched this pair; stale entries are removed after a sync.
-    epoch: u64,
+}
+
+struct ReceiverInfo {
+    uuid: Uuid,
+    pos: [f64; 3],
+    dimension: super::Dimension,
+    view: i32,
+    home: [i32; 2],
+    spectator: bool,
+    receive_range: f64,
 }
 
 impl PartialEq for Sent {
@@ -78,7 +86,7 @@ impl Source {
 }
 
 pub struct Locator {
-    sent: [FxMap<(Uuid, Uuid), Sent>; LOCATOR_SHARDS],
+    sent: [FxMap<Uuid, FxMap<Uuid, Sent>>; LOCATOR_SHARDS],
     /// `(waypoint_transmit_range, waypoint_receive_range)` per player; a player missing here has
     /// no limit.
     pub ranges: HashMap<Uuid, (f64, f64)>,
@@ -86,7 +94,9 @@ pub struct Locator {
     /// next sync send the removal packet for everything already tracked.
     pub disabled: bool,
     sources_buf: Vec<Source>,
-    epoch: u64,
+    receivers_buf: [Vec<ReceiverInfo>; LOCATOR_SHARDS],
+    active_sources: FxSet<Uuid>,
+    dead_sources_buf: Vec<Uuid>,
 }
 
 /// Players the locator bar hides: wearing a carved pumpkin or a mob head, sneaking (vanilla's
@@ -214,6 +224,7 @@ fn azimuth(receiver: [f64; 3], source: [f64; 3]) -> f32 {
     f64::atan2(dx, -dz) as f32
 }
 
+#[allow(dead_code)]
 fn desired(
     receiver: &OnlinePlayer,
     receiver_home: [i32; 2],
@@ -291,7 +302,9 @@ impl Default for Locator {
             ranges: HashMap::new(),
             disabled: false,
             sources_buf: Vec::new(),
-            epoch: 0,
+            receivers_buf: std::array::from_fn(|_| Vec::new()),
+            active_sources: FxSet::default(),
+            dead_sources_buf: Vec::new(),
         }
     }
 }
@@ -305,8 +318,6 @@ impl Locator {
         spectators: &std::collections::BTreeSet<Uuid>,
         extra: &[Extra],
     ) -> Vec<(Uuid, Arc<[u8]>)> {
-        // Every transmitter: the players that are not spectators, then the non-player ones.
-        // The fourth field is the transmit range, `None` for no limit.
         self.sources_buf.clear();
         if !self.disabled {
             self.sources_buf.extend(
@@ -329,108 +340,161 @@ impl Locator {
                     ),
             );
         }
-        self.epoch = self.epoch.wrapping_add(1);
-        let epoch = self.epoch;
-        let sources: &[Source] = &self.sources_buf;
-        let ranges = &self.ranges;
-        // At 512+ the packet bursts already saturate the writers, so pay the pair scan on the
-        // locator thread instead of spawning scoped workers (whose stacks and arenas cost more
-        // than the parallel scan saves).
-        if online.len() >= 512 {
-            let mut out = Vec::new();
-            for (shard_index, shard) in self.sent.iter_mut().enumerate() {
-                out.extend(sync_shard(
-                    shard,
-                    shard_index,
-                    online,
-                    sources,
-                    spectators,
-                    ranges,
-                    epoch,
-                ));
+
+        // Detect sources that disappeared since last tick so steady ticks skip cleanup scans.
+        self.dead_sources_buf.clear();
+        if !self.active_sources.is_empty() {
+            let mut present: FxSet<Uuid> = FxSet::default();
+            present.reserve(self.sources_buf.len());
+            for s in &self.sources_buf {
+                present.insert(s.uuid);
             }
-            return out;
+            for &prev_sid in &self.active_sources {
+                if !present.contains(&prev_sid) {
+                    self.dead_sources_buf.push(prev_sid);
+                }
+            }
+            self.active_sources = present;
+        } else if !self.sources_buf.is_empty() {
+            self.active_sources.reserve(self.sources_buf.len());
+            for s in &self.sources_buf {
+                self.active_sources.insert(s.uuid);
+            }
         }
-        let sent = &mut self.sent;
-        std::thread::scope(|scope| {
-            let mut handles = Vec::with_capacity(LOCATOR_SHARDS);
-            for (shard_index, shard) in sent.iter_mut().enumerate() {
-                let worker = std::thread::Builder::new()
-                    .name("ferrite-locator".into())
-                    .stack_size(128 * 1024)
-                    .spawn_scoped(scope, move || {
-                        sync_shard(
-                            shard,
-                            shard_index,
-                            online,
-                            sources,
-                            spectators,
-                            ranges,
-                            epoch,
-                        )
-                    })
-                    .expect("spawning a locator shard");
-                handles.push(worker);
-            }
-            let mut out = Vec::new();
-            for handle in handles {
-                out.extend(handle.join().expect("locator sync worker panicked"));
-            }
-            out
-        })
+
+        for buf in &mut self.receivers_buf {
+            buf.clear();
+        }
+        for (rid, receiver) in online {
+            let shard = shard_of(*rid);
+            self.receivers_buf[shard].push(ReceiverInfo {
+                uuid: *rid,
+                pos: receiver.pos,
+                dimension: receiver.dimension,
+                view: receiver.view,
+                home: [
+                    (receiver.pos[0].floor() as i32) >> 4,
+                    (receiver.pos[2].floor() as i32) >> 4,
+                ],
+                spectator: spectators.contains(rid),
+                receive_range: self
+                    .ranges
+                    .get(rid)
+                    .map_or(f64::INFINITY, |(_, receive)| *receive),
+            });
+        }
+
+        let sources: &[Source] = &self.sources_buf;
+        let dead_sources: &[Uuid] = &self.dead_sources_buf;
+        let mut out = Vec::new();
+        for (shard_index, shard) in self.sent.iter_mut().enumerate() {
+            sync_shard(
+                shard,
+                &self.receivers_buf[shard_index],
+                online,
+                sources,
+                dead_sources,
+                &mut out,
+            );
+        }
+        out
     }
 }
 
-#[allow(clippy::too_many_arguments)]
+#[inline]
+fn desired_info(receiver: &ReceiverInfo, source: &Source, range: f64) -> Option<WaypointData> {
+    if receiver.dimension != source.dimension {
+        return None;
+    }
+    let dx = receiver.pos[0] - source.pos[0];
+    let dy = receiver.pos[1] - source.pos[1];
+    let dz = receiver.pos[2] - source.pos[2];
+    let dist_sq = dx * dx + dy * dy + dz * dz;
+    // `doesSourceIgnoreReceiver`: ignored once the distance reaches the range.
+    if dist_sq >= range * range {
+        return None;
+    }
+    if dist_sq > FAR * FAR {
+        return Some(WaypointData::Azimuth(azimuth(receiver.pos, source.pos)));
+    }
+    let d_cx = (source.chunk[0] - receiver.home[0]).abs();
+    let d_cz = (source.chunk[1] - receiver.home[1]).abs();
+    if d_cx.max(d_cz) <= receiver.view {
+        Some(WaypointData::Position(source.block))
+    } else {
+        Some(WaypointData::Chunk(source.chunk))
+    }
+}
+
 fn sync_shard(
-    sent: &mut FxMap<(Uuid, Uuid), Sent>,
-    shard: usize,
+    shard: &mut FxMap<Uuid, FxMap<Uuid, Sent>>,
+    receivers: &[ReceiverInfo],
     online: &HashMap<Uuid, OnlinePlayer>,
     sources: &[Source],
-    spectators: &std::collections::BTreeSet<Uuid>,
-    ranges: &HashMap<Uuid, (f64, f64)>,
-    epoch: u64,
-) -> Vec<(Uuid, Arc<[u8]>)> {
-    let mut out = Vec::new();
-    for (rid, receiver) in online {
-        if shard_of(*rid) != shard {
-            continue;
+    dead_sources: &[Uuid],
+    out: &mut Vec<(Uuid, Arc<[u8]>)>,
+) {
+    // Drop offline receivers in O(receivers), not O(players^2).
+    if shard.len() > receivers.len() {
+        shard.retain(|rid, _| online.contains_key(rid));
+    }
+
+    for receiver in receivers {
+        let rid = receiver.uuid;
+        let rec_map = shard.entry(rid).or_default();
+
+        for &dead_sid in dead_sources {
+            if rec_map.remove(&dead_sid).is_some() {
+                out.push((
+                    rid,
+                    frame_with(&TrackedWaypoint {
+                        operation: VarInt(1),
+                        uuid: dead_sid,
+                        style: DEFAULT_STYLE.to_owned(),
+                        color: None,
+                        data: WaypointData::Empty,
+                    }),
+                ));
+            }
         }
-        let receiver_home = [
-            (receiver.pos[0].floor() as i32) >> 4,
-            (receiver.pos[2].floor() as i32) >> 4,
-        ];
-        // Per receiver, not per pair: this loop is O(players²).
-        let receiver_spectator = spectators.contains(rid);
-        let receive_range = ranges
-            .get(rid)
-            .map_or(f64::INFINITY, |(_, receive)| *receive);
+
         for source in sources {
-            if *rid == source.uuid {
+            if rid == source.uuid {
                 continue;
             }
-            // `WaypointTransmitter.doesSourceIgnoreReceiver`: a spectator receiver is never
-            // ignored, whatever the ranges say.
-            let range = if receiver_spectator {
+            let range = if receiver.spectator {
                 f64::INFINITY
             } else {
-                source.transmit.unwrap_or(f64::INFINITY).min(receive_range)
+                source
+                    .transmit
+                    .unwrap_or(f64::INFINITY)
+                    .min(receiver.receive_range)
             };
-            let Some(data) = desired(receiver, receiver_home, source, range) else {
+            let Some(data) = desired_info(receiver, source, range) else {
+                if rec_map.remove(&source.uuid).is_some() {
+                    out.push((
+                        rid,
+                        frame_with(&TrackedWaypoint {
+                            operation: VarInt(1),
+                            uuid: source.uuid,
+                            style: DEFAULT_STYLE.to_owned(),
+                            color: None,
+                            data: WaypointData::Empty,
+                        }),
+                    ));
+                }
                 continue;
             };
-            let mut unchanged = false;
-            // One lookup per pair: an unchanged entry only needs its epoch refreshed.
-            let op = match sent.get_mut(&(*rid, source.uuid)) {
+
+            let op = match rec_map.get(&source.uuid) {
                 None => 0,
                 Some(old)
                     if old.data == data
                         && old.style == source.style
                         && old.color == source.color =>
                 {
-                    old.epoch = epoch;
-                    unchanged = true;
-                    0
+                    // Unchanged: zero memory writes to `Sent`, preserving L1 cache lines.
+                    continue;
                 }
                 Some(old) => match (&old.data, &data) {
                     (WaypointData::Azimuth(a), WaypointData::Azimuth(b))
@@ -438,14 +502,12 @@ fn sync_shard(
                             && old.style == source.style
                             && old.color == source.color =>
                     {
-                        old.epoch = epoch;
-                        unchanged = true;
-                        0
+                        continue;
                     }
                     (a, b) if std::mem::discriminant(a) == std::mem::discriminant(b) => 2,
                     _ => {
                         out.push((
-                            *rid,
+                            rid,
                             frame_with(&TrackedWaypoint {
                                 operation: VarInt(1),
                                 uuid: source.uuid,
@@ -458,11 +520,8 @@ fn sync_shard(
                     }
                 },
             };
-            if unchanged {
-                continue;
-            }
             out.push((
-                *rid,
+                rid,
                 frame_with(&TrackedWaypoint {
                     operation: VarInt(op),
                     uuid: source.uuid,
@@ -471,36 +530,16 @@ fn sync_shard(
                     data: data.clone(),
                 }),
             ));
-            sent.insert(
-                (*rid, source.uuid),
+            rec_map.insert(
+                source.uuid,
                 Sent {
                     data,
                     style: source.style.clone(),
                     color: source.color,
-                    epoch,
                 },
             );
         }
     }
-    sent.retain(|(rid, sid), sent| {
-        if sent.epoch == epoch {
-            return true;
-        }
-        if online.contains_key(rid) {
-            out.push((
-                *rid,
-                frame_with(&TrackedWaypoint {
-                    operation: VarInt(1),
-                    uuid: *sid,
-                    style: DEFAULT_STYLE.to_owned(),
-                    color: None,
-                    data: WaypointData::Empty,
-                }),
-            ));
-        }
-        false
-    });
-    out
 }
 #[cfg(test)]
 mod tests {

@@ -1,6 +1,7 @@
 //! Chunk storage primitives.
 
 pub mod section_intern;
+use std::sync::Arc;
 pub mod simd_heightmap;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -50,7 +51,7 @@ pub struct PalettedContainer {
     bits: u8,
     palette: Vec<u32>,
     counts: Vec<(u32, u16)>,
-    data: Vec<u64>,
+    data: Arc<Vec<u64>>,
 }
 #[cfg(all(target_arch = "x86_64", target_endian = "little"))]
 #[target_feature(enable = "avx2")]
@@ -132,7 +133,7 @@ impl PalettedContainer {
             bits: 0,
             palette: vec![value],
             counts: vec![(value, kind.len() as u16)],
-            data: Vec::new(),
+            data: section_intern::empty_words_vec(),
         })
     }
     pub const fn bits_per_entry(&self) -> u8 {
@@ -160,7 +161,7 @@ impl PalettedContainer {
             bits,
             palette,
             counts,
-            data,
+            data: section_intern::intern_section_vec(data),
         }
     }
     /// Constructs a [`PalettedContainer`] directly from a dense slice of `u16` states,
@@ -320,7 +321,7 @@ impl PalettedContainer {
             bits,
             palette,
             counts,
-            data,
+            data: section_intern::intern_section_vec(data),
         })
     }
 
@@ -416,7 +417,7 @@ impl PalettedContainer {
             bits,
             palette,
             counts,
-            data,
+            data: section_intern::intern_section_vec(data),
         })
     }
     /// Frequencies already accumulated when the container was decoded or changed.
@@ -484,7 +485,7 @@ impl PalettedContainer {
             self.palette.clear();
             self.palette.push(value);
             self.bits = 0;
-            self.data.clear();
+            self.data = section_intern::empty_words_vec();
         } else if self.bits == self.global_bits {
             if remove_old || new_value {
                 self.palette.clear();
@@ -496,8 +497,9 @@ impl PalettedContainer {
             self.bits = self.kind.min_bits();
             self.palette.push(value);
             let per = 64 / usize::from(self.bits);
-            self.data.resize(self.kind.len().div_ceil(per), 0);
-            self.data.fill(0);
+            let data_mut = Arc::make_mut(&mut self.data);
+            data_mut.resize(self.kind.len().div_ceil(per), 0);
+            data_mut.fill(0);
             self.write(index, 1);
         } else {
             let slot = self
@@ -570,12 +572,13 @@ impl PalettedContainer {
             }
         };
         if self.bits == 0 {
-            self.data.clear();
+            self.data = section_intern::empty_words_vec();
             return;
         }
         let bpe = usize::from(self.bits);
         let per = 64 / bpe;
-        self.data.resize(self.kind.len().div_ceil(per), 0);
+        let data_mut = Arc::make_mut(&mut self.data);
+        data_mut.resize(self.kind.len().div_ceil(per), 0);
         let direct = self.bits == self.global_bits;
         let small_palette = self.palette.len() <= 16;
         let mut word_idx = 0usize;
@@ -602,18 +605,23 @@ impl PalettedContainer {
             word |= raw << (lane * bpe);
             lane += 1;
             if lane == per {
-                self.data[word_idx] = word;
+                data_mut[word_idx] = word;
                 word_idx += 1;
                 word = 0;
                 lane = 0;
             }
         }
         if lane > 0 {
-            self.data[word_idx] = word;
+            data_mut[word_idx] = word;
         }
     }
     fn write(&mut self, index: usize, value: u32) {
-        lane_write(self.bits, &mut self.data, index, value);
+        lane_write(
+            self.bits,
+            Arc::make_mut(&mut self.data).as_mut_slice(),
+            index,
+            value,
+        );
     }
 }
 
@@ -741,7 +749,7 @@ pub use network::{
 };
 mod fworld;
 pub use fworld::{
-    BlobCompression, BlobError, CompressedChunkRecord, Fworld, FworldColdStore,
+    BlobCompression, BlobError, CompressedChunkRecord, Fworld, FworldColdStore, FworldIndexV5,
     MAX_FWORLD_FILE_UNCOMPRESSED_BYTES, MAX_FWORLD_UNCOMPRESSED_BYTES,
 };
 mod region;

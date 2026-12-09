@@ -4244,7 +4244,25 @@ async fn run(
                                  )
                              };
                              let had_extra = !extra.is_empty();
-                             locator.submit((online.clone(), styles, spectators, ranges, extra, locator_disabled));
+                             let locator_online: HashMap<Uuid, commands::OnlinePlayer> = online
+                                  .iter()
+                                  .map(|(&uuid, p)| {
+                                      (
+                                          uuid,
+                                          commands::OnlinePlayer {
+                                              name: String::new(),
+                                              entity: p.entity,
+                                              outbound: p.outbound.clone(),
+                                              pos: p.pos,
+                                              yaw: p.yaw,
+                                              pitch: p.pitch,
+                                              dimension: p.dimension,
+                                              view: p.view,
+                                          },
+                                      )
+                                  })
+                                  .collect();
+                              locator.submit((locator_online, styles, spectators, ranges, extra, locator_disabled));
                              last_locator_state = Some((online_spatial_rev, wp_rev, hidden, had_extra, locator_disabled));
                          }
                      }

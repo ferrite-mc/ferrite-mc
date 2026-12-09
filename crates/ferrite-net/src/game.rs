@@ -199,6 +199,8 @@ pub enum Outbound {
     /// Eliminates per-frame `Arc<SharedFrame>` atomic refcount contention across worker threads
     /// during crowded fan-out and lets the writer flush the entire batch in one slice copy.
     FramedBytes(Vec<u8>),
+    /// Zero-copy shared pre-framed wire bytes for crowded broadcast fan-out.
+    SharedFramedBytes(Arc<[u8]>),
     Disconnect(String),
 }
 impl Outbound {
@@ -210,7 +212,7 @@ impl Outbound {
             Self::Batch(_) => None,
             Self::SharedFrame(shared) => Some(&shared.raw),
             Self::SharedBatch(_) => None,
-            Self::FramedBytes(_) => None,
+            Self::FramedBytes(_) | Self::SharedFramedBytes(_) => None,
             Self::Disconnect(_) => None,
         }
     }
@@ -266,25 +268,34 @@ pub enum SendError {
     /// The writer task has already stopped.
     Closed,
 }
+#[repr(align(64))]
+#[derive(Debug)]
+struct PaddedAtomicUsize(AtomicUsize);
+
+#[repr(align(64))]
+#[derive(Debug)]
+struct PaddedAtomicBool(AtomicBool);
+
 /// Bytes-based budget shared by the game side (producer) and the writer task (consumer).
+/// Producer/consumer atomics sit on separate 64-byte cache lines to avoid false sharing.
 #[derive(Debug)]
 struct Budget {
     limit: usize,
-    bytes: AtomicUsize,
-    overflow: AtomicBool,
     overflow_tx: watch::Sender<bool>,
+    bytes: PaddedAtomicUsize,
+    overflow: PaddedAtomicBool,
 }
 impl Budget {
     fn mark_overflow(&self) {
-        if !self.overflow.swap(true, Ordering::AcqRel) {
+        if !self.overflow.0.swap(true, Ordering::AcqRel) {
             let _ = self.overflow_tx.send(true);
         }
     }
     fn release(&self, size: usize) {
-        self.bytes.fetch_sub(size, Ordering::AcqRel);
+        self.bytes.0.fetch_sub(size, Ordering::AcqRel);
     }
     fn overflowed(&self) -> bool {
-        self.overflow.load(Ordering::Acquire)
+        self.overflow.0.load(Ordering::Acquire)
     }
 }
 /// Per-connection outbound queue. `send` never blocks: ticks push bytes and move on, and a
@@ -309,9 +320,9 @@ impl OutboundSender {
         let (overflow_tx, overflow) = watch::channel(false);
         let budget = Arc::new(Budget {
             limit,
-            bytes: AtomicUsize::new(0),
-            overflow: AtomicBool::new(false),
             overflow_tx,
+            bytes: PaddedAtomicUsize(AtomicUsize::new(0)),
+            overflow: PaddedAtomicBool(AtomicBool::new(false)),
         });
         (
             Self {
@@ -337,16 +348,17 @@ impl OutboundSender {
             Outbound::SharedFrame(shared) => shared.raw.len(),
             Outbound::SharedBatch(frames) => frames.iter().map(|f| f.raw.len()).sum(),
             Outbound::FramedBytes(bytes) => bytes.len(),
+            Outbound::SharedFramedBytes(bytes) => bytes.len(),
             Outbound::Disconnect(_) => 0,
         };
-        let previous = self.budget.bytes.fetch_add(size, Ordering::AcqRel);
+        let previous = self.budget.bytes.0.fetch_add(size, Ordering::AcqRel);
         if previous + size > self.budget.limit {
-            self.budget.bytes.fetch_sub(size, Ordering::AcqRel);
+            self.budget.bytes.0.fetch_sub(size, Ordering::AcqRel);
             self.budget.mark_overflow();
             return Err(SendError::Full);
         }
         if self.tx.send(msg).is_err() {
-            self.budget.bytes.fetch_sub(size, Ordering::AcqRel);
+            self.budget.bytes.0.fetch_sub(size, Ordering::AcqRel);
             return Err(SendError::Closed);
         }
         Ok(())
@@ -386,6 +398,7 @@ impl OutboundReceiver {
                     .release(frames.iter().map(|f| f.raw.len()).sum());
             }
             Outbound::FramedBytes(bytes) => self.budget.release(bytes.len()),
+            Outbound::SharedFramedBytes(bytes) => self.budget.release(bytes.len()),
             Outbound::Disconnect(_) => {}
         }
     }
@@ -395,6 +408,10 @@ impl OutboundReceiver {
     pub async fn next(&mut self) -> Incoming {
         if self.budget.overflowed() {
             return Incoming::Overflow;
+        }
+        if let Ok(msg) = self.rx.try_recv() {
+            self.release(&msg);
+            return Incoming::Message(msg);
         }
         tokio::select! {
             msg = self.rx.recv() => match msg {

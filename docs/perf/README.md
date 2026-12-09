@@ -1,16 +1,20 @@
 # Performance benchmark reports
 
-> **Latest release rerun: [`v1.2.1/README.md`](v1.2.1/README.md).** The same 13 scenarios on the
+> **Latest release rerun: [`v1.2.2/README.md`](v1.2.2/README.md).** The full 13-scenario matrix on
+> the 1.2.2 tree, plus worldgen, pregen, storage, SLP and fan-out reruns: 800 bots view 10 at
+> `30.53 / 56.44 ms` (best of four), 800 view 6 at `15.68 / 31.57 ms` (-7.3% / -9.6% vs 1.2.1),
+> 1,000 view 2 at `9.20 / 28.27 ms`, worldgen `113.4 ch/s` at 12T and a `.fworld` zstd full save at
+> `45.68 ms`. The host load moved `5.28–15.82`; single runs, not a matched-load A/B. Raw logs,
+> `metrics.json` and eight charts are committed next to the report.
+>
+> **Previous release rerun: [`v1.2.1/README.md`](v1.2.1/README.md).** The same 13 scenarios on the
 > 1.2.1 release tree: 800 bots view 10 at `29.22 / 53.89 ms` (best of three), 1,000 bots view 2 at
 > `9.32 / 29.39 ms`, and a controlled worldgen `terrain_bench` A/B of `5.01 → 4.37 ms/chunk`
-> (-13%) with an identical block hash. The host load moved `4.54 → 19.59`; single runs, not a
-> matched-load A/B. Raw logs, `metrics.json` and the full latency/delta/progression charts are
-> committed next to the report.
+> (-13%) with an identical block hash.
 >
-> **Previous release rerun: [`v1.2.0/README.md`](v1.2.0/README.md).** 800 view 10 at
+> **Earlier reference: [`v1.2.0/README.md`](v1.2.0/README.md).** 800 view 10 at
 > `30.25 / 54.01 ms`, 1,000 view 2 at `8.90 / 26.73 ms`, worldgen `81.8 ch/s` at 12T and SLP
-> `10,937.0 req/s` pipelined. Worldgen and storage were not rerun in 1.2.1, so 1.2.0 remains the
-> reference for those microbenchmarks.
+> `10,937.0 req/s` pipelined. 1.2.1 did not rerun the microbenchmarks; 1.2.2 does.
 >
 > **Previous: [`v1.1.4/README.md`](v1.1.4/README.md).** Use it for the v1.1.4 → v1.2.0 comparison.
 >

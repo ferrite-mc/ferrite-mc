@@ -1199,6 +1199,10 @@ async fn write_loop_with<W: wire::BatchWriter + Send + 'static>(
     // ending in a false "Timed out". While one is queued, later interval ticks do not stack
     // another keepalive behind it.
     let mut keepalive_in_flight = false;
+    let linger = tokio::time::sleep(Duration::ZERO);
+    tokio::pin!(linger);
+    let write_timer = tokio::time::sleep(Duration::ZERO);
+    tokio::pin!(write_timer);
     loop {
         bodies.clear();
         let mut close = None;
@@ -1230,8 +1234,9 @@ async fn write_loop_with<W: wire::BatchWriter + Send + 'static>(
                     queue_body(&mut bodies, msg, &mut close);
                     // Keep collecting briefly so packets pushed by regions leave in one batch.
                     if !batch_linger.is_zero() {
-                        let linger = tokio::time::sleep(batch_linger);
-                        tokio::pin!(linger);
+                        linger
+                            .as_mut()
+                            .reset(tokio::time::Instant::now() + batch_linger);
                         while close.is_none() {
                             tokio::select! {
                                 biased;
@@ -1246,13 +1251,14 @@ async fn write_loop_with<W: wire::BatchWriter + Send + 'static>(
                                     }
                                     game::Incoming::Closed => {
                                         if !bodies.is_empty() {
-                                            flush_bodies_with(
+                                            flush_bodies_with_timer(
                                                 &mut writer,
                                                 &encoder,
                                                 &mut bodies,
                                                 &mut batch_buf,
                                                 write_timeout,
                                                 offload_bytes,
+                                                &mut write_timer,
                                             )
                                             .await?;
                                         }
@@ -1291,26 +1297,28 @@ async fn write_loop_with<W: wire::BatchWriter + Send + 'static>(
                 &mut body,
             );
             bodies.push(QueuedBody::Raw(body.into()));
-            flush_bodies_with(
+            flush_bodies_with_timer(
                 &mut writer,
                 &encoder,
                 &mut bodies,
                 &mut batch_buf,
                 write_timeout,
                 offload_bytes,
+                &mut write_timer,
             )
             .await?;
             let _ = tokio::time::timeout(write_timeout, writer.shutdown_write()).await;
             return Ok(());
         }
         if !bodies.is_empty() {
-            flush_bodies_with(
+            flush_bodies_with_timer(
                 &mut writer,
                 &encoder,
                 &mut bodies,
                 &mut batch_buf,
                 write_timeout,
                 offload_bytes,
+                &mut write_timer,
             )
             .await?;
             if keepalive_in_flight {
@@ -1325,6 +1333,7 @@ enum QueuedBody {
     Raw(Arc<[u8]>),
     Shared(Arc<game::SharedFrame>),
     Framed(Vec<u8>),
+    SharedFramed(Arc<[u8]>),
 }
 impl QueuedBody {
     fn raw_len(&self) -> usize {
@@ -1332,6 +1341,7 @@ impl QueuedBody {
             Self::Raw(body) => body.len(),
             Self::Shared(shared) => shared.raw.len(),
             Self::Framed(bytes) => bytes.len(),
+            Self::SharedFramed(bytes) => bytes.len(),
         }
     }
     fn wire_len(&self, enc_cfg: (Option<usize>, u32, bool)) -> usize {
@@ -1344,6 +1354,7 @@ impl QueuedBody {
             }
             Self::Shared(shared) => shared.raw.len() + 10,
             Self::Framed(bytes) => bytes.len(),
+            Self::SharedFramed(bytes) => bytes.len(),
         }
     }
     fn work_bytes(&self, enc_cfg: (Option<usize>, u32, bool), encrypted: bool) -> usize {
@@ -1358,6 +1369,13 @@ impl QueuedBody {
                 }
             }
             Self::Framed(bytes) => {
+                if encrypted {
+                    bytes.len()
+                } else {
+                    0
+                }
+            }
+            Self::SharedFramed(bytes) => {
                 if encrypted {
                     bytes.len()
                 } else {
@@ -1382,6 +1400,7 @@ impl QueuedBody {
             }
             Self::Shared(shared) => encoder.encode(&shared.raw, out),
             Self::Framed(bytes) => out.extend_from_slice(bytes),
+            Self::SharedFramed(bytes) => out.extend_from_slice(bytes),
         }
     }
 }
@@ -1398,9 +1417,11 @@ fn queue_body(bodies: &mut Vec<QueuedBody>, msg: game::Outbound, close: &mut Opt
             bodies.extend(frames.into_iter().map(QueuedBody::Shared));
         }
         game::Outbound::FramedBytes(bytes) => bodies.push(QueuedBody::Framed(bytes)),
+        game::Outbound::SharedFramedBytes(bytes) => bodies.push(QueuedBody::SharedFramed(bytes)),
         game::Outbound::Disconnect(reason) => *close = Some(reason),
     }
 }
+#[allow(dead_code)]
 async fn flush_bodies_with<W: wire::BatchWriter>(
     writer: &mut W,
     encoder: &Arc<FrameEncoder>,
@@ -1408,6 +1429,97 @@ async fn flush_bodies_with<W: wire::BatchWriter>(
     batch_buf: &mut Vec<u8>,
     write_timeout: std::time::Duration,
     offload_bytes: usize,
+) -> Result<()> {
+    let write_timer = tokio::time::sleep(Duration::ZERO);
+    tokio::pin!(write_timer);
+    flush_bodies_with_timer(
+        writer,
+        encoder,
+        bodies,
+        batch_buf,
+        write_timeout,
+        offload_bytes,
+        &mut write_timer,
+    )
+    .await
+}
+
+async fn run_with_timer<F>(
+    fut: F,
+    timeout: std::time::Duration,
+    timer: &mut std::pin::Pin<&mut tokio::time::Sleep>,
+) -> Result<()>
+where
+    F: std::future::Future<Output = std::io::Result<()>>,
+{
+    timer.as_mut().reset(tokio::time::Instant::now() + timeout);
+    tokio::select! {
+        biased;
+        res = fut => Ok(res?),
+        _ = timer.as_mut() => bail!("client timed out while writing"),
+    }
+}
+
+async fn write_vectored_fast<W: wire::BatchWriter>(
+    writer: &mut W,
+    slices: &[&[u8]],
+    write_timeout: std::time::Duration,
+    write_timer: &mut std::pin::Pin<&mut tokio::time::Sleep>,
+) -> Result<()> {
+    if let Some((idx, off)) = writer.try_write_vectored_slices(slices)? {
+        if off == 0 {
+            run_with_timer(
+                writer.write_vectored_slices(&slices[idx..]),
+                write_timeout,
+                write_timer,
+            )
+            .await?;
+        } else {
+            run_with_timer(
+                writer.write_raw_batch(&slices[idx][off..]),
+                write_timeout,
+                write_timer,
+            )
+            .await?;
+            if idx + 1 < slices.len() {
+                run_with_timer(
+                    writer.write_vectored_slices(&slices[idx + 1..]),
+                    write_timeout,
+                    write_timer,
+                )
+                .await?;
+            }
+        }
+    }
+    Ok(())
+}
+
+async fn write_raw_fast<W: wire::BatchWriter>(
+    writer: &mut W,
+    batch: &[u8],
+    write_timeout: std::time::Duration,
+    write_timer: &mut std::pin::Pin<&mut tokio::time::Sleep>,
+) -> Result<()> {
+    let written = writer.try_write_raw_batch(batch)?;
+    if written < batch.len() {
+        run_with_timer(
+            writer.write_raw_batch(&batch[written..]),
+            write_timeout,
+            write_timer,
+        )
+        .await?;
+    }
+    Ok(())
+}
+
+async fn flush_bodies_with_timer<W: wire::BatchWriter>(
+    writer: &mut W,
+    encoder: &Arc<FrameEncoder>,
+    bodies: &mut Vec<QueuedBody>,
+    batch_buf: &mut Vec<u8>,
+    write_timeout: std::time::Duration,
+    offload_bytes: usize,
+    write_timer: &mut std::pin::Pin<&mut tokio::time::Sleep>,
 ) -> Result<()> {
     let enc_cfg = encoder.compression_config();
     let encrypted = writer.has_cipher();
@@ -1443,12 +1555,7 @@ async fn flush_bodies_with<W: wire::BatchWriter>(
         *bodies = returned_bodies;
         *batch_buf = returned_buf;
         writer.restore_cipher(cipher);
-        let res = match tokio::time::timeout(write_timeout, writer.write_raw_batch(batch_buf)).await
-        {
-            Ok(Ok(())) => Ok(()),
-            Ok(Err(error)) => Err(error.into()),
-            Err(_) => bail!("client timed out while writing"),
-        };
+        let res = write_raw_fast(writer, batch_buf, write_timeout, write_timer).await;
         if batch_buf.capacity() > 512 * 1024 {
             batch_buf.clear();
             batch_buf.shrink_to(65_536);
@@ -1457,7 +1564,7 @@ async fn flush_bodies_with<W: wire::BatchWriter>(
     } else if !encrypted
         && !bodies.is_empty()
         && bodies.iter().all(|body| {
-            matches!(body, QueuedBody::Framed(_))
+            matches!(body, QueuedBody::Framed(_) | QueuedBody::SharedFramed(_))
                 || matches!(body, QueuedBody::Shared(shared)
                     if (shared.threshold, shared.level, shared.skip_incompressible) == enc_cfg)
         })
@@ -1472,6 +1579,7 @@ async fn flush_bodies_with<W: wire::BatchWriter>(
                 let slice = match body {
                     QueuedBody::Shared(shared) => Some(&shared.framed[..]),
                     QueuedBody::Framed(bytes) => Some(&bytes[..]),
+                    QueuedBody::SharedFramed(bytes) => Some(&bytes[..]),
                     QueuedBody::Raw(_) => None,
                 };
                 if let Some(s) = slice {
@@ -1479,30 +1587,18 @@ async fn flush_bodies_with<W: wire::BatchWriter>(
                     count += 1;
                 }
             }
-            match tokio::time::timeout(
-                write_timeout,
-                writer.write_vectored_slices(&stack_slices[..count]),
-            )
-            .await
-            {
-                Ok(Ok(())) => Ok(()),
-                Ok(Err(error)) => Err(error.into()),
-                Err(_) => bail!("client timed out while writing"),
-            }
+            write_vectored_fast(writer, &stack_slices[..count], write_timeout, write_timer).await
         } else {
             let slices: Vec<&[u8]> = bodies
                 .iter()
                 .filter_map(|body| match body {
                     QueuedBody::Shared(shared) => Some(&shared.framed[..]),
                     QueuedBody::Framed(bytes) => Some(&bytes[..]),
+                    QueuedBody::SharedFramed(bytes) => Some(&bytes[..]),
                     QueuedBody::Raw(_) => None,
                 })
                 .collect();
-            match tokio::time::timeout(write_timeout, writer.write_vectored_slices(&slices)).await {
-                Ok(Ok(())) => Ok(()),
-                Ok(Err(error)) => Err(error.into()),
-                Err(_) => bail!("client timed out while writing"),
-            }
+            write_vectored_fast(writer, &slices, write_timeout, write_timer).await
         };
         bodies.clear();
         res
@@ -1515,7 +1611,11 @@ async fn flush_bodies_with<W: wire::BatchWriter>(
             body.encode_into(encoder, enc_cfg, batch_buf);
         }
         bodies.clear();
-        let res = write_batch(writer, batch_buf, write_timeout).await;
+        let res = if !encrypted {
+            write_raw_fast(writer, batch_buf, write_timeout, write_timer).await
+        } else {
+            write_batch_with_timer(writer, batch_buf, write_timeout, write_timer).await
+        };
         if batch_buf.capacity() > 512 * 1024 {
             batch_buf.clear();
             batch_buf.shrink_to(65_536);
@@ -1523,16 +1623,18 @@ async fn flush_bodies_with<W: wire::BatchWriter>(
         res
     }
 }
-async fn write_batch<W: wire::BatchWriter>(
+async fn write_batch_with_timer<W: wire::BatchWriter>(
     writer: &mut W,
     batch: &mut [u8],
     write_timeout: std::time::Duration,
+    write_timer: &mut std::pin::Pin<&mut tokio::time::Sleep>,
 ) -> Result<()> {
-    match tokio::time::timeout(write_timeout, wire::BatchWriter::write_batch(writer, batch)).await {
-        Ok(Ok(())) => Ok(()),
-        Ok(Err(error)) => Err(error.into()),
-        Err(_) => bail!("client timed out while writing"),
-    }
+    run_with_timer(
+        wire::BatchWriter::write_batch(writer, batch),
+        write_timeout,
+        write_timer,
+    )
+    .await
 }
 /// Shared, pooled client for Mojang session authentication.
 ///

@@ -3,7 +3,7 @@
 <img src="docs/assets/ferrite-hero.svg" width="100%" alt="Ferrite — a Minecraft Java 26.3 server written in Rust">
 
 <p>
-  <a href="https://github.com/yxshadxw/ferrite-mc/releases"><img src="https://img.shields.io/badge/release-v1.2.1-e11d48?style=flat-square" alt="v1.2.1"></a>
+  <a href="https://github.com/yxshadxw/ferrite-mc/releases"><img src="https://img.shields.io/badge/release-v1.2.2-e11d48?style=flat-square" alt="v1.2.2"></a>
   <a href="https://www.rust-lang.org"><img src="https://img.shields.io/badge/Rust-Edition%202024-3f3f46?style=flat-square&logo=rust&logoColor=white" alt="Rust Edition 2024"></a>
   <a href="https://minecraft.net"><img src="https://img.shields.io/badge/Minecraft-26.3%20%C2%B7%20Proto%20777-3f3f46?style=flat-square" alt="Minecraft 26.3, protocol 777"></a>
   <a href="#workspace-28-crates"><img src="https://img.shields.io/badge/workspace-28%20crates-3f3f46?style=flat-square" alt="28 workspace crates"></a>
@@ -34,8 +34,8 @@
 
 | 800 bots · view 10 | 1,000 bots · view 2 | Worldgen (12 threads) | Chunk fan-out |
 | :---: | :---: | :---: | :---: |
-| **`29.22 ms`** avg · **`53.89 ms`** p99 | **`9.32 ms`** avg · **`29.39 ms`** p99 · **`1,284.3 MiB`** peak RSS | **`-13%`** ms/chunk (A/B) | **`194.7×`** SharedFrame |
-| `11.28 ms` @ 400·v6 · **`10.94k/s`** SLP | **`203.9`** Nether · **`1,301`** End | **`52/52`** structures · **`94/94`** commands | `70.88 → 0.36 ms` fan-out |
+| **`30.53 ms`** avg · **`56.44 ms`** p99 | **`9.20 ms`** avg · **`28.27 ms`** p99 · **`1,270.7 MiB`** peak RSS | **`113.4`** ch/s · **`19.4`** at 1T | **`195.2×`** SharedFrame |
+| `15.68 ms` @ 800·v6 · **`12.22k/s`** SLP | **`193.0`** Nether · **`1,858`** End | **`52/52`** structures · **`94/94`** commands | `69.34 → 0.36 ms` fan-out |
 
 </div>
 
@@ -47,7 +47,7 @@
 |---|---|
 | **Folia-style region multithreading** | Active chunks belong to independent regions that own their entities, fluids, redstone, and block updates. Each region ticks on its own scheduler thread; cross-region movement, fluids, redstone, and portals use a handoff protocol instead of a global tick lock. |
 | **Vanilla 26.3 as the executable spec** | Terrain, biomes, 52 structures, loot tables, recipes, item components, and block rules are driven by the official 26.3 data reports. Worldgen is verified block-by-block against a seed-`777` vanilla oracle. |
-| **Pure-Rust engine & storage** | Protocol 777 codec, AES/CFB8 encryption, SIMD-batched worldgen with 2D cache pre-warming, ScalableLux-style parallel lighting (`--lighting-pool`), and `.fworld` v3 incremental LZ4 storage all run natively in one static binary. |
+| **Pure-Rust engine & storage** | Protocol 777 codec, AES/CFB8 encryption, SIMD-batched worldgen with 2D cache pre-warming, ScalableLux-style parallel lighting (`--lighting-pool`), and `.fworld` v4 incremental zstd storage all run natively in one static binary. |
 | **Dual-path plugin ecosystem** | Run Paper/Spigot/Folia `.jar` plugins via an embedded JVM host (**100%** non-NMS coverage across 10 core Bukkit/Paper API classes) **or** auto-transpile compatible plugins into dependency-free Rust C-ABI v2 native `cdylib`s with hot-reload. |
 | **Operations & desktop UX built in** | Ships a frameless **Tauri 2 Windows app** (live dashboard, console, safe settings, 5 languages), Docker & `systemd` manifests, Velocity/BungeeCord forwarding, RCON (`25575`), Prometheus `/metrics` (`9100`), and `/profile` HTML flamegraphs. |
 
@@ -55,77 +55,81 @@
 
 ## Performance
 
-> **v1.2.1 release benchmark:** 800 bots · view 10 at **`29.22 ms`** avg / **`53.89 ms`** p99
-> (best of three), 800 view 6 at **`16.91 ms`** avg / **`34.94 ms`** p99, and world generation at
-> **`4.37 ms/chunk`** (from `5.01`, **-13%**) with an identical block hash. The full 13-scenario
-> matrix ran under host load `4.54–19.59`; see
-> [`docs/perf/v1.2.1/README.md`](docs/perf/v1.2.1/README.md).
+> **v1.2.2 release benchmark:** 800 bots · view 10 at **`30.53 ms`** avg / **`56.44 ms`** p99
+> (best of four), 800 view 6 at **`15.68 ms`** avg / **`31.57 ms`** p99, and world generation at
+> **`113.4 chunks/s`** on 12 threads (`19.4` on one). `.fworld` zstd full save is **`45.68 ms`**
+> for 64 chunks and SLP reaches **`12,218.7 req/s`** pipelined. The full 13-scenario matrix ran
+> under host load `5.28–15.82`; see
+> [`docs/perf/v1.2.2/README.md`](docs/perf/v1.2.2/README.md).
 
-### `v1.2.1` Full Benchmark
+### `v1.2.2` Full Benchmark
 
-Measured on the **`v1.2.1`** release tree (2026-12-09) on the same shared 12-vCPU Xeon 8358
+Measured on the **`v1.2.2`** release tree (2026-12-09) on the same shared 12-vCPU Xeon 8358
 (`--release`, `lto = "fat"`). Raw logs, all 13 scenarios, per-scenario `p99.9`, peak RSS and CPU:
-[**v1.2.1 report**](docs/perf/v1.2.1/README.md).
+[**v1.2.2 report**](docs/perf/v1.2.2/README.md).
 
 <p align="center">
-  <img src="docs/perf/v1.2.1/latency-tail.png" alt="Ferrite v1.2.1 average, p99 and p99.9 tick time for all 13 scenarios on a log scale" width="100%">
+  <img src="docs/perf/v1.2.2/latency-tail.png" alt="Ferrite v1.2.2 average, p99 and p99.9 tick time for all 13 scenarios on a log scale" width="100%">
 </p>
 
-| Scenario | Avg / `p99` / `p99.9` | Join `p50` / `p99` | Peak RSS | CPU | Δ `p99` vs 1.2.0 |
+| Scenario | Avg / `p99` / `p99.9` | Join `p50` / `p99` | Peak RSS | CPU | Δ `p99` vs 1.2.1 |
 |---|---:|---:|---:|---:|---:|
-| 200 bots · Fixture view 16 | **`16.949 / 37.904 / 48.509 ms`** | `13.02 / 65.16 ms` | `519.8 MiB` | 324.7% | +0.3% |
-| 400 bots · Fixture view 6 | **`11.282 / 27.698 / 40.238 ms`** | `5.09 / 40.25 ms` | `673.4 MiB` | 431.3% | **-18.4%** |
-| 800 bots · Fixture view 6 | **`16.907 / 34.937 / 38.854 ms`** | `15.88 / 710.61 ms` | `1,301.9 MiB` | 678.5% | **-10.9%** |
-| 400 bots · Fixture view 10 | **`22.072 / 45.925 / 58.287 ms`** | `8.49 / 70.43 ms` | `735.1 MiB` | 626.3% | +0.2% |
-| 800 bots · Fixture view 10 | **`29.218 / 53.891 / 57.907 ms`** | `39.26 / 1,381.52 ms` | `1,418.1 MiB` | 655.9% | -0.2% |
-| 1,000 bots · Fixture view 2 | **`9.318 / 29.387 / 52.205 ms`** | `13.99 / 897.98 ms` | `1,284.3 MiB` | 646.1% | +9.9% |
-| 400 bots · Superflat | **`2.037 / 9.866 / 17.323 ms`** | `3.99 / 31.77 ms` | `346.2 MiB` | 345.0% | -8.1% |
-| 100 bots · Superflat | **`0.620 / 1.437 / 3.613 ms`** | `3.79 / 8.36 ms` | `136.0 MiB` | 39.1% | +54.8% |
-| 400 bots · 1 ms join storm | **`4.555 / 17.526 / 21.637 ms`** | `6.13 / 65.64 ms` | `498.0 MiB` | 372.0% | -3.6% |
+| 800 bots · Fixture view 10 | **`30.533 / 56.439 / 66.566 ms`** | `35.11 / 808.01 ms` | `1,207.4 MiB` | 681.4% | +4.7% |
+| 1,000 bots · Fixture view 2 | **`9.196 / 28.265 / 39.728 ms`** | `16.65 / 674.87 ms` | `1,270.7 MiB` | 644.9% | -3.8% |
+| 800 bots · Fixture view 6 | **`15.680 / 31.571 / 43.261 ms`** | `14.31 / 606.06 ms` | `1,131.5 MiB` | 661.9% | **-9.6%** |
+| 400 bots · Fixture view 10 | **`22.131 / 44.651 / 54.133 ms`** | `9.49 / 54.58 ms` | `674.6 MiB` | 615.3% | -2.8% |
+| 400 bots · Fixture view 6 | **`10.516 / 29.955 / 35.142 ms`** | `5.15 / 42.22 ms` | `609.6 MiB` | 450.0% | +8.1% |
+| 200 bots · Fixture view 16 | **`17.426 / 35.623 / 43.524 ms`** | `11.35 / 71.78 ms` | `498.3 MiB` | 303.0% | -6.0% |
+| 400 bots · 10 forceloaded chunks | **`11.032 / 30.888 / 36.981 ms`** | `5.49 / 41.89 ms` | `617.9 MiB` | 423.8% | -0.4% |
+| 800 bots · standing still | **`9.380 / 24.279 / 28.594 ms`** | `6.16 / 35.78 ms` | `762.3 MiB` | 236.1% | -1.3% |
+| 400 bots · 1 ms join storm | **`4.808 / 17.663 / 24.217 ms`** | `5.46 / 69.44 ms` | `442.4 MiB` | 378.0% | +0.8% |
+| 400 bots · Fixture view 2 | **`4.614 / 15.688 / 19.524 ms`** | `4.15 / 25.35 ms` | `428.7 MiB` | 341.1% | +5.8% |
+| 100 bots · Fixture view 2 | **`1.989 / 10.440 / 15.567 ms`** | `3.83 / 6.07 ms` | `182.1 MiB` | 45.6% | -5.3% |
+| 400 bots · Superflat | **`2.078 / 11.102 / 24.430 ms`** | `4.22 / 40.77 ms` | `305.9 MiB` | 342.9% | +12.5% |
+| 100 bots · Superflat | **`0.645 / 2.084 / 4.610 ms`** | `3.65 / 6.04 ms` | `130.4 MiB` | 36.3% | +45.0% |
 
 <p align="center">
-  <img src="docs/perf/v1.2.1/bench-version-delta.png" alt="Tick time across v0.5.0 through v1.2.1 for 800 bots view 10, 1,000 bots view 2 and 100 bots superflat" width="100%">
+  <img src="docs/perf/v1.2.2/bench-version-delta.png" alt="Tick time across v0.5.0 through v1.2.2 for 800 bots view 10, 1,000 bots view 2 and 100 bots superflat" width="100%">
 </p>
 
-<sub>Release progression on the same shared host: 800/view 10 falls from 58.50 ms at v0.5.0 to 29.22 ms here. Each point is the published median; the full report has the per-scenario charts.</sub>
+<sub>Release progression on the same shared host: 800/view 10 falls from 58.50 ms at v0.5.0 to 30.53 ms here. Each point is the published median; the full report has the per-scenario charts.</sub>
 
-The 800-view-10 headline is **flat to a few percent faster**: the best of three samples is
-`29.22 / 53.89 ms` against `30.25 / 54.01 ms` in 1.2.0, and the two extra samples at host load
-`16.5–19.6` land at `30.4–30.6 ms`. 800/view 6 cut `p99` by 10.9% (`39.23 → 34.94 ms`), 400/view 6
-by 18.4% (`33.94 → 27.70 ms`), and the 100-bot fixture row by 11.6% average / 9.0% `p99`. The
-1,000-view-2 row rose to `9.32 / 29.39 ms`, but its start load was `11.39` versus `9.91`, so it is
-not claimed as a regression. The 100-bot superflat `p99` (`0.93 → 1.44 ms`) is timer-resolution
-noise on a `0.62 ms` average. Most rows are single runs, not a matched-load A/B; the full report
-carries the raw logs and the three 800-view-10 samples.
+The 800-view-10 headline is **flat to about 5% slower** than 1.2.1: the best of four samples is
+`30.53 / 56.44 ms` against `29.22 / 53.89 ms`, and the other three land at `31.01–31.03 ms` under
+load `12.9–17.2` (1.2.1's extra samples were `30.4–30.6 ms` at `16.5–19.6`). This is not a
+matched-load A/B. The clearest wins are 800/view 6 (`-7.3%` average, `-9.6%` `p99`) and the
+1,000/view 2 join `p99` (`897.98 → 674.87 ms`). Peak RSS falls to `1,207.4 MiB` at 800/view 10
+(from `1,418.1`). The 100-bot superflat `p99` (`1.44 → 2.08 ms`) is timer-resolution noise on a
+`0.645 ms` average. Most rows are single runs; the full report carries the raw logs and all four
+800-view-10 samples.
 
-World generation was measured separately with the `terrain_bench` example, alternating baseline
-and patched builds (A/B/A, seven runs per leg): **`5.01 → 4.37 ms/chunk` (-13%)** with block-ID
-hash `7f1092f91dd440a0` on both builds, so the generated terrain is unchanged. Worldgen 1T/12T
-scaling, SLP and storage were not rerun in 1.2.1; the 1.2.0 values remain the reference for those
-microbenchmarks.
+World generation was rerun with `worldgen_bench`: **`19.4 cps` on one thread, `68.1` on four and
+`113.4` on twelve** (1.2.1: `15.5 / 51.8 / 81.7`), with `193.0 cps` in the Nether and `1,858.2`
+in the End. Pre-generation measures `118.2 / 106.7 / 113.8 cps` for 512/1,024/2,048 chunks
+(`1.86× / 1.49× / 1.41×` over the cached path). `.fworld` v4 zstd saves 64 chunks in `45.68 ms`
+with a `1.78 ms` incremental flush, a `0.15 ms` cold load and a `502,795 B` blob.
 
 ### vs. Paper, Folia, Pumpkin & Vanilla 26.3
 
-| Metric | **Ferrite 1.2.1** | Paper 26.3 | Folia 26.3 | Pumpkin 0.2.2 | Vanilla 26.3 | **Ferrite vs Paper / Folia** |
+| Metric | **Ferrite 1.2.2** | Paper 26.3 | Folia 26.3 | Pumpkin 0.2.2 | Vanilla 26.3 | **Ferrite vs Paper / Folia** |
 |---|---:|---:|---:|---:|---:|---:|
-| 100-bot join `p50` | **`3.79 ms`** | 603 ms | 3,427 ms | 114 ms | 182 ms | **159× / 904× faster** |
-| 100-bot peak `VmRSS` | **`136.0 MiB`** | 2,586 MiB | 2,527 MiB | 625 MiB | 2,095 MiB | **19.0× / 18.6× less RAM** |
+| 100-bot join `p50` | **`3.65 ms`** | 603 ms | 3,427 ms | 114 ms | 182 ms | **165× / 939× faster** |
+| 100-bot peak `VmRSS` | **`130.4 MiB`** | 2,586 MiB | 2,527 MiB | 625 MiB | 2,095 MiB | **19.8× / 19.4× less RAM** |
 
 > [!NOTE]
-> The Ferrite column is the **2026-12-09 v1.2.1 matrix**. The other four columns are the published
+> The Ferrite column is the **2026-12-09 v1.2.2 matrix**. The other four columns are the published
 > **2026-12-01** external-harness snapshot, which is not bundled here; cold-boot and idle-memory
-> figures were not part of the 1.2.1 run and are therefore not repeated; the Ferrite join is the
-> 1.2.1 `3.79 ms p50` measurement.
+> figures were not part of the 1.2.2 run and are therefore not repeated; the Ferrite join is the
+> 1.2.2 `3.65 ms p50` measurement.
 > [5-way method & original table](docs/perf/2026-12-01/README.md).
 
 ### Previous benchmarks
 
-The 1.1.3 and 1.1.4 13-scenario matrices are archived at
-[`docs/perf/v1.1.3/README.md`](docs/perf/v1.1.3/README.md) and
-[`docs/perf/v1.1.4/README.md`](docs/perf/v1.1.4/README.md) for historical comparison. The
-[1.2.0 report](docs/perf/v1.2.0/README.md) remains the reference for worldgen scaling, storage and
-SLP, which 1.2.1 did not rerun. So no older row is
-presented as a current number.
+The 1.2.1 13-scenario matrix is archived at
+[`docs/perf/v1.2.1/README.md`](docs/perf/v1.2.1/README.md); the 1.1.3 and 1.1.4 matrices are at
+[`v1.1.3`](docs/perf/v1.1.3/README.md) and [`v1.1.4`](docs/perf/v1.1.4/README.md). The
+[1.2.0 report](docs/perf/v1.2.0/README.md) remains the reference for the earlier microbenchmarks.
+So no older row is presented as a current number.
 
 ## The Windows App
 
@@ -209,7 +213,7 @@ flowchart LR
   N --> R["ferrite-region<br/>Folia-style regionizer + parallel schedulers"]
 
   R --> E["ferrite-entity<br/>90 mobs · AI · pathfinding"]
-  R --> W["ferrite-world<br/>chunks · .fworld v3 / Anvil"]
+  R --> W["ferrite-world<br/>chunks · .fworld v4 / Anvil"]
   R --> L["ferrite-light<br/>ScalableLux-style pool"]
   R --> G["ferrite-worldgen<br/>SIMD density · 52 structures"]
 
@@ -224,7 +228,7 @@ flowchart LR
 | Subsystem | Design highlights |
 |---|---|
 | **Region multithreading** | Active chunks dynamically merge/split into regions owning their entities, fluids, redstone, and scheduled ticks. Cross-region transfers use async handoff signals (`FluidPlace`, `NeighborUpdate`, `RedstoneChange`, entity teleport/portal) with zero global tick lock. |
-| **Storage & `ferrite-convert`** | Default **`.fworld` (`FWRD` v3)** packs per-chunk LZ4 records with `xxh32` checksums for atomic incremental flushes (`1.28 ms` / 4 chunks) and rolling snapshots. Full **Anvil (`.mca`)** compatibility plus `ferrite-convert` CLI (`anvil-to-fworld`, `fworld-to-anvil`, `snapshot`, `verify`, `recompress`). |
+| **Storage & `ferrite-convert`** | Default **`.fworld` (`FWRD` v4)** packs per-chunk zstd records with `xxh32` checksums for atomic incremental flushes (`1.78 ms` / 4 chunks) and rolling snapshots. Full **Anvil (`.mca`)** compatibility plus `ferrite-convert` CLI (`anvil-to-fworld`, `fworld-to-anvil`, `snapshot`, `verify`, `recompress`). |
 | **Networking & security** | `SharedFrame` encodes and compresses multi-viewer packets once; batches ≥`4 KiB` offload compression + CFB8 encryption to blocking workers. Includes Mojang authentication, signed chat, Velocity/BungeeCord forwarding, per-player spam token buckets, and O(1) per-IP TCP connection rate limiting. |
 | **Lighting & worldgen** | `--lighting-pool` executes deterministic full-height lighting across worker-local engines. Pure-Rust worldgen batches `Noise`/`ShiftedNoise`/`ShiftA`/`ShiftB`/`Spline` onto AVX2/SIMD lanes and pre-warms 2D `Cached` density nodes across `5×5` cell corners. |
 | **Observability** | Built-in `/tps`, `/mspt`, `/profile` (with interactive HTML flamegraph export), RCON on `:25575`, and a Prometheus `/metrics` endpoint on `:9100`. |
@@ -322,7 +326,7 @@ Copy [`ferrite.toml.example`](ferrite.toml.example) to `ferrite.toml` in your wo
 |---|---|---|
 | `bind-address` | `"0.0.0.0:25565"` | Game listen address |
 | `online-mode` / `enforce-secure-profile` | `true` / `true` | Mojang authentication and signed chat enforcement |
-| `storage` / `compression` | `"fworld"` / `"auto"` | `"fworld"` (LZ4 + xxh32) or `"anvil"` (`.mca`) |
+| `storage` / `compression` | `"fworld"` / `"auto"` | `"fworld"` (zstd/LZ4 + xxh32) or `"anvil"` (`.mca`) |
 | `generator` | `"rust"` | `"rust"` (pure-Rust 26.3 worldgen) or `"superflat"` |
 | `threads` / `lighting-pool` | `0` / `false` | Worker threads (`0` = auto) and parallel lighting pool |
 | `forwarding` | `"none"` | `"none"`, `"velocity"`, or `"bungee"` proxy forwarding |
@@ -361,7 +365,8 @@ Copy [`ferrite.toml.example`](ferrite.toml.example) to `ferrite.toml` in your wo
 | [`docs/CONFIG.md`](docs/CONFIG.md) · [`docs/CONFIG-PAPER.md`](docs/CONFIG-PAPER.md) | `ferrite.toml` & Paper/Bukkit configuration reference |
 | [`docs/COMMANDS-STATUS.md`](docs/COMMANDS-STATUS.md) | Full 94-root command coverage tracker |
 | [`docs/OPTIMIZATIONS.md`](docs/OPTIMIZATIONS.md) | Performance engineering & hot-path optimization log |
-| [`docs/perf/v1.2.1/README.md`](docs/perf/v1.2.1/README.md) | `v1.2.1` release matrix: 13 bot scenarios, worldgen A/B, p99.9/peak RSS/CPU and 1.2.0 deltas |
+| [`docs/perf/v1.2.2/README.md`](docs/perf/v1.2.2/README.md) | `v1.2.2` full matrix: 13 bot scenarios, eight charts, tick stages, join/RSS/CPU, worldgen, pregen, storage, SLP and 1.2.1 deltas |
+| [`docs/perf/v1.2.1/README.md`](docs/perf/v1.2.1/README.md) | `v1.2.1` release matrix (archive): 13 bot scenarios, worldgen A/B, p99.9/peak RSS/CPU and 1.2.0 deltas |
 | [`docs/perf/v1.2.0/README.md`](docs/perf/v1.2.0/README.md) | `v1.2.0` full matrix: 13 bot scenarios, tick stages, worldgen, SLP, storage, p99.9/peak RSS/CPU/network and deltas |
 | [`docs/perf/v1.1.3/README.md`](docs/perf/v1.1.3/README.md) | `v1.1.3` full matrix (archive): 13 bot scenarios, tick stages, worldgen, SLP, storage and deltas |
 | [`docs/perf/v1.1.2/README.md`](docs/perf/v1.1.2/README.md) | `v1.1.2` full matrix: 13 bot scenarios, extreme load, worldgen, SLP, storage, p99.9/peak RSS/CPU/network and deltas |

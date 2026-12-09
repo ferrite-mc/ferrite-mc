@@ -1745,12 +1745,12 @@ pub struct Region {
     /// Mobs `/damage` hurt this tick, waiting for their hurt animation.
     pending_hurts: Vec<Uuid>,
     /// Runtime clocks of the end gateways this region holds: age and purple-beam cooldown.
-    gateway_beams: HashMap<[i32; 3], super::end_fight::GatewayBeam>,
+    gateway_beams: FxMap<[i32; 3], super::end_fight::GatewayBeam>,
     /// Effect changes on mobs this tick, waiting to be sent to the players tracking them.
     pending_mob_effects: Vec<(Uuid, MobEffectNotice)>,
     /// The dragon boss bar each player was last shown: bar id and progress.
-    dragon_bars: HashMap<Uuid, (Uuid, f32)>,
-    wither_bars: HashMap<Uuid, (Uuid, f32)>,
+    dragon_bars: FxMap<Uuid, (Uuid, f32)>,
+    wither_bars: FxMap<Uuid, (Uuid, f32)>,
     /// Village raids whose village this region holds (`RaidManager`).
     pub raids: super::raid::RaidManager,
     /// Trial spawners whose block this region holds.
@@ -1804,7 +1804,7 @@ pub struct Region {
     /// resume instead of staying frozen.
     pending_chunk_loads: Vec<ChunkPos>,
     /// Held chunks whose chunk-generation animal spawn was already checked.
-    gen_checked: HashSet<ChunkPos>,
+    gen_checked: super::fx::FxSet<ChunkPos>,
     /// Tick monitor slot, assigned by the game loop on this region's first tick.
     pub profile_slot: Option<u32>,
     /// Scope tree attached by the game loop; `None` until the first tick.
@@ -1823,7 +1823,7 @@ pub struct Region {
     /// Empty payload buffer used to build the next command snapshot, refilled in place each tick.
     scratch_prepared_entities: Vec<super::entity_index::PreparedEntityEntry>,
     /// Entity UUIDs this region last published into the command index.
-    published_facts: HashSet<Uuid>,
+    published_facts: super::fx::FxSet<Uuid>,
     /// Hives destroyed by anything but a player, with the occupants taken when the block entity
     /// vanished. The bee tick releases them, where cross-region hand-off has a `TickContext`.
     pending_hive_breaks: Vec<([i32; 3], u16, super::beehive::HiveData)>,
@@ -1836,7 +1836,7 @@ pub struct Region {
     scratch_effect_keys: Vec<ferrite_entity::EntityKey>,
     scratch_entity_keys: Vec<ferrite_entity::EntityKey>,
     scratch_targets: Vec<ai::Target>,
-    scratch_mob_players: HashMap<Uuid, ferrite_math::Vec3>,
+    scratch_mob_players: FxMap<Uuid, ferrite_math::Vec3>,
     scratch_mob_held: FxMap<Uuid, [Option<&'static str>; 2]>,
     scratch_mob_sleepers: FxSet<Uuid>,
     scratch_mob_positions: Vec<ferrite_math::Vec3>,
@@ -1949,8 +1949,8 @@ impl RegionData for Region {
             pending_swings: Vec::new(),
             pending_hurts: Vec::new(),
             pending_mob_effects: Vec::new(),
-            dragon_bars: HashMap::new(),
-            wither_bars: HashMap::new(),
+            dragon_bars: FxMap::default(),
+            wither_bars: FxMap::default(),
             raids: self.raids.split(in_sections),
             trial_spawners: self.trial_spawners.split(in_sections),
             players: HashMap::new(),
@@ -2004,13 +2004,13 @@ impl RegionData for Region {
             scratch_inhabited: FxMap::default(),
             summon_env: None,
             pending_chunk_loads: Vec::new(),
-            gen_checked: HashSet::new(),
+            gen_checked: super::fx::FxSet::default(),
             profile_slot: None,
             timings: self.timings.clone(),
             published_entities: Default::default(),
             scratch_present_entities: Default::default(),
             scratch_prepared_entities: Vec::new(),
-            published_facts: HashSet::new(),
+            published_facts: super::fx::FxSet::default(),
             pending_hive_breaks: hive_breaks,
             scratch_ids: Vec::new(),
             scratch_vault_players: Vec::new(),
@@ -2019,7 +2019,7 @@ impl RegionData for Region {
             scratch_effect_keys: Vec::new(),
             scratch_entity_keys: Vec::new(),
             scratch_targets: Vec::new(),
-            scratch_mob_players: HashMap::new(),
+            scratch_mob_players: FxMap::default(),
             scratch_mob_held: FxMap::default(),
             scratch_mob_sleepers: FxSet::default(),
             scratch_mob_positions: Vec::new(),
@@ -28412,7 +28412,9 @@ mod tests {
                 Outbound::Batch(packets) => packets.iter().map(|bytes| bytes.to_vec()).collect(),
                 Outbound::SharedFrame(sf) => vec![sf.raw.to_vec()],
                 Outbound::SharedBatch(frames) => frames.iter().map(|f| f.raw.to_vec()).collect(),
-                Outbound::FramedBytes(_) => panic!("unexpected framed bytes"),
+                Outbound::FramedBytes(_) | Outbound::SharedFramedBytes(_) => {
+                    panic!("unexpected framed bytes")
+                }
                 Outbound::Disconnect(reason) => panic!("unexpected disconnect: {reason}"),
             })
             .collect()
@@ -28575,7 +28577,9 @@ mod tests {
             Outbound::Batch(_) => panic!("unexpected packet batch"),
             Outbound::SharedFrame(sf) => sf.raw.to_vec(),
             Outbound::SharedBatch(_) => panic!("unexpected shared batch"),
-            Outbound::FramedBytes(_) => panic!("unexpected framed bytes"),
+            Outbound::FramedBytes(_) | Outbound::SharedFramedBytes(_) => {
+                panic!("unexpected framed bytes")
+            }
             Outbound::Disconnect(reason) => panic!("unexpected disconnect: {reason}"),
         }
     }

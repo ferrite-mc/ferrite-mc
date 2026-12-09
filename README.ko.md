@@ -3,7 +3,7 @@
 <img src="docs/assets/ferrite-hero.svg" width="100%" alt="Ferrite — Rust로 작성한 Minecraft Java 26.3 서버">
 
 <p>
-  <a href="https://github.com/yxshadxw/ferrite-mc/releases"><img src="https://img.shields.io/badge/release-v1.2.1-e11d48?style=flat-square" alt="v1.2.1"></a>
+  <a href="https://github.com/yxshadxw/ferrite-mc/releases"><img src="https://img.shields.io/badge/release-v1.2.2-e11d48?style=flat-square" alt="v1.2.2"></a>
   <a href="https://www.rust-lang.org"><img src="https://img.shields.io/badge/Rust-Edition%202024-3f3f46?style=flat-square&logo=rust&logoColor=white" alt="Rust Edition 2024"></a>
   <a href="https://minecraft.net"><img src="https://img.shields.io/badge/Minecraft-26.3%20%C2%B7%20Proto%20777-3f3f46?style=flat-square" alt="Minecraft 26.3, 프로토콜 777"></a>
   <a href="#워크스페이스-28개-크레이트"><img src="https://img.shields.io/badge/workspace-28%20crates-3f3f46?style=flat-square" alt="28개 워크스페이스 크레이트"></a>
@@ -34,8 +34,8 @@
 
 | 800봇 · view 10 | 1,000봇 · view 2 | 월드젠 (12스레드) | 청크 팬아웃 |
 | :---: | :---: | :---: | :---: |
-| **`29.22 ms`** 평균 · **`53.89 ms`** p99 | **`9.32 ms`** 평균 · **`29.39 ms`** p99 · **`1,284.3 MiB`** 피크 RSS | **`-13%`** ms/청크 (A/B) | **`194.7×`** SharedFrame |
-| `11.28 ms` @ 400·v6 · **`10.94k/s`** SLP | 네더 **`203.9`** · 엔드 **`1,301`** | 구조물 **`52/52`** · 명령어 **`94/94`** | `70.88 → 0.36 ms` 팬아웃 |
+| **`30.53 ms`** 평균 · **`56.44 ms`** p99 | **`9.20 ms`** 평균 · **`28.27 ms`** p99 · **`1,270.7 MiB`** 피크 RSS | **`113.4`** ch/s · 1T **`19.4`** | **`195.2×`** SharedFrame |
+| `15.68 ms` @ 800·v6 · **`12.22k/s`** SLP | 네더 **`193.0`** · 엔드 **`1,858`** | 구조물 **`52/52`** · 명령어 **`94/94`** | `69.34 → 0.36 ms` 팬아웃 |
 
 </div>
 
@@ -47,7 +47,7 @@
 |---|---|
 | **Folia 스타일 리전 멀티스레딩** | 활성 청크는 엔티티·유체·레드스톤·블록 업데이트를 소유하는 독립 리전에 속합니다. 각 리전은 자체 스케줄러 스레드에서 틱하며, 리전 경계를 넘는 이동·유체·레드스톤·포탈은 전역 틱 락 없이 핸드오프 프로토콜로 처리합니다. |
 | **바닐라 26.3이 곧 명세** | 지형, 바이옴, 구조물 52종, 전리품 테이블, 조합법, 아이템 컴포넌트, 블록 규칙이 공식 26.3 데이터 리포트에서 구동됩니다. 월드젠은 시드 `777` 바닐라 오라클과 블록 단위로 대조 검증합니다. |
-| **엔드-투-엔드 순수 Rust 엔진** | 프로토콜 777 코덱, AES/CFB8 암호화, SIMD 배치 밀도 연산 및 2D 캐시 프리워밍 월드젠, ScalableLux 스타일 병렬 라이팅(`--lighting-pool`), `.fworld` v3 증분 LZ4 스토리지가 JVM 없이 단일 정적 바이너리에서 동작합니다. |
+| **엔드-투-엔드 순수 Rust 엔진** | 프로토콜 777 코덱, AES/CFB8 암호화, SIMD 배치 밀도 연산 및 2D 캐시 프리워밍 월드젠, ScalableLux 스타일 병렬 라이팅(`--lighting-pool`), `.fworld` v4 증분 zstd 스토리지가 JVM 없이 단일 정적 바이너리에서 동작합니다. |
 | **이중 플러그인 생태계** | 임베디드 JVM 호스트로 Paper/Spigot/Folia `.jar` 플러그인을 실행(핵심 Bukkit/Paper API 10개 클래스의 비-NMS 메서드 **100%** 커버)하거나, 호환 플러그인을 의존성 없는 Rust C-ABI v2 네이티브 `cdylib`로 자동 변환해 핫로드할 수 있습니다. |
 | **운영 도구 및 데스크톱 UX 내장** | 프레임리스 **Tauri 2 Windows 앱**(실시간 대시보드, 콘솔, 안전한 설정, 5개 언어), Docker·`systemd` 배포 구성, Velocity/BungeeCord 포워딩, RCON(`25575`), Prometheus `/metrics`(`9100`), `/profile` HTML 플레임그래프를 기본 제공합니다. |
 
@@ -55,66 +55,73 @@
 
 ## 성능
 
-> **v1.2.1 릴리스 벤치마크:** 800봇 view 10 **`29.22 ms`** 평균 / **`53.89 ms`** p99(3회 중 최고),
-> 800 view 6 **`16.91 ms`** / **`34.94 ms`** p99, 월드젠 **`4.37 ms/청크`**(5.01에서 **-13%**,
-> 동일 블록 해시). **13개 전체 시나리오**를 공유 호스트 load `4.54–19.59`에서 측정했습니다 —
-> [v1.2.1 리포트](docs/perf/v1.2.1/README.md).
+> **v1.2.2 릴리스 벤치마크:** 800봇 view 10 **`30.53 ms`** 평균 / **`56.44 ms`** p99(4회 중 최고),
+> 800 view 6 **`15.68 ms`** / **`31.57 ms`** p99, 월드젠 12스레드 **`113.4 chunks/s`**(1스레드 `19.4`).
+> 64청크 `.fworld` zstd 전체 저장 **`45.68 ms`**, SLP 파이프라인 **`12,218.7 req/s`**.
+> **13개 전체 시나리오**를 공유 호스트 load `5.28–15.82`에서 측정했습니다 —
+> [v1.2.2 리포트](docs/perf/v1.2.2/README.md).
 
-### `v1.2.1` 전체 벤치마크
+### `v1.2.2` 전체 벤치마크
 
 <p align="center">
-  <img src="docs/perf/v1.2.1/latency-tail.png" alt="Ferrite v1.2.1 13개 시나리오의 평균·p99·p99.9 틱 시간, 로그 스케일" width="100%">
+  <img src="docs/perf/v1.2.2/latency-tail.png" alt="Ferrite v1.2.2 13개 시나리오의 평균·p99·p99.9 틱 시간, 로그 스케일" width="100%">
 </p>
 
-| 시나리오 | 평균 / `p99` / `p99.9` | 접속 `p50` / `p99` | 피크 RSS | CPU | Δ `p99` vs 1.2.0 |
+| 시나리오 | 평균 / `p99` / `p99.9` | 접속 `p50` / `p99` | 피크 RSS | CPU | Δ `p99` vs 1.2.1 |
 |---|---:|---:|---:|---:|---:|
-| 200봇 · Fixture view 16 | **`16.949 / 37.904 / 48.509 ms`** | `13.02 / 65.16 ms` | `519.8 MiB` | 324.7% | +0.3% |
-| 400봇 · Fixture view 6 | **`11.282 / 27.698 / 40.238 ms`** | `5.09 / 40.25 ms` | `673.4 MiB` | 431.3% | **-18.4%** |
-| 800봇 · Fixture view 6 | **`16.907 / 34.937 / 38.854 ms`** | `15.88 / 710.61 ms` | `1,301.9 MiB` | 678.5% | **-10.9%** |
-| 400봇 · Fixture view 10 | **`22.072 / 45.925 / 58.287 ms`** | `8.49 / 70.43 ms` | `735.1 MiB` | 626.3% | +0.2% |
-| 800봇 · Fixture view 10 | **`29.218 / 53.891 / 57.907 ms`** | `39.26 / 1,381.52 ms` | `1,418.1 MiB` | 655.9% | -0.2% |
-| 1,000봇 · Fixture view 2 | **`9.318 / 29.387 / 52.205 ms`** | `13.99 / 897.98 ms` | `1,284.3 MiB` | 646.1% | +9.9% |
-| 400봇 · Superflat | **`2.037 / 9.866 / 17.323 ms`** | `3.99 / 31.77 ms` | `346.2 MiB` | 345.0% | -8.1% |
-| 100봇 · Superflat | **`0.620 / 1.437 / 3.613 ms`** | `3.79 / 8.36 ms` | `136.0 MiB` | 39.1% | +54.8% |
-| 400봇 · 1 ms 접속 폭주 | **`4.555 / 17.526 / 21.637 ms`** | `6.13 / 65.64 ms` | `498.0 MiB` | 372.0% | -3.6% |
+| 800봇 · Fixture view 10 | **`30.533 / 56.439 / 66.566 ms`** | `35.11 / 808.01 ms` | `1,207.4 MiB` | 681.4% | +4.7% |
+| 1,000봇 · Fixture view 2 | **`9.196 / 28.265 / 39.728 ms`** | `16.65 / 674.87 ms` | `1,270.7 MiB` | 644.9% | -3.8% |
+| 800봇 · Fixture view 6 | **`15.680 / 31.571 / 43.261 ms`** | `14.31 / 606.06 ms` | `1,131.5 MiB` | 661.9% | **-9.6%** |
+| 400봇 · Fixture view 10 | **`22.131 / 44.651 / 54.133 ms`** | `9.49 / 54.58 ms` | `674.6 MiB` | 615.3% | -2.8% |
+| 400봇 · Fixture view 6 | **`10.516 / 29.955 / 35.142 ms`** | `5.15 / 42.22 ms` | `609.6 MiB` | 450.0% | +8.1% |
+| 200봇 · Fixture view 16 | **`17.426 / 35.623 / 43.524 ms`** | `11.35 / 71.78 ms` | `498.3 MiB` | 303.0% | -6.0% |
+| 400봇 · 10 forceloaded chunks | **`11.032 / 30.888 / 36.981 ms`** | `5.49 / 41.89 ms` | `617.9 MiB` | 423.8% | -0.4% |
+| 800봇 · 정지 상태 | **`9.380 / 24.279 / 28.594 ms`** | `6.16 / 35.78 ms` | `762.3 MiB` | 236.1% | -1.3% |
+| 400봇 · 1 ms 접속 폭주 | **`4.808 / 17.663 / 24.217 ms`** | `5.46 / 69.44 ms` | `442.4 MiB` | 378.0% | +0.8% |
+| 400봇 · Fixture view 2 | **`4.614 / 15.688 / 19.524 ms`** | `4.15 / 25.35 ms` | `428.7 MiB` | 341.1% | +5.8% |
+| 100봇 · Fixture view 2 | **`1.989 / 10.440 / 15.567 ms`** | `3.83 / 6.07 ms` | `182.1 MiB` | 45.6% | -5.3% |
+| 400봇 · Superflat | **`2.078 / 11.102 / 24.430 ms`** | `4.22 / 40.77 ms` | `305.9 MiB` | 342.9% | +12.5% |
+| 100봇 · Superflat | **`0.645 / 2.084 / 4.610 ms`** | `3.65 / 6.04 ms` | `130.4 MiB` | 36.3% | +45.0% |
 
 <p align="center">
-  <img src="docs/perf/v1.2.1/bench-version-delta.png" alt="v0.5.0부터 v1.2.1까지 800봇 view 10, 1,000봇 view 2, 100봇 슈퍼플랫 틱 시간 추이" width="100%">
+  <img src="docs/perf/v1.2.2/bench-version-delta.png" alt="v0.5.0부터 v1.2.2까지 800봇 view 10, 1,000봇 view 2, 100봇 슈퍼플랫 틱 시간 추이" width="100%">
 </p>
 
-<sub>같은 공유 호스트에서 측정한 릴리스 추이. 800/view 10은 v0.5.0의 58.50 ms에서 이번 29.22 ms로 내려왔습니다. 각 점은 공개된 중앙값이며, 시나리오별 차트는 전체 리포트에 있습니다.</sub>
+<sub>같은 공유 호스트에서 측정한 릴리스 추이. 800/view 10은 v0.5.0의 58.50 ms에서 이번 30.53 ms입니다. 각 점은 공개된 중앙값이며, 시나리오별 차트는 전체 리포트에 있습니다.</sub>
 
-800 view 10은 **몇 퍼센트 빠르거나 사실상 동일**합니다. 3회 중 최고가 `29.22 / 53.89 ms`이고
-1.2.0은 `30.25 / 54.01 ms`였으며, load `16.5–19.6`에서 측정한 나머지 두 샘플은 `30.4–30.6 ms`입니다.
-800 view 6은 `p99`가 10.9%(`39.23 → 34.94 ms`), 400 view 6은 18.4%(`33.94 → 27.70 ms`), 100봇
-fixture는 평균 11.6% / `p99` 9.0% 줄었습니다. 1,000 view 2는 `9.32 / 29.39 ms`로 올랐지만 시작
-load가 `11.39` 대 `9.91`이라 회귀로 주장하지 않습니다. 100봇 superflat `p99`(`0.93 → 1.44 ms`)는
-`0.62 ms` 평균 위의 타이머 해상도 노이즈입니다. 대부분 단일 런이라 동일 부하 A/B가 아니며, 전체
-리포트에 원시 로그와 800 view 10 세 샘플이 있습니다.
+800 view 10은 1.2.1보다 **최대 약 5% 느리거나 사실상 동일**합니다. 4회 중 최고가 `30.53 / 56.44 ms`이고
+1.2.1은 `29.22 / 53.89 ms`였으며, 나머지 세 샘플은 load `12.9–17.2`에서 `31.01–31.03 ms`입니다
+(1.2.1의 추가 샘플은 `16.5–19.6`에서 `30.4–30.6 ms`). 동일 부하 A/B가 아닙니다. 가장 분명한 개선은
+800 view 6(`-7.3%` 평균, `-9.6%` `p99`)과 1,000 view 2 접속 `p99`(`897.98 → 674.87 ms`)입니다.
+800 view 10 피크 RSS는 `1,418.1 → 1,207.4 MiB`로 줄었습니다. 100봇 superflat `p99`
+(`1.44 → 2.08 ms`)는 `0.645 ms` 평균 위의 타이머 해상도 노이즈입니다. 대부분 단일 런이며, 전체
+리포트에 원시 로그와 800 view 10 네 샘플이 있습니다.
 
-월드젠은 `terrain_bench`로 따로 측정했습니다(기준/패치 A/B/A, 각 7회): **`5.01 → 4.37 ms/청크`
-(-13%)**, 두 빌드 모두 블록 ID 해시 `7f1092f91dd440a0`로 지형은 동일합니다. 월드젠 1T/12T
-스케일링, SLP, 스토리지는 1.2.1에서 재측정하지 않아 1.2.0 값이 기준입니다.
+월드젠은 `worldgen_bench`로 다시 측정했습니다: **1스레드 `19.4 cps`, 4스레드 `68.1`, 12스레드
+`113.4`**(1.2.1: `15.5 / 51.8 / 81.7`), 네더 `193.0 cps`, 엔드 `1,858.2 cps`. 프리젠은 512/1,024/2,048
+청크에서 `118.2 / 106.7 / 113.8 cps`(기존 캐시 경로 대비 `1.86× / 1.49× / 1.41×`)입니다.
+`.fworld` v4 zstd는 64청크를 `45.68 ms`에 저장하고 증분 flush `1.78 ms`, 콜드 로드 `0.15 ms`,
+블롭 `502,795 B`입니다.
 
 ### Paper · Folia · Pumpkin · Vanilla 26.3 비교
 
-| 지표 | **Ferrite 1.2.1** | Paper 26.3 | Folia 26.3 | Pumpkin 0.2.2 | Vanilla 26.3 | **Ferrite vs Paper / Folia** |
+| 지표 | **Ferrite 1.2.2** | Paper 26.3 | Folia 26.3 | Pumpkin 0.2.2 | Vanilla 26.3 | **Ferrite vs Paper / Folia** |
 |---|---:|---:|---:|---:|---:|---:|
-| 100봇 접속 `p50` | **`3.79 ms`** | 603 ms | 3,427 ms | 114 ms | 182 ms | **159× / 904× 빠름** |
-| 100봇 피크 `VmRSS` | **`136.0 MiB`** | 2,586 MiB | 2,527 MiB | 625 MiB | 2,095 MiB | **19.0× / 18.6× 메모리 절감** |
+| 100봇 접속 `p50` | **`3.65 ms`** | 603 ms | 3,427 ms | 114 ms | 182 ms | **165× / 939× 빠름** |
+| 100봇 피크 `VmRSS` | **`130.4 MiB`** | 2,586 MiB | 2,527 MiB | 625 MiB | 2,095 MiB | **19.8× / 19.4× 메모리 절감** |
 
 > [!NOTE]
-> Ferrite 열은 **2026-12-09 v1.2.1 매트릭스**입니다. 나머지 네 서버는 저장소에 포함되지 않은 외부
-> 하니스로 측정한 **2026-12-01** 스냅샷이며, 콜드 부트·유휴 메모리는 1.2.1 측정 범위가 아니므로
-> 다시 적지 않았습니다. Ferrite 접속 값은 1.2.1에서 측정한 **`3.79 ms p50`**입니다.
+> Ferrite 열은 **2026-12-09 v1.2.2 매트릭스**입니다. 나머지 네 서버는 저장소에 포함되지 않은 외부
+> 하니스로 측정한 **2026-12-01** 스냅샷이며, 콜드 부트·유휴 메모리는 1.2.2 측정 범위가 아니므로
+> 다시 적지 않았습니다. Ferrite 접속 값은 1.2.2에서 측정한 **`3.65 ms p50`**입니다.
 > [5종 비교 방법·원본 표](docs/perf/2026-12-01/README.md).
 
 ### 이전 벤치마크
 
-1.1.3 13개 시나리오 매트릭스는 역사 비교용으로
-[`docs/perf/v1.1.3/README.md`](docs/perf/v1.1.3/README.md)에 보관되어 있습니다. 1.2.1은 봇 매트릭스와
-월드젠 A/B를 다시 측정했고, 월드젠 스케일링·스토리지·SLP는 [1.2.0 리포트](docs/perf/v1.2.0/README.md)가
-기준입니다. 이전 수치를 현재 값으로 제시하지 않습니다.
+1.2.1 13개 시나리오 매트릭스는 [`docs/perf/v1.2.1/README.md`](docs/perf/v1.2.1/README.md)에 보관되어 있고,
+1.1.3·1.1.4는 [`v1.1.3`](docs/perf/v1.1.3/README.md), [`v1.1.4`](docs/perf/v1.1.4/README.md)에 있습니다.
+이전 마이크로벤치마크는 [1.2.0 리포트](docs/perf/v1.2.0/README.md)가 기준입니다. 이전 수치를 현재 값으로
+제시하지 않습니다.
 
 ## 윈도우 앱
 
@@ -198,7 +205,7 @@ flowchart LR
   N --> R["ferrite-region<br/>Folia 스타일 리저나이저 + 병렬 스케줄러"]
 
   R --> E["ferrite-entity<br/>몹 90종 · AI · 경로탐색"]
-  R --> W["ferrite-world<br/>청크 · .fworld v3 / Anvil"]
+  R --> W["ferrite-world<br/>청크 · .fworld v4 / Anvil"]
   R --> L["ferrite-light<br/>ScalableLux 스타일 풀"]
   R --> G["ferrite-worldgen<br/>SIMD 밀도 · 구조물 52종"]
 
@@ -213,7 +220,7 @@ flowchart LR
 | 서브시스템 | 설계 특징 |
 |---|---|
 | **리전 멀티스레딩** | 활성 청크가 엔티티·유체·레드스톤·예약 틱을 소유하는 리전으로 동적 병합/분할됩니다. 리전 간 경계 작업은 전역 틱 락 없이 비동기 핸드오프 시그널(`FluidPlace`, `NeighborUpdate`, `RedstoneChange`, 포탈/텔레포트)로 전달합니다. |
-| **스토리지 및 `ferrite-convert`** | 기본 **`.fworld`(`FWRD` v3)**는 청크별 LZ4 레코드와 `xxh32` 체크섬으로 원자적 증분 저장(`1.28 ms` / 4청크)과 롤링 스냅샷을 제공합니다. 표준 **Anvil(`.mca`)** 호환 및 `ferrite-convert` CLI(`anvil-to-fworld`, `fworld-to-anvil`, `snapshot`, `verify`, `recompress`)를 포함합니다. |
+| **스토리지 및 `ferrite-convert`** | 기본 **`.fworld`(`FWRD` v4)**는 청크별 zstd 레코드와 `xxh32` 체크섬으로 원자적 증분 저장(`1.78 ms` / 4청크)과 롤링 스냅샷을 제공합니다. 표준 **Anvil(`.mca`)** 호환 및 `ferrite-convert` CLI(`anvil-to-fworld`, `fworld-to-anvil`, `snapshot`, `verify`, `recompress`)를 포함합니다. |
 | **네트워크 및 보안** | `SharedFrame`이 다중 수신자 패킷을 한 번만 인코딩·압축하며, `4 KiB` 이상 배치는 압축과 CFB8 암호화를 블로킹 워커로 오프로드합니다. Mojang 인증, 서명 채팅, Velocity/BungeeCord 포워딩, 토큰 버킷 스팸 제한 및 O(1) IP당 연결 제한을 지원합니다. |
 | **라이팅 및 월드젠** | `--lighting-pool`은 워커 로컬 엔진으로 결정적 전체 높이 라이팅을 수행합니다. 순수 Rust 월드젠은 `Noise`/`ShiftedNoise`/`ShiftA`/`ShiftB`/`Spline`을 AVX2/SIMD 배치로 처리하고 `5×5` 셀 코너의 2D `Cached` 노드를 프리워밍합니다. |
 | **관측성** | 내장 `/tps`, `/mspt`, `/profile`(대화형 HTML 플레임그래프 내보내기), `:25575` RCON, `:9100` Prometheus `/metrics` 엔드포인트를 제공합니다. |
@@ -309,7 +316,7 @@ Linux 서버용 보안 강화 유닛 파일은 [`deploy/ferrite.service`](deploy
 |---|---|---|
 | `bind-address` | `"0.0.0.0:25565"` | 게임 서버 바인드 주소 |
 | `online-mode` / `enforce-secure-profile` | `true` / `true` | Mojang 정품 인증 및 서명 채팅 강제 |
-| `storage` / `compression` | `"fworld"` / `"auto"` | `"fworld"`(LZ4 + xxh32) 또는 `"anvil"`(`.mca`) |
+| `storage` / `compression` | `"fworld"` / `"auto"` | `"fworld"`(zstd/LZ4 + xxh32) 또는 `"anvil"`(`.mca`) |
 | `generator` | `"rust"` | `"rust"`(순수 Rust 26.3 월드젠) 또는 `"superflat"` |
 | `threads` / `lighting-pool` | `0` / `false` | 워커 스레드(`0` = 자동) 및 병렬 라이팅 풀 |
 | `forwarding` | `"none"` | `"none"`, `"velocity"`, `"bungee"` 프록시 포워딩 |
@@ -348,7 +355,8 @@ Linux 서버용 보안 강화 유닛 파일은 [`deploy/ferrite.service`](deploy
 | [`docs/CONFIG.md`](docs/CONFIG.md) · [`docs/CONFIG-PAPER.md`](docs/CONFIG-PAPER.md) | `ferrite.toml` 및 Paper/Bukkit 설정 레퍼런스 |
 | [`docs/COMMANDS-STATUS.md`](docs/COMMANDS-STATUS.md) | 94개 명령어 루트 구현 현황 |
 | [`docs/OPTIMIZATIONS.md`](docs/OPTIMIZATIONS.md) | 성능 최적화 및 핫패스 개선 이력 |
-| [`docs/perf/v1.2.1/README.md`](docs/perf/v1.2.1/README.md) | `v1.2.1` 릴리스 매트릭스: 13개 봇 시나리오, 월드젠 A/B, p99.9/피크 RSS/CPU 및 1.2.0 대비 델타 |
+| [`docs/perf/v1.2.2/README.md`](docs/perf/v1.2.2/README.md) | `v1.2.2` 전체 매트릭스: 13개 봇 시나리오, 8개 차트, 틱 단계, 접속/RSS/CPU, 월드젠, 프리젠, 스토리지, SLP 및 1.2.1 대비 델타 |
+| [`docs/perf/v1.2.1/README.md`](docs/perf/v1.2.1/README.md) | `v1.2.1` 릴리스 매트릭스 (아카이브): 13개 봇 시나리오, 월드젠 A/B, p99.9/피크 RSS/CPU 및 1.2.0 대비 델타 |
 | [`docs/perf/v1.2.0/README.md`](docs/perf/v1.2.0/README.md) | `v1.2.0` 전체 매트릭스: 13개 봇 시나리오, 틱 단계별 시간, 월드젠, SLP, 스토리지 및 1.1.4 대비 델타 |
 | [`docs/perf/v1.1.4/README.md`](docs/perf/v1.1.4/README.md) | `v1.1.4` 릴리스 매트릭스 (아카이브): 13개 봇 시나리오, 틱 단계별 시간, 월드젠, SLP, 스토리지 및 1.1.3 대비 델타 |
 | [`docs/perf/v1.1.3/README.md`](docs/perf/v1.1.3/README.md) | `v1.1.3` 릴리스 매트릭스 (아카이브): 13개 봇 시나리오, 틱 단계별 시간, 월드젠, SLP, 스토리지 및 델타 |
