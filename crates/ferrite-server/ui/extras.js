@@ -277,7 +277,7 @@
         <label>체력 <input id="playerHealthInput" class="field-input num" type="number" min="0" max="1024" step="0.5" value="${health.toFixed(1)}"></label>
         <label>배고픔 <input id="playerFoodInput" class="field-input num" type="number" min="0" max="20" value="${food}"></label>
         <label>레벨 <input id="playerXpInput" class="field-input num" type="number" min="0" max="10000" value="${player.xpLevel ?? 0}"></label>
-        <label>게임모드 <select id="playerGamemodeSelect" class="field-input"><option value="0" ${player.gamemode === 0 ? 'selected' : ''}>Survival</option><option value="1" ${player.gamemode === 1 ? 'selected' : ''}>Creative</option><option value="2" ${player.gamemode === 2 ? 'selected' : ''}>Adventure</option><option value="3" ${player.gamemode === 3 ? 'selected' : ''}>Spectator</option></select></label>
+        <label>게임모드 <select id="playerGamemodeSelect" class="field-input"><option value="survival" ${player.gamemode === 0 ? 'selected' : ''}>Survival</option><option value="creative" ${player.gamemode === 1 ? 'selected' : ''}>Creative</option><option value="adventure" ${player.gamemode === 2 ? 'selected' : ''}>Adventure</option><option value="spectator" ${player.gamemode === 3 ? 'selected' : ''}>Spectator</option></select></label>
         <button class="send-pill" type="button" id="playerApplyButton">적용</button>
       </div>
       <div class="player-quick">

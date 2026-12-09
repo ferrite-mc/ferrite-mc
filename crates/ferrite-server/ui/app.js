@@ -525,6 +525,7 @@
         generator: document.getElementById('generatorSelect')?.value ?? 'rust',
         world: document.getElementById('worldPathInput')?.value || 'world',
         'backup-interval-mins': Math.max(0, p(document.getElementById('backupIntervalInput'), 0)),
+        ...(window.__ferriteFullConfigUpdates?.() ?? {}),
       };
       try {
         await invoke('save_settings', { options });
