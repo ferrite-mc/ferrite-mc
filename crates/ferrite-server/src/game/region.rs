@@ -2456,6 +2456,9 @@ impl Player {
         };
         self.close_container();
         self.inventory = saved.inventory();
+        self.menus
+            .inventory
+            .set_carried(ferrite_item::ItemStack::empty());
         self.init_inventory_menu();
         send(
             self,
@@ -5023,6 +5026,29 @@ impl Player {
         // The nether and the end start at y 0, so their void is 64 blocks below that.
         self.survival.void_y = f64::from(self.dimension.min_y()) - 64.0;
         self.survival.void_damage = Some(4.0);
+        self.survival.fall_reset = feet_fluid == ferrite_fluid::FluidKind::Water
+            || self.gliding
+            || slow_falling
+            || in_powder_snow
+            || [feet_state, eye_state].iter().any(|&id| {
+                id != 0
+                    && ferrite_data::blocks::state(id).is_some_and(|(name, _)| {
+                        matches!(
+                            name,
+                            "minecraft:ladder"
+                                | "minecraft:vine"
+                                | "minecraft:scaffolding"
+                                | "minecraft:twisting_vines"
+                                | "minecraft:twisting_vines_plant"
+                                | "minecraft:weeping_vines"
+                                | "minecraft:weeping_vines_plant"
+                                | "minecraft:cave_vines"
+                                | "minecraft:cave_vines_plant"
+                                | "minecraft:cobweb"
+                                | "minecraft:sweet_berry_bush"
+                        )
+                    })
+            });
         let damage = self.survival.environment_tick(
             self.pos,
             self.ground,
@@ -5933,6 +5959,9 @@ impl Player {
                 total: VarInt(self.experience_total),
             },
         );
+        self.menus
+            .inventory
+            .set_carried(ferrite_item::ItemStack::empty());
         self.init_inventory_menu();
         let id = self.next_teleport;
         self.next_teleport += 1;
@@ -6132,6 +6161,9 @@ impl Player {
                 total: VarInt(self.experience_total),
             },
         );
+        self.menus
+            .inventory
+            .set_carried(ferrite_item::ItemStack::empty());
         self.init_inventory_menu();
         let id = self.next_teleport;
         self.next_teleport += 1;
@@ -21713,6 +21745,10 @@ impl Region {
             for slot in 0..ferrite_inventory::SIZE {
                 p.inventory.set(slot, ferrite_item::ItemStack::empty());
             }
+            p.menus
+                .inventory
+                .set_carried(ferrite_item::ItemStack::empty());
+            p.init_inventory_menu();
             for stack in super::item_keep::drop_stacks(dropped_stacks, &outcome.drops) {
                 match stack {
                     Ok(stack) => {

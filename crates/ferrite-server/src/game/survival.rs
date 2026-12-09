@@ -290,6 +290,9 @@ pub struct Survival {
     pub sleep_ticks: u16,
     /// Distance fallen since leaving the ground (`Entity.fallDistance`).
     pub fall_distance: f64,
+    /// Set by the caller each tick when the player is in a medium that cancels a fall
+    /// (water, climbable block, cobweb, powder snow, gliding, slow falling).
+    pub fall_reset: bool,
     /// The distance and start height of the last landing, for `fall_from_height`.
     pub last_fall: Option<(f64, f64)>,
     /// The explosion that last pushed this player, for `fall_after_explosion`.
@@ -379,6 +382,7 @@ impl Default for Survival {
             sent_freeze_ticks: 0,
             sleep_ticks: 0,
             fall_distance: 0.0,
+            fall_reset: false,
             last_fall: None,
             explosion_push: None,
             using_spyglass: false,
@@ -604,8 +608,14 @@ impl Survival {
         }
         // Fall distance accumulates while airborne and resets on landing or in a fluid
         // (`Entity.checkFallDamage`).
-        if pos[1] < self.last_pos[1] {
+        // A drop larger than any real fall in one tick is a teleport (terminal velocity is
+        // ~3.9 blocks/tick); creative players never accumulate a fall.
+        let teleported = (self.last_pos[1] - pos[1]).abs() > 8.0;
+        if pos[1] < self.last_pos[1] && !teleported && survival {
             self.fall_distance += self.last_pos[1] - pos[1];
+        }
+        if teleported || !survival || self.fall_reset {
+            self.fall_distance = 0.0;
         }
         if eye_in_water || feet_in_lava {
             self.fall_distance = 0.0;
@@ -974,6 +984,35 @@ mod tests {
         s.food.tick_timer = STARVE_INTERVAL;
         assert_eq!(s.food_tick(true, 0, false), FoodTick::Starve);
         assert_eq!(s.food_tick(true, 1, false), FoodTick::None);
+    }
+
+    #[test]
+    fn teleports_creative_and_climbing_never_build_a_fall() {
+        // A 40-block downward teleport is not a fall.
+        let mut s = Survival {
+            last_pos: [0.5, 100.0, 0.5],
+            ..Default::default()
+        };
+        let queue = s.environment_tick([0.5, 60.0, 0.5], true, false, false, false, 0, false);
+        assert!(damage(queue).is_empty());
+        // Creative flight down, then switching to survival and landing, deals nothing.
+        let mut s = Survival {
+            last_pos: [0.5, 70.0, 0.5],
+            ..Default::default()
+        };
+        s.environment_tick([0.5, 65.0, 0.5], false, false, false, false, 1, false);
+        let queue = s.environment_tick([0.5, 64.0, 0.5], true, false, false, false, 0, false);
+        assert!(damage(queue).is_empty());
+        // Sliding down a ladder (fall_reset) lands without damage.
+        let mut s = Survival {
+            last_pos: [0.5, 70.0, 0.5],
+            ..Default::default()
+        };
+        s.fall_reset = true;
+        s.environment_tick([0.5, 62.0, 0.5], false, false, false, false, 0, false);
+        s.fall_reset = false;
+        let queue = s.environment_tick([0.5, 61.0, 0.5], true, false, false, false, 0, false);
+        assert!(damage(queue).is_empty());
     }
 
     #[test]

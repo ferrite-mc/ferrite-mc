@@ -2586,27 +2586,52 @@ fn spawn_pregen_area(
     // chunk source so the surrounding terrain/structure tickets run, then flush the generated
     // columns to Anvil/FWorld every batch; a direct `generate` used to leave no file at all.
     let runtime = tokio::runtime::Handle::try_current().ok();
+    // One chunk at a time left the generator pool idle (each load waited on the previous one),
+    // so run a worker per core: workers pull chunk indices from a shared counter and the
+    // flush/progress bookkeeping is driven by the shared completion count.
     std::thread::spawn(move || {
+        use std::sync::atomic::{AtomicUsize, Ordering};
         let t0 = std::time::Instant::now();
-        let mut ok = 0usize;
-        let mut reported = 0usize;
-        for index in 0..count {
-            let cx = start_x + (index as i32 % width);
-            let cz = start_z + (index as i32 / width);
-            if source.ensure_chunk_loaded(cx, cz, std::time::Duration::from_secs(30)) {
-                ok += 1;
+        let next = AtomicUsize::new(0);
+        let done = AtomicUsize::new(0);
+        let ok = AtomicUsize::new(0);
+        let reported = AtomicUsize::new(0);
+        let workers = std::thread::available_parallelism()
+            .map_or(4, std::num::NonZero::get)
+            .clamp(2, 32);
+        std::thread::scope(|scope| {
+            for _ in 0..workers {
+                scope.spawn(|| {
+                    loop {
+                        let index = next.fetch_add(1, Ordering::Relaxed);
+                        if index >= count {
+                            break;
+                        }
+                        let cx = start_x + (index as i32 % width);
+                        let cz = start_z + (index as i32 / width);
+                        if source.ensure_chunk_loaded(cx, cz, std::time::Duration::from_secs(30)) {
+                            ok.fetch_add(1, Ordering::Relaxed);
+                        }
+                        let finished = done.fetch_add(1, Ordering::AcqRel) + 1;
+                        if (finished.is_multiple_of(256) || finished == count)
+                            && let Some(runtime) = &runtime
+                        {
+                            let _ = runtime.block_on(source.flush_all());
+                        }
+                        if finished.is_multiple_of(16) || finished == count {
+                            let before = reported.fetch_max(finished, Ordering::AcqRel);
+                            if finished > before {
+                                crate::metrics::record_pregen(
+                                    (finished - before) as u64,
+                                    t0.elapsed().as_secs_f64(),
+                                );
+                            }
+                        }
+                    }
+                });
             }
-            if (index % 256 == 255 || index + 1 == count)
-                && let Some(runtime) = &runtime
-            {
-                let _ = runtime.block_on(source.flush_all());
-            }
-            if index % 16 == 15 || index + 1 == count {
-                let finished = index + 1 - reported;
-                reported = index + 1;
-                crate::metrics::record_pregen(finished as u64, t0.elapsed().as_secs_f64());
-            }
-        }
+        });
+        let ok = ok.load(Ordering::Relaxed);
         let secs = t0.elapsed().as_secs_f64().max(1e-6);
         crate::metrics::finish_pregen(secs);
         tracing::info!(
