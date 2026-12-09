@@ -157,6 +157,11 @@ pub struct Aquifer<'a> {
     grid_size_z: i32,
     status_cache: Vec<Option<Status>>,
     location_cache: Vec<Option<[i32; 3]>>,
+    /// The anchor triple whose 12 candidate cells were last resolved, and the (cell cache slot,
+    /// location) of each. Adjacent blocks share an anchor, so this turns the 12-slot location
+    /// scan of `computeSubstance` into a single array compare for most blocks.
+    last_anchor: [i32; 3],
+    last_candidates: [(usize, [i32; 3]); 12],
 }
 
 impl<'a> Aquifer<'a> {
@@ -198,6 +203,8 @@ impl<'a> Aquifer<'a> {
             grid_size_z,
             status_cache: vec![None; total],
             location_cache: vec![None; total],
+            last_anchor: [i32::MIN; 3],
+            last_candidates: [(0, [0; 3]); 12],
         };
         let max_surface = aquifer.max_surface_level(
             from_grid_x(min_grid_x, 0),
@@ -278,6 +285,43 @@ impl<'a> Aquifer<'a> {
         ((y * self.grid_size_z + z) * self.grid_size_x + x) as usize
     }
 
+    /// The 12 grid cells around an anchor, in vanilla's iteration order, with their cached
+    /// locations filled in. Locations never change once a cell exists, so an anchor's list is
+    /// reused for every block that shares it.
+    fn candidates(&mut self, anchor: [i32; 3]) -> [(usize, [i32; 3]); 12] {
+        if anchor == self.last_anchor {
+            return self.last_candidates;
+        }
+        let mut out: [(usize, [i32; 3]); 12] = [(0, [0; 3]); 12];
+        let mut slot = 0usize;
+        for x1 in 0..=1 {
+            for y1 in -1..=1 {
+                for z1 in 0..=1 {
+                    let (gx, gy, gz) = (anchor[0] + x1, anchor[1] + y1, anchor[2] + z1);
+                    let index = self.index(gx, gy, gz);
+                    let location = match self.location_cache[index] {
+                        Some(location) => location,
+                        None => {
+                            let mut random = self.config.random.at(gx, gy, gz);
+                            let location = [
+                                from_grid_x(gx, random.next_i32_bound(10)),
+                                from_grid_y(gy, random.next_i32_bound(9)),
+                                from_grid_x(gz, random.next_i32_bound(10)),
+                            ];
+                            self.location_cache[index] = Some(location);
+                            location
+                        }
+                    };
+                    out[slot] = (index, location);
+                    slot += 1;
+                }
+            }
+        }
+        self.last_anchor = anchor;
+        self.last_candidates = out;
+        out
+    }
+
     /// `computeSubstance` for a block with the (float) final density `density`.
     pub fn compute_substance(&mut self, x: i32, y: i32, z: i32, density: f64) -> Substance {
         if density > 0.0 {
@@ -293,41 +337,24 @@ impl<'a> Aquifer<'a> {
         let x_anchor = grid_x(x - 5);
         let y_anchor = grid_y(y + 1);
         let z_anchor = grid_x(z - 5);
+        let candidates = self.candidates([x_anchor, y_anchor, z_anchor]);
         let mut distance = [i32::MAX; 4];
         let mut closest = [0usize; 4];
-        for x1 in 0..=1 {
-            for y1 in -1..=1 {
-                for z1 in 0..=1 {
-                    let (gx, gy, gz) = (x_anchor + x1, y_anchor + y1, z_anchor + z1);
-                    let index = self.index(gx, gy, gz);
-                    let location = match self.location_cache[index] {
-                        Some(location) => location,
-                        None => {
-                            let mut random = self.config.random.at(gx, gy, gz);
-                            let lx = from_grid_x(gx, random.next_i32_bound(10));
-                            let ly = from_grid_y(gy, random.next_i32_bound(9));
-                            let lz = from_grid_x(gz, random.next_i32_bound(10));
-                            let location = [lx, ly, lz];
-                            self.location_cache[index] = Some(location);
-                            location
-                        }
-                    };
-                    let (dx, dy, dz) = (location[0] - x, location[1] - y, location[2] - z);
-                    let new_distance = dx * dx + dy * dy + dz * dz;
-                    if distance[0] >= new_distance {
-                        closest = [index, closest[0], closest[1], closest[2]];
-                        distance = [new_distance, distance[0], distance[1], distance[2]];
-                    } else if distance[1] >= new_distance {
-                        closest = [closest[0], index, closest[1], closest[2]];
-                        distance = [distance[0], new_distance, distance[1], distance[2]];
-                    } else if distance[2] >= new_distance {
-                        closest = [closest[0], closest[1], index, closest[2]];
-                        distance = [distance[0], distance[1], new_distance, distance[2]];
-                    } else if distance[3] >= new_distance {
-                        closest[3] = index;
-                        distance[3] = new_distance;
-                    }
-                }
+        for &(index, location) in &candidates {
+            let (dx, dy, dz) = (location[0] - x, location[1] - y, location[2] - z);
+            let new_distance = dx * dx + dy * dy + dz * dz;
+            if distance[0] >= new_distance {
+                closest = [index, closest[0], closest[1], closest[2]];
+                distance = [new_distance, distance[0], distance[1], distance[2]];
+            } else if distance[1] >= new_distance {
+                closest = [closest[0], index, closest[1], closest[2]];
+                distance = [distance[0], new_distance, distance[1], distance[2]];
+            } else if distance[2] >= new_distance {
+                closest = [closest[0], closest[1], index, closest[2]];
+                distance = [distance[0], distance[1], new_distance, distance[2]];
+            } else if distance[3] >= new_distance {
+                closest[3] = index;
+                distance[3] = new_distance;
             }
         }
 

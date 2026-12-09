@@ -184,7 +184,7 @@ impl ImprovedNoise {
             let j = rng.next_int_bound((256 - i) as i32) as usize + i;
             p.swap(i, j);
         }
-        let yo_f = yo.floor();
+        let yo_f = floor_f(yo);
         let yo_i = yo_f as i32;
         let yo_dy = yo - yo_f;
         let yo_v = smoothstep(yo_dy);
@@ -624,7 +624,7 @@ fn wrap(v: f64) -> f64 {
     if v.abs() < 16_777_216.0 {
         v
     } else {
-        v - (v / 33_554_432.0 + 0.5).floor() * 33_554_432.0
+        v - floor_f(v / 33_554_432.0 + 0.5) * 33_554_432.0
     }
 }
 
@@ -897,7 +897,8 @@ impl BlendedNoise {
     }
 
     pub fn sample(&self, x: i32, y: i32, z: i32) -> f64 {
-        if std::env::var_os("FERRITE_OLD_BLENDED").is_none() {
+        static OLD_BLENDED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        if !*OLD_BLENDED.get_or_init(|| std::env::var_os("FERRITE_OLD_BLENDED").is_some()) {
             return f64::from(self.float.sample(x, y, z));
         }
         struct BlendedColCache {
@@ -1320,23 +1321,26 @@ mod wide_sample_tests {
     }
 }
 
-const GRADIENTS: [[i32; 3]; 16] = [
-    [1, 1, 0],
-    [-1, 1, 0],
-    [1, -1, 0],
-    [-1, -1, 0],
-    [1, 0, 1],
-    [-1, 0, 1],
-    [1, 0, -1],
-    [-1, 0, -1],
-    [0, 1, 1],
-    [0, -1, 1],
-    [0, 1, -1],
-    [0, -1, -1],
-    [1, 1, 0],
-    [0, -1, 1],
-    [-1, 1, 0],
-    [0, -1, -1],
+/// Perlin's 16 gradient vectors. Stored as floats: every value is exactly -1, 0 or 1, so
+/// `FloatPerlin::grad_dot` skips an integer-to-float conversion per axis on the hottest path in
+/// worldgen.
+const GRADIENTS: [[f32; 3]; 16] = [
+    [1.0, 1.0, 0.0],
+    [-1.0, 1.0, 0.0],
+    [1.0, -1.0, 0.0],
+    [-1.0, -1.0, 0.0],
+    [1.0, 0.0, 1.0],
+    [-1.0, 0.0, 1.0],
+    [1.0, 0.0, -1.0],
+    [-1.0, 0.0, -1.0],
+    [0.0, 1.0, 1.0],
+    [0.0, -1.0, 1.0],
+    [0.0, 1.0, -1.0],
+    [0.0, -1.0, -1.0],
+    [1.0, 1.0, 0.0],
+    [0.0, -1.0, 1.0],
+    [-1.0, 1.0, 0.0],
+    [0.0, -1.0, -1.0],
 ];
 
 /// 26.3's `PerlinNoise`: float arithmetic around a double random origin.
@@ -1372,23 +1376,23 @@ impl FloatPerlin {
         if x >= -half && x < half {
             x
         } else {
-            x - (x / 33_554_432.0 + 0.5).floor() * 33_554_432.0
+            x - floor_f(x / 33_554_432.0 + 0.5) * 33_554_432.0
         }
     }
 
     fn grad_dot(hash: i32, x: f32, y: f32, z: f32) -> f32 {
         let g = GRADIENTS[(hash & 15) as usize];
-        g[0] as f32 * x + g[1] as f32 * y + g[2] as f32 * z
+        g[0] * x + g[1] * y + g[2] * z
     }
 
     fn get(&self, xi: f64, yi: f64, zi: f64) -> f32 {
         let x = Self::wrap(xi) + self.offset[0];
         let y = Self::wrap(yi) + self.offset[1];
         let z = Self::wrap(zi) + self.offset[2];
-        let (fx, fy, fz) = (x.floor() as i32, y.floor() as i32, z.floor() as i32);
-        let rx = (x - f64::from(fx)) as f32;
-        let ry = (y - f64::from(fy)) as f32;
-        let rz = (z - f64::from(fz)) as f32;
+        let (fx, rx64) = floor_split(x);
+        let (fy, ry64) = floor_split(y);
+        let (fz, rz64) = floor_split(z);
+        let (rx, ry, rz) = (rx64 as f32, ry64 as f32, rz64 as f32);
         self.sample_and_lerp(fx, fy, fz, rx, ry, rz, ry)
     }
 
@@ -1397,12 +1401,13 @@ impl FloatPerlin {
         let x = Self::wrap(xi) + self.offset[0];
         let y = Self::wrap(yi) + self.offset[1];
         let z = Self::wrap(zi) + self.offset[2];
-        let (fx, fy, fz) = (x.floor() as i32, y.floor() as i32, z.floor() as i32);
-        let rx = (x - f64::from(fx)) as f32;
-        let ry = y - f64::from(fy);
-        let rz = (z - f64::from(fz)) as f32;
+        let (fx, rx64) = floor_split(x);
+        let (fy, ry) = floor_split(y);
+        let (fz, rz64) = floor_split(z);
+        let rx = rx64 as f32;
+        let rz = rz64 as f32;
         let limit = if yi >= 0.0 && yi < ry { yi } else { ry };
-        let fudge = (limit / fudge_y_scale + f64::from(1.0e-7f32)).floor() * fudge_y_scale;
+        let fudge = floor_f(limit / fudge_y_scale + f64::from(1.0e-7f32)) * fudge_y_scale;
         self.sample_and_lerp(fx, fy, fz, rx, (ry - fudge) as f32, rz, ry as f32)
     }
 
@@ -1434,14 +1439,34 @@ impl FloatPerlin {
         let smooth = |t: f32| t * t * t * (t * (t * 6.0 - 15.0) + 10.0);
         let lerp = |a: f32, p0: f32, p1: f32| p0 + a * (p1 - p0);
         let (ax, ay, az) = (smooth(rx), smooth(orig_ry), smooth(rz));
-        let lerp2 = |p00: f32, p10: f32, p01: f32, p11: f32| {
-            lerp(ay, lerp(ax, p00, p10), lerp(ax, p01, p11))
-        };
-        lerp(
-            az,
-            lerp2(d000, d100, d010, d110),
-            lerp2(d001, d101, d011, d111),
-        )
+        #[cfg(target_arch = "x86_64")]
+        {
+            use core::arch::x86_64::*;
+            // 4 parallel X-lerps in one SSE2 __m128 (bit-exact IEEE-754 without FMA).
+            let mut out = [0.0f32; 4];
+            // SAFETY: SSE2 is baseline on x86_64 and `out` is a valid 4-element f32 array.
+            unsafe {
+                let p0 = _mm_set_ps(d011, d001, d010, d000);
+                let p1 = _mm_set_ps(d111, d101, d110, d100);
+                let ax_v = _mm_set1_ps(ax);
+                let lx = _mm_add_ps(p0, _mm_mul_ps(ax_v, _mm_sub_ps(p1, p0)));
+                _mm_storeu_ps(out.as_mut_ptr(), lx);
+            }
+            let y0 = lerp(ay, out[0], out[1]);
+            let y1 = lerp(ay, out[2], out[3]);
+            lerp(az, y0, y1)
+        }
+        #[cfg(not(target_arch = "x86_64"))]
+        {
+            let lerp2 = |p00: f32, p10: f32, p01: f32, p11: f32| {
+                lerp(ay, lerp(ax, p00, p10), lerp(ax, p01, p11))
+            };
+            lerp(
+                az,
+                lerp2(d000, d100, d010, d110),
+                lerp2(d001, d101, d011, d111),
+            )
+        }
     }
 
     #[cfg(target_arch = "x86_64")]

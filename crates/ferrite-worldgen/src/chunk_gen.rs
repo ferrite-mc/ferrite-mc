@@ -979,8 +979,13 @@ impl NoiseChunkGenerator {
                         && primary.sole_interpolated().is_some()
                         && primary.eval_outer_f32(0.0) == 0.0
                 });
-        let mut inner_c: Vec<f32> = Vec::new();
-        let mut sec_c: Vec<f32> = Vec::new();
+        thread_local! {
+            static GEN_INNER_C: std::cell::RefCell<Vec<f32>> = const { std::cell::RefCell::new(Vec::new()) };
+            static GEN_SEC_C: std::cell::RefCell<Vec<f32>> = const { std::cell::RefCell::new(Vec::new()) };
+            static GEN_SEC_INPUTS: std::cell::RefCell<Vec<Vec<f32>>> = const { std::cell::RefCell::new(Vec::new()) };
+        }
+        let mut inner_c = GEN_INNER_C.with(|cell| std::mem::take(&mut *cell.borrow_mut()));
+        let mut sec_c = GEN_SEC_C.with(|cell| std::mem::take(&mut *cell.borrow_mut()));
         // The second operand (noodle caves) holds its own `interpolated` nodes: vanilla
         // interpolates each of them and evaluates the expression around them per block.
         let mut sec_nodes: Vec<&DensityFunction> = Vec::new();
@@ -992,17 +997,36 @@ impl NoiseChunkGenerator {
                 .is_some_and(|(_, secondary)| secondary.pure_outer_interpolated(&mut sec_nodes))
             && !sec_nodes.is_empty()
             && sec_nodes.len() <= 8;
-        let mut sec_inputs: Vec<Vec<f32>> = Vec::new();
+        let mut sec_inputs = GEN_SEC_INPUTS.with(|cell| std::mem::take(&mut *cell.borrow_mut()));
+        thread_local! {
+            static SEC_PROG_CACHE: std::cell::RefCell<(usize, Option<crate::density::OuterProgram>)> = const { std::cell::RefCell::new((0, None)) };
+        }
         let sec_prog = if sec_pure {
-            min_exact.and_then(|(_, secondary)| crate::density::OuterProgram::compile(secondary))
+            min_exact.and_then(|(_, secondary)| {
+                let key = std::ptr::from_ref(secondary) as usize;
+                SEC_PROG_CACHE.with(|cell| {
+                    let mut cache = cell.borrow_mut();
+                    if cache.0 != key {
+                        cache.0 = key;
+                        cache.1 = crate::density::OuterProgram::compile(secondary);
+                    }
+                    cache.1.clone()
+                })
+            })
         } else {
             None
         };
         if min_exact.is_some() {
+            inner_c.clear();
             inner_c.resize(corner_count, 0.0);
             if sec_pure {
-                sec_inputs = vec![vec![0.0; corner_count]; sec_nodes.len()];
+                sec_inputs.resize_with(sec_nodes.len(), Vec::new);
+                for buf in &mut sec_inputs[..sec_nodes.len()] {
+                    buf.clear();
+                    buf.resize(corner_count, 0.0);
+                }
             } else {
+                sec_c.clear();
                 sec_c.resize(corner_count, 1.0e9);
             }
         }
@@ -1511,6 +1535,24 @@ impl NoiseChunkGenerator {
             let mut slot = cell.borrow_mut();
             if corners.capacity() > slot.capacity() {
                 *slot = corners;
+            }
+        });
+        GEN_INNER_C.with(|cell| {
+            let mut slot = cell.borrow_mut();
+            if inner_c.capacity() > slot.capacity() {
+                *slot = inner_c;
+            }
+        });
+        GEN_SEC_C.with(|cell| {
+            let mut slot = cell.borrow_mut();
+            if sec_c.capacity() > slot.capacity() {
+                *slot = sec_c;
+            }
+        });
+        GEN_SEC_INPUTS.with(|cell| {
+            let mut slot = cell.borrow_mut();
+            if sec_inputs.capacity() >= slot.capacity() {
+                *slot = sec_inputs;
             }
         });
 
