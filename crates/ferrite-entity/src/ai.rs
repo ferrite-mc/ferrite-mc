@@ -44,6 +44,8 @@ const VILLAGER_PANIC_RADIUS: f64 = 8.0;
 const VILLAGER_PANIC_SPEED: f64 = 1.5;
 /// Player bounding-box height used for vertical melee reach checks.
 const PLAYER_HEIGHT: f64 = 1.8;
+/// Player bounding-box width used for horizontal melee reach checks.
+const PLAYER_WIDTH: f64 = 0.6;
 /// Eye height of a player, added to the player's feet.
 pub const PLAYER_EYE_HEIGHT: f64 = 1.62;
 /// Share of the movement speed used as per-tick acceleration (friction caps terminal speed).
@@ -1465,6 +1467,24 @@ pub fn tick_full_with_scratch(
             continue;
         }
         mob::tick_clock(store, key);
+        // Vanilla `LivingEntity.tick`: a dead mob stops running goals and moving at once, plays
+        // its 20-tick death animation (entity event 3) and leaves the world at `deathTime == 20`.
+        if let Some(state) = mob::state(store, key)
+            && state.is_dead()
+        {
+            let announce = state.death_time == 0;
+            let expired = mob::tick_death(store, key);
+            if announce {
+                events.push(MobEvent::Status {
+                    key,
+                    status: mob::DEATH_STATUS,
+                });
+            }
+            if expired && let Some(flags) = store.flags_mut(key) {
+                flags.set(crate::Flags::REMOVED, true);
+            }
+            continue;
+        }
         let Some(kind) = mob::state(store, key).map(|state| state.kind) else {
             continue;
         };
@@ -5102,9 +5122,18 @@ pub fn tick_full_with_scratch(
                 vel.y += (BLAZE_HOVER_ACCEL - vel.y) * BLAZE_HOVER_ACCEL;
             }
         }
+        let mut just_jumped = false;
         if let Some(yaw) = walking {
+            // Aquatic mobs (e.g. Nautilus with movement_speed=1.0) use SmoothSwimmingMoveControl
+            // in vanilla rather than full land-style linear acceleration; cap so they don't rocket
+            // across the ocean when panicking.
+            let move_speed = if kind.is_aquatic() {
+                (kind.movement_speed() * speed).min(0.35)
+            } else {
+                kind.movement_speed() * speed
+            };
             let acceleration = walk_acceleration(
-                kind.movement_speed() * speed,
+                move_speed,
                 was_on_ground && !in_water && !kind.is_aquatic(),
                 ground_friction_at(blocks, start),
                 // Swimmers and flyers have their own move controls, modelled by the old
@@ -5124,6 +5153,7 @@ pub fn tick_full_with_scratch(
                 && flags.has(Flags::HORIZONTAL_COLLISION)
             {
                 vel.y = vel.y.max(kind.jump_strength());
+                just_jumped = true;
                 // `JumpControl`: `LivingEntity.noJumpDelay` holds the next jump back ten ticks.
                 if let Some(state) = mob::state_mut(store, key) {
                     state.jump_delay = 10;
@@ -5151,9 +5181,10 @@ pub fn tick_full_with_scratch(
             }
         } else if matches!(kind, MobKind::HappyGhast | MobKind::Bat | MobKind::Allay) && !no_ai {
             // Hovering / flying mobs control their own vertical motion without downward gravity.
-        } else {
+        } else if !just_jumped {
             // Always apply gravity before `move_entity_with_step` so `delta.y < 0` tests ground
             // support every tick; otherwise a mob walking off a ledge would keep `ON_GROUND`.
+            // Skip on the jump tick itself so `jump_strength` (0.42) reaches >1.0 block height.
             vel.y -= if in_water { GRAVITY * 0.25 } else { GRAVITY };
         }
         // `Spider` climbs a wall it is pushed against (the collision of the last move).
@@ -5614,6 +5645,19 @@ fn extra_fall_distance(state: &mob::MobState, difficulty: i32) -> u8 {
 fn in_melee_reach(kind: MobKind, start: Vec3, target_pos: Vec3, horizontal: f64) -> bool {
     if horizontal > kind.attack_reach() {
         return false;
+    }
+    // Vanilla `Mob.getAttackBoundingBox` is the mob's own hitbox inflated by
+    // `DEFAULT_ATTACK_REACH = sqrt(2.04) - 0.6` (~0.83) on X/Z, and `isWithinMeleeAttackRange`
+    // needs the target's hitbox to overlap it. That is ~1.4 blocks centre-to-centre, not the
+    // 2.5 the zombie family used before. Mobs with their own attack range keep the table value.
+    if kind.uses_default_attack_reach() {
+        const DEFAULT_ATTACK_REACH: f64 = 0.828_427_124_746_190_1;
+        let half = f64::from(kind.props().width) / 2.0 + DEFAULT_ATTACK_REACH + PLAYER_WIDTH / 2.0;
+        let dx = (target_pos.x - start.x).abs();
+        let dz = (target_pos.z - start.z).abs();
+        if dx > half || dz > half {
+            return false;
+        }
     }
     let mob_top = start.y + f64::from(kind.props().height);
     let target_top = target_pos.y + PLAYER_HEIGHT;
@@ -7543,6 +7587,61 @@ mod tests {
             }
         }
         assert!(!mob::is_mob(&store, key));
+        assert!(store.flags(key).unwrap().has(Flags::REMOVED));
+    }
+
+    #[test]
+    fn a_killed_mob_plays_its_death_animation_before_it_is_removed() {
+        let world = TestWorld::flat(64);
+        let (mut store, key) = cow(0.5, 64.0, 0.5);
+        let mut rng = Rng::new(21);
+        assert_eq!(
+            mob::hurt(&mut store, key, 100.0, None),
+            Some(mob::Hurt::Died)
+        );
+        // The corpse is still there for the client to animate.
+        assert!(!store.flags(key).unwrap().has(Flags::REMOVED));
+        // The first tick after the lethal hit starts the fall-over animation (status 3).
+        let events = tick_full(
+            &mut store,
+            &world,
+            &[],
+            &MobRules::default(),
+            &[],
+            &[],
+            &mut rng,
+        );
+        assert!(
+            events.iter().any(|event| matches!(
+                event,
+                MobEvent::Status { key: k, status } if *k == key && *status == mob::DEATH_STATUS
+            )),
+            "the death animation must start: {events:?}"
+        );
+        // Ticks two through nineteen keep the corpse in the world.
+        for expected in 2..mob::DEATH_TICKS {
+            tick_full(
+                &mut store,
+                &world,
+                &[],
+                &MobRules::default(),
+                &[],
+                &[],
+                &mut rng,
+            );
+            assert_eq!(mob::state(&store, key).unwrap().death_time, expected);
+            assert!(!store.flags(key).unwrap().has(Flags::REMOVED));
+        }
+        // The twentieth tick removes it, like vanilla `LivingEntity.tick`.
+        tick_full(
+            &mut store,
+            &world,
+            &[],
+            &MobRules::default(),
+            &[],
+            &[],
+            &mut rng,
+        );
         assert!(store.flags(key).unwrap().has(Flags::REMOVED));
     }
 

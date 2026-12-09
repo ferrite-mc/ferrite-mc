@@ -563,6 +563,24 @@ impl MobKind {
             .clamp(8.0, 48.0)
     }
 
+    /// Mobs whose melee uses vanilla's default attack box (`Mob.DEFAULT_ATTACK_REACH`) rather
+    /// than a bespoke range.
+    pub fn uses_default_attack_reach(self) -> bool {
+        matches!(
+            self,
+            Self::Zombie
+                | Self::Drowned
+                | Self::Husk
+                | Self::ZombieVillager
+                | Self::ZombifiedPiglin
+                | Self::WitherSkeleton
+                | Self::Spider
+                | Self::CaveSpider
+                | Self::Enderman
+                | Self::PolarBear
+        )
+    }
+
     /// Vanilla melee reach of the modelled monsters.
     pub fn attack_reach(self) -> f64 {
         match self {
@@ -902,6 +920,9 @@ pub struct MobState {
     pub health: f32,
     /// Ticks left before the mob can be hurt again.
     pub hurt_time: u16,
+    /// Ticks since this mob died (`LivingEntity.deathTime`); zero while alive. The client plays
+    /// the death animation for these ticks and the mob leaves the world at the countdown's end.
+    pub death_time: u8,
     /// Ticks since a player was last close enough to keep the mob active.
     pub no_action_time: u32,
     /// Blocks fallen since leaving the ground (vanilla `fallDistance`).
@@ -1258,6 +1279,7 @@ impl MobState {
             kind,
             health: kind.max_health(),
             hurt_time: 0,
+            death_time: 0,
             no_action_time: 0,
             fall_distance: 0.0,
             despawns: kind.despawns_when_far(),
@@ -1456,7 +1478,8 @@ pub enum Hurt {
     Survived { health: f32 },
     /// The hurt cooldown swallowed the hit.
     Immune,
-    /// The hit was lethal; the mob is flagged for removal.
+    /// The hit was lethal; the mob's death animation has started and it is removed after
+    /// [`DEATH_TICKS`] ticks.
     Died,
 }
 
@@ -2378,7 +2401,7 @@ pub fn is_mob(store: &EntityStore, key: EntityKey) -> bool {
 }
 
 /// Applies vanilla `LivingEntity.hurt` rules, simplified to a half-second hurt cooldown:
-/// knocks the mob away from `source` and flags the entity for removal when health runs out.
+/// knocks the mob away from `source` and starts the death countdown when health runs out.
 pub fn hurt(
     store: &mut EntityStore,
     key: EntityKey,
@@ -2527,7 +2550,9 @@ pub fn hurt_with(
         });
     }
     if health <= 0.0 {
-        kill(store, key);
+        // Vanilla `LivingEntity.die`: the mob stays in the world so the client can play its
+        // death animation; [`tick_death`] removes it once the countdown reaches
+        // [`DEATH_TICKS`]. `kill` is still the immediate path for `/kill` and despawns.
         Some(Hurt::Died)
     } else {
         Some(Hurt::Survived { health })
@@ -2957,7 +2982,8 @@ pub fn credit(store: &mut EntityStore, key: EntityKey, player: uuid::Uuid) {
     }
 }
 
-/// Kills a mob outright (`/kill`, lethal effects), bypassing the hurt cooldown.
+/// Kills a mob outright (`/kill`, lethal effects), bypassing the hurt cooldown. Unlike a lethal
+/// hit this skips the death animation and removes the entity at once.
 pub fn kill(store: &mut EntityStore, key: EntityKey) -> bool {
     if !is_mob(store, key) {
         return false;
@@ -2969,6 +2995,24 @@ pub fn kill(store: &mut EntityStore, key: EntityKey) -> bool {
         flags.set(Flags::REMOVED, true);
     }
     true
+}
+
+/// Ticks a mob stays in the world after a lethal hit so the client can play the fall-over
+/// animation: vanilla removes a dead mob once `LivingEntity.deathTime` reaches 20.
+pub const DEATH_TICKS: u8 = 20;
+
+/// The entity event the client uses to start the death animation (`LivingEntity.die` broadcasts
+/// status 3).
+pub const DEATH_STATUS: u8 = 3;
+
+/// Advances the death animation of a dead mob; true on the tick the mob must be removed
+/// (`LivingEntity.tick`: `deathTime` reaching [`DEATH_TICKS`]).
+pub fn tick_death(store: &mut EntityStore, key: EntityKey) -> bool {
+    let Some(mob) = state_mut(store, key) else {
+        return false;
+    };
+    mob.death_time = mob.death_time.saturating_add(1);
+    mob.death_time >= DEATH_TICKS
 }
 
 /// Vanilla `LivingEntity.knockback`: 0.4 blocks/tick away from the attacker, plus 0.4 upward
@@ -3318,17 +3362,26 @@ mod tests {
     }
 
     #[test]
-    fn lethal_damage_removes_the_mob_and_reports_death() {
+    fn lethal_damage_starts_the_death_animation_before_removal() {
         let (mut store, key) = spawn(MobKind::Sheep);
         assert_eq!(
             hurt(&mut store, key, MobKind::Sheep.max_health(), None),
             Some(Hurt::Died)
         );
-        assert!(store.flags(key).unwrap().has(Flags::REMOVED));
+        // The entity stays for the animation: no removal yet, and no second lethal hit.
+        assert!(!store.flags(key).unwrap().has(Flags::REMOVED));
+        assert!(is_mob(&store, key));
         assert_eq!(state(&store, key).unwrap().health, 0.0);
-        assert!(!is_mob(&store, key));
+        assert_eq!(state(&store, key).unwrap().death_time, 0);
         assert_eq!(hurt(&mut store, key, 1.0, None), None);
-        // `/kill` skips the cooldown.
+        // The countdown removes the mob on its twentieth tick, not before.
+        for _ in 1..DEATH_TICKS {
+            assert!(!tick_death(&mut store, key));
+        }
+        assert_eq!(state(&store, key).unwrap().death_time, DEATH_TICKS - 1);
+        assert!(tick_death(&mut store, key));
+        assert_eq!(state(&store, key).unwrap().death_time, DEATH_TICKS);
+        // `/kill` skips the cooldown and the animation.
         let (mut store, key) = spawn(MobKind::Pig);
         assert!(kill(&mut store, key));
         assert!(store.flags(key).unwrap().has(Flags::REMOVED));
@@ -3471,7 +3524,9 @@ mod tests {
         let harm = MobEffectInstance::new(Effect::InstantDamage.id(), 1, 0);
         assert_eq!(add_effect(&mut store, key, harm), None);
         assert_eq!(state(&store, key).unwrap().health, 0.0);
-        assert!(!is_mob(&store, key));
+        // The lethal effect starts the death animation; removal follows after its countdown.
+        assert!(is_mob(&store, key));
+        assert!(!store.flags(key).unwrap().has(Flags::REMOVED));
     }
 
     #[test]

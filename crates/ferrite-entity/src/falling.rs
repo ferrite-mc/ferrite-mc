@@ -33,6 +33,10 @@ pub fn new_falling(pos: Vec3, state: u16) -> EntityRecord {
     use ferrite_protocol::packets::play::MetaValue;
     let mut data = EntityData::new(allocate_id(), random_uuid(), falling_type(), WIDTH, HEIGHT);
     data.block_state = Some(state);
+    // Vanilla `FallingBlockEntity.getAddEntityPacket` sends `Block.getId(blockState)` as the
+    // spawn data; without it the client renders the block as state 0 (air) and the falling
+    // sand is invisible.
+    data.spawn_data = i32::from(state);
     let start_pos = ferrite_protocol::types::BlockPos::new(
         pos.x.floor() as i32,
         pos.y.floor() as i32,
@@ -196,6 +200,12 @@ mod tests {
 
     fn sand() -> u16 {
         ferrite_data::blocks::default_state("sand").unwrap()
+    }
+
+    #[test]
+    fn spawn_data_carries_the_block_state_so_the_client_renders_it() {
+        let record = new_falling(Vec3::new(0.5, 70.0, 0.5), sand());
+        assert_eq!(record.data.spawn_data, i32::from(sand()));
     }
 
     #[test]
