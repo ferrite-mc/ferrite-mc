@@ -300,11 +300,17 @@ pub async fn serve(listener: TcpListener, config: ServerConfig) -> Result<()> {
             },
             None => None,
         };
-        stream.set_nodelay(true)?;
-        if let Some(bytes) = shared_config.socket_send_buffer_bytes {
-            socket2::SockRef::from(&stream)
-                .set_send_buffer_size(bytes)
-                .context("setting the accepted socket's send buffer")?;
+        if let Err(error) = stream.set_nodelay(true) {
+            tracing::debug!(%peer, %error, "dropping TCP connection: set_nodelay failed");
+            stats::connection_dropped();
+            continue;
+        }
+        if let Some(bytes) = shared_config.socket_send_buffer_bytes
+            && let Err(error) = socket2::SockRef::from(&stream).set_send_buffer_size(bytes)
+        {
+            tracing::debug!(%peer, %error, "dropping TCP connection: set_send_buffer_size failed");
+            stats::connection_dropped();
+            continue;
         }
         let key = key.clone();
         let config = Arc::clone(&shared_config);
@@ -832,12 +838,16 @@ async fn configure(
         tokio::time::Instant::now() + std::time::Duration::from_secs(10),
         std::time::Duration::from_secs(10),
     );
+    // One pinned timer for the whole configuration stage: each wait resets it instead of
+    // registering a fresh `tokio::time::timeout` future (and its timer entry) per packet.
+    let mut read_deadline = Box::pin(tokio::time::sleep(config.read_timeout));
     loop {
         let packet = read_config_packet(
             &mut stream,
             &mut decoder,
             &encoder,
             &mut timer,
+            &mut read_deadline,
             Some(&mut profile),
             config.read_timeout,
         )
@@ -866,6 +876,7 @@ async fn configure(
             &mut decoder,
             &encoder,
             &mut timer,
+            &mut read_deadline,
             Some(&mut profile),
             config.read_timeout,
         )
@@ -887,6 +898,7 @@ async fn read_config_packet(
     decoder: &mut FrameDecoder,
     encoder: &FrameEncoder,
     timer: &mut tokio::time::Interval,
+    read_deadline: &mut std::pin::Pin<Box<tokio::time::Sleep>>,
     mut profile: Option<&mut Profile>,
     read_timeout: Duration,
 ) -> Result<Vec<u8>> {
@@ -894,13 +906,16 @@ async fn read_config_packet(
         ClientInformation, ClientboundKeepAlive, ServerboundCustomPayload, ServerboundKeepAlive,
     };
     loop {
+        read_deadline
+            .as_mut()
+            .reset(tokio::time::Instant::now() + read_timeout);
         tokio::select! {
             _=timer.tick()=>{send_raw(stream,encoder,RawPacket::of(&ClientboundKeepAlive{id:1})).await?;}
-            packet=tokio::time::timeout(read_timeout,read_packet(stream,decoder))=>{
-                let frame=match packet{
-                    Ok(frame)=>frame?,
-                    Err(_)=>bail!("timed out after {read_timeout:?} waiting for a configuration packet"),
-                };
+            _=read_deadline.as_mut()=>{
+                bail!("timed out after {read_timeout:?} waiting for a configuration packet");
+            }
+            packet=read_packet(stream,decoder)=>{
+                let frame=packet?;
                 {
                     let packet = RawPacket::parse(&frame)?;
                     let mut body = packet.body.as_slice();
@@ -1042,6 +1057,7 @@ async fn play(
     let result = async {
         loop {
             tokio::select! {
+                biased;
                 finished = &mut writer_task => {
                     let res = match finished {
                         Ok(result) => result,
@@ -1080,7 +1096,7 @@ async fn play(
                                 },
                             );
                         }
-                        match limiter.check(&packet, std::time::Instant::now()) {
+                        match limiter.check_now(&packet) {
                             rate_limit::Verdict::Allow => {}
                             rate_limit::Verdict::Drop => continue,
                             rate_limit::Verdict::Kick => {
@@ -1290,9 +1306,57 @@ async fn write_loop_with<W: wire::BatchWriter + Send + 'static>(
         if let Some(reason) = close {
             tracing::info!(%reason, "disconnecting player");
             let mut body = Vec::new();
+            let reason_text = match reason.as_str() {
+                "The server is full!" => PlainText::translatable(
+                    "multiplayer.disconnect.server_full",
+                    &[],
+                    None,
+                    Some(&reason),
+                ),
+                "You are not white-listed on this server!" => PlainText::translatable(
+                    "multiplayer.disconnect.not_whitelisted",
+                    &[],
+                    None,
+                    Some(&reason),
+                ),
+                "You logged in from another location" => PlainText::translatable(
+                    "multiplayer.disconnect.duplicate_login",
+                    &[],
+                    None,
+                    Some(&reason),
+                ),
+                "Timed out" => {
+                    PlainText::translatable("disconnect.timeout", &[], None, Some(&reason))
+                }
+                _ if reason.starts_with("You are banned from this server!\nReason: ") => {
+                    let r = reason
+                        .trim_start_matches("You are banned from this server!\nReason: ")
+                        .to_owned();
+                    PlainText::translatable(
+                        "multiplayer.disconnect.banned.reason",
+                        &[r],
+                        None,
+                        Some(&reason),
+                    )
+                }
+                _ if reason
+                    .starts_with("Your IP address is banned from this server!\nReason: ") =>
+                {
+                    let r = reason
+                        .trim_start_matches("Your IP address is banned from this server!\nReason: ")
+                        .to_owned();
+                    PlainText::translatable(
+                        "multiplayer.disconnect.banned_ip.reason",
+                        &[r],
+                        None,
+                        Some(&reason),
+                    )
+                }
+                _ => PlainText(reason),
+            };
             encode_packet(
                 &PlayDisconnect {
-                    reason: PlainText(reason),
+                    reason: reason_text,
                 },
                 &mut body,
             );
@@ -1419,6 +1483,8 @@ fn queue_body(bodies: &mut Vec<QueuedBody>, msg: game::Outbound, close: &mut Opt
         game::Outbound::FramedBytes(bytes) => bodies.push(QueuedBody::Framed(bytes)),
         game::Outbound::SharedFramedBytes(bytes) => bodies.push(QueuedBody::SharedFramed(bytes)),
         game::Outbound::Disconnect(reason) => *close = Some(reason),
+        // Handled by `OutboundReceiver::next` before the message reaches the writer.
+        game::Outbound::Overflow => {}
     }
 }
 #[allow(dead_code)]
@@ -3122,11 +3188,13 @@ mod keepalive_tests {
             let mut decoder = FrameDecoder::default();
             let encoder = FrameEncoder::default();
             let mut timer = tokio::time::interval(std::time::Duration::from_millis(20));
+            let mut read_deadline = Box::pin(tokio::time::sleep(Duration::from_secs(5)));
             read_config_packet(
                 &mut wire,
                 &mut decoder,
                 &encoder,
                 &mut timer,
+                &mut read_deadline,
                 None,
                 Duration::from_secs(5),
             )

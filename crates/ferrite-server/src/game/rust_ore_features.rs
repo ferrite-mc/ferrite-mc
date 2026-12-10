@@ -49,8 +49,9 @@ pub(super) trait Host {
     /// The biome name at a block position.
     fn biome(&self, x: i32, y: i32, z: i32) -> String;
     /// Optional set of all biome names present in chunk `(cx, cz)`, used to skip biome-filtered
-    /// features that cannot match anywhere in the 3×3 decoration neighborhood.
-    fn chunk_biomes(&self, _cx: i32, _cz: i32) -> Option<HashSet<String>> {
+    /// features that cannot match anywhere in the 3×3 decoration neighborhood. Shared so the
+    /// per-chunk set is built once and never deep-cloned by the callers.
+    fn chunk_biomes(&self, _cx: i32, _cz: i32) -> Option<Arc<HashSet<String>>> {
         None
     }
     /// Optional highest non-air terrain Y for column `(x, z)` in a neighbor chunk, used to avoid
@@ -2872,7 +2873,9 @@ impl Features {
         for oz in chunk.1 - 1..=chunk.1 + 1 {
             for ox in chunk.0 - 1..=chunk.0 + 1 {
                 if let Some(set) = host.chunk_biomes(ox, oz) {
-                    nearby_biomes.get_or_insert_with(HashSet::new).extend(set);
+                    nearby_biomes
+                        .get_or_insert_with(HashSet::new)
+                        .extend(set.iter().cloned());
                 } else {
                     all_known = false;
                     break;

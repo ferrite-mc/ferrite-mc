@@ -803,6 +803,10 @@ impl ServerHooks for DynamicPluginHooks {
         Ok(())
     }
 
+    fn has_inbound_packet_listeners(&self) -> bool {
+        self.manager.has_inbound_packet_listeners()
+    }
+
     fn packet_inbound(&self, id: Uuid, packet_id: i32, payload: &[u8]) -> Result<bool, Error> {
         Ok(self.manager.dispatch_packet_inbound(id, packet_id, payload))
     }

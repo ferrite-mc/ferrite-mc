@@ -1634,6 +1634,18 @@ impl DynamicPluginManager {
         true
     }
 
+    /// Whether any loaded plugin registered an `on_packet_inbound` hook. The scan is a few
+    /// pointer checks under the plugin lock, far cheaper than encoding a packet to hand over.
+    pub fn has_inbound_packet_listeners(&self) -> bool {
+        let guard = self.plugins.lock().unwrap_or_else(|p| p.into_inner());
+        guard.iter().any(|plugin| {
+            plugin
+                .vtable_v2
+                .as_ref()
+                .is_some_and(|v2| v2.on_packet_inbound.is_some())
+        })
+    }
+
     /// Dispatches inbound play packet to C-ABI v2 plugins; returns `false` to drop.
     pub fn dispatch_packet_inbound(&self, uuid: Uuid, packet_id: i32, payload: &[u8]) -> bool {
         let bytes = uuid.into_bytes();

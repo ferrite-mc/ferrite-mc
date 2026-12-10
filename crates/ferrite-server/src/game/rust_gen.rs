@@ -66,16 +66,19 @@ impl<K: Eq + Hash, V> ShardedOnceCache<K, V> {
     }
 }
 
+#[repr(align(64))]
+struct AlignedRwLock<T>(RwLock<T>);
+
 /// 16-way sharded `RwLock<FxMap<K, V>>` cache with per-shard bounded eviction for worldgen workers.
 struct ShardedMap<K, V> {
-    shards: [RwLock<FxMap<K, V>>; WORLDGEN_CACHE_SHARDS],
+    shards: [AlignedRwLock<FxMap<K, V>>; WORLDGEN_CACHE_SHARDS],
     max_per_shard: usize,
 }
 
 impl<K: Eq + Hash, V> ShardedMap<K, V> {
     fn new(total_capacity: usize) -> Self {
         Self {
-            shards: std::array::from_fn(|_| RwLock::new(FxMap::default())),
+            shards: std::array::from_fn(|_| AlignedRwLock(RwLock::new(FxMap::default()))),
             max_per_shard: (total_capacity / WORLDGEN_CACHE_SHARDS).max(16),
         }
     }
@@ -88,7 +91,7 @@ impl<K: Eq + Hash, V> ShardedMap<K, V> {
     }
 
     fn insert(&self, key: K, value: V) {
-        let mut guard = self.shards[self.shard_index(&key)].write();
+        let mut guard = self.shards[self.shard_index(&key)].0.write();
         if guard.len() >= self.max_per_shard {
             guard.clear();
         }
@@ -97,16 +100,32 @@ impl<K: Eq + Hash, V> ShardedMap<K, V> {
 
     fn remove(&self, key: &K) -> Option<V> {
         let idx = self.shard_index(key);
-        if self.shards[idx].read().is_empty() {
+        if self.shards[idx].0.read().is_empty() {
             return None;
         }
-        self.shards[idx].write().remove(key)
+        self.shards[idx].0.write().remove(key)
     }
 }
 
 impl<K: Eq + Hash, V: Clone> ShardedMap<K, V> {
     fn get_cloned(&self, key: &K) -> Option<V> {
-        self.shards[self.shard_index(key)].read().get(key).cloned()
+        self.shards[self.shard_index(key)]
+            .0
+            .read()
+            .get(key)
+            .cloned()
+    }
+}
+
+impl<K: Eq + Hash, V: Default> ShardedMap<K, V> {
+    /// Applies `f` to the entry of `key`, creating a default value first. Only the shard holding
+    /// the key is locked, so concurrent worldgen workers rarely contend.
+    fn update(&self, key: K, f: impl FnOnce(&mut V)) {
+        let mut guard = self.shards[self.shard_index(&key)].0.write();
+        if guard.len() >= self.max_per_shard && !guard.contains_key(&key) {
+            guard.clear();
+        }
+        f(guard.entry(key).or_default());
     }
 }
 
@@ -247,6 +266,9 @@ struct Prebuilt {
 /// stays valid until the host is dropped.
 type LastTerrain = ((i32, i32), *const Terrain);
 
+/// The biome names present in one chunk, shared between decoration steps.
+type BiomeNames = Arc<std::collections::HashSet<String>>;
+
 /// The world around an overworld chunk as the ore features see it.
 struct OreHost<'a> {
     generator: &'a RustGenerator,
@@ -254,8 +276,9 @@ struct OreHost<'a> {
     /// The chunk the last lookup hit: the features read many neighbouring blocks in a row.
     last: std::cell::Cell<Option<LastTerrain>>,
     /// Biome-name sets of the 3×3 neighbourhood. Building one scans a chunk's full 24k biome
-    /// cells, and every decoration step asks for the same nine chunks again.
-    biome_sets: std::cell::RefCell<FxMap<(i32, i32), std::collections::HashSet<String>>>,
+    /// cells, and every decoration step asks for the same nine chunks again, so each set is built
+    /// once and handed out as a shared `Arc` instead of being cloned per lookup.
+    biome_sets: std::cell::RefCell<FxMap<(i32, i32), BiomeNames>>,
 }
 
 impl OreHost<'_> {
@@ -333,11 +356,11 @@ impl ore_features::Host for OreHost<'_> {
             .unwrap_or_default()
     }
 
-    fn chunk_biomes(&self, cx: i32, cz: i32) -> Option<std::collections::HashSet<String>> {
+    fn chunk_biomes(&self, cx: i32, cz: i32) -> Option<BiomeNames> {
         if let Some(cached) = self.biome_sets.borrow().get(&(cx, cz)) {
-            return Some(cached.clone());
+            return Some(Arc::clone(cached));
         }
-        let names = self.with_terrain((cx, cz), |terrain| {
+        let names = Arc::new(self.with_terrain((cx, cz), |terrain| {
             let mut seen_ids = FxSet::default();
             let mut names = std::collections::HashSet::new();
             for &id in &terrain.biomes {
@@ -346,8 +369,10 @@ impl ore_features::Host for OreHost<'_> {
                 }
             }
             names
-        });
-        self.biome_sets.borrow_mut().insert((cx, cz), names.clone());
+        }));
+        self.biome_sets
+            .borrow_mut()
+            .insert((cx, cz), Arc::clone(&names));
         Some(names)
     }
 
@@ -377,11 +402,10 @@ impl DimHost<'_> {
             return cached.clone();
         }
         if self.dimension == Dimension::Nether
-            && let Some(shared) = self.generator.nether_terrain.lock().unwrap().get(&chunk)
+            && let Some(shared) = self.generator.nether_terrain.get_cloned(&chunk)
         {
-            let arc = shared.clone();
-            self.seen.borrow_mut().insert(chunk, arc.clone());
-            return arc;
+            self.seen.borrow_mut().insert(chunk, shared.clone());
+            return shared;
         }
         let beardifier = self
             .generator
@@ -403,11 +427,7 @@ impl DimHost<'_> {
         );
         let arc = Arc::new(buf);
         if self.dimension == Dimension::Nether {
-            let mut guard = self.generator.nether_terrain.lock().unwrap();
-            if guard.len() > 2048 {
-                guard.clear();
-            }
-            guard.insert(chunk, arc.clone());
+            self.generator.nether_terrain.insert(chunk, arc.clone());
         }
         self.seen.borrow_mut().insert(chunk, arc.clone());
         arc
@@ -1173,7 +1193,7 @@ pub struct RustGenerator {
     jigsaw: jigsaw::JigsawLibrary,
     assembly: assembly::Library,
     /// Template entities of freshly generated chunks, until the world spawns them.
-    pending_entities: std::sync::Mutex<HashMap<(u8, i32, i32), Vec<Compound>>>,
+    pending_entities: ShardedMap<(u8, i32, i32), Vec<Compound>>,
     /// Lazily loaded (parallel via std::thread::scope) Overworld feature tables.
     overworld_features: std::sync::OnceLock<OverworldFeatures>,
     /// Lazily loaded Nether decoration steps (only initialized when a Nether chunk is generated).
@@ -1198,7 +1218,7 @@ pub struct RustGenerator {
     /// single mutex on every structure probe.
     stronghold: std::sync::OnceLock<StrongholdCells>,
     /// Raw Nether terrain cache for 3×3 neighbour feature lookups (bounded to 2048 chunks).
-    nether_terrain: std::sync::Mutex<ChunkBlocksCache>,
+    nether_terrain: ShardedMap<(i32, i32), Arc<Vec<u16>>>,
 }
 
 /// The blocks a ruined portal's spread wrote beyond its own chunk.
@@ -1845,17 +1865,8 @@ impl RustGenerator {
                     for piece in &start.pieces {
                         let spawned = structure_blocks::piece_entities(piece, x, z);
                         if !spawned.is_empty() {
-                            let mut pending = self
-                                .pending_entities
-                                .lock()
-                                .unwrap_or_else(|e| e.into_inner());
-                            if pending.len() > 4096 {
-                                pending.clear();
-                            }
-                            pending
-                                .entry((dimension as u8, x, z))
-                                .or_default()
-                                .extend(spawned);
+                            self.pending_entities
+                                .update((dimension as u8, x, z), |pending| pending.extend(spawned));
                         }
                         let placed = {
                             let view = structure_blocks::ChunkView {
@@ -2173,17 +2184,10 @@ impl RustGenerator {
                                 }
                             }
                             if !spawned.is_empty() {
-                                let mut pending = self
-                                    .pending_entities
-                                    .lock()
-                                    .unwrap_or_else(|e| e.into_inner());
-                                if pending.len() > 4096 {
-                                    pending.clear();
-                                }
-                                pending
-                                    .entry((dimension as u8, x, z))
-                                    .or_default()
-                                    .extend(spawned);
+                                self.pending_entities
+                                    .update((dimension as u8, x, z), |pending| {
+                                        pending.extend(spawned)
+                                    });
                             }
                         }
                         if piece.ruined_portal && pieces::portal_centre_chunk(piece) == (x, z) {
@@ -2514,17 +2518,10 @@ impl RustGenerator {
             }
         }
         if !spawned_mobs.is_empty() {
-            let mut pending = self
-                .pending_entities
-                .lock()
-                .unwrap_or_else(|e| e.into_inner());
-            if pending.len() > 4096 {
-                pending.clear();
-            }
-            pending
-                .entry((dimension as u8, x, z))
-                .or_default()
-                .extend(spawned_mobs);
+            self.pending_entities
+                .update((dimension as u8, x, z), |pending| {
+                    pending.extend(spawned_mobs)
+                });
         }
         chunk.entities
     }
@@ -2541,22 +2538,29 @@ impl RustGenerator {
         floors: &[i32; 256],
         biomes: &[u32],
     ) -> Vec<((u8, i32, u8), decorate::DecoratedBlockEntity)> {
-        type Layouts =
-            std::sync::Mutex<HashMap<(u64, bool, i32, i32), Option<Arc<mineshaft::Layout>>>>;
+        type Layouts = ShardedMap<(u64, bool, i32, i32), Option<Arc<mineshaft::Layout>>>;
         static CACHE: std::sync::OnceLock<Layouts> = std::sync::OnceLock::new();
-        let mut blocked: Vec<u32> = biomes.to_vec();
-        blocked.sort_unstable();
-        blocked.dedup();
-        blocked.retain(|&id| self.biome_name_of(id) == "minecraft:deep_dark");
-        let blocking_biome = |bx: i32, by: i32, bz: i32| -> bool {
-            if blocked.is_empty() {
-                return false;
+        let cache = CACHE.get_or_init(|| ShardedMap::new(16_384));
+        let mut deep_dark_id: Option<u32> = None;
+        let mut last_seen = u32::MAX;
+        for &id in biomes {
+            if id != last_seen {
+                last_seen = id;
+                if self.biome_name_of(id) == "minecraft:deep_dark" {
+                    deep_dark_id = Some(id);
+                    break;
+                }
             }
+        }
+        let blocking_biome = |bx: i32, by: i32, bz: i32| -> bool {
+            let Some(dd) = deep_dark_id else {
+                return false;
+            };
             let block_y = (by - min_y).max(0);
             let index = (block_y >> 4) as usize * 64
                 + (((block_y >> 2) & 3) * 4 + ((bz & 15) >> 2)) as usize * 4
                 + ((bx & 15) >> 2) as usize;
-            biomes.get(index).is_some_and(|id| blocked.contains(id))
+            biomes.get(index).copied() == Some(dd)
         };
         let around = mineshaft_blocks::Surroundings {
             floors,
@@ -2585,27 +2589,21 @@ impl RustGenerator {
             let mut random = mineshaft_blocks::feature_random(self.seed, x, z, index);
             for cz in z - 8..=z + 8 {
                 for cx in x - 8..=x + 8 {
+                    // Fast O(1) frequency filter skips ~99.6% of chunks before touching the cache.
+                    if !self
+                        .spec_start_chunk(spec, cx, cz)
+                        .is_some_and(|c| c == (cx, cz))
+                    {
+                        continue;
+                    }
                     let key = (self.seed, mesa, cx, cz);
-                    let cached = CACHE
-                        .get_or_init(Default::default)
-                        .lock()
-                        .unwrap_or_else(|e| e.into_inner())
-                        .get(&key)
-                        .cloned();
-                    let layout = cached.unwrap_or_else(|| {
+                    let layout = cache.get_cloned(&key).unwrap_or_else(|| {
                         let starts_here = self
-                            .spec_start_chunk(spec, cx, cz)
-                            .is_some_and(|c| c == (cx, cz))
-                            && self
-                                .structure_starts(Dimension::Overworld, cx, cz)
-                                .is_ok_and(|all| all.iter().any(|(sid, _)| sid == id));
+                            .structure_starts(Dimension::Overworld, cx, cz)
+                            .is_ok_and(|all| all.iter().any(|(sid, _)| sid == id));
                         let made =
                             starts_here.then(|| Arc::new(self.mineshaft_layout(mesa, cx, cz)));
-                        CACHE
-                            .get_or_init(Default::default)
-                            .lock()
-                            .unwrap_or_else(|e| e.into_inner())
-                            .insert(key, made.clone());
+                        cache.insert(key, made.clone());
                         made
                     });
                     if let Some(layout) = layout {
@@ -2626,7 +2624,7 @@ impl RustGenerator {
         height_blocks: u32,
         raw_blocks: &mut [u16],
     ) -> Vec<((u8, i32, u8), decorate::DecoratedBlockEntity)> {
-        type Layouts = std::sync::Mutex<HashMap<(u64, i32, i32), Arc<Vec<stronghold::Piece>>>>;
+        type Layouts = ShardedMap<(u64, i32, i32), Arc<Vec<stronghold::Piece>>>;
         static CACHE: std::sync::OnceLock<Layouts> = std::sync::OnceLock::new();
         let mut chunk = stronghold_blocks::Chunk {
             blocks: &mut raw_blocks[..height_blocks as usize * 256],
@@ -2649,19 +2647,10 @@ impl RustGenerator {
                 continue;
             }
             let key = (self.seed, cx, cz);
-            let cached = CACHE
-                .get_or_init(Default::default)
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .get(&key)
-                .cloned();
-            let pieces = cached.unwrap_or_else(|| {
+            let cache = CACHE.get_or_init(|| ShardedMap::new(1024));
+            let pieces = cache.get_cloned(&key).unwrap_or_else(|| {
                 let made = Arc::new(stronghold::layout(self.seed, cx, cz, 63, -64));
-                CACHE
-                    .get_or_init(Default::default)
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .insert(key, made.clone());
+                cache.insert(key, Arc::clone(&made));
                 made
             });
             let mut random = stronghold_blocks::feature_random(self.seed, x, z, index);
@@ -2870,7 +2859,7 @@ impl RustGenerator {
 
     /// Every fortress piece, with its blocks' inputs, that can touch chunk `(x, z)`.
     fn fortress_pieces_near(&self, x: i32, z: i32) -> Vec<fortress::PlacedPiece> {
-        type Placed = std::sync::Mutex<HashMap<(u64, i32, i32), Arc<Vec<fortress::PlacedPiece>>>>;
+        type Placed = ShardedMap<(u64, i32, i32), Arc<Vec<fortress::PlacedPiece>>>;
         static CACHE: std::sync::OnceLock<Placed> = std::sync::OnceLock::new();
         let Some(spec) = STRUCTURE_SPECS
             .iter()
@@ -2885,19 +2874,13 @@ impl RustGenerator {
                 let Some((scx, scz)) = self.spec_start_chunk(spec, rx + dx, rz + dz) else {
                     continue;
                 };
-                let pieces = {
-                    let mut cache = CACHE
-                        .get_or_init(Default::default)
-                        .lock()
-                        .unwrap_or_else(|error| error.into_inner());
-                    if cache.len() > 1024 {
-                        cache.clear();
-                    }
-                    cache
-                        .entry((self.seed, scx, scz))
-                        .or_insert_with(|| Arc::new(fortress::pieces(self.seed, scx, scz)))
-                        .clone()
-                };
+                let cache = CACHE.get_or_init(|| ShardedMap::new(1024));
+                let key = (self.seed, scx, scz);
+                let pieces = cache.get_cloned(&key).unwrap_or_else(|| {
+                    let made = Arc::new(fortress::pieces(self.seed, scx, scz));
+                    cache.insert(key, Arc::clone(&made));
+                    made
+                });
                 out.extend(pieces.iter().copied());
             }
         }
@@ -3078,7 +3061,7 @@ impl RustGenerator {
             cave_air: state("minecraft:cave_air"),
             jigsaw,
             assembly,
-            pending_entities: std::sync::Mutex::new(HashMap::new()),
+            pending_entities: ShardedMap::new(4096),
             overworld_features: std::sync::OnceLock::new(),
             nether_features: std::sync::OnceLock::new(),
             end_features: std::sync::OnceLock::new(),
@@ -3091,16 +3074,16 @@ impl RustGenerator {
             portal_terrain: ShardedMap::new(1024),
             prebuilt: ShardedMap::new(2048),
             stronghold: std::sync::OnceLock::new(),
-            nether_terrain: std::sync::Mutex::new(HashMap::new()),
+            nether_terrain: ShardedMap::new(2048),
             zoom_seed: zoom_seed_of(seed),
         }
     }
 
     /// `Heightmap.OCEAN_FLOOR_WG` of every column of a chunk's raw terrain: the first free y above
     /// the highest block of the `blocks_motion_in_heightmap` tag.
-    fn ocean_floor_of(&self, blocks: &[u16], min_y: i32) -> [i32; 256] {
+    fn ocean_floor_blocking_table() -> &'static [bool] {
         static BLOCKING: std::sync::OnceLock<Vec<bool>> = std::sync::OnceLock::new();
-        let blocking = BLOCKING.get_or_init(|| {
+        BLOCKING.get_or_init(|| {
             let members = super::block_tags::members("minecraft:blocks_motion_in_heightmap");
             (0..ferrite_data::blocks::STATE_COUNT)
                 .map(|id| {
@@ -3109,34 +3092,75 @@ impl RustGenerator {
                     })
                 })
                 .collect()
-        });
+        })
+    }
+
+    /// Layer-major top-down `OCEAN_FLOOR_WG` scan (sequential 512B cache-line access).
+    fn ocean_floor_of(&self, blocks: &[u16], min_y: i32) -> [i32; 256] {
+        let blocking = Self::ocean_floor_blocking_table();
         let layers = blocks.len() / 256;
         let mut out = [min_y; 256];
-        for (column, slot) in out.iter_mut().enumerate() {
-            for y in (0..layers).rev() {
-                if blocking
-                    .get(usize::from(blocks[y * 256 + column]))
-                    .copied()
-                    .unwrap_or(false)
-                {
-                    *slot = min_y + y as i32 + 1;
-                    break;
+        let mut remaining = 256usize;
+        for y in (0..layers).rev() {
+            let layer = &blocks[y * 256..(y + 1) * 256];
+            let h = min_y + y as i32 + 1;
+            for (slot, &id) in out.iter_mut().zip(layer.iter()) {
+                if *slot == min_y && blocking.get(usize::from(id)).copied().unwrap_or(false) {
+                    *slot = h;
+                    remaining -= 1;
+                    if remaining == 0 {
+                        return out;
+                    }
                 }
             }
         }
         out
     }
 
-    /// `Heightmap.WORLD_SURFACE_WG` of every column of a chunk's raw terrain: the first free y
-    /// above the highest non-air block.
+    /// Single layer-major top-down pass computing `OCEAN_FLOOR_WG` and `WORLD_SURFACE_WG` together.
+    fn ocean_and_world_surface_of(&self, blocks: &[u16], min_y: i32) -> ([i32; 256], [i32; 256]) {
+        let blocking = Self::ocean_floor_blocking_table();
+        let layers = blocks.len() / 256;
+        let mut ocean = [min_y; 256];
+        let mut surface = [min_y; 256];
+        let mut rem_ocean = 256usize;
+        let mut rem_surface = 256usize;
+        for y in (0..layers).rev() {
+            let layer = &blocks[y * 256..(y + 1) * 256];
+            let h = min_y + y as i32 + 1;
+            for col in 0..256 {
+                let id = layer[col];
+                if surface[col] == min_y && !ferrite_data::block_props::get(id).is_air {
+                    surface[col] = h;
+                    rem_surface -= 1;
+                }
+                if ocean[col] == min_y && blocking.get(usize::from(id)).copied().unwrap_or(false) {
+                    ocean[col] = h;
+                    rem_ocean -= 1;
+                }
+            }
+            if rem_ocean == 0 && rem_surface == 0 {
+                break;
+            }
+        }
+        (ocean, surface)
+    }
+
+    /// Layer-major top-down `WORLD_SURFACE_WG` scan (sequential 512B cache-line access).
     fn world_surface_of(&self, blocks: &[u16], min_y: i32) -> [i32; 256] {
         let layers = blocks.len() / 256;
         let mut out = [min_y; 256];
-        for (column, slot) in out.iter_mut().enumerate() {
-            for y in (0..layers).rev() {
-                if !ferrite_data::block_props::get(blocks[y * 256 + column]).is_air {
-                    *slot = min_y + y as i32 + 1;
-                    break;
+        let mut remaining = 256usize;
+        for y in (0..layers).rev() {
+            let layer = &blocks[y * 256..(y + 1) * 256];
+            let h = min_y + y as i32 + 1;
+            for (slot, &id) in out.iter_mut().zip(layer.iter()) {
+                if *slot == min_y && !ferrite_data::block_props::get(id).is_air {
+                    *slot = h;
+                    remaining -= 1;
+                    if remaining == 0 {
+                        return out;
+                    }
                 }
             }
         }
@@ -3885,10 +3909,13 @@ impl ChunkGenerator for RustGenerator {
         let ow_feats = (dimension == Dimension::Overworld).then(|| self.overworld_features());
         let exact_ores = ow_feats.is_some_and(|f| f.ore.is_some());
         let own_biomes = (dimension == Dimension::Overworld).then(|| chunk_biomes(&chunk));
-        let terrain_floors =
-            exact_ores.then(|| self.ocean_floor_of(&raw_blocks[..active_sections * 4096], min_y));
-        let terrain_surfaces =
-            exact_ores.then(|| self.world_surface_of(&raw_blocks[..active_sections * 4096], min_y));
+        let (terrain_floors, terrain_surfaces) = if exact_ores {
+            let (ocean, surface) =
+                self.ocean_and_world_surface_of(&raw_blocks[..active_sections * 4096], min_y);
+            (Some(ocean), Some(surface))
+        } else {
+            (None, None)
+        };
         if !mineshafts_placed
             && let (Some(biomes), true) = (&own_biomes, dimension == Dimension::Overworld)
         {
@@ -4391,8 +4418,6 @@ impl ChunkGenerator for RustGenerator {
 
     fn take_structure_entities(&self, dimension: Dimension, x: i32, z: i32) -> Vec<Compound> {
         self.pending_entities
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
             .remove(&(dimension as u8, x, z))
             .unwrap_or_default()
     }

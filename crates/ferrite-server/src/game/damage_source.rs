@@ -344,6 +344,19 @@ pub fn death_message(
         .unwrap_or_else(|| format!("{key}: {}", args.join(", ")))
 }
 
+/// Builds a client-localized NBT translatable death component with English fallback.
+pub fn death_message_component(
+    props: &TypeProps,
+    victim: &str,
+    source: &Source,
+    kill_credit: Option<&str>,
+) -> ferrite_protocol::types::PlainText {
+    let (key, args) = death_message_key(props, victim, source, kill_credit);
+    let fallback = super::commands::translate_key(&key, &args)
+        .unwrap_or_else(|| format!("{key}: {}", args.join(", ")));
+    ferrite_protocol::types::PlainText::translatable(&key, &args, None, Some(&fallback))
+}
+
 /// The plain text of a custom name component (a string, or the `text` of a compound).
 pub fn plain_text(tag: &Tag) -> Option<String> {
     match tag {

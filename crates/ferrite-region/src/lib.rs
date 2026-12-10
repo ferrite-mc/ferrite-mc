@@ -625,6 +625,9 @@ struct State<D: RegionData, G> {
     parked: FastMap<SectionPos, Vec<(ChunkPos, RegionTask<D>)>>,
     deadlines: BinaryHeap<Deadline>,
     immediate_ready: VecDeque<RegionId>,
+    /// Earliest deadline currently awaited by the single timer-leader worker.
+    /// Other idle workers sleep in `wait()` instead of `wait_for()`, eliminating tick-boundary thundering herds.
+    timer_leader: Option<Instant>,
     stopping: bool,
     scratch: Scratch<D>,
 }
@@ -691,6 +694,7 @@ impl<D: RegionData, G: Send + 'static> Scheduler<D, G> {
                 parked: FastMap::default(),
                 deadlines,
                 immediate_ready: VecDeque::new(),
+                timer_leader: None,
                 stopping: false,
                 scratch: Scratch::default(),
             }),
@@ -1199,7 +1203,6 @@ fn worker<D: RegionData, G: Send + 'static>(
                     s.deadlines.pop();
                     continue;
                 }
-                let now = Instant::now();
                 let config = SchedulerConfig {
                     period: Duration::from_nanos(
                         shared
@@ -1209,10 +1212,21 @@ fn worker<D: RegionData, G: Send + 'static>(
                     ..config
                 };
                 if deadline > now {
-                    shared.wake.wait_for(&mut s, deadline - now);
+                    if s.timer_leader.is_none_or(|leader_dl| deadline < leader_dl) {
+                        s.timer_leader = Some(deadline);
+                        shared.wake.wait_for(&mut s, deadline - now);
+                        if s.timer_leader == Some(deadline) {
+                            s.timer_leader = None;
+                        }
+                    } else {
+                        shared.wake.wait(&mut s);
+                    }
                     continue;
                 }
                 s.deadlines.pop();
+                if s.timer_leader.is_none() && !s.deadlines.is_empty() {
+                    shared.wake.notify_one();
+                }
                 break if let Some(id) = id {
                     let r = s.topology.regions.get_mut(&id).unwrap();
                     r.state = RegionState::Ticking;

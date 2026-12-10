@@ -494,6 +494,21 @@ impl Feedback {
         };
         Self { key, text, args }
     }
+
+    /// Converts this feedback into a client-localized NBT translatable text component
+    /// (preserving the English string as fallback when `key` is non-empty).
+    pub fn to_plain_text(&self) -> ferrite_protocol::types::PlainText {
+        if !self.key.is_empty() {
+            ferrite_protocol::types::PlainText::translatable(
+                self.key,
+                &self.args,
+                None,
+                Some(&self.text),
+            )
+        } else {
+            ferrite_protocol::types::PlainText(self.text.clone())
+        }
+    }
 }
 
 /// Vanilla's `reports/lang_en_us.json`, installed once at server startup so feedback

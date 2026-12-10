@@ -105,7 +105,7 @@ use std::{
     },
 };
 
-const CACHE_SHARDS: usize = 16;
+const CACHE_SHARDS: usize = 32;
 const CACHE_LIMIT: usize = 4096;
 const SHARD_CACHE_LIMIT: usize = CACHE_LIMIT / CACHE_SHARDS;
 /// Region files written concurrently by [`AnvilChunkSource::flush_all`].
@@ -256,10 +256,24 @@ struct FworldStore {
     has_chunks: AtomicBool,
 }
 
+/// A cache shard on its own cache line. `parking_lot::RwLock` keeps the uncontended read path a
+/// single atomic op (no `Result`/poison bookkeeping) and its fair writer handoff avoids the
+/// writer starvation `std::sync::RwLock` shows when many region threads read the same shard.
+#[repr(align(64))]
+struct AlignedShard(parking_lot::RwLock<CacheShard>);
+
+impl std::ops::Deref for AlignedShard {
+    type Target = parking_lot::RwLock<CacheShard>;
+    #[inline]
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
 pub struct AnvilChunkSource {
     path: Option<PathBuf>,
     registry: Arc<RuntimeRegistry>,
-    shards: [RwLock<CacheShard>; CACHE_SHARDS],
+    shards: [AlignedShard; CACHE_SHARDS],
     clock: AtomicU64,
     pending: AtomicUsize,
     biome_hint: AtomicI32,
@@ -294,10 +308,10 @@ impl AnvilChunkSource {
     /// `(cx, cz)` is written. Equal values at two moments prove nothing in those chunks changed
     /// in between, which lets idle hoppers skip their container scans.
     pub fn mutation_epoch(&self, cx: i32, cz: i32) -> u64 {
-        self.shard(cx, cz).read().unwrap().mutations
+        self.shard(cx, cz).read().mutations
     }
-    fn shard(&self, x: i32, z: i32) -> &RwLock<CacheShard> {
-        &self.shards[shard_index(x, z)]
+    fn shard(&self, x: i32, z: i32) -> &parking_lot::RwLock<CacheShard> {
+        &self.shards[shard_index(x, z)].0
     }
     pub fn new(path: PathBuf, registry: RuntimeRegistry) -> Arc<Self> {
         Self::new_with_terrain(path, registry, None)
@@ -336,7 +350,9 @@ impl AnvilChunkSource {
         Arc::new(Self {
             path: Some(path),
             registry,
-            shards: std::array::from_fn(|_| RwLock::new(CacheShard::new())),
+            shards: std::array::from_fn(|_| {
+                AlignedShard(parking_lot::RwLock::new(CacheShard::new()))
+            }),
             clock: AtomicU64::new(0),
             pending: AtomicUsize::new(0),
             biome_hint: AtomicI32::new(0),
@@ -376,7 +392,9 @@ impl AnvilChunkSource {
         Ok(Arc::new(Self {
             path: None,
             registry,
-            shards: std::array::from_fn(|_| RwLock::new(CacheShard::new())),
+            shards: std::array::from_fn(|_| {
+                AlignedShard(parking_lot::RwLock::new(CacheShard::new()))
+            }),
             clock: AtomicU64::new(0),
             pending: AtomicUsize::new(0),
             biome_hint: AtomicI32::new(0),
@@ -428,7 +446,9 @@ impl AnvilChunkSource {
         Arc::new(Self {
             path: None,
             registry,
-            shards: std::array::from_fn(|_| RwLock::new(CacheShard::new())),
+            shards: std::array::from_fn(|_| {
+                AlignedShard(parking_lot::RwLock::new(CacheShard::new()))
+            }),
             clock: AtomicU64::new(0),
             pending: AtomicUsize::new(0),
             biome_hint: AtomicI32::new(0),
@@ -475,7 +495,7 @@ impl AnvilChunkSource {
     /// Copy every block and light value of a resident chunk. The lock is held for the whole
     /// copy, so the result is one coherent state rather than a mix of before and after edits.
     pub fn chunk_content(&self, cx: i32, cz: i32) -> Option<ChunkContent> {
-        let shard = self.shard(cx, cz).read().unwrap();
+        let shard = self.shard(cx, cz).read();
         let (chunk, light) = if let Some(dirty) = shard.dirty.get(&(cx, cz)) {
             (&dirty.chunk, &dirty.light)
         } else {
@@ -817,13 +837,13 @@ impl AnvilChunkSource {
     }
     pub fn modified_packet(&self, x: i32, z: i32) -> Option<Vec<u8>> {
         {
-            let shard = self.shard(x, z).read().unwrap();
+            let shard = self.shard(x, z).read();
             let dirty = shard.dirty.get(&(x, z))?;
             if let Some(frame) = &dirty.frame {
                 return Some(frame.raw.to_vec());
             }
         }
-        let mut shard = self.shard(x, z).write().unwrap();
+        let mut shard = self.shard(x, z).write();
         let dirty = shard.dirty.get_mut(&(x, z))?;
         if let Some(frame) = &dirty.frame {
             return Some(frame.raw.to_vec());
@@ -855,7 +875,7 @@ impl AnvilChunkSource {
         z: i32,
         f: impl FnOnce(&Chunk) -> R,
     ) -> Option<R> {
-        let shard = self.shard(x, z).read().unwrap();
+        let shard = self.shard(x, z).read();
         if let Some(dirty) = shard.dirty.get(&(x, z)) {
             return Some(f(&dirty.chunk));
         }
@@ -864,7 +884,7 @@ impl AnvilChunkSource {
     }
     /// Clones a shared reference to the loaded [`Chunk`] without copying sections.
     pub(super) fn chunk_arc(&self, x: i32, z: i32) -> Option<Arc<Chunk>> {
-        let shard = self.shard(x, z).read().unwrap();
+        let shard = self.shard(x, z).read();
         if let Some(dirty) = shard.dirty.get(&(x, z)) {
             return Some(Arc::clone(&dirty.chunk));
         }
@@ -878,7 +898,7 @@ impl AnvilChunkSource {
     pub fn resident_chunks(&self) -> Vec<(i32, i32)> {
         let mut chunks = std::collections::BTreeSet::new();
         for shard_lock in &self.shards {
-            let shard = shard_lock.read().unwrap();
+            let shard = shard_lock.read();
             chunks.extend(shard.dirty.keys().copied());
             for (&(x, z), entry) in &shard.entries {
                 if matches!(entry, Entry::Ready(Ok(_), _)) {
@@ -912,7 +932,7 @@ impl AnvilChunkSource {
         // generated chunks before lighting; without the open-sky fallback `light_level`
         // answered 0 there, so crops such as pitcher plants could never see daylight.
         let (stored_sky, block) = {
-            let shard = self.shard(key.0, key.1).read().unwrap();
+            let shard = self.shard(key.0, key.1).read();
             let light = if let Some(d) = shard.dirty.get(&key) {
                 &d.light
             } else {
@@ -946,7 +966,7 @@ impl AnvilChunkSource {
     }
     pub fn block(&self, x: i32, y: i32, z: i32) -> Option<u32> {
         let key = (x.div_euclid(16), z.div_euclid(16));
-        let shard = self.shard(key.0, key.1).read().unwrap();
+        let shard = self.shard(key.0, key.1).read();
         if let Some(d) = shard.dirty.get(&key) {
             return d
                 .chunk
@@ -962,7 +982,7 @@ impl AnvilChunkSource {
     pub fn sky_light(&self, x: i32, y: i32, z: i32) -> Option<u8> {
         let stored = {
             let key = (x.div_euclid(16), z.div_euclid(16));
-            let shard = self.shard(key.0, key.1).read().unwrap();
+            let shard = self.shard(key.0, key.1).read();
             let light = if let Some(dirty) = shard.dirty.get(&key) {
                 &dirty.light
             } else {
@@ -1138,7 +1158,7 @@ impl AnvilChunkSource {
     /// chunk this server generated (rather than read from disk), `Some(false)` otherwise.
     pub fn claim_generation_spawn(&self, cx: i32, cz: i32) -> Option<bool> {
         let generated = {
-            let shard = self.shard(cx, cz).read().unwrap();
+            let shard = self.shard(cx, cz).read();
             match shard.ready_column(cx, cz) {
                 Some(column) => column.generated,
                 None if shard.dirty.contains_key(&(cx, cz)) => false,
@@ -1260,7 +1280,7 @@ impl AnvilChunkSource {
                 if bucket.is_empty() {
                     continue;
                 }
-                let shard = self.shards[si].read().unwrap();
+                let shard = self.shards[si].read();
                 if bucket.len() <= shard.dirty.len() + shard.entries.len() {
                     for &(cx, cz) in bucket {
                         let chunk = if let Some(dirty) = shard.dirty.get(&(cx, cz)) {
@@ -1318,7 +1338,7 @@ impl AnvilChunkSource {
 
     fn for_each_block_entity(&self, mut f: impl FnMut([i32; 3], &ferrite_world::BlockEntity)) {
         for shard_lock in &self.shards {
-            let shard = shard_lock.read().unwrap();
+            let shard = shard_lock.read();
             for (&(cx, cz), dirty) in &shard.dirty {
                 if dirty.chunk.block_entities.is_empty() {
                     continue;
@@ -1352,7 +1372,7 @@ impl AnvilChunkSource {
     ) -> anyhow::Result<R> {
         let key = (x.div_euclid(16), z.div_euclid(16));
         let local = (x.rem_euclid(16) as u8, y, z.rem_euclid(16) as u8);
-        let mut shard = self.shard(key.0, key.1).write().unwrap();
+        let mut shard = self.shard(key.0, key.1).write();
         let (orig_chunk, light) = if let Some(d) = shard.dirty.get(&key) {
             (Arc::clone(&d.chunk), d.light.clone())
         } else {
@@ -1409,7 +1429,7 @@ impl AnvilChunkSource {
         let key = (x >> 4, z >> 4);
         let lx = (x & 15) as u8;
         let lz = (z & 15) as u8;
-        let mut shard = self.shard(key.0, key.1).write().unwrap();
+        let mut shard = self.shard(key.0, key.1).write();
         // Fast path: mutate an already-dirty chunk in place so `Arc::make_mut` avoids deep-cloning
         // the 24-section `Chunk` and `Light` arrays when no external reader holds an `Arc`.
         if let Some(d) = shard.dirty.get_mut(&key) {
@@ -1476,7 +1496,7 @@ impl AnvilChunkSource {
         let key = (x >> 4, z >> 4);
         let lx = (x & 15) as u8;
         let lz = (z & 15) as u8;
-        let mut shard = self.shard(key.0, key.1).write().unwrap();
+        let mut shard = self.shard(key.0, key.1).write();
         // Fast path: mutate an already-dirty chunk in place so repeated fluid/random/redstone
         // writes avoid deep-cloning the 24-section `Chunk` and `Light` arrays on every block.
         if let Some(d) = shard.dirty.get_mut(&key) {
@@ -1531,7 +1551,7 @@ impl AnvilChunkSource {
             return Ok(());
         }
         for &(x, z) in keys {
-            let mut shard = self.shard(x, z).write().unwrap();
+            let mut shard = self.shard(x, z).write();
             if let Some(d) = shard.dirty.get_mut(&(x, z)) {
                 let version = self.clock.fetch_add(1, Ordering::Relaxed) + 1;
                 d.frame = None;
@@ -1545,15 +1565,15 @@ impl AnvilChunkSource {
     /// Atomically applies a set of expected-state block changes to loaded chunks.
     pub fn compare_set_blocks(&self, changes: &[([i32; 3], u32, u32)]) -> anyhow::Result<()> {
         let mut positions = FxSet::default();
-        let mut shard_mask = 0u16;
+        let mut shard_mask = 0u32;
         for &(pos @ [x, _, z], _, _) in changes {
             anyhow::ensure!(positions.insert(pos), "duplicate block position");
-            shard_mask |= 1u16 << shard_index(x.div_euclid(16), z.div_euclid(16));
+            shard_mask |= 1u32 << shard_index(x.div_euclid(16), z.div_euclid(16));
         }
-        let mut guards: [Option<std::sync::RwLockWriteGuard<'_, CacheShard>>; CACHE_SHARDS] =
+        let mut guards: [Option<parking_lot::RwLockWriteGuard<'_, CacheShard>>; CACHE_SHARDS] =
             std::array::from_fn(|i| {
-                if (shard_mask & (1u16 << i)) != 0 {
-                    Some(self.shards[i].write().unwrap())
+                if (shard_mask & (1u32 << i)) != 0 {
+                    Some(self.shards[i].write())
                 } else {
                     None
                 }
@@ -1671,7 +1691,7 @@ impl AnvilChunkSource {
             if !seen.insert(coord) {
                 continue;
             }
-            let shard = self.shard(coord.0, coord.1).read().unwrap();
+            let shard = self.shard(coord.0, coord.1).read();
             if shard.dirty.contains_key(&coord) || shard.ready_column(coord.0, coord.1).is_some() {
                 targets.push(coord);
             }
@@ -1682,7 +1702,7 @@ impl AnvilChunkSource {
         let needed = super::lighting::expand_neighbourhoods(&targets);
         let mut snapshot = std::collections::HashMap::with_capacity(needed.len());
         for (nx, nz) in needed {
-            let shard = self.shard(nx, nz).read().unwrap();
+            let shard = self.shard(nx, nz).read();
             if let Some(d) = shard.dirty.get(&(nx, nz)) {
                 snapshot.insert((nx, nz), Arc::clone(&d.chunk));
             } else if let Some(col) = shard.ready_column(nx, nz) {
@@ -1701,7 +1721,7 @@ impl AnvilChunkSource {
             Vec::with_capacity(relit.len());
         for ((cx, cz), light) in relit {
             let chunk = {
-                let shard = self.shard(cx, cz).read().unwrap();
+                let shard = self.shard(cx, cz).read();
                 if let Some(d) = shard.dirty.get(&(cx, cz)) {
                     Some(Arc::clone(&d.chunk))
                 } else {
@@ -1751,7 +1771,7 @@ impl AnvilChunkSource {
         let mut published = 0usize;
         for item in encoded_results {
             let ((cx, cz), light, frame) = item?;
-            let mut shard = self.shard(cx, cz).write().unwrap();
+            let mut shard = self.shard(cx, cz).write();
             let entry = if let Some(d) = shard.dirty.get(&(cx, cz)) {
                 Some((true, Arc::clone(&d.chunk), 0, false))
             } else {
@@ -1806,7 +1826,7 @@ impl AnvilChunkSource {
         }
         let mut pending = Vec::new();
         for shard_lock in &self.shards {
-            let mut shard = shard_lock.write().unwrap();
+            let mut shard = shard_lock.write();
             pending.extend(shard.pending_relight.drain());
         }
         if pending.is_empty() {
@@ -1838,16 +1858,16 @@ impl AnvilChunkSource {
             .registry
             .biome_id(biome)
             .ok_or_else(|| anyhow::anyhow!("unknown biome {biome}"))?;
-        let mut shard_mask = 0u16;
+        let mut shard_mask = 0u32;
         for cx in min[0].div_euclid(16)..=max[0].div_euclid(16) {
             for cz in min[2].div_euclid(16)..=max[2].div_euclid(16) {
-                shard_mask |= 1u16 << shard_index(cx, cz);
+                shard_mask |= 1u32 << shard_index(cx, cz);
             }
         }
-        let mut guards: [Option<std::sync::RwLockWriteGuard<'_, CacheShard>>; CACHE_SHARDS] =
+        let mut guards: [Option<parking_lot::RwLockWriteGuard<'_, CacheShard>>; CACHE_SHARDS] =
             std::array::from_fn(|i| {
-                if (shard_mask & (1u16 << i)) != 0 {
-                    Some(self.shards[i].write().unwrap())
+                if (shard_mask & (1u32 << i)) != 0 {
+                    Some(self.shards[i].write())
                 } else {
                     None
                 }
@@ -1947,7 +1967,7 @@ impl AnvilChunkSource {
         self.stats.encodes.fetch_add(1, Ordering::Relaxed);
         let encoder = Arc::clone(&self.shared_encoder.read().unwrap());
         let frame = encode_column_packet(x, z, &chunk, light, &encoder)?;
-        let mut shard = self.shard(x, z).write().unwrap();
+        let mut shard = self.shard(x, z).write();
         anyhow::ensure!(
             self.path.is_none()
                 || shard.dirty.contains_key(&(x, z))
@@ -1979,7 +1999,7 @@ impl AnvilChunkSource {
         // A generated column has no dirty entry: it is still cached and has to reach disk like
         // a modified one. `dirty_version` distinguishes the two cases for the cleanup below.
         let item = {
-            let shard = self.shard(x, z).read().unwrap();
+            let shard = self.shard(x, z).read();
             if let Some(d) = shard.dirty.get(&(x, z)) {
                 Some((Arc::clone(&d.chunk), d.light.clone(), Some(d.version)))
             } else {
@@ -2011,7 +2031,7 @@ impl AnvilChunkSource {
             Ok(())
         })
         .await??;
-        let mut shard = self.shard(x, z).write().unwrap();
+        let mut shard = self.shard(x, z).write();
         match dirty_version {
             Some(version) => {
                 if shard
@@ -2075,7 +2095,7 @@ impl AnvilChunkSource {
                     let mut items = Vec::new();
                     let mut seen = FxSet::default();
                     for shard_lock in &self.shards {
-                        let shard = shard_lock.read().unwrap();
+                        let shard = shard_lock.read();
                         for (&(x, z), d) in &shard.dirty {
                             seen.insert((x, z));
                             items.push((
@@ -2200,7 +2220,7 @@ impl AnvilChunkSource {
                 .await??;
                 let hint = self.biome_hint.load(Ordering::Relaxed);
                 for (x, z, dirty_version) in versions {
-                    let mut shard = self.shard(x, z).write().unwrap();
+                    let mut shard = self.shard(x, z).write();
                     match dirty_version {
                         Some(version) => {
                             if shard
@@ -2260,7 +2280,7 @@ impl AnvilChunkSource {
                 let mut items = Vec::new();
                 let mut seen = FxSet::default();
                 for shard_lock in &self.shards {
-                    let shard = shard_lock.read().unwrap();
+                    let shard = shard_lock.read();
                     for (&(x, z), d) in &shard.dirty {
                         seen.insert((x, z));
                         items.push((x, z, Arc::clone(&d.chunk), d.light.clone(), Some(d.version)));
@@ -2407,7 +2427,7 @@ impl AnvilChunkSource {
 
             let hint = self.biome_hint.load(Ordering::Relaxed);
             for (x, z, dirty_version) in versions {
-                let mut shard = self.shard(x, z).write().unwrap();
+                let mut shard = self.shard(x, z).write();
                 match dirty_version {
                     Some(version) => {
                         if shard
@@ -2549,7 +2569,7 @@ impl AnvilChunkSource {
                     if bucket.is_empty() {
                         continue;
                     }
-                    let shard = self.shards[si].read().unwrap();
+                    let shard = self.shards[si].read();
                     for &(ord, key) in bucket {
                         let slot = &mut slots[ord as usize];
                         if let Some(dirty) = shard.dirty.get(&key) {
@@ -2722,7 +2742,7 @@ impl AnvilChunkSource {
                     if bucket.is_empty() {
                         continue;
                     }
-                    let shard = self.shards[si].read().unwrap();
+                    let shard = self.shards[si].read();
                     for &(ord, key) in bucket {
                         if shard.dirty.contains_key(&key) {
                             batch_hits += 1;
@@ -2777,7 +2797,7 @@ impl AnvilChunkSource {
                         if bucket.is_empty() {
                             continue;
                         }
-                        let mut shard = self.shards[si].write().unwrap();
+                        let mut shard = self.shards[si].write();
                         let base_ver =
                             self.clock.fetch_add(bucket.len() as u64, Ordering::Relaxed) + 1;
                         let mut new_pending = 0usize;
@@ -2864,7 +2884,7 @@ impl AnvilChunkSource {
                     }
                 } else {
                     for &(ord, key) in misses.iter() {
-                        let mut shard = self.shard(key.0, key.1).write().unwrap();
+                        let mut shard = self.shard(key.0, key.1).write();
                         let now = self.clock.fetch_add(1, Ordering::Relaxed) + 1;
                         if shard.dirty.contains_key(&key) {
                             batch_hits += 1;
@@ -2960,7 +2980,7 @@ impl AnvilChunkSource {
                 let encoder = Arc::clone(&source.shared_encoder.read().unwrap());
                 let (x, z) = key;
                 let result = load_or_generate_column(&source, x, z, biome, &encoder);
-                let mut shard = source.shard(x, z).write().unwrap();
+                let mut shard = source.shard(x, z).write();
                 let now = source.clock.fetch_add(1, Ordering::Relaxed) + 1;
                 if matches!(
                     shard.entries.get(&(x, z)),
@@ -2983,7 +3003,7 @@ impl AnvilChunkSource {
                 let encoder = Arc::clone(&source.shared_encoder.read().unwrap());
                 for ((x, z), request) in batch_vec {
                     let result = load_or_generate_column(&source, x, z, biome, &encoder);
-                    let mut shard = source.shard(x, z).write().unwrap();
+                    let mut shard = source.shard(x, z).write();
                     let now = source.clock.fetch_add(1, Ordering::Relaxed) + 1;
                     if matches!(
                         shard.entries.get(&(x, z)),
@@ -3022,7 +3042,7 @@ impl AnvilChunkSource {
         let shard_lock = self.shard(x, z);
         // Fast path: shared read lock for cache hits and already-pending loads.
         {
-            let shard = shard_lock.read().unwrap();
+            let shard = shard_lock.read();
             let now = self.clock.fetch_add(1, Ordering::Relaxed) + 1;
             if let Some(dirty) = shard.dirty.get(&key) {
                 if let Some(frame) = &dirty.frame {
@@ -3053,7 +3073,7 @@ impl AnvilChunkSource {
             }
         }
         // Slow path: exclusive shard write lock for cache misses or unencoded dirty entries.
-        let mut shard = shard_lock.write().unwrap();
+        let mut shard = shard_lock.write();
         let now = self.clock.fetch_add(1, Ordering::Relaxed) + 1;
         if let Some(dirty) = shard.dirty.get_mut(&key) {
             if let Some(frame) = &dirty.frame {
@@ -3134,7 +3154,7 @@ impl AnvilChunkSource {
         spawn_chunk_gen(move || {
             let encoder = Arc::clone(&source.shared_encoder.read().unwrap());
             let result = load_or_generate_column(&source, x, z, biome, &encoder);
-            let mut shard = source.shard(x, z).write().unwrap();
+            let mut shard = source.shard(x, z).write();
             let now = source.clock.fetch_add(1, Ordering::Relaxed) + 1;
             if matches!(
                 shard.entries.get(&key),

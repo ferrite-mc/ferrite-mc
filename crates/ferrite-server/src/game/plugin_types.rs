@@ -1310,6 +1310,11 @@ pub trait ServerHooks: Send + Sync {
     fn world_loaded(&self, _world: uuid::Uuid) -> Result<(), Error> {
         Ok(())
     }
+    /// Whether any loaded plugin registered an inbound packet hook. Hosts that cannot answer
+    /// cheaply keep the conservative default so packets are never skipped by mistake.
+    fn has_inbound_packet_listeners(&self) -> bool {
+        true
+    }
     /// Lightweight PacketEvents/ProtocolLib-style inbound packet intercept hook (`false` drops).
     fn packet_inbound(
         &self,

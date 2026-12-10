@@ -490,13 +490,13 @@ pub enum Command {
     Kill,
     /// `/damage`: hurt the player on the owning region thread.
     Damage(DamageKind, f32),
-    /// `/damage` with a damage source: like `Damage`, but a fatal hit announces `death_message`
+    /// `/damage` with a damage source: like `Damage`, but a fatal hit announces `death_component`
     /// (built from the damage type and the attacker) instead of the cause's own text.
     DamageFrom {
         kind: DamageKind,
         amount: f32,
         exhaustion: f32,
-        death_message: String,
+        death_component: ferrite_protocol::types::PlainText,
     },
     /// A Paper `EntityScheduler` task for this player, run on the region that owns them.
     PluginEntityTask(crate::game::plugin_types::EntityTask),
@@ -1815,6 +1815,10 @@ pub struct Region {
     /// Live `universal_anger` game rule, refreshed at the start of every tick so retaliation
     /// paths that do not receive [`SurvivalRules`] still honour it.
     universal_anger: bool,
+    /// `(rule revision, rules, spectators_generate_chunks, mob_griefing)` of the last snapshot.
+    /// Game rules live behind one global mutex and every derived value costs a string-keyed
+    /// lookup, so the tick rebuilds this only when `gamerule::revision` moves.
+    rules_snapshot: Option<(u64, SurvivalRules, bool, bool)>,
     /// UUIDs this region last published into `TickContext::command_entities`.
     published_entities: super::entity_index::OwnedSet,
     /// Empty UUID set used to build the next command snapshot; swapped with the previous set
@@ -1957,6 +1961,7 @@ impl RegionData for Region {
             rng: Rng::default(),
             beacon_clock: 0,
             universal_anger: self.universal_anger,
+            rules_snapshot: None,
             entities: self
                 .entities
                 .split(|(x, z)| sections.contains(&SectionPos(x >> 4, z >> 4))),
@@ -4880,6 +4885,7 @@ impl Player {
         self.survival.dead = false;
         self.survival.death_cause = None;
         self.survival.death_message = None;
+        self.survival.death_component = None;
         self.survival.death_processed = false;
         self.survival.absorption = 4.0;
         self.apply_effect(MobEffectInstance::new(Effect::Regeneration.id(), 900, 1));
@@ -7001,12 +7007,14 @@ impl Player {
                     kind,
                     amount,
                     exhaustion,
-                    death_message,
+                    death_component,
                 } => {
-                    self.survival.death_message = Some(death_message);
+                    self.survival.death_message = Some(death_component.0.clone());
+                    self.survival.death_component = Some(death_component);
                     self.hurt_with_exhaustion(kind, amount, exhaustion);
                     if !self.survival.dead {
                         self.survival.death_message = None;
+                        self.survival.death_component = None;
                     }
                     continue;
                 }
@@ -7908,24 +7916,26 @@ impl Region {
                     .filter(|p| p.gamemode != 3 || spectator_chunks)
                     .map(|p| (p.chunk.0, p.chunk.1)),
             );
-            let tracking = ctx.tracking.lock().unwrap();
             let positions = ctx.positions.lock().unwrap();
-            centers.extend(
-                positions
-                    .iter()
-                    .filter(|(uuid, _)| {
-                        !self.players.contains_key(*uuid)
-                            && tracking
-                                .get(*uuid)
-                                .is_some_and(|(world, _, _)| *world == ctx.world_id)
-                    })
-                    .map(|(_, pos)| {
-                        (
-                            (pos[0].floor() as i32).div_euclid(16),
-                            (pos[2].floor() as i32).div_euclid(16),
-                        )
-                    }),
-            );
+            if positions.len() > self.players.len() {
+                let tracking = ctx.tracking.lock().unwrap();
+                centers.extend(
+                    positions
+                        .iter()
+                        .filter(|(uuid, _)| {
+                            !self.players.contains_key(*uuid)
+                                && tracking
+                                    .get(*uuid)
+                                    .is_some_and(|(world, _, _)| *world == ctx.world_id)
+                        })
+                        .map(|(_, pos)| {
+                            (
+                                (pos[0].floor() as i32).div_euclid(16),
+                                (pos[2].floor() as i32).div_euclid(16),
+                            )
+                        }),
+                );
+            }
             centers.sort_unstable();
             centers.dedup();
         }
@@ -11863,7 +11873,12 @@ impl Region {
                         &BossBar {
                             uuid: bar,
                             action: BossBarAction::Add {
-                                name: ferrite_protocol::types::PlainText("Ender Dragon".into()),
+                                name: ferrite_protocol::types::PlainText::translatable(
+                                    "entity.minecraft.ender_dragon",
+                                    &[],
+                                    None,
+                                    Some("Ender Dragon"),
+                                ),
                                 progress,
                                 color: VarInt(0),
                                 overlay: 0,
@@ -11956,7 +11971,12 @@ impl Region {
                         &BossBar {
                             uuid: bar,
                             action: BossBarAction::Add {
-                                name: ferrite_protocol::types::PlainText("Wither".into()),
+                                name: ferrite_protocol::types::PlainText::translatable(
+                                    "entity.minecraft.wither",
+                                    &[],
+                                    None,
+                                    Some("Wither"),
+                                ),
                                 progress,
                                 color: VarInt(5), // Purple
                                 overlay: 0,
@@ -21711,11 +21731,25 @@ impl Region {
         if matches!(kind, DamageKind::Mob | DamageKind::Arrow) {
             super::recipe_unlock::push_event(p.uuid, super::recipe_unlock::Event::KilledByEntity);
         }
-        let message = p
-            .survival
-            .death_message
-            .take()
-            .unwrap_or_else(|| kind.death_message(&p.name));
+        let custom_death_message = p.survival.death_message.take();
+        let custom_death_component = p.survival.death_component.take();
+        let (message, death_component) = match (custom_death_component, custom_death_message) {
+            (Some(comp), _) => (comp.0.clone(), comp),
+            (None, Some(msg)) => {
+                let comp = ferrite_protocol::types::PlainText(msg.clone());
+                (msg, comp)
+            }
+            (None, None) => {
+                let fallback = kind.death_message(&p.name);
+                let comp = ferrite_protocol::types::PlainText::translatable(
+                    kind.death_message_key(),
+                    std::slice::from_ref(&p.name),
+                    None,
+                    Some(&fallback),
+                );
+                (fallback, comp)
+            }
+        };
         let initial = crate::game::plugin_types::PlayerDeath {
             drops: initial_drops,
             dropped_exp: initial_exp,
@@ -21788,13 +21822,13 @@ impl Region {
             p,
             &PlayerCombatKill {
                 player_id: VarInt(p.entity),
-                message: ferrite_protocol::types::PlainText(message.clone()),
+                message: death_component.clone(),
             },
         );
         p.sync_health();
         if rules.show_death_messages {
             let update = packet(&SystemChat {
-                content: ferrite_protocol::types::PlainText(message),
+                content: death_component,
                 overlay: false,
             });
             for (_, _, outbound) in ctx.tracking.lock().unwrap().values() {
@@ -21818,12 +21852,23 @@ impl Region {
             };
         }
         let (rules, spectator_chunks, mob_griefing) = {
-            let guard = ctx.rules.lock().unwrap_or_else(|error| error.into_inner());
-            (
-                SurvivalRules::from(&guard),
-                guard.get_bool("spectators_generate_chunks").unwrap_or(true),
-                guard.get_bool("mob_griefing").unwrap_or(true),
-            )
+            let revision = ferrite_command::gamerule::revision();
+            match self.rules_snapshot {
+                Some((cached, rules, spectator_chunks, mob_griefing)) if cached == revision => {
+                    (rules, spectator_chunks, mob_griefing)
+                }
+                _ => {
+                    let guard = ctx.rules.lock().unwrap_or_else(|error| error.into_inner());
+                    let snapshot = (
+                        revision,
+                        SurvivalRules::from(&guard),
+                        guard.get_bool("spectators_generate_chunks").unwrap_or(true),
+                        guard.get_bool("mob_griefing").unwrap_or(true),
+                    );
+                    self.rules_snapshot = Some(snapshot);
+                    (snapshot.1, snapshot.2, snapshot.3)
+                }
+            }
         };
         self.universal_anger = rules.universal_anger;
         self.refresh_ticking(ctx, spectator_chunks);
@@ -28416,6 +28461,7 @@ mod tests {
                     panic!("unexpected framed bytes")
                 }
                 Outbound::Disconnect(reason) => panic!("unexpected disconnect: {reason}"),
+                Outbound::Overflow => panic!("unexpected overflow sentinel"),
             })
             .collect()
     }
@@ -28581,6 +28627,7 @@ mod tests {
                 panic!("unexpected framed bytes")
             }
             Outbound::Disconnect(reason) => panic!("unexpected disconnect: {reason}"),
+            Outbound::Overflow => panic!("unexpected overflow sentinel"),
         }
     }
 

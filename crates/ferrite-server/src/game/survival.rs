@@ -129,6 +129,32 @@ impl DamageKind {
         !matches!(self, Self::Void | Self::GenericKill)
     }
 
+    /// Vanilla translation key (`death.attack.*`) for this damage kind.
+    pub fn death_message_key(self) -> &'static str {
+        match self {
+            Self::Fall => "death.attack.fall",
+            Self::Drown => "death.attack.drown",
+            Self::Lava => "death.attack.lava",
+            Self::Fire => "death.attack.onFire",
+            Self::Void => "death.attack.outOfWorld",
+            Self::Starve => "death.attack.starve",
+            Self::Magic => "death.attack.magic",
+            Self::Wither => "death.attack.wither",
+            Self::Explosion => "death.attack.explosion",
+            Self::Mob => "death.attack.mob",
+            Self::Arrow => "death.attack.arrow",
+            Self::Fireball => "death.attack.fireball",
+            Self::Freeze => "death.attack.freeze",
+            Self::InWall => "death.attack.inWall",
+            Self::Cactus => "death.attack.cactus",
+            Self::SweetBerryBush => "death.attack.sweetBerryBush",
+            Self::HotFloor => "death.attack.hotFloor",
+            Self::Campfire => "death.attack.inFire",
+            Self::GenericKill => "death.attack.genericKill",
+            Self::Generic => "death.attack.generic",
+        }
+    }
+
     /// `Player.deathMessage` for the vanilla `death.attack.*` keys.
     pub fn death_message(self, name: &str) -> String {
         match self {
@@ -321,6 +347,9 @@ pub struct Survival {
     /// The finished death message of a `/damage` kill (names the attacker and the damage type's
     /// `message_id`); `None` uses the cause's own text.
     pub death_message: Option<String>,
+    /// The client-localized component of that same `/damage` death message, so a Korean client
+    /// reads the `death.attack.*` translation instead of the server's English text.
+    pub death_component: Option<ferrite_protocol::types::PlainText>,
     /// The held item currently being eaten (`LivingEntity.useItem`).
     pub eating: Option<Eating>,
     /// Last `minecraft:water_movement_efficiency` Depth Strider level synced to the client.
@@ -398,6 +427,7 @@ impl Default for Survival {
             death_processed: false,
             death_cause: None,
             death_message: None,
+            death_component: None,
             eating: None,
             sent_depth_strider: 0,
             sent_swift_sneak: 0,
@@ -712,6 +742,7 @@ pub fn is_fire_block(state: u16) -> bool {
 }
 
 /// `GameRules` flags consulted every survival tick and on player death / spawner / TNT / command ticks.
+#[derive(Clone, Copy)]
 pub struct SurvivalRules {
     pub natural_regeneration: bool,
     pub keep_inventory: bool,

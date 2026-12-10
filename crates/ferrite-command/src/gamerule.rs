@@ -14,6 +14,17 @@
 use ferrite_nbt::{Compound, Tag};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+/// Monotonic id of the newest live rule change. Region ticks derive a `SurvivalRules` snapshot
+/// from the shared rule map; they cache it against this id so a steady server neither takes the
+/// global rules mutex nor rebuilds the snapshot on every tick.
+static REVISION: AtomicU64 = AtomicU64::new(1);
+
+/// The id of the latest rule change; changes whenever a rule takes a new value.
+pub fn revision() -> u64 {
+    REVISION.load(Ordering::Relaxed)
+}
 
 /// `DataVersion` written when the world has no `level.dat` to copy the version from.
 pub const DATA_VERSION: i32 = 5023;
@@ -253,6 +264,7 @@ impl GameRules {
             }
         };
         self.values.insert(name, parsed);
+        REVISION.fetch_add(1, Ordering::Relaxed);
         Ok(parsed)
     }
 
@@ -332,5 +344,26 @@ impl GameRules {
         root.insert("data".into(), Tag::Compound(data));
         root.insert("DataVersion".into(), Tag::Int(data_version));
         Tag::Compound(root)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The region tick caches its `SurvivalRules` snapshot against [`revision`], so every rule
+    /// write must move the counter or the change would never reach the next tick.
+    #[test]
+    fn revision_moves_on_every_rule_change() {
+        let mut rules = GameRules::default();
+        let before = revision();
+        rules.set("keep_inventory", "true").expect("vanilla rule");
+        let changed = revision();
+        assert!(changed > before, "set did not bump the revision");
+        rules.set("keep_inventory", "false").expect("vanilla rule");
+        assert!(
+            revision() > changed,
+            "a second set did not bump the revision"
+        );
     }
 }

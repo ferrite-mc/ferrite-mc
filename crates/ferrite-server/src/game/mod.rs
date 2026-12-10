@@ -425,7 +425,12 @@ mod tests {
         };
         assert_eq!(finished, (vanilla, chunk));
         {
-            let cache = worlds.transient_entities.as_ref().unwrap().lock().unwrap();
+            let cache = worlds
+                .transient_entities
+                .as_ref()
+                .unwrap()
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
             assert_eq!(cache.get(&(vanilla, chunk)).map(|e| e.len()), Some(1));
             assert!(!cache.contains_key(&(runtime, chunk)));
         }
@@ -560,7 +565,7 @@ mod tests {
         );
         let state = Arc::new(Mutex::new(commands::GameState::new(0, 1, 20)));
         {
-            let mut g = state.lock().unwrap();
+            let mut g = state.lock().unwrap_or_else(|e| e.into_inner());
             g.difficulty = 3;
             g.clock_time = 13_000;
             g.game_time = 200;
@@ -669,7 +674,7 @@ mod tests {
             } => {
                 entity_save::save(root, (chunk.0, chunk.1), &entities).unwrap();
                 if let Some(cache) = &worlds.transient_entities {
-                    let mut cache = cache.lock().unwrap();
+                    let mut cache = cache.lock().unwrap_or_else(|e| e.into_inner());
                     if cache
                         .get(&(world, chunk))
                         .is_some_and(|cached| Arc::ptr_eq(cached, &entities))
@@ -970,7 +975,7 @@ mod tests {
 
     fn routed(command: crate::game::plugin_types::PlayerCommand, player: Uuid) -> Vec<Outbound> {
         let (outbound, mut rx) = OutboundSender::channel(1 << 20);
-        let mut mailboxes = HashMap::new();
+        let mut mailboxes = fx::FxMap::default();
         mailboxes.insert(player, (1, Mailbox::default(), outbound));
         let state = Arc::new(Mutex::new(commands::GameState::default()));
         route_plugin_command(
@@ -989,7 +994,7 @@ mod tests {
         let player = Uuid::from_u128(7);
         let (outbound, _rx) = OutboundSender::channel(1 << 20);
         let mailbox = Mailbox::default();
-        let mut mailboxes = HashMap::new();
+        let mut mailboxes = fx::FxMap::default();
         mailboxes.insert(player, (1, mailbox.clone(), outbound));
         let task = |entity: String| crate::game::plugin_types::EntityTask {
             id: 3,
@@ -999,7 +1004,11 @@ mod tests {
         route_entity_task(task(player.to_string()), &mailboxes);
         route_entity_task(task(Uuid::from_u128(8).to_string()), &mailboxes);
         route_entity_task(task("not-a-uuid".into()), &mailboxes);
-        let queued: Vec<_> = mailbox.lock().unwrap().drain(..).collect();
+        let queued: Vec<_> = mailbox
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .drain(..)
+            .collect();
         assert!(
             matches!(queued.as_slice(), [Command::PluginEntityTask(t)] if *t == task(player.to_string())),
             "only the online player's task is queued"
@@ -1018,7 +1027,7 @@ mod tests {
         let player = Uuid::from_u128(7);
         let mailbox = Mailbox::default();
         let (outbound, _rx) = OutboundSender::channel(1 << 20);
-        let mut mailboxes = HashMap::new();
+        let mut mailboxes = fx::FxMap::default();
         mailboxes.insert(player, (1, mailbox.clone(), outbound));
         let state = Arc::new(Mutex::new(commands::GameState::default()));
         for target in [Uuid::from_u128(8), player] {
@@ -1035,7 +1044,11 @@ mod tests {
                 None,
             );
         }
-        let commands: Vec<_> = mailbox.lock().unwrap().drain(..).collect();
+        let commands: Vec<_> = mailbox
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .drain(..)
+            .collect();
         assert!(
             matches!(commands.as_slice(), [Command::PluginVisualExperience { progress, level: Some(12) }] if *progress == 0.75)
         );
@@ -1045,7 +1058,7 @@ mod tests {
     fn plugin_gamemode_updates_locator_spectators() {
         let player = Uuid::from_u128(7);
         let (outbound, _rx) = OutboundSender::channel(1 << 20);
-        let mut mailboxes = HashMap::new();
+        let mut mailboxes = fx::FxMap::default();
         mailboxes.insert(player, (1, Mailbox::default(), outbound));
         let state = Arc::new(Mutex::new(commands::GameState::default()));
         for (mode, spectator) in [
@@ -1061,7 +1074,12 @@ mod tests {
                 None,
             );
             assert_eq!(
-                state.lock().unwrap().more.spectators.contains(&player),
+                state
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .more
+                    .spectators
+                    .contains(&player),
                 spectator
             );
         }
@@ -2341,7 +2359,7 @@ fn create_world_scheduler(
         let elapsed = now.elapsed();
         tick_control.record_mspt(elapsed.as_secs_f64() * 1000.0);
         region_profiler.record_region(slot, elapsed);
-        let mut samples = samples.lock().unwrap();
+        let mut samples = samples.lock().unwrap_or_else(|e| e.into_inner());
         if samples.len() < 100_000 {
             samples.push(elapsed.as_secs_f64() * 1000.0);
         }
@@ -2434,7 +2452,7 @@ fn broadcast_world_state_action(
         }
         commands::Action::TimeSet(ticks) => {
             tracing::info!(ticks, "time set");
-            let pkt = set_time_packet(&command_state.lock().unwrap());
+            let pkt = set_time_packet(&command_state.lock().unwrap_or_else(|e| e.into_inner()));
             let bytes = game::packet(&pkt);
             for player in online.values() {
                 let _ = player.outbound.send(bytes.clone());
@@ -2442,7 +2460,7 @@ fn broadcast_world_state_action(
         }
         commands::Action::TimeAdd(ticks) => {
             tracing::info!(ticks, "time added");
-            let pkt = set_time_packet(&command_state.lock().unwrap());
+            let pkt = set_time_packet(&command_state.lock().unwrap_or_else(|e| e.into_inner()));
             let bytes = game::packet(&pkt);
             for player in online.values() {
                 let _ = player.outbound.send(bytes.clone());
@@ -2450,7 +2468,10 @@ fn broadcast_world_state_action(
         }
         commands::Action::Weather { kind, duration } => {
             tracing::info!(?kind, ?duration, "weather changed");
-            let events = command_state.lock().unwrap().weather_events(true);
+            let events = command_state
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .weather_events(true);
             for (event, value) in events {
                 let bytes = game::packet(&GameEvent { event, value });
                 for player in online.values() {
@@ -2757,7 +2778,12 @@ async fn run(
             hooks: Some(Arc::clone(&shared_hooks)),
         };
     let command_speed = Arc::clone(&random_tick_speed);
-    let tick_control = command_state.lock().unwrap().more.tick.clone();
+    let tick_control = command_state
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .more
+        .tick
+        .clone();
     let scheduler_factory: Arc<
         dyn Fn(TickContext, bool) -> Scheduler<Region, GlobalRegion> + Send + Sync,
     > = {
@@ -2857,8 +2883,22 @@ async fn run(
             });
         }
     }
-    let mut mailboxes: HashMap<Uuid, (u64, Mailbox, OutboundSender)> = HashMap::new();
+    let mut mailboxes: fx::FxMap<Uuid, (u64, Mailbox, OutboundSender)> = fx::FxMap::default();
     let mut pending: fx::FxMap<Uuid, GameMessage> = fx::FxMap::default();
+    type PreloadedJoinData = (
+        Option<playerdata::Saved>,
+        Option<(
+            std::collections::BTreeSet<String>,
+            [u8; 8],
+            std::collections::BTreeSet<String>,
+        )>,
+    );
+    let (preload_tx, mut preload_rx) =
+        mpsc::unbounded_channel::<(Uuid, u64, GameMessage, PreloadedJoinData)>();
+    let mut preloaded_joins: fx::FxMap<(Uuid, u64), PreloadedJoinData> = fx::FxMap::default();
+    let mut in_flight_preloads: fx::FxSet<(Uuid, u64)> = fx::FxSet::default();
+    let mut aborted_preloads: fx::FxSet<(Uuid, u64)> = fx::FxSet::default();
+    let mut plugin_payload_scratch: Vec<u8> = Vec::new();
     let mut permissions: HashMap<Uuid, u8> = HashMap::new();
     let mut names: fx::FxMap<Uuid, String> = fx::FxMap::default();
     let mut active_players: fx::FxSet<Uuid> = fx::FxSet::default();
@@ -3076,12 +3116,12 @@ async fn run(
                       }
                   },
                   Signal::LevelEvent{dimension,event,at,data,global}=>{worlds.schedule_global(move |g| g.level_event(dimension,event,at,data,global));},
-                  Signal::EnderPearlTeleport{dimension,player,pos}=>{if let Some((_,mailbox,_))=mailboxes.get(&player){mailbox.lock().unwrap().push_back(Command::EnderPearlTeleport{dimension,pos});}},
-                  Signal::MobMelee{dimension,player,damage,from,attacker,knockback_xz,launch_y,poison_ticks}=>{if let Some((_,mailbox,_))=mailboxes.get(&player){mailbox.lock().unwrap().push_back(Command::MobMelee{dimension,damage,from,attacker,knockback_xz,launch_y,poison_ticks});}},
+                  Signal::EnderPearlTeleport{dimension,player,pos}=>{if let Some((_,mailbox,_))=mailboxes.get(&player){mailbox.lock().unwrap_or_else(|e| e.into_inner()).push_back(Command::EnderPearlTeleport{dimension,pos});}},
+                  Signal::MobMelee{dimension,player,damage,from,attacker,knockback_xz,launch_y,poison_ticks}=>{if let Some((_,mailbox,_))=mailboxes.get(&player){mailbox.lock().unwrap_or_else(|e| e.into_inner()).push_back(Command::MobMelee{dimension,damage,from,attacker,knockback_xz,launch_y,poison_ticks});}},
                   Signal::MobKnockback{world_id,attacker,at,source}=>route_mob_knockback(&worlds,world_id,attacker,at,source),
                   Signal::PiglinGuardAlert{world_id,player,pos,require_los,chunks}=>route_piglin_guard_alert(&worlds,&dimensions,&runtime_world_catalog,world_id,player,pos,require_los,chunks),
                   Signal::SaveEntities{world,chunk,entities}=>{if let Some(dir)=world_storage_root(entity_world.as_deref(),world,&runtime_world_catalog) && let Err(error)=entity_save::save(&dir, (chunk.0, chunk.1), &entities){tracing::error!(%error, chunk=?chunk, "failed to save chunk entities");}},
-                  Signal::SaveCachedEntities{world,chunk,entities}=>{if let Some(dir)=world_storage_root(entity_world.as_deref(),world,&runtime_world_catalog) {match entity_save::save(&dir,(chunk.0,chunk.1),&entities){Ok(())=>if let Some(cache)=&worlds.transient_entities{let mut cache=cache.lock().unwrap();if cache.get(&(world,chunk)).is_some_and(|cached| Arc::ptr_eq(cached,&entities)){cache.remove(&(world,chunk));}},Err(error)=>tracing::error!(%error,chunk=?chunk,"failed to save chunk entities")}}},
+                  Signal::SaveCachedEntities{world,chunk,entities}=>{if let Some(dir)=world_storage_root(entity_world.as_deref(),world,&runtime_world_catalog) {match entity_save::save(&dir,(chunk.0,chunk.1),&entities){Ok(())=>if let Some(cache)=&worlds.transient_entities{let mut cache=cache.lock().unwrap_or_else(|e| e.into_inner());if cache.get(&(world,chunk)).is_some_and(|cached| Arc::ptr_eq(cached,&entities)){cache.remove(&(world,chunk));}},Err(error)=>tracing::error!(%error,chunk=?chunk,"failed to save chunk entities")}}},
                   Signal::FinishRelease{world,chunk,flush}=>{worlds.remove_chunk(world,chunk);if flush&&let Some(source)=world_source(&dimensions,&runtime_world_catalog,world){tokio::spawn(async move {if let Err(error)=source.flush_chunk(chunk.0,chunk.1).await{tracing::error!(%error,"failed to save unloaded chunk");}});}},
                   Signal::FinishReleaseBatch{world,chunks,flush}=>{worlds.remove_chunks(world,chunks.iter().copied());if flush&&let Some(source)=world_source(&dimensions,&runtime_world_catalog,world){for chunk in chunks{let source=source.clone();tokio::spawn(async move {if let Err(error)=source.flush_chunk(chunk.0,chunk.1).await{tracing::error!(%error,"failed to save unloaded chunk");}});}}},
                   Signal::SyncHolds{world,chunks,expect_held,complete}=>sync_holds_with_regions(&worlds,&signal_tx,world,chunks,expect_held,complete),
@@ -3122,7 +3162,7 @@ async fn run(
                       }
                       player.pos=pos;player.yaw=yaw;player.pitch=pitch;
                     }
-                    command_state.lock().unwrap().set_position(uuid,pos,yaw,pitch);
+                    command_state.lock().unwrap_or_else(|e| e.into_inner()).set_position(uuid,pos,yaw,pitch);
                     if let Some(provider) = &settings.state_provider {
                         provider.update_player_location(uuid, None, pos, yaw, pitch);
                     }
@@ -3139,7 +3179,7 @@ async fn run(
                   Signal::EntityTransfer{world_id,to,entity}=>hand_off(worlds.scheduler_world(world_id), to, entity),
                   Signal::Summon{world_id,chunk,kind,pos}=>{
                     if worlds.scheduler_world(world_id).owner(chunk).is_some(){
-                      let hard = command_state.lock().unwrap().difficulty == 3;
+                      let hard = command_state.lock().unwrap_or_else(|e| e.into_inner()).difficulty == 3;
                       worlds.schedule_at_world_chunk(world_id,chunk,move |region|{region.summon_with_difficulty(kind,pos,false,hard);});
                     }
                   },
@@ -3193,7 +3233,7 @@ async fn run(
                     let (arrived_pos, arrived_yaw, arrived_pitch) = (player.pos, player.yaw, player.pitch);
                     let online_before = online.get(&id).map(|p| (p.dimension, p.pos));
                     worlds.add_chunk_world(world,chunk);worlds.schedule_at_world_chunk(world,chunk,move |r|{r.players.insert(id,*player);});
-                    if let Some((tracked_world, _, _)) = tracking.lock().unwrap().get_mut(&id) { *tracked_world = world; }
+                    if let Some((tracked_world, _, _)) = tracking.lock().unwrap_or_else(|e| e.into_inner()).get_mut(&id) { *tracked_world = world; }
                     if let Some(online)=online.get_mut(&id){
                         online.dimension=dimension;
                         online_spatial_rev = online_spatial_rev.wrapping_add(1);
@@ -3210,7 +3250,7 @@ async fn run(
                     }
 
                     {
-                        let mut game = command_state.lock().unwrap();
+                        let mut game = command_state.lock().unwrap_or_else(|e| e.into_inner());
                         let entry = game.more.advancements.entry(id).or_default();
                         let before = entry.len();
                         entry.extend(recipe_unlock::criteria_for_dimension(dimension.key()));
@@ -3227,14 +3267,14 @@ async fn run(
                         }
                         if dimension != Dimension::Nether { entered_nether.remove(&id); }
                     }
-                    command_state.lock().unwrap().set_dimension(id,dimension);
+                    command_state.lock().unwrap_or_else(|e| e.into_inner()).set_dimension(id,dimension);
                     worlds.schedule_global(move |g| g.set_world(id, dimension, world));
                   },
                   Signal::Leave{world,uuid,chunk,held}=>{
-                    tracking.lock().unwrap().remove(&uuid);
-                    positions.lock().unwrap().remove(&uuid);
+                    tracking.lock().unwrap_or_else(|e| e.into_inner()).remove(&uuid);
+                    positions.lock().unwrap_or_else(|e| e.into_inner()).remove(&uuid);
                     {
-                        let mut game = command_state.lock().unwrap();
+                        let mut game = command_state.lock().unwrap_or_else(|e| e.into_inner());
                         game.leave(uuid);
                         if game.more.spectators.remove(&uuid) {
                             game.more.waypoints_rev = game.more.waypoints_rev.wrapping_add(1);
@@ -3275,7 +3315,7 @@ async fn run(
                  }},
                  Some((uuid, inv)) = inv_sync_rx.recv() => {
                      if let Some(&world) = player_worlds.get(&uuid)
-                         && let Some(&pos) = positions.lock().unwrap().get(&uuid)
+                         && let Some(&pos) = positions.lock().unwrap_or_else(|e| e.into_inner()).get(&uuid)
                      {
                          let chunk = ChunkPos(
                              (pos[0].floor() as i32).div_euclid(16),
@@ -3356,11 +3396,23 @@ async fn run(
                          });
                      }
                  },
+                 Some((pre_uuid, pre_session, pre_event, pre_data)) = preload_rx.recv() => {
+                     in_flight_preloads.remove(&(pre_uuid, pre_session));
+                     if !aborted_preloads.remove(&(pre_uuid, pre_session)) {
+                         preloaded_joins.insert((pre_uuid, pre_session), pre_data);
+                         let _ = event_tx.send(pre_event);
+                     }
+                 },
                  event=events.recv()=>{let Some(event)=event else {break};let _timer=CoordinatorTimer::new(0);
                   if let GameMessage::Input { uuid, packet, .. } = &event {
-                      if let Some(plugins) = &settings.plugins {
+                      // Movement packets arrive every tick per player: skip the re-encode entirely
+                      // when no loaded plugin registered an inbound packet hook.
+                      if let Some(plugins) = &settings.plugins
+                          && plugins.has_inbound_packet_listeners()
+                      {
                           use ferrite_protocol::{Encode as _, Packet as _};
-                          let mut payload = Vec::new();
+                          let mut payload = std::mem::take(&mut plugin_payload_scratch);
+                          payload.clear();
                           let packet_id = match packet {
                               ServerboundPlay::Chat(p) => { p.encode(&mut payload); ferrite_protocol::packets::play::ServerboundChat::ID }
                               ServerboundPlay::ChatCommand(p) => { p.encode(&mut payload); ferrite_protocol::packets::play::ServerboundChatCommand::ID }
@@ -3378,7 +3430,9 @@ async fn run(
                               ServerboundPlay::Attack(p) => { p.encode(&mut payload); ferrite_protocol::packets::play::ServerboundAttack::ID }
                               _ => -1,
                           };
-                          if matches!(plugins.packet_inbound(*uuid, packet_id, &payload), Ok(false)) {
+                          let allowed = plugins.packet_inbound(*uuid, packet_id, &payload);
+                          plugin_payload_scratch = payload;
+                          if matches!(allowed, Ok(false)) {
                               continue;
                           }
                       }
@@ -3395,7 +3449,7 @@ async fn run(
                     server_view_distances.insert(uuid, view_distance);
                    if let Some((_, mailbox, old)) = mailboxes.get(&uuid) {
                      let _ = old.send(Outbound::Disconnect("You logged in from another location".into()));
-                     mailbox.lock().unwrap().push_back(Command::Leave);
+                     mailbox.lock().unwrap_or_else(|e| e.into_inner()).push_back(Command::Leave);
                      if let Some(GameMessage::Joined { outbound: displaced, .. }) = pending.insert(uuid, GameMessage::Joined { session, uuid, name, properties, address, dimension_type, biome, view_distance, online_mode, secure_chat, chat_type, chat_visibility, max_players, outbound }) { let _ = displaced.send(Outbound::Disconnect("You logged in from another location".into())); }
                      continue;
                    }
@@ -3424,16 +3478,44 @@ async fn run(
                    if let Some(lists) = &admin {
                        lists.usercache.cache(&name, uuid);
                    }
-                   // Resume where the player left off; a first join (or unreadable data) uses the
-                   // spawn of the dimension the world is configured for.
-                   let saved = settings.playerdata.as_deref().and_then(|dir| playerdata::load_from(dir, &uuid));
-                   let loaded_adv_rec = settings.playerdata.as_deref().map(|dir| {
-                       (
-                           advancement_packets::load(dir, &uuid),
-                           recipe_packets::load_settings(dir, &uuid),
-                           recipe_packets::load(dir, &uuid),
-                       )
-                   });
+                   // Resume where the player left off without blocking the coordinator loop on disk I/O.
+                   let (saved, loaded_adv_rec) = if let Some(dir) = settings.playerdata.as_ref() {
+                       if let Some(data) = preloaded_joins.remove(&(uuid, session)) {
+                           data
+                       } else {
+                           let dir = dir.clone();
+                           let tx = preload_tx.clone();
+                           in_flight_preloads.insert((uuid, session));
+                           let deferred = GameMessage::Joined {
+                               session,
+                               uuid,
+                               name,
+                               properties,
+                               address,
+                               dimension_type,
+                               biome,
+                               view_distance,
+                               online_mode,
+                               secure_chat,
+                               chat_type,
+                               chat_visibility,
+                               max_players,
+                               outbound,
+                           };
+                           tokio::task::spawn_blocking(move || {
+                               let saved = playerdata::load_from(&dir, &uuid);
+                               let adv_rec = Some((
+                                   advancement_packets::load(&dir, &uuid),
+                                   recipe_packets::load_settings(&dir, &uuid),
+                                   recipe_packets::load(&dir, &uuid),
+                               ));
+                               let _ = tx.send((uuid, session, deferred, (saved, adv_rec)));
+                           });
+                           continue;
+                       }
+                   } else {
+                       (None, None)
+                   };
                    // A player who logged out inside a runtime world rejoins there while that world is
                    // loaded; otherwise they fall back to the dimension they were saved in.
                    let saved_runtime = saved.as_ref().and_then(|s| s.world).and_then(|id| runtime_world_catalog.get(id));
@@ -3453,7 +3535,7 @@ async fn run(
                        })
                        .unwrap_or((false, false));
                    let (start_mode, seed, difficulty, join_time_pkt) = {
-                       let mut game = command_state.lock().unwrap();
+                       let mut game = command_state.lock().unwrap_or_else(|e| e.into_inner());
                        if let Some((owned, flags, recipes)) = loaded_adv_rec {
                            if !owned.is_empty() {
                                game.more.advancements.insert(uuid, owned);
@@ -3508,12 +3590,19 @@ async fn run(
                            entity,
                        );
                    }
-                   emit(&outbound,&PlayLogin{entity_id:entity,hardcore:false,dimensions:Dimension::ALL.iter().map(|d| d.key().to_owned()).collect(),max_players:VarInt(max_players as i32),view_distance:VarInt(view_distance as i32),simulation_distance:VarInt(settings.simulation_distance),reduced_debug,respawn_screen:true,limited_crafting,dimension_type:VarInt(start_dimension.dimension_type_id()),dimension:start_dimension.key().into(),seed,game_mode:VarInt(start_mode),previous_game_mode:VarInt(0),debug:false,flat,death_location:None,portal_cooldown:VarInt(0),sea_level:VarInt(start_dimension.sea_level()),online_mode,secure_chat});
-                   emit(&outbound, &ChangeDifficulty { difficulty: VarInt(difficulty), locked: false });
+                   let mut join_batch_pre: Vec<Arc<[u8]>> = Vec::with_capacity(4);
+                   let push_pkt = |batch: &mut Vec<Arc<[u8]>>, msg: Outbound| {
+                       if let Outbound::Packet(raw) = msg {
+                           batch.push(raw);
+                       }
+                   };
+                   push_pkt(&mut join_batch_pre, game::packet(&PlayLogin{entity_id:entity,hardcore:false,dimensions:Dimension::ALL.iter().map(|d| d.key().to_owned()).collect(),max_players:VarInt(max_players as i32),view_distance:VarInt(view_distance as i32),simulation_distance:VarInt(settings.simulation_distance),reduced_debug,respawn_screen:true,limited_crafting,dimension_type:VarInt(start_dimension.dimension_type_id()),dimension:start_dimension.key().into(),seed,game_mode:VarInt(start_mode),previous_game_mode:VarInt(0),debug:false,flat,death_location:None,portal_cooldown:VarInt(0),sea_level:VarInt(start_dimension.sea_level()),online_mode,secure_chat}));
+                   push_pkt(&mut join_batch_pre, game::packet(&ChangeDifficulty { difficulty: VarInt(difficulty), locked: false }));
                    if let Some(pkt) = game_rule_values_packet(&game_rules) {
-                       emit(&outbound, &pkt);
+                       push_pkt(&mut join_batch_pre, game::packet(&pkt));
                    }
-                   emit(&outbound, &region::abilities_for_mode(start_mode));
+                   push_pkt(&mut join_batch_pre, game::packet(&region::abilities_for_mode(start_mode)));
+                   let _ = outbound.send(Outbound::Batch(join_batch_pre));
                    if let Some(cmd_packet) = cached_commands.get(&permission) {
                        let _ = outbound.send(cmd_packet.clone());
                    } else if let Some(registry) = &parser_registry {
@@ -3529,7 +3618,6 @@ async fn run(
                            let _ = outbound.send(msg);
                        }
                    }
-                   emit(&outbound, &SetHeldSlot { slot: VarInt(start_inventory.selected_slot() as i32) });
                    // Vanilla sends the saved health bar and experience right after the join position;
                    // hard-coding 20/0 made a GUI or command heal revert on the next relog.
                    let join_vitals = saved
@@ -3546,21 +3634,23 @@ async fn run(
                        xp_progress: 0.0,
                        xp_total: 0,
                    });
-                   emit(&outbound, &SetHealth {
+                   let mut join_batch_post: Vec<Arc<[u8]>> = Vec::with_capacity(9);
+                   push_pkt(&mut join_batch_post, game::packet(&SetHeldSlot { slot: VarInt(start_inventory.selected_slot() as i32) }));
+                   push_pkt(&mut join_batch_post, game::packet(&SetHealth {
                        health: join_vitals.health,
                        food: VarInt(join_vitals.food),
                        saturation: join_vitals.saturation,
-                   });
-                   emit(&outbound, &SetExperience {
+                   }));
+                   push_pkt(&mut join_batch_post, game::packet(&SetExperience {
                        progress: join_vitals.xp_progress,
                        level: VarInt(join_vitals.xp_level),
                        total: VarInt(join_vitals.xp_total),
-                   });
-                   emit(&outbound,&PositionSync{teleport_id:VarInt(1),x:start_pos[0],y:start_pos[1],z:start_pos[2],velocity_x:0.0,velocity_y:0.0,velocity_z:0.0,yaw:start_yaw,pitch:start_pitch,flags:0});
-                   emit(&outbound,&DefaultSpawn{dimension:start_dimension.key().into(),position:ferrite_protocol::types::BlockPos::new(dimension_spawn[0],dimension_spawn[1],dimension_spawn[2]).pack(),yaw:0.0,pitch:0.0});
-                   emit(&outbound, &join_time_pkt);
-                   emit(&outbound,&GameEvent{event:13,value:0.0});
-                   emit(&outbound, &ferrite_protocol::packets::play::InitializeBorder {
+                   }));
+                   push_pkt(&mut join_batch_post, game::packet(&PositionSync{teleport_id:VarInt(1),x:start_pos[0],y:start_pos[1],z:start_pos[2],velocity_x:0.0,velocity_y:0.0,velocity_z:0.0,yaw:start_yaw,pitch:start_pitch,flags:0}));
+                   push_pkt(&mut join_batch_post, game::packet(&DefaultSpawn{dimension:start_dimension.key().into(),position:ferrite_protocol::types::BlockPos::new(dimension_spawn[0],dimension_spawn[1],dimension_spawn[2]).pack(),yaw:0.0,pitch:0.0}));
+                   push_pkt(&mut join_batch_post, game::packet(&join_time_pkt));
+                   push_pkt(&mut join_batch_post, game::packet(&GameEvent{event:13,value:0.0}));
+                   push_pkt(&mut join_batch_post, game::packet(&ferrite_protocol::packets::play::InitializeBorder {
                        x: 0.0,
                        z: 0.0,
                        old_diameter: 59_999_968.0,
@@ -3569,18 +3659,19 @@ async fn run(
                        portal_teleport_boundary: VarInt(29_999_984),
                        warning_blocks: VarInt(5),
                        warning_time: VarInt(15),
-                   });
-                   emit(&outbound, &ferrite_protocol::packets::play::EntityEvent {
+                   }));
+                   push_pkt(&mut join_batch_post, game::packet(&ferrite_protocol::packets::play::EntityEvent {
                        entity_id: entity,
                        status: 24 + permission.min(4),
-                   });
+                   }));
+                   let _ = outbound.send(Outbound::Batch(join_batch_post));
                    let mailbox=Arc::new(Mutex::new(VecDeque::new()));mailboxes.insert(uuid,(session,mailbox.clone(),outbound.clone()));
                    online.insert(uuid, commands::OnlinePlayer { name: name.clone(), entity, outbound: outbound.clone(), pos: start_pos, yaw: start_yaw, pitch: start_pitch, dimension: start_dimension, view: chunk_level::effective_view(ferrite_net::settings::get(uuid).map(|s| i32::from(s.view_distance)), i32::from(view_distance)) });
                    player_worlds.insert(uuid, start_world);
                    online_spatial_rev = online_spatial_rev.wrapping_add(1);
                    online_membership_rev = online_membership_rev.wrapping_add(1);
-                   positions.lock().unwrap().insert(uuid, start_pos);
-                   tracking.lock().unwrap().insert(uuid, (start_world, Arc::new(Default::default()), outbound.clone()));
+                   positions.lock().unwrap_or_else(|e| e.into_inner()).insert(uuid, start_pos);
+                   tracking.lock().unwrap_or_else(|e| e.into_inner()).insert(uuid, (start_world, Arc::new(Default::default()), outbound.clone()));
                    let mut player=Player{uuid,name:name.clone(),permission,plugins:settings.plugins.clone(),plugin_event_errors:settings.plugin_event_errors,session,entity,broken:Vec::new(),ignited:Vec::new(),placed_pumpkins:Vec::new(),dimension:start_dimension,world_id:start_world,sleeping:None,spawn:None,explosions:Vec::new(),button_press:Vec::new(),pending_block_ticks:Vec::new(),rng:ferrite_entity::Rng::new(uuid.as_u128() as u64 ^ 0x51ed_2701_c4e5_9b3d),editing_sign:None,changed_blocks:Vec::new(),primed_tnt:Vec::new(),firework_launches:Vec::new(),eye_throws:Vec::new(),bobber_cast:None,enchant_seed:saved.as_ref().and_then(|s|s.enchant_seed).unwrap_or_else(||uuid::Uuid::new_v4().as_u128() as i32),crystals:Vec::new(),tracking:tracking.clone(),positions:positions.clone(),source:Some(start_source),playerdata:settings.playerdata.clone(),effects:Default::default(),pos:start_pos,yaw:start_yaw,pitch:start_pitch,ground:true,gliding:false,flying:false,chunk:start_chunk,mailbox,outbound:outbound.clone(),signals:signal_tx.clone(),biome,gamemode:start_mode,spectators_generate_chunks:game_rules.lock().unwrap_or_else(|e|e.into_inner()).get_bool("spectators_generate_chunks").unwrap_or(true),experience_level:0,experience_progress:0.0,experience_total:0,inventory:start_inventory,menus:Default::default(),breaking:None,view:chunk_level::effective_view(ferrite_net::settings::get(uuid).map(|s| i32::from(s.view_distance)), i32::from(view_distance)),simulation_sent:chunk_level::server_simulation(settings.simulation_distance),pending_teleport:Some(1),next_teleport:2,loaded:Default::default(),queue:VecDeque::new(),prefetched:0,awaiting_batch:false,rate:12.0,survival:Default::default(),rules:game_rules.clone(),recipe_state:command_state.clone(),dimension_type:start_dimension.dimension_type_id(),dimensions:dimensions.clone(),portal_ticks:0,portal_cooldown:0,portal_pending:None,gateway_used:None,maps_sent:HashMap::new(),seen_credits:playerdata::credits_seen(saved.as_ref(),settings.disable_end_credits),watching_credits:false,shoulder_loaded:false,batch_chunk_holders:Arc::clone(&batch_chunk_holders),seed,flat,respawn_requested:false,attacks:Vec::new(),uses:Vec::new(),pick_entities:Vec::new(),boat_paddle:None,attack_ticks:0,blocking:false,shield_disabled:0,bow_charge:0,using_bow:false,trident_draw:false,vehicle_moves:Vec::new(),boost_ride:None,open_animal_chest:false,sneaking:false,spin_ticks:0,spin_damage:0.0,spin_hit:Vec::new(),bow_released:false,using_kinetic:false,kinetic_ticks:0,stab_cooldowns:Vec::new(),player_stab_cooldowns:Vec::new(),velocity:[0.0;3],note_blocks:Vec::new(),piglin_alerts:Vec::new(),hive_harvests:Vec::new(),broken_hives:Vec::new()};player.init_inventory_menu();player.refresh_chunks();if let Some(src)=player.source.clone(){let count=player.queue.len().min(25);let slice=&player.queue.make_contiguous()[..count];let (_,accepted)=src.prefetch_batch(slice,player.biome);player.prefetched=accepted;}
                    player.survival.moved_too_quickly_multiplier = settings.moved_too_quickly_multiplier;
                    player.survival.moved_wrongly_threshold = settings.moved_wrongly_threshold;
@@ -3633,13 +3724,13 @@ async fn run(
                       if deliver { worlds.schedule_global(move |g|g.chat(uuid,&chat)); }
                   }},
                   // Vanilla `ServerPlaceRecipe`: only recipes in the player's recipe book can be placed.
-                  GameMessage::Input{uuid,packet:ServerboundPlay::PlaceRecipe(ref place),..} if !command_state.lock().unwrap().more.recipes.get(&uuid).is_some_and(|owned| recipe_packets::display_is_unlocked(owned, place.display_id.0)) => {}
+                  GameMessage::Input{uuid,packet:ServerboundPlay::PlaceRecipe(ref place),..} if !command_state.lock().unwrap_or_else(|e| e.into_inner()).more.recipes.get(&uuid).is_some_and(|owned| recipe_packets::display_is_unlocked(owned, place.display_id.0)) => {}
                   GameMessage::Input{session,uuid,packet:ServerboundPlay::RecipeSeen{display}}=>{
                       if mailboxes.get(&uuid).is_some_and(|m| m.0 == session) { recipe_packets::mark_seen(uuid, display, settings.playerdata.as_deref()); }
                   }
                   GameMessage::Input{session,uuid,packet:ServerboundPlay::RecipeBookSettings{book,open,filtering}}=>{
                       if mailboxes.get(&uuid).is_some_and(|m| m.0 == session) {
-                          let mut game = command_state.lock().unwrap();
+                          let mut game = command_state.lock().unwrap_or_else(|e| e.into_inner());
                           let flags = game.more.recipe_settings.entry(uuid).or_default();
                           recipe_packets::change_settings(flags, book, open, filtering);
                           if let Some(dir) = settings.playerdata.as_deref() { recipe_packets::save_settings(dir, &uuid, flags); }
@@ -3673,9 +3764,9 @@ async fn run(
                       }
                       let (actions, mut received) = mpsc::unbounded_channel();
                       let (origin, yaw, pitch) = online.get(&uuid).map_or(([0.0; 3], 0.0, 0.0), |player| (player.pos, player.yaw, player.pitch));
-                      let name = command_state.lock().unwrap().players.iter().find(|p| p.uuid == uuid).map(|p| p.name.clone());
+                      let name = command_state.lock().unwrap_or_else(|e| e.into_inner()).players.iter().find(|p| p.uuid == uuid).map(|p| p.name.clone());
                       let command_source = commands::Source { permission: *permissions.get(&uuid).unwrap_or(&0), origin, yaw, pitch, uuid: Some(uuid), name, anchor: ferrite_command::EntityAnchor::Feet, dimension: online.get(&uuid).map_or(Dimension::Overworld, |player| player.dimension), world: source.clone(), admin: admin.clone(), state: command_state.clone(), actions, tree: Some(Arc::clone(&command_tree)), function_depth: 0 };
-                      if entity_index::reads_entity_slots(&command) { let entities = command_state.lock().unwrap().entities.clone(); entity_index::publish_player_slots(&entities, mailboxes.iter().map(|(player, entry)| (*player, &entry.1)), entity_index::PLAYER_SLOT_WAIT); }
+                      if entity_index::reads_entity_slots(&command) { let entities = command_state.lock().unwrap_or_else(|e| e.into_inner()).entities.clone(); entity_index::publish_player_slots(&entities, mailboxes.iter().map(|(player, entry)| (*player, &entry.1)), entity_index::PLAYER_SLOT_WAIT); }
                       if let Err(error) = command_tree.execute(command.trim_start_matches('/'), command_source) {
                           if let Some(plugins) = settings.plugins.clone() {
                               let line = format!("/{command}");
@@ -3694,8 +3785,9 @@ async fn run(
                                   Ok(_) => emit(
                                       &reply,
                                       &SystemChat {
-                                          content: ferrite_protocol::types::PlainText(
-                                              error.to_string(),
+                                          content: ferrite_protocol::types::PlainText::colored(
+                                              &error.to_string(),
+                                              "red",
                                           ),
                                           overlay: false,
                                       },
@@ -3705,10 +3797,10 @@ async fn run(
                                   }
                               });
                           } else {
-                              emit(outbound, &SystemChat { content:ferrite_protocol::types::PlainText(error.to_string()), overlay:false });
+                              emit(outbound, &SystemChat { content:ferrite_protocol::types::PlainText::colored(&error.to_string(), "red"), overlay:false });
                           }
                       }
-                      command_state.lock().unwrap().entities.lock().unwrap().clear_player_slots();
+                      command_state.lock().unwrap_or_else(|e| e.into_inner()).entities.lock().unwrap_or_else(|e| e.into_inner()).clear_player_slots();
                       let source_name = online.get(&uuid).map_or_else(|| "Server".to_owned(), |player| player.name.clone());
                       let runtime_dimension = online.get(&uuid).map_or(Dimension::Overworld, |p| p.dimension);
                       let runtime_world = player_worlds.get(&uuid).copied().unwrap_or(WorldId::Vanilla(runtime_dimension));
@@ -3751,7 +3843,7 @@ async fn run(
                               };
                               for target in targets {
                                   {
-                                      let more = &mut command_state.lock().unwrap().more;
+                                      let more = &mut command_state.lock().unwrap_or_else(|e| e.into_inner()).more;
                                       let changed = if mode == 3 {
                                           more.spectators.insert(target)
                                       } else {
@@ -3765,7 +3857,7 @@ async fn run(
                                       provider.update_player_game_mode(target, mode_name);
                                   }
                                   if let Some((_, target_mailbox, _)) = mailboxes.get(&target) {
-                                      target_mailbox.lock().unwrap().push_back(Command::SetMode(mode));
+                                      target_mailbox.lock().unwrap_or_else(|e| e.into_inner()).push_back(Command::SetMode(mode));
                                   }
                                   worlds.schedule_global(move |g| g.set_mode(target, mode));
                               }
@@ -3777,8 +3869,8 @@ async fn run(
                           | commands::Action::Weather { .. }) => {
                               broadcast_world_state_action(&action, &command_state, runtime.online);
                           }
-                          commands::Action::Feedback(feedback) => { if game_rules.lock().unwrap_or_else(|e| e.into_inner()).get_bool("send_command_feedback").unwrap_or(true) { emit(outbound, &SystemChat { content:ferrite_protocol::types::PlainText(feedback.text), overlay:false }); } }
-                          commands::Action::PlayerFeedback { uuid: target, feedback } => { if let Some((_, _, target_outbound)) = mailboxes.get(&target) { emit(target_outbound, &SystemChat { content:ferrite_protocol::types::PlainText(feedback.text), overlay:false }); } },
+                          commands::Action::Feedback(feedback) => { if game_rules.lock().unwrap_or_else(|e| e.into_inner()).get_bool("send_command_feedback").unwrap_or(true) { emit(outbound, &SystemChat { content:feedback.to_plain_text(), overlay:false }); } }
+                          commands::Action::PlayerFeedback { uuid: target, feedback } => { if let Some((_, _, target_outbound)) = mailboxes.get(&target) { emit(target_outbound, &SystemChat { content:feedback.to_plain_text(), overlay:false }); } },
                           commands::Action::Broadcast(feedback) => { let text = feedback.text; worlds.schedule_global(move |g| g.broadcast_text(&text)); },
                           commands::Action::Plugin { name, args } => {
                               // Off the loop: a command may call `createWorld`/`unloadWorld`, which wait on this loop.
@@ -3808,17 +3900,17 @@ async fn run(
                               }
                               Err(error) => chat(outbound, &error),
                           },
-                          commands::Action::World(command) => { mailbox.lock().unwrap().push_back(Command::World(command)); },
-                          commands::Action::Clear { targets, item, max_count } => { for target in targets { if let Some((_, target_mailbox, _)) = mailboxes.get(&target) { let target_name = names.get(&target).cloned().unwrap_or_default(); target_mailbox.lock().unwrap().push_back(Command::Clear { target, target_name, item, max_count, feedback: Some(outbound.clone()) }); } } },
-                          commands::Action::Give { targets, item, count, item_name, components } => { for target in targets { if let Some((_, target_mailbox, _)) = mailboxes.get(&target) { let target_name = names.get(&target).cloned().unwrap_or_default(); target_mailbox.lock().unwrap().push_back(Command::Give { target, target_name, item, count, item_name: item_name.clone(), components: components.clone(), feedback: Some(outbound.clone()) }); } } },
-                          commands::Action::Experience { operation, targets, amount, unit } => { for target in targets { if let Some((_, target_mailbox, _)) = mailboxes.get(&target) { let target_name = names.get(&target).cloned().unwrap_or_default(); target_mailbox.lock().unwrap().push_back(Command::Experience { target, target_name, operation, amount, unit, feedback: Some(outbound.clone()) }); } } },
+                          commands::Action::World(command) => { mailbox.lock().unwrap_or_else(|e| e.into_inner()).push_back(Command::World(command)); },
+                          commands::Action::Clear { targets, item, max_count } => { for target in targets { if let Some((_, target_mailbox, _)) = mailboxes.get(&target) { let target_name = names.get(&target).cloned().unwrap_or_default(); target_mailbox.lock().unwrap_or_else(|e| e.into_inner()).push_back(Command::Clear { target, target_name, item, max_count, feedback: Some(outbound.clone()) }); } } },
+                          commands::Action::Give { targets, item, count, item_name, components } => { for target in targets { if let Some((_, target_mailbox, _)) = mailboxes.get(&target) { let target_name = names.get(&target).cloned().unwrap_or_default(); target_mailbox.lock().unwrap_or_else(|e| e.into_inner()).push_back(Command::Give { target, target_name, item, count, item_name: item_name.clone(), components: components.clone(), feedback: Some(outbound.clone()) }); } } },
+                          commands::Action::Experience { operation, targets, amount, unit } => { for target in targets { if let Some((_, target_mailbox, _)) = mailboxes.get(&target) { let target_name = names.get(&target).cloned().unwrap_or_default(); target_mailbox.lock().unwrap_or_else(|e| e.into_inner()).push_back(Command::Experience { target, target_name, operation, amount, unit, feedback: Some(outbound.clone()) }); } } },
                           commands::Action::SummonCrystal { pos, dimension } => {
                               if !summon_crystal_for_player(&worlds, &player_worlds, uuid, dimension, pos) {
                                   chat(outbound, "That position is not loaded");
                               }
                           }
                           commands::Action::Summon { kind, pos, no_ai } => {
-                              let hard = command_state.lock().unwrap().difficulty == 3;
+                              let hard = command_state.lock().unwrap_or_else(|e| e.into_inner()).difficulty == 3;
                               if summon_for_player_difficulty(&worlds, &player_worlds, uuid, runtime.dimension, kind, pos, no_ai, hard) {
                                   chat(outbound, &format!("Summoned new {}", kind.display_name()));
                               } else {
@@ -3828,7 +3920,7 @@ async fn run(
                           commands::Action::SummonEntity { entity, pos, dimension, nbt } => {
                               let world = summon_chain_world(&player_worlds, uuid, runtime.dimension, dimension);
                               let label = summon_display_name(&entity);
-                              let hard = command_state.lock().unwrap().difficulty == 3;
+                              let hard = command_state.lock().unwrap_or_else(|e| e.into_inner()).difficulty == 3;
                               if summon_entity_in_difficulty(&worlds, world, entity, pos, nbt, None, hard) {
                                   chat(outbound, &format!("Summoned new {label}"));
                               } else {
@@ -3836,21 +3928,21 @@ async fn run(
                               }
                           },
                           commands::Action::SummonChain { kind, pos, uuid: summoned, dimension } => {
-                              let hard = command_state.lock().unwrap().difficulty == 3;
+                              let hard = command_state.lock().unwrap_or_else(|e| e.into_inner()).difficulty == 3;
                               if !summon_chain_in_difficulty(&worlds, summon_chain_world(&player_worlds, uuid, runtime.dimension, dimension), kind, pos, summoned, hard) {
-                                  command_state.lock().unwrap().entities.lock().unwrap().forget(summoned);
+                                  command_state.lock().unwrap_or_else(|e| e.into_inner()).entities.lock().unwrap_or_else(|e| e.into_inner()).forget(summoned);
                                   chat(outbound, "That position is not loaded");
                               }
                           },
                           commands::Action::SummonEntityChain { entity, pos, uuid: summoned, dimension } => {
                               let world = summon_chain_world(&player_worlds, uuid, runtime.dimension, dimension);
-                              let hard = command_state.lock().unwrap().difficulty == 3;
+                              let hard = command_state.lock().unwrap_or_else(|e| e.into_inner()).difficulty == 3;
                               if !summon_entity_in_difficulty(&worlds, world, entity, pos, ferrite_nbt::Compound::new(), Some(summoned), hard) {
-                                  command_state.lock().unwrap().entities.lock().unwrap().forget(summoned);
+                                  command_state.lock().unwrap_or_else(|e| e.into_inner()).entities.lock().unwrap_or_else(|e| e.into_inner()).forget(summoned);
                                   chat(outbound, "That position is not loaded");
                               }
                           },
-                          commands::Action::Enchant { targets, enchantment, level } => { for target in targets { if let Some((_, target_mailbox, _)) = mailboxes.get(&target) { let target_name = names.get(&target).cloned().unwrap_or_default(); target_mailbox.lock().unwrap().push_back(Command::Enchant { target, target_name, enchantment: enchantment.clone(), level, feedback: Some(outbound.clone()) }); } } },
+                          commands::Action::Enchant { targets, enchantment, level } => { for target in targets { if let Some((_, target_mailbox, _)) = mailboxes.get(&target) { let target_name = names.get(&target).cloned().unwrap_or_default(); target_mailbox.lock().unwrap_or_else(|e| e.into_inner()).push_back(Command::Enchant { target, target_name, enchantment: enchantment.clone(), level, feedback: Some(outbound.clone()) }); } } },
                           other => { runtime.apply(other).await; }
                       }}
                   }},
@@ -3871,9 +3963,9 @@ async fn run(
                           broadcast_game_rule_updates(&online, updated);
                       }
                   }
-                  GameMessage::Input{session,uuid,packet:ServerboundPlay::Punch}=>{if let Some((_,m,_))=mailboxes.get(&uuid).filter(|m| m.0 == session){m.lock().unwrap().push_back(Command::Animate{action:0});}}
-                  GameMessage::Input{session,uuid,packet:ServerboundPlay::ClientInfo(info)}=>{if let Some((_,m,_))=mailboxes.get(&uuid).filter(|m| m.0 == session){let server_view = server_view_distances.get(&uuid).copied().unwrap_or(10); let next_view = chunk_level::effective_view(Some(i32::from(info.view_distance)), i32::from(server_view)); if let Some(player)=online.get_mut(&uuid){player.view=next_view;} m.lock().unwrap().push_back(Command::SetViewDistance(next_view));}}
-                  GameMessage::Input{session,uuid,packet:ServerboundPlay::ChangeGameMode(pkt)}=>{if let Some((_,m,_))=mailboxes.get(&uuid).filter(|m| m.0 == session){let mode = pkt.mode.0; if (0..=3).contains(&mode) && permissions.get(&uuid).copied().unwrap_or(0) >= 2 { let changed = { let more = &mut command_state.lock().unwrap().more; if mode == 3 { more.spectators.insert(uuid) } else { more.spectators.remove(&uuid) } }; if changed { command_state.lock().unwrap().more.waypoints_rev = command_state.lock().unwrap().more.waypoints_rev.wrapping_add(1); } m.lock().unwrap().push_back(Command::SetMode(mode)); worlds.schedule_global(move |g| g.set_mode(uuid, mode)); }}}
+                  GameMessage::Input{session,uuid,packet:ServerboundPlay::Punch}=>{if let Some((_,m,_))=mailboxes.get(&uuid).filter(|m| m.0 == session){m.lock().unwrap_or_else(|e| e.into_inner()).push_back(Command::Animate{action:0});}}
+                  GameMessage::Input{session,uuid,packet:ServerboundPlay::ClientInfo(info)}=>{if let Some((_,m,_))=mailboxes.get(&uuid).filter(|m| m.0 == session){let server_view = server_view_distances.get(&uuid).copied().unwrap_or(10); let next_view = chunk_level::effective_view(Some(i32::from(info.view_distance)), i32::from(server_view)); if let Some(player)=online.get_mut(&uuid){player.view=next_view;} m.lock().unwrap_or_else(|e| e.into_inner()).push_back(Command::SetViewDistance(next_view));}}
+                  GameMessage::Input{session,uuid,packet:ServerboundPlay::ChangeGameMode(pkt)}=>{if let Some((_,m,_))=mailboxes.get(&uuid).filter(|m| m.0 == session){let mode = pkt.mode.0; if (0..=3).contains(&mode) && permissions.get(&uuid).copied().unwrap_or(0) >= 2 { let changed = { let more = &mut command_state.lock().unwrap_or_else(|e| e.into_inner()).more; if mode == 3 { more.spectators.insert(uuid) } else { more.spectators.remove(&uuid) } }; if changed { command_state.lock().unwrap_or_else(|e| e.into_inner()).more.waypoints_rev = command_state.lock().unwrap_or_else(|e| e.into_inner()).more.waypoints_rev.wrapping_add(1); } m.lock().unwrap_or_else(|e| e.into_inner()).push_back(Command::SetMode(mode)); worlds.schedule_global(move |g| g.set_mode(uuid, mode)); }}}
                   GameMessage::Input{session,uuid,packet:ServerboundPlay::ChunkBatchReceived(rate)}=>{if mailboxes.get(&uuid).is_some_and(|m| m.0 == session) && rate.is_finite() {
                       if let Some(op) = online.get(&uuid) {
                           let world = player_worlds.get(&uuid).copied().unwrap_or(WorldId::Vanilla(Dimension::Overworld));
@@ -3886,13 +3978,13 @@ async fn run(
                               }
                           });
                       } else if let Some((_, m, _)) = mailboxes.get(&uuid).filter(|m| m.0 == session) {
-                          m.lock().unwrap().push_back(Command::Input(ServerboundPlay::ChunkBatchReceived(rate)));
+                          m.lock().unwrap_or_else(|e| e.into_inner()).push_back(Command::Input(ServerboundPlay::ChunkBatchReceived(rate)));
                       }
                   }},
-                  GameMessage::Input{session,uuid,packet}=>{if let Some((_,m,_))=mailboxes.get(&uuid).filter(|m| m.0 == session){m.lock().unwrap().push_back(Command::Input(packet));}},
-                  GameMessage::Left{session,uuid}=>{if matches!(pending.get(&uuid), Some(GameMessage::Joined { session: id, .. }) if *id == session) { pending.remove(&uuid); }
+                  GameMessage::Input{session,uuid,packet}=>{if let Some((_,m,_))=mailboxes.get(&uuid).filter(|m| m.0 == session){m.lock().unwrap_or_else(|e| e.into_inner()).push_back(Command::Input(packet));}},
+                  GameMessage::Left{session,uuid}=>{if in_flight_preloads.contains(&(uuid, session)) { aborted_preloads.insert((uuid, session)); continue; } preloaded_joins.remove(&(uuid, session)); if matches!(pending.get(&uuid), Some(GameMessage::Joined { session: id, .. }) if *id == session) { pending.remove(&uuid); }
                     // The region forgets the rides after saving the player; with no region to ask, do it now.
-                    if let Some((_,m,_))=mailboxes.get(&uuid).filter(|m| m.0 == session){m.lock().unwrap().push_back(Command::Leave);} else { ride::forget(uuid); }},
+                    if let Some((_,m,_))=mailboxes.get(&uuid).filter(|m| m.0 == session){m.lock().unwrap_or_else(|e| e.into_inner()).push_back(Command::Leave);} else { ride::forget(uuid); }},
                   GameMessage::CreateRuntimeWorld{name,dimension,spawn,seed,complete}=>{
                       let result = (|| -> Result<(Uuid, String, [i32; 3], i64, String), String> {
                           let dimension = Dimension::from_key(&dimension).ok_or_else(|| format!("unknown world dimension {dimension}"))?;
@@ -3955,7 +4047,7 @@ async fn run(
                   GameMessage::Console{command,complete}=>{
                       let (actions, mut received) = mpsc::unbounded_channel();
                       let command_source = commands::Source { permission: 4, origin: [0.0; 3], yaw: 0.0, pitch: 0.0, uuid: None, name: None, anchor: ferrite_command::EntityAnchor::Feet, dimension: Dimension::Overworld, world: source.clone(), admin: admin.clone(), state: command_state.clone(), actions, tree: Some(Arc::clone(&command_tree)), function_depth: 0 };
-                      if entity_index::reads_entity_slots(&command) { let entities = command_state.lock().unwrap().entities.clone(); entity_index::publish_player_slots(&entities, mailboxes.iter().map(|(player, entry)| (*player, &entry.1)), entity_index::PLAYER_SLOT_WAIT); }
+                      if entity_index::reads_entity_slots(&command) { let entities = command_state.lock().unwrap_or_else(|e| e.into_inner()).entities.clone(); entity_index::publish_player_slots(&entities, mailboxes.iter().map(|(player, entry)| (*player, &entry.1)), entity_index::PLAYER_SLOT_WAIT); }
                       let result = match command_tree.execute(command.trim().trim_start_matches('/'), command_source) {
                           Ok(v) => Ok(v),
                           Err(error) => {
@@ -3981,14 +4073,14 @@ async fn run(
                                           let _ = complete.send(Err(err.to_string()));
                                       }
                                   });
-                                  command_state.lock().unwrap().entities.lock().unwrap().clear_player_slots();
+                                  command_state.lock().unwrap_or_else(|e| e.into_inner()).entities.lock().unwrap_or_else(|e| e.into_inner()).clear_player_slots();
                                   continue;
                               } else {
                                   Err(error.to_string())
                               }
                           }
                       };
-                      command_state.lock().unwrap().entities.lock().unwrap().clear_player_slots();
+                      command_state.lock().unwrap_or_else(|e| e.into_inner()).entities.lock().unwrap_or_else(|e| e.into_inner()).clear_player_slots();
                       let mut stop = false;
                       let mut runtime = CommandRuntime {
                           reply: Reply { outbound: None },
@@ -4096,9 +4188,9 @@ async fn run(
                               }
                           },
                           commands::Action::GameMode { .. } | commands::Action::PlayerFeedback { .. } => tracing::warn!("command requires a player"),
-                          commands::Action::Clear { targets, item, max_count } => { for target in targets { if let Some((_, target_mailbox, _)) = mailboxes.get(&target) { let target_name = names.get(&target).cloned().unwrap_or_default(); target_mailbox.lock().unwrap().push_back(Command::Clear { target, target_name, item, max_count, feedback: None }); } } },
-                          commands::Action::Give { targets, item, count, item_name, components } => { for target in targets { if let Some((_, target_mailbox, _)) = mailboxes.get(&target) { let target_name = names.get(&target).cloned().unwrap_or_default(); target_mailbox.lock().unwrap().push_back(Command::Give { target, target_name, item, count, item_name: item_name.clone(), components: components.clone(), feedback: None }); } } },
-                          commands::Action::Experience { operation, targets, amount, unit } => { for target in targets { if let Some((_, target_mailbox, _)) = mailboxes.get(&target) { let target_name = names.get(&target).cloned().unwrap_or_default(); target_mailbox.lock().unwrap().push_back(Command::Experience { target, target_name, operation, amount, unit, feedback: None }); } } },
+                          commands::Action::Clear { targets, item, max_count } => { for target in targets { if let Some((_, target_mailbox, _)) = mailboxes.get(&target) { let target_name = names.get(&target).cloned().unwrap_or_default(); target_mailbox.lock().unwrap_or_else(|e| e.into_inner()).push_back(Command::Clear { target, target_name, item, max_count, feedback: None }); } } },
+                          commands::Action::Give { targets, item, count, item_name, components } => { for target in targets { if let Some((_, target_mailbox, _)) = mailboxes.get(&target) { let target_name = names.get(&target).cloned().unwrap_or_default(); target_mailbox.lock().unwrap_or_else(|e| e.into_inner()).push_back(Command::Give { target, target_name, item, count, item_name: item_name.clone(), components: components.clone(), feedback: None }); } } },
+                          commands::Action::Experience { operation, targets, amount, unit } => { for target in targets { if let Some((_, target_mailbox, _)) = mailboxes.get(&target) { let target_name = names.get(&target).cloned().unwrap_or_default(); target_mailbox.lock().unwrap_or_else(|e| e.into_inner()).push_back(Command::Experience { target, target_name, operation, amount, unit, feedback: None }); } } },
                           commands::Action::SummonCrystal { pos, dimension } => {
                               let chunk = ferrite_region::ChunkPos((pos[0].floor() as i32) >> 4, (pos[2].floor() as i32) >> 4);
                               if worlds.owner(dimension, chunk).is_some() {
@@ -4110,7 +4202,7 @@ async fn run(
                           commands::Action::Summon { kind, pos, no_ai } => {
                               let chunk = ferrite_region::ChunkPos((pos[0].floor() as i32) >> 4, (pos[2].floor() as i32) >> 4);
                               if worlds.owner(runtime.dimension, chunk).is_some() {
-                                  let hard = command_state.lock().unwrap().difficulty == 3;
+                                  let hard = command_state.lock().unwrap_or_else(|e| e.into_inner()).difficulty == 3;
                                   worlds.schedule_at_chunk(runtime.dimension, chunk, move |region| { region.summon_with_difficulty(kind, pos, no_ai, hard); });
                                   tracing::info!("Summoned new {} at {pos:?}", kind.display_name());
                               } else {
@@ -4119,7 +4211,7 @@ async fn run(
                           },
                           commands::Action::SummonEntity { entity, pos, dimension, nbt } => {
                               let label = summon_display_name(&entity);
-                              let hard = command_state.lock().unwrap().difficulty == 3;
+                              let hard = command_state.lock().unwrap_or_else(|e| e.into_inner()).difficulty == 3;
                               if summon_entity_in_difficulty(&worlds, WorldId::Vanilla(dimension), entity, pos, nbt, None, hard) {
                                   tracing::info!("Summoned new {label} at {pos:?}");
                               } else {
@@ -4127,25 +4219,25 @@ async fn run(
                               }
                           },
                           commands::Action::SummonChain { kind, pos, uuid: summoned, dimension } => {
-                              let hard = command_state.lock().unwrap().difficulty == 3;
+                              let hard = command_state.lock().unwrap_or_else(|e| e.into_inner()).difficulty == 3;
                               if !summon_chain_in_difficulty(&worlds, WorldId::Vanilla(dimension), kind, pos, summoned, hard) {
-                                  command_state.lock().unwrap().entities.lock().unwrap().forget(summoned);
+                                  command_state.lock().unwrap_or_else(|e| e.into_inner()).entities.lock().unwrap_or_else(|e| e.into_inner()).forget(summoned);
                                   tracing::warn!("summon target chunk is not loaded");
                               }
                           },
                           commands::Action::SummonEntityChain { entity, pos, uuid: summoned, dimension } => {
-                              let hard = command_state.lock().unwrap().difficulty == 3;
+                              let hard = command_state.lock().unwrap_or_else(|e| e.into_inner()).difficulty == 3;
                               if !summon_entity_in_difficulty(&worlds, WorldId::Vanilla(dimension), entity, pos, ferrite_nbt::Compound::new(), Some(summoned), hard) {
-                                  command_state.lock().unwrap().entities.lock().unwrap().forget(summoned);
+                                  command_state.lock().unwrap_or_else(|e| e.into_inner()).entities.lock().unwrap_or_else(|e| e.into_inner()).forget(summoned);
                                   tracing::warn!("summon target chunk is not loaded");
                               }
                           },
-                          commands::Action::Enchant { targets, enchantment, level } => { for target in targets { if let Some((_, target_mailbox, _)) = mailboxes.get(&target) { let target_name = names.get(&target).cloned().unwrap_or_default(); target_mailbox.lock().unwrap().push_back(Command::Enchant { target, target_name, enchantment: enchantment.clone(), level, feedback: None }); } } },
+                          commands::Action::Enchant { targets, enchantment, level } => { for target in targets { if let Some((_, target_mailbox, _)) = mailboxes.get(&target) { let target_name = names.get(&target).cloned().unwrap_or_default(); target_mailbox.lock().unwrap_or_else(|e| e.into_inner()).push_back(Command::Enchant { target, target_name, enchantment: enchantment.clone(), level, feedback: None }); } } },
                           other => { if runtime.apply(other).await { stop = true; } }
                       }}
                       let _ = complete.send(result.map(|_| stop));
                   },
-                  GameMessage::Shutdown{complete}=>{let _=stop_tx.send(true);if let Some(world) = &entity_world { let clock = command_state.lock().unwrap().world_clock(); if let Err(error) = anvil::write_clock(world, &clock) { tracing::error!(%error, "could not save world time and weather"); } let level = command_state.lock().unwrap().difficulty; if let Err(error) = anvil::write_difficulty(world, level) { tracing::error!(%error, "could not save difficulty"); } }let (ack_tx,ack_rx)=oneshot::channel();worlds.schedule_global(move |g|{g.shutdown();let _=ack_tx.send(());});let _=ack_rx.await;let mut stopped = worlds.shutdown(); for shutdown in stopped.values_mut() { for region in &mut shutdown.regions { for player in region.players.values_mut() { player.save_on_exit(); } } } while let Ok(signal) = signals.try_recv() { if let Signal::Transfer { mut player, .. } | Signal::ChangeDimension { mut player, .. } = signal { player.save_on_exit(); } }let mut result = runtime_persist::persist_shutdown(stopped, entity_world.as_deref(), &dimensions, &runtime_world_catalog).await; if let Some(source) = &source && !Arc::ptr_eq(source, dimensions.source(Dimension::Overworld)) && let Err(error) = source.flush_all().await { let error = format!("failed to save world chunks during shutdown: {error:#}"); result = Err(match result { Err(previous) => format!("{previous}; {error}"), Ok(()) => error }); }
+                  GameMessage::Shutdown{complete}=>{let _=stop_tx.send(true);if let Some(world) = &entity_world { let clock = command_state.lock().unwrap_or_else(|e| e.into_inner()).world_clock(); if let Err(error) = anvil::write_clock(world, &clock) { tracing::error!(%error, "could not save world time and weather"); } let level = command_state.lock().unwrap_or_else(|e| e.into_inner()).difficulty; if let Err(error) = anvil::write_difficulty(world, level) { tracing::error!(%error, "could not save difficulty"); } }let (ack_tx,ack_rx)=oneshot::channel();worlds.schedule_global(move |g|{g.shutdown();let _=ack_tx.send(());});let _=ack_rx.await;let mut stopped = worlds.shutdown(); for shutdown in stopped.values_mut() { for region in &mut shutdown.regions { for player in region.players.values_mut() { player.save_on_exit(); } } } while let Ok(signal) = signals.try_recv() { if let Signal::Transfer { mut player, .. } | Signal::ChangeDimension { mut player, .. } = signal { player.save_on_exit(); } }let mut result = runtime_persist::persist_shutdown(stopped, entity_world.as_deref(), &dimensions, &runtime_world_catalog).await; if let Some(source) = &source && !Arc::ptr_eq(source, dimensions.source(Dimension::Overworld)) && let Err(error) = source.flush_all().await { let error = format!("failed to save world chunks during shutdown: {error:#}"); result = Err(match result { Err(previous) => format!("{previous}; {error}"), Ok(()) => error }); }
                     if let Some(lists) = &admin { flush_admin(lists); }
                     let _=complete.send(result);break;}
                  }},
@@ -4154,10 +4246,10 @@ async fn run(
                      let _timer = CoordinatorTimer::new(2);
                              let mut laps = Laps(std::time::Instant::now());
                      let _head = CoordinatorTimer::new(3);
-                     let advance_time = game_rules.lock().unwrap().get_bool("advance_time").unwrap_or(true);
-                     let advance_weather = game_rules.lock().unwrap().get_bool("advance_weather").unwrap_or(true);
+                     let advance_time = game_rules.lock().unwrap_or_else(|e| e.into_inner()).get_bool("advance_time").unwrap_or(true);
+                     let advance_weather = game_rules.lock().unwrap_or_else(|e| e.into_inner()).get_bool("advance_weather").unwrap_or(true);
                      let (tick_control, due, idle, weather_events, time_pkt) = {
-                         let mut game = command_state.lock().unwrap();
+                         let mut game = command_state.lock().unwrap_or_else(|e| e.into_inner());
                          let tick_control = game.more.tick.clone();
                          let target_rate = tick_control.effective_rate();
                          if (target_rate - applied_rate).abs() > f32::EPSILON {
@@ -4212,7 +4304,7 @@ async fn run(
                              .unwrap_or(true);
                          let (locator_dirty, wp_rev) = {
                              let hidden = waypoints::HEAD_HIDDEN.lock().unwrap_or_else(|e| e.into_inner());
-                             let game = command_state.lock().unwrap();
+                             let game = command_state.lock().unwrap_or_else(|e| e.into_inner());
                              let wp_rev = game.more.waypoints_rev;
                              let dirty = match &last_locator_state {
                                  Some((sp, wp, prev_hidden, had_extra, prev_disabled)) => {
@@ -4231,8 +4323,8 @@ async fn run(
                          {
                              let hidden = waypoints::HEAD_HIDDEN.lock().unwrap_or_else(|e| e.into_inner()).clone();
                              let (styles, spectators, ranges, extra) = {
-                                 let game = command_state.lock().unwrap();
-                                 let index = game.entities.lock().unwrap();
+                                 let game = command_state.lock().unwrap_or_else(|e| e.into_inner());
+                                 let index = game.entities.lock().unwrap_or_else(|e| e.into_inner());
                                  (
                                      game.more.waypoints.clone(),
                                      game.more.spectators.clone(),
@@ -4269,9 +4361,9 @@ async fn run(
         laps.lap("locator");
                      {
                          let _t = CoordinatorTimer::new(5);
-                         let adv_rev = command_state.lock().unwrap().more.advancements_rev;
+                         let adv_rev = command_state.lock().unwrap_or_else(|e| e.into_inner()).more.advancements_rev;
                          if last_adv_state != Some((online_membership_rev, adv_rev)) && (!online.is_empty() || last_adv_state.is_some()) {
-                             let owned = command_state.lock().unwrap().more.advancements.clone();
+                             let owned = command_state.lock().unwrap_or_else(|e| e.into_inner()).more.advancements.clone();
                              advancement_worker.submit((online.clone(), owned));
                              last_adv_state = Some((online_membership_rev, adv_rev));
                          }
@@ -4283,7 +4375,7 @@ async fn run(
                          while let Ok((who, id)) = completed_rx.try_recv() {
                              let reward_recipes = recipe_unlock::reward_recipes(&id);
                              if !reward_recipes.is_empty() {
-                                 let mut game = command_state.lock().unwrap();
+                                 let mut game = command_state.lock().unwrap_or_else(|e| e.into_inner());
                                  let entry = game.more.recipes.entry(who).or_default();
                                  let before = entry.len();
                                  entry.extend(reward_recipes);
@@ -4292,18 +4384,18 @@ async fn run(
                                  }
                              }
                              let points = recipe_unlock::reward_experience(&id);
-                             if points > 0 && let Some((_, mailbox, _)) = mailboxes.get(&who) { mailbox.lock().unwrap().push_back(Command::Experience { target: who, target_name: online.get(&who).map(|p| p.name.clone()).unwrap_or_default(), operation: commands::XpOperation::Add, amount: points, unit: commands::XpUnit::Points, feedback: None }); }
+                             if points > 0 && let Some((_, mailbox, _)) = mailboxes.get(&who) { mailbox.lock().unwrap_or_else(|e| e.into_inner()).push_back(Command::Experience { target: who, target_name: online.get(&who).map(|p| p.name.clone()).unwrap_or_default(), operation: commands::XpOperation::Add, amount: points, unit: commands::XpUnit::Points, feedback: None }); }
                              let Some(name) = online.get(&who).map(|p| p.name.clone()) else { continue };
                              // Loot and function rewards run as console commands aimed at the player.
                              for command in recipe_unlock::reward_commands(&id, &name) { let (complete, _unused) = oneshot::channel(); let _ = event_tx.send(GameMessage::Console { command, complete }); }
-                             if announce_advancements && let Some(text) = advancement_packets::announcement(&name, &id) { for player in online.values() { chat(&player.outbound, &text); } }
+                             if announce_advancements && let Some(comp) = advancement_packets::announcement_component(&name, &id) { let pkt = game::packet(&SystemChat { content: comp, overlay: false }); for player in online.values() { let _ = player.outbound.send(pkt.clone()); } }
                          }
                      }
         laps.lap("recipes");
                      {
                          let kills = if recipe_unlock::ready() { std::mem::take(&mut *recipe_unlock::KILLS.lock().unwrap_or_else(|e| e.into_inner())) } else { Vec::new() };
                          if !kills.is_empty() {
-                             let mut game = command_state.lock().unwrap();
+                             let mut game = command_state.lock().unwrap_or_else(|e| e.into_inner());
                              let mut changed = false;
                              for (who, kind) in kills {
                                  let entry = game.more.advancements.entry(who).or_default();
@@ -4317,7 +4409,7 @@ async fn run(
                      {
                          let bred = if recipe_unlock::ready() { std::mem::take(&mut *recipe_unlock::BRED.lock().unwrap_or_else(|e| e.into_inner())) } else { Vec::new() };
                          if !bred.is_empty() {
-                             let mut game = command_state.lock().unwrap();
+                             let mut game = command_state.lock().unwrap_or_else(|e| e.into_inner());
                              let mut changed = false;
                              for (who, child) in bred {
                                  let entry = game.more.advancements.entry(who).or_default();
@@ -4331,7 +4423,7 @@ async fn run(
                      {
                          let tamed = if recipe_unlock::ready() { std::mem::take(&mut *recipe_unlock::TAMED.lock().unwrap_or_else(|e| e.into_inner())) } else { Vec::new() };
                          if !tamed.is_empty() {
-                             let mut game = command_state.lock().unwrap();
+                             let mut game = command_state.lock().unwrap_or_else(|e| e.into_inner());
                              let mut changed = false;
                              for (who, kind, variant) in tamed {
                                  let entry = game.more.advancements.entry(who).or_default();
@@ -4345,7 +4437,7 @@ async fn run(
                      {
                          let used = if recipe_unlock::ready() { std::mem::take(&mut *recipe_unlock::USED_ON_BLOCK.lock().unwrap_or_else(|e| e.into_inner())) } else { Vec::new() };
                          if !used.is_empty() {
-                             let mut game = command_state.lock().unwrap();
+                             let mut game = command_state.lock().unwrap_or_else(|e| e.into_inner());
                              let mut changed = false;
                              for record in used {
                                  let entry = game.more.advancements.entry(record.player).or_default();
@@ -4359,7 +4451,7 @@ async fn run(
                      {
                          let eaten = if recipe_unlock::ready() { std::mem::take(&mut *recipe_unlock::CONSUMED.lock().unwrap_or_else(|e| e.into_inner())) } else { Vec::new() };
                          if !eaten.is_empty() {
-                             let mut game = command_state.lock().unwrap();
+                             let mut game = command_state.lock().unwrap_or_else(|e| e.into_inner());
                              let mut changed = false;
                              for (who, item) in eaten {
                                  let entry = game.more.advancements.entry(who).or_default();
@@ -4373,7 +4465,7 @@ async fn run(
                      {
                          let events = if recipe_unlock::ready() { std::mem::take(&mut *recipe_unlock::EVENTS.lock().unwrap_or_else(|e| e.into_inner())) } else { Vec::new() };
                          if !events.is_empty() {
-                             let mut game = command_state.lock().unwrap();
+                             let mut game = command_state.lock().unwrap_or_else(|e| e.into_inner());
                              let mut changed = false;
                              for (who, event) in events {
                                  let entry = game.more.advancements.entry(who).or_default();
@@ -4385,7 +4477,7 @@ async fn run(
                          }
                          let placed = if recipe_unlock::ready() { std::mem::take(&mut *recipe_unlock::PLACED.lock().unwrap_or_else(|e| e.into_inner())) } else { Vec::new() };
                          if !placed.is_empty() {
-                             let mut game = command_state.lock().unwrap();
+                             let mut game = command_state.lock().unwrap_or_else(|e| e.into_inner());
                              let mut changed = false;
                              for record in placed {
                                  let entry = game.more.advancements.entry(record.player).or_default();
@@ -4399,7 +4491,7 @@ async fn run(
                      {
                          let biomes = if recipe_unlock::ready() { std::mem::take(&mut *recipe_unlock::BIOMES.lock().unwrap_or_else(|e| e.into_inner())) } else { Vec::new() };
                          if !biomes.is_empty() {
-                             let mut game = command_state.lock().unwrap();
+                             let mut game = command_state.lock().unwrap_or_else(|e| e.into_inner());
                              let mut changed = false;
                              for (who, biome) in biomes {
                                  let entry = game.more.advancements.entry(who).or_default();
@@ -4413,7 +4505,7 @@ async fn run(
                      {
                          let blocks = if recipe_unlock::ready() { std::mem::take(&mut *recipe_unlock::BLOCKS.lock().unwrap_or_else(|e| e.into_inner())) } else { Vec::new() };
                          if !blocks.is_empty() {
-                             let mut game = command_state.lock().unwrap();
+                             let mut game = command_state.lock().unwrap_or_else(|e| e.into_inner());
                              let mut changed = false;
                              for record in blocks {
                                  let entry = game.more.advancements.entry(record.player).or_default();
@@ -4427,7 +4519,7 @@ async fn run(
                      {
                          let crafted = if recipe_unlock::ready() { std::mem::take(&mut *recipe_unlock::CRAFTED.lock().unwrap_or_else(|e| e.into_inner())) } else { Vec::new() };
                          if !crafted.is_empty() {
-                             let mut game = command_state.lock().unwrap();
+                             let mut game = command_state.lock().unwrap_or_else(|e| e.into_inner());
                              let mut changed = false;
                              for (who, recipe) in crafted {
                                  let entry = game.more.advancements.entry(who).or_default();
@@ -4442,9 +4534,9 @@ async fn run(
                      let _scan = CoordinatorTimer::new(7);
                      scan_tick = scan_tick.wrapping_add(1);
                      if scan_tick.is_multiple_of(20) && recipe_unlock::ready() {
-                         for (_, mailbox, _) in mailboxes.values() { mailbox.lock().unwrap().push_back(Command::ScanInventory); }
+                         for (_, mailbox, _) in mailboxes.values() { mailbox.lock().unwrap_or_else(|e| e.into_inner()).push_back(Command::ScanInventory); }
                          let held = recipe_unlock::HELD.lock().unwrap_or_else(|e| e.into_inner()).clone();
-                         let mut game = command_state.lock().unwrap();
+                         let mut game = command_state.lock().unwrap_or_else(|e| e.into_inner());
                          let tick_criteria = recipe_unlock::criteria_for_tick();
                          let effects = recipe_unlock::EFFECTS.lock().unwrap_or_else(|e| e.into_inner()).clone();
                          let mut adv_changed = false;
@@ -4484,7 +4576,7 @@ async fn run(
                          // where the per-player recipe set lives.
                          let discovery = recipe_packets::take_discovery();
                          let submit = {
-                             let mut game = command_state.lock().unwrap();
+                             let mut game = command_state.lock().unwrap_or_else(|e| e.into_inner());
                              if !discovery.is_empty() {
                                  let mut changed = false;
                                  for (who, id, discover) in discovery {
@@ -4528,14 +4620,14 @@ async fn run(
                          // tests it must not run while another test is using the shared table.
                          #[cfg(test)]
                          let _turn = ride::test_turn();
-                         ride::plan(&command_state.lock().unwrap())
+                         ride::plan(&command_state.lock().unwrap_or_else(|e| e.into_inner()))
                      };
                      for step in ride_steps {
                          match step {
                              ride::Step::Move { rider, rider_is_player, rider_pos, rider_rot, dimension, to } => {
                                  if rider_is_player {
                                      if let Some((_, mailbox, _)) = mailboxes.get(&rider) {
-                                         mailbox.lock().unwrap().push_back(Command::Teleport { pos: to, yaw: None, pitch: None });
+                                         mailbox.lock().unwrap_or_else(|e| e.into_inner()).push_back(Command::Teleport { pos: to, yaw: None, pitch: None });
                                      }
                                  } else {
                                      let chunk = ChunkPos((rider_pos[0].floor() as i32) >> 4, (rider_pos[2].floor() as i32) >> 4);
@@ -4545,7 +4637,7 @@ async fn run(
                                  }
                              }
                              ride::Step::Detach { vehicle } => {
-                                 let packet = ride::passengers_packet(&command_state.lock().unwrap(), &online, vehicle);
+                                 let packet = ride::passengers_packet(&command_state.lock().unwrap_or_else(|e| e.into_inner()), &online, vehicle);
                                  if let Some(bytes) = packet {
                                      for player in online.values() { let _ = player.outbound.send(Outbound::Packet(bytes.clone().into())); }
                                  }
@@ -4626,11 +4718,11 @@ async fn run(
                  }
                  _=autosave.tick(), if saving_enabled => {
                      if let Some(world) = &entity_world {
-                         let clock = command_state.lock().unwrap().world_clock();
+                         let clock = command_state.lock().unwrap_or_else(|e| e.into_inner()).world_clock();
                          if let Err(error) = anvil::write_clock(world, &clock) {
                              tracing::error!(%error, "could not save world time and weather");
                          }
-                         let level = command_state.lock().unwrap().difficulty;
+                         let level = command_state.lock().unwrap_or_else(|e| e.into_inner()).difficulty;
                          if let Err(error) = anvil::write_difficulty(world, level) {
                              tracing::error!(%error, "could not save difficulty");
                          }
@@ -4722,7 +4814,7 @@ async fn run(
                                             location: ferrite_protocol::types::BlockPos::new(position[0], position[1], position[2]).pack(),
                                             block_state: ferrite_protocol::VarInt(i32::from(state)),
                                         });
-                                        region::broadcast_tracked_chunk(&tracking.lock().unwrap(), target, (position[0].div_euclid(16), position[2].div_euclid(16)), &update);
+                                        region::broadcast_tracked_chunk(&tracking.lock().unwrap_or_else(|e| e.into_inner()), target, (position[0].div_euclid(16), position[2].div_euclid(16)), &update);
                                     }
                                     Err(error) => tracing::warn!(?position, %error, "plugin block write into a runtime world failed"),
                                 }
@@ -4750,7 +4842,7 @@ async fn run(
                             }
                         }
                          Some(crate::game::plugin_types::PlayerCommand::RideChanged { vehicle }) => {
-                            let packet = ride::passengers_packet(&command_state.lock().unwrap(), &online, vehicle);
+                            let packet = ride::passengers_packet(&command_state.lock().unwrap_or_else(|e| e.into_inner()), &online, vehicle);
                             if let Some(bytes) = packet {
                                 for player in online.values() { let _ = player.outbound.send(Outbound::Packet(bytes.clone().into())); }
                             }
@@ -4763,7 +4855,7 @@ async fn run(
                         }
                          Some(crate::game::plugin_types::PlayerCommand::SetWorldTime { time }) => {
                             let pkt = {
-                                let mut game = command_state.lock().unwrap();
+                                let mut game = command_state.lock().unwrap_or_else(|e| e.into_inner());
                                 game.clock_time = time.max(0);
                                 set_time_packet(&game)
                             };
@@ -4774,7 +4866,7 @@ async fn run(
                         }
                          Some(crate::game::plugin_types::PlayerCommand::SetWorldWeather { rain, thunder, duration }) => {
                             let events = {
-                                let mut game = command_state.lock().unwrap();
+                                let mut game = command_state.lock().unwrap_or_else(|e| e.into_inner());
                                 game.weather = if thunder {
                                     commands::Weather::Thunder
                                 } else if rain {
@@ -4838,7 +4930,7 @@ fn travel_target(
 
 fn route_plugin_command(
     command: crate::game::plugin_types::PlayerCommand,
-    mailboxes: &HashMap<Uuid, (u64, Mailbox, OutboundSender)>,
+    mailboxes: &fx::FxMap<Uuid, (u64, Mailbox, OutboundSender)>,
     permissions: &mut HashMap<Uuid, u8>,
     travel: &dyn Fn(Uuid) -> Option<TravelTarget>,
     state: &Arc<Mutex<commands::GameState>>,
@@ -4863,13 +4955,16 @@ fn route_plugin_command(
             decorations,
         } => {
             if let Some((_, mailbox, _)) = mailboxes.get(&player) {
-                mailbox.lock().unwrap().push_back(Command::MapData {
-                    id,
-                    scale,
-                    locked,
-                    colors,
-                    decorations,
-                });
+                mailbox
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .push_back(Command::MapData {
+                        id,
+                        scale,
+                        locked,
+                        colors,
+                        decorations,
+                    });
             }
         }
         PlayerCommand::OpenBook {
@@ -4879,11 +4974,14 @@ fn route_plugin_command(
             pages,
         } => {
             if let Some((_, mailbox, _)) = mailboxes.get(&player) {
-                mailbox.lock().unwrap().push_back(Command::OpenBook {
-                    title,
-                    author,
-                    pages,
-                });
+                mailbox
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .push_back(Command::OpenBook {
+                        title,
+                        author,
+                        pages,
+                    });
             }
         }
         PlayerCommand::RefreshChunk { x, z } => {
@@ -4921,19 +5019,22 @@ fn route_plugin_command(
             extra,
         } => {
             if let Some((_, mailbox, _)) = mailboxes.get(&player) {
-                mailbox.lock().unwrap().push_back(Command::ItemMeta {
-                    slot,
-                    name,
-                    lore,
-                    enchants,
-                    unbreakable,
-                    model,
-                    repair,
-                    flags,
-                    custom_data,
-                    book,
-                    extra,
-                });
+                mailbox
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .push_back(Command::ItemMeta {
+                        slot,
+                        name,
+                        lore,
+                        enchants,
+                        unbreakable,
+                        model,
+                        repair,
+                        flags,
+                        custom_data,
+                        book,
+                        extra,
+                    });
             }
         }
         PlayerCommand::ItemMapId { player, slot, id } => {
@@ -4994,19 +5095,25 @@ fn route_plugin_command(
                         location.pitch,
                     );
                 }
-                mailbox.lock().unwrap().push_back(Command::ChangeWorld {
-                    world,
-                    dimension,
-                    source,
-                    pos: [location.x, location.y, location.z],
-                    yaw: location.yaw,
-                    pitch: location.pitch,
-                });
+                mailbox
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .push_back(Command::ChangeWorld {
+                        world,
+                        dimension,
+                        source,
+                        pos: [location.x, location.y, location.z],
+                        yaw: location.yaw,
+                        pitch: location.pitch,
+                    });
             }
         }
         PlayerCommand::Respawn { player } => {
             if let Some((_, mailbox, _)) = mailboxes.get(&player) {
-                mailbox.lock().unwrap().push_back(Command::Respawn);
+                mailbox
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .push_back(Command::Respawn);
             }
         }
         PlayerCommand::BreakBlock {
@@ -5029,15 +5136,28 @@ fn route_plugin_command(
                 crate::game::plugin_types::GameMode::Spectator => (3, "SPECTATOR"),
             };
             if mode == 3 {
-                state.lock().unwrap().more.spectators.insert(player);
+                state
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .more
+                    .spectators
+                    .insert(player);
             } else {
-                state.lock().unwrap().more.spectators.remove(&player);
+                state
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .more
+                    .spectators
+                    .remove(&player);
             }
             if let Some(provider) = state_provider {
                 provider.update_player_game_mode(player, mode_name);
             }
             if let Some((_, mailbox, _)) = mailboxes.get(&player) {
-                mailbox.lock().unwrap().push_back(Command::SetMode(mode));
+                mailbox
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .push_back(Command::SetMode(mode));
             }
         }
         PlayerCommand::Abilities {
@@ -5049,13 +5169,15 @@ fn route_plugin_command(
             walk_speed,
         } => {
             if let Some((_, mailbox, _)) = mailboxes.get(&player) {
-                mailbox.lock().unwrap().push_back(Command::PluginAbilities {
-                    allow_flight,
-                    flying,
-                    invulnerable,
-                    fly_speed,
-                    walk_speed,
-                });
+                mailbox.lock().unwrap_or_else(|e| e.into_inner()).push_back(
+                    Command::PluginAbilities {
+                        allow_flight,
+                        flying,
+                        invulnerable,
+                        fly_speed,
+                        walk_speed,
+                    },
+                );
             }
         }
         PlayerCommand::GameEvent {
@@ -5183,11 +5305,14 @@ fn route_plugin_command(
         }
         PlayerCommand::PlayerData { player, load } => {
             if let Some((_, mailbox, _)) = mailboxes.get(&player) {
-                mailbox.lock().unwrap().push_back(if load {
-                    Command::PluginLoadData
-                } else {
-                    Command::PluginSaveData
-                });
+                mailbox
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .push_back(if load {
+                        Command::PluginLoadData
+                    } else {
+                        Command::PluginSaveData
+                    });
             }
         }
         PlayerCommand::OpenStation { player, station } => {
@@ -5309,9 +5434,12 @@ fn route_plugin_command(
                 provider.update_player_health(player, health as f32);
             }
             if let Some((_, mailbox, _)) = mailboxes.get(&player) {
-                mailbox.lock().unwrap().push_back(Command::SetHealth {
-                    health: health as f32,
-                });
+                mailbox
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .push_back(Command::SetHealth {
+                        health: health as f32,
+                    });
             }
         }
         PlayerCommand::SetFood { player, food } => {
@@ -5319,7 +5447,10 @@ fn route_plugin_command(
                 provider.update_player_food(player, food.into());
             }
             if let Some((_, mailbox, _)) = mailboxes.get(&player) {
-                mailbox.lock().unwrap().push_back(Command::SetFood { food });
+                mailbox
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .push_back(Command::SetFood { food });
             }
         }
         PlayerCommand::SetExperience {
@@ -5329,11 +5460,13 @@ fn route_plugin_command(
             total,
         } => {
             if let Some((_, mailbox, _)) = mailboxes.get(&player) {
-                mailbox.lock().unwrap().push_back(Command::SetExperience {
-                    level,
-                    progress,
-                    total,
-                });
+                mailbox.lock().unwrap_or_else(|e| e.into_inner()).push_back(
+                    Command::SetExperience {
+                        level,
+                        progress,
+                        total,
+                    },
+                );
             }
         }
         PlayerCommand::SetOperator { player, operator } => {
@@ -5444,7 +5577,7 @@ fn route_plugin_command(
 /// Queues a Paper entity-scheduler task on the mailbox of the player it belongs to.
 fn route_entity_task(
     task: crate::game::plugin_types::EntityTask,
-    mailboxes: &HashMap<Uuid, (u64, Mailbox, OutboundSender)>,
+    mailboxes: &fx::FxMap<Uuid, (u64, Mailbox, OutboundSender)>,
 ) {
     let mailbox = Uuid::parse_str(&task.entity)
         .ok()
@@ -5571,7 +5704,11 @@ fn release_chunk_entities(
                 ids: vec![VarInt(entity.data.id)],
             });
             for (uuid, _) in entity.data.tracker.viewers() {
-                if let Some((_, _, outbound)) = tracking.lock().unwrap().get(&uuid) {
+                if let Some((_, _, outbound)) = tracking
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .get(&uuid)
+                {
                     let _ = outbound.send(packet.clone());
                 }
             }
@@ -5626,12 +5763,13 @@ fn defer_release_many(
                 region, &signals, &transient, &tracking, world, chunk, persistent,
             );
             let last = {
-                let mut finished = completed.lock().unwrap();
+                let mut finished = completed.lock().unwrap_or_else(|e| e.into_inner());
                 finished.push(chunk);
                 remaining.fetch_sub(1, Ordering::AcqRel) == 1
             };
             if last {
-                let chunks = std::mem::take(&mut *completed.lock().unwrap());
+                let chunks =
+                    std::mem::take(&mut *completed.lock().unwrap_or_else(|e| e.into_inner()));
                 let _ = signals.send(Signal::FinishReleaseBatch {
                     world,
                     chunks,
@@ -5678,7 +5816,8 @@ fn sync_holds_with_regions(
         let signal_tx = signal_tx.clone();
         let task: ferrite_region::RegionTask<Region> = Box::new(move |_| {
             if remaining.fetch_sub(1, Ordering::AcqRel) == 1
-                && let Some((recheck, complete)) = state.lock().unwrap().take()
+                && let Some((recheck, complete)) =
+                    state.lock().unwrap_or_else(|e| e.into_inner()).take()
             {
                 if let Some(chunks) = recheck {
                     let _ = signal_tx.send(Signal::SyncHolds {
@@ -5786,7 +5925,7 @@ struct CommandRuntime<'a> {
     admin: &'a mut Option<Arc<AdminLists>>,
     whitelist: &'a mut bool,
     saving: &'a mut bool,
-    mailboxes: &'a HashMap<Uuid, (u64, Mailbox, OutboundSender)>,
+    mailboxes: &'a fx::FxMap<Uuid, (u64, Mailbox, OutboundSender)>,
     positions: &'a Arc<Mutex<HashMap<Uuid, [f64; 3]>>>,
     profiler: &'a Arc<profile::Profiler>,
     source: &'a Option<Arc<anvil::AnvilChunkSource>>,
@@ -5904,13 +6043,19 @@ impl CommandRuntime<'_> {
             player.yaw = yaw;
             player.pitch = pitch;
         }
-        self.positions.lock().unwrap().insert(uuid, pos);
+        self.positions
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(uuid, pos);
         if let Some((_, mailbox, _)) = self.mailboxes.get(&uuid) {
-            mailbox.lock().unwrap().push_back(Command::Teleport {
-                pos,
-                yaw: Some(yaw),
-                pitch: Some(pitch),
-            });
+            mailbox
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .push_back(Command::Teleport {
+                    pos,
+                    yaw: Some(yaw),
+                    pitch: Some(pitch),
+                });
         }
     }
 
@@ -5938,8 +6083,8 @@ impl CommandRuntime<'_> {
                         .get(&old)
                         .map(|p| p.name.clone())
                         .or_else(|| {
-                            let state = self.state.lock().unwrap();
-                            let entities = state.entities.lock().unwrap();
+                            let state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+                            let entities = state.entities.lock().unwrap_or_else(|e| e.into_inner());
                             entities.get(old).map(|e| e.type_name().to_owned())
                         })
                         .unwrap_or_default();
@@ -5963,7 +6108,10 @@ impl CommandRuntime<'_> {
             );
             return;
         }
-        let vehicle_kind = ride::kind_of(&self.state.lock().unwrap(), vehicle.uuid);
+        let vehicle_kind = ride::kind_of(
+            &self.state.lock().unwrap_or_else(|e| e.into_inner()),
+            vehicle.uuid,
+        );
         match ride::mount_in(rider.uuid, vehicle.uuid, vehicle.player, vehicle_kind) {
             Ok(()) => {
                 self.broadcast_passengers(vehicle.uuid);
@@ -5971,8 +6119,8 @@ impl CommandRuntime<'_> {
                 // kinds come from the same snapshot the command selected them from.
                 if rider.player {
                     let passengers = {
-                        let state = self.state.lock().unwrap();
-                        let index = state.entities.lock().unwrap();
+                        let state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+                        let index = state.entities.lock().unwrap_or_else(|e| e.into_inner());
                         ride::passengers_of(vehicle.uuid)
                             .into_iter()
                             .filter_map(|uuid| {
@@ -6008,7 +6156,7 @@ impl CommandRuntime<'_> {
 
     /// Tells every online player who sits on `vehicle` now.
     fn broadcast_passengers(&self, vehicle: Uuid) {
-        let state = self.state.lock().unwrap();
+        let state = self.state.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(bytes) = ride::passengers_packet(&state, &*self.online, vehicle) {
             for player in self.online.values() {
                 let _ = player.outbound.send(Outbound::Packet(bytes.clone().into()));
@@ -6020,7 +6168,7 @@ impl CommandRuntime<'_> {
         &self,
         target: &ferrite_command::arguments::EntityTarget,
     ) -> Result<Vec<selectors::SelectedEntity>, ferrite_command::CommandError> {
-        let state = self.state.lock().unwrap();
+        let state = self.state.lock().unwrap_or_else(|e| e.into_inner());
         selectors::resolve_selection(&state, target, self.source_uuid, self.origin)
     }
 
@@ -6041,12 +6189,14 @@ impl CommandRuntime<'_> {
                 let current = self.online.get(&target.uuid).map(|player| player.dimension);
                 if current.is_some_and(|current| current != dimension) {
                     if let Some((_, mailbox, _)) = self.mailboxes.get(&target.uuid) {
-                        mailbox.lock().unwrap().push_back(Command::ChangeDimension {
-                            dimension,
-                            pos,
-                            yaw,
-                            pitch,
-                        });
+                        mailbox.lock().unwrap_or_else(|e| e.into_inner()).push_back(
+                            Command::ChangeDimension {
+                                dimension,
+                                pos,
+                                yaw,
+                                pitch,
+                            },
+                        );
                     }
                     continue;
                 }
@@ -6156,7 +6306,7 @@ impl CommandRuntime<'_> {
             return;
         };
         let key = (target.uuid, path.to_owned());
-        let mut state = self.state.lock().unwrap();
+        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
         let stored = state.more.attributes.entry(key.clone()).or_default();
         let number = |value: f64| format!("{value}");
         let name = target.name.as_str();
@@ -6756,7 +6906,7 @@ impl CommandRuntime<'_> {
                     causing.as_ref().map(party),
                 );
                 let (difficulty, game_modes) = {
-                    let state = self.state.lock().unwrap();
+                    let state = self.state.lock().unwrap_or_else(|e| e.into_inner());
                     (
                         state.difficulty,
                         state
@@ -6819,19 +6969,27 @@ impl CommandRuntime<'_> {
                                     .with_fall(damage_source::FallInfo::from_snapshot(
                                         0.0, applied, block,
                                     ));
-                            let message = props.as_ref().map(|props| {
-                                damage_source::death_message(props, &target.name, &source, killer)
+                            let component = props.as_ref().map(|props| {
+                                damage_source::death_message_component(
+                                    props,
+                                    &target.name,
+                                    &source,
+                                    killer,
+                                )
                             });
-                            let command = match message {
-                                Some(death_message) => Command::DamageFrom {
+                            let command = match component {
+                                Some(death_component) => Command::DamageFrom {
                                     kind,
                                     amount: applied,
                                     exhaustion,
-                                    death_message,
+                                    death_component,
                                 },
                                 None => Command::Damage(kind, applied),
                             };
-                            mailbox.lock().unwrap().push_back(command);
+                            mailbox
+                                .lock()
+                                .unwrap_or_else(|e| e.into_inner())
+                                .push_back(command);
                             hurt += 1;
                             self.reply.key(
                                 "commands.damage.success",
@@ -6882,7 +7040,7 @@ impl CommandRuntime<'_> {
                 // Units that share one destination: each entity alone, or a whole team.
                 let mut units: Vec<Vec<usize>> = Vec::new();
                 {
-                    let game = self.state.lock().unwrap();
+                    let game = self.state.lock().unwrap_or_else(|e| e.into_inner());
                     let mut teams: std::collections::BTreeMap<String, Vec<usize>> =
                         std::collections::BTreeMap::new();
                     for (index, target) in targets.iter().enumerate() {
@@ -7158,7 +7316,7 @@ impl CommandRuntime<'_> {
             }
             Action::ResendChunks { dimension, chunks } => {
                 if let Some(source) = self.source.clone() {
-                    let tracking = self.tracking.lock().unwrap();
+                    let tracking = self.tracking.lock().unwrap_or_else(|e| e.into_inner());
                     for (x, z) in chunks {
                         if let Some(Ok(frame)) = source.get_frame(x, z, 0) {
                             let packet = Outbound::SharedFrame(frame);
@@ -7227,15 +7385,17 @@ impl CommandRuntime<'_> {
                             .added()
                             .filter_map(|(id, component)| Some((id, component.to_nbt().ok()?)))
                             .collect();
-                        mailbox.lock().unwrap().push_back(Command::Give {
-                            target: *target,
-                            target_name: String::new(),
-                            item: stack.item,
-                            count: stack.count,
-                            item_name: String::new(),
-                            components,
-                            feedback: None,
-                        });
+                        mailbox.lock().unwrap_or_else(|e| e.into_inner()).push_back(
+                            Command::Give {
+                                target: *target,
+                                target_name: String::new(),
+                                item: stack.item,
+                                count: stack.count,
+                                item_name: String::new(),
+                                components,
+                                feedback: None,
+                            },
+                        );
                     }
                 }
                 let (key, args) = commands_loot::success_feedback(&tracked, table.as_deref());
@@ -7311,7 +7471,10 @@ impl CommandRuntime<'_> {
                     if target.player {
                         // `/kill` deals `genericKill` damage on the region owning the player.
                         if let Some((_, mailbox, _)) = self.mailboxes.get(&target.uuid) {
-                            mailbox.lock().unwrap().push_back(Command::Kill);
+                            mailbox
+                                .lock()
+                                .unwrap_or_else(|e| e.into_inner())
+                                .push_back(Command::Kill);
                         }
                     } else {
                         self.kill_entity(target.uuid, target.pos, dimension);
@@ -7869,12 +8032,14 @@ impl CommandRuntime<'_> {
                             }));
                     }
                     if let Some((_, mailbox, _)) = self.mailboxes.get(&target) {
-                        mailbox.lock().unwrap().push_back(Command::ApplyEffect {
-                            effect,
-                            amplifier,
-                            duration,
-                            notify: false,
-                        });
+                        mailbox.lock().unwrap_or_else(|e| e.into_inner()).push_back(
+                            Command::ApplyEffect {
+                                effect,
+                                amplifier,
+                                duration,
+                                notify: false,
+                            },
+                        );
                     }
                 }
                 false
@@ -7890,10 +8055,12 @@ impl CommandRuntime<'_> {
                             }));
                     }
                     if let Some((_, mailbox, _)) = self.mailboxes.get(&target) {
-                        mailbox.lock().unwrap().push_back(Command::RemoveEffect {
-                            effect: Some(effect),
-                            notify: false,
-                        });
+                        mailbox.lock().unwrap_or_else(|e| e.into_inner()).push_back(
+                            Command::RemoveEffect {
+                                effect: Some(effect),
+                                notify: false,
+                            },
+                        );
                     }
                 }
                 false
@@ -7964,8 +8131,12 @@ fn add_holds(
         let transient = worlds.transient_entities.clone();
         let task: ferrite_region::RegionTask<Region> = Box::new(move |region| {
             region.hold_chunk(chunk);
-            let cached =
-                transient.and_then(|transient| transient.lock().unwrap().remove(&(world, chunk)));
+            let cached = transient.and_then(|transient| {
+                transient
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .remove(&(world, chunk))
+            });
             if let Some(entities) = cached {
                 region.add_entities(
                     Arc::try_unwrap(entities).unwrap_or_else(|cached| (*cached).clone()),
@@ -8200,7 +8371,11 @@ async fn gamerules_persist_across_world_restart() {
     let reloaded = World::start_with(Some(source), [0, 65, 0]);
     assert_eq!(reloaded.random_tick_speed.load(Ordering::Relaxed), 0);
     assert_eq!(
-        reloaded.game_rules.lock().unwrap().get("spawn_mobs"),
+        reloaded
+            .game_rules
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get("spawn_mobs"),
         Some(ferrite_command::gamerule::RuleValue::Boolean(false))
     );
     reloaded.shutdown().await.unwrap();

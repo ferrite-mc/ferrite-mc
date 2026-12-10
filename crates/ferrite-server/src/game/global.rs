@@ -1112,7 +1112,14 @@ impl GlobalRegion {
         }
         all_entries.push(p.info());
         let _ = p.outbound.send(packet(&PlayerInfoBatch(all_entries)));
-        self.broadcast(&format!("{} joined the game", p.name));
+        let join_fallback = format!("{} joined the game", p.name);
+        let join_msg = PlainText::translatable(
+            "multiplayer.player.joined",
+            std::slice::from_ref(&p.name),
+            Some("yellow"),
+            Some(&join_fallback),
+        );
+        self.broadcast(&join_msg.0);
         let slot = *self.player_slots.entry(p.uuid).or_insert_with(|| {
             if let Some(reused) = self.free_slots.pop() {
                 reused
@@ -1417,7 +1424,14 @@ impl GlobalRegion {
                 self.free_slots.push(slot);
             }
             self.hidden.retain(|(v, t)| *v != id && *t != id);
-            self.broadcast(&format!("{} left the game", p.name));
+            let leave_fallback = format!("{} left the game", p.name);
+            let leave_msg = PlainText::translatable(
+                "multiplayer.player.left",
+                std::slice::from_ref(&p.name),
+                Some("yellow"),
+                Some(&leave_fallback),
+            );
+            self.broadcast(&leave_msg.0);
         }
     }
     /// `World#strikeLightning`: a lightning bolt entity and its thunder for the overworld players
@@ -1679,22 +1693,8 @@ impl GlobalRegion {
             }
             input.all_moves.clear();
             input.all_moves_arc = None;
-            if input.all_pairs_in_range {
-                let TickInput {
-                    framed_moves_buf,
-                    framed_moves,
-                    all_moves,
-                    ..
-                } = &mut *input;
-                for &(start, len) in framed_moves.iter() {
-                    if len != 0 {
-                        let start = start as usize;
-                        all_moves.extend_from_slice(&framed_moves_buf[start..start + len as usize]);
-                    }
-                }
-                if !all_moves.is_empty() {
-                    input.all_moves_arc = Some(Arc::from(all_moves.as_slice()));
-                }
+            if input.all_pairs_in_range && !input.framed_moves_buf.is_empty() {
+                input.all_moves_arc = Some(Arc::from(input.framed_moves_buf.as_slice()));
             }
         }
         self.remember_poses();
@@ -1705,7 +1705,9 @@ impl GlobalRegion {
             self.observed_buf
                 .push(std::mem::take(&mut self.visible[p.slot as usize]));
         }
-        let avail = std::thread::available_parallelism().map_or(1, |n| n.get());
+        static AVAIL_THREADS: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+        let avail = *AVAIL_THREADS
+            .get_or_init(|| std::thread::available_parallelism().map_or(1, |n| n.get()));
         // Leave two cores for the region ticks, network I/O and tokio timers. Saturation at all
         // 12 cores made the 1.1.1 walk tail 226 ms late even though average MSPT was fine.
         let max_threads = avail.saturating_sub(2).clamp(1, 12);
@@ -2126,7 +2128,12 @@ mod tests {
         g.tick();
 
         assert!(g.tick_input.all_pairs_in_range);
-        assert!(!g.tick_input.all_moves.is_empty());
+        assert!(
+            g.tick_input
+                .all_moves_arc
+                .as_ref()
+                .is_some_and(|b| !b.is_empty())
+        );
         let framed = std::iter::from_fn(|| ar.try_recv())
             .filter(|msg| {
                 matches!(

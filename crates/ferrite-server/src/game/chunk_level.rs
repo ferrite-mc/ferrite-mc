@@ -140,11 +140,11 @@ impl TickingChunks {
     /// Recomputes the ticking sets when the simulation distance, the held chunks (`held_epoch`),
     /// the player chunks (`centers`) or the force-loaded chunks changed since the last call.
     /// `centers` and `forced` must be sorted and free of duplicates.
-    pub fn update(
+    pub fn update<H: std::hash::BuildHasher>(
         &mut self,
         simulation: i32,
         held_epoch: u64,
-        held: &HashMap<ChunkPos, usize>,
+        held: &HashMap<ChunkPos, usize, H>,
         centers: &[(i32, i32)],
         forced: &[(i32, i32)],
     ) {
@@ -197,9 +197,9 @@ impl TickingChunks {
         self.all_block = self.block.len() == held.len();
     }
 
-    fn mark(
+    fn mark<H: std::hash::BuildHasher>(
         out: &mut HashSet<ChunkPos>,
-        held: &HashMap<ChunkPos, usize>,
+        held: &HashMap<ChunkPos, usize, H>,
         cx: i32,
         cz: i32,
         radius: i32,
@@ -238,7 +238,10 @@ impl TickingChunks {
 impl TickingChunks {
     /// A set for tests: simulation distance 2 with one player in each chunk of `players`, so
     /// every held chunk further than 3 chunks (the block-ticking ring) from them is frozen.
-    pub fn around(held: &HashMap<ChunkPos, usize>, players: &[(i32, i32)]) -> Self {
+    pub fn around<H: std::hash::BuildHasher>(
+        held: &HashMap<ChunkPos, usize, H>,
+        players: &[(i32, i32)],
+    ) -> Self {
         let mut centers = players.to_vec();
         centers.sort_unstable();
         centers.dedup();

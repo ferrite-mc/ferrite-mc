@@ -339,7 +339,11 @@ impl AsyncWrite for Wire {
         if this.write.is_none() {
             return Pin::new(&mut this.stream).poll_write(cx, data);
         }
-        let cipher = this.write.as_mut().unwrap();
+        // Re-check instead of `unwrap`: the field can only be set while the connection is
+        // writing, but a panic here would take the whole connection task down with it.
+        let Some(cipher) = this.write.as_mut() else {
+            return Poll::Ready(Err(std::io::Error::other("write cipher vanished")));
+        };
         // CFB8 has no rewind, so keep the state around until we know how many
         // bytes the socket took: a short write has to be replayed from here.
         let saved = cipher.state();

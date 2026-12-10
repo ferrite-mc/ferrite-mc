@@ -1,13 +1,19 @@
 # Performance benchmark reports
 
-> **Latest release rerun: [`v1.2.2/README.md`](v1.2.2/README.md).** The full 13-scenario matrix on
-> the 1.2.2 tree, plus worldgen, pregen, storage, SLP and fan-out reruns: 800 bots view 10 at
-> `30.53 / 56.44 ms` (best of four), 800 view 6 at `15.68 / 31.57 ms` (-7.3% / -9.6% vs 1.2.1),
-> 1,000 view 2 at `9.20 / 28.27 ms`, worldgen `113.4 ch/s` at 12T and a `.fworld` zstd full save at
-> `45.68 ms`. The host load moved `5.28–15.82`; single runs, not a matched-load A/B. Raw logs,
-> `metrics.json` and eight charts are committed next to the report.
+> **Latest release rerun: [`v1.2.3/README.md`](v1.2.3/README.md).** The full 13-scenario matrix on
+> the 1.2.3 tick-path release: 800 bots view 10 at `31.38 / 57.20 ms` (best of two), 800 view 6 at
+> `16.43 / 40.00 ms`, 1,000 view 2 at `10.06 / 28.68 ms`, 400 superflat at `1.81 / 10.49 ms`,
+> worldgen `113.5 ch/s` at 12T and the same terrain hash `7f1092f91dd440a0`. The matrix is flat
+> within host drift against 1.2.2 and does not claim a tick-time speedup; storage, SLP, pregen and
+> fan-out were not rerun. The host load moved `4.46–17.52`; raw logs, `metrics.json` and seven
+> charts are committed next to the report.
 >
-> **Previous release rerun: [`v1.2.1/README.md`](v1.2.1/README.md).** The same 13 scenarios on the
+> **Previous release rerun: [`v1.2.2/README.md`](v1.2.2/README.md).** The full 13-scenario matrix
+> plus worldgen, pregen, storage, SLP and fan-out reruns: 800 bots view 10 at `30.53 / 56.44 ms`,
+> 800 view 6 at `15.68 / 31.57 ms`, 1,000 view 2 at `9.20 / 28.27 ms`, worldgen `113.4 ch/s` at
+> 12T and a `.fworld` zstd full save at `45.68 ms`.
+>
+> **Previous: [`v1.2.1/README.md`](v1.2.1/README.md).** The same 13 scenarios on the
 > 1.2.1 release tree: 800 bots view 10 at `29.22 / 53.89 ms` (best of three), 1,000 bots view 2 at
 > `9.32 / 29.39 ms`, and a controlled worldgen `terrain_bench` A/B of `5.01 → 4.37 ms/chunk`
 > (-13%) with an identical block hash.
@@ -27,7 +33,7 @@
 > the [locator-bar A/B](2026-12-07/README.md), [`2026-12-06`](2026-12-06/README.md) and
 > [`2026-12-06-extreme`](2026-12-06-extreme/README.md), and the original
 > [2026-12-01 five-way snapshot](2026-12-01/README.md). They are retained as archives; the
-> current numbers are the v1.2.1 matrix above.
+> current numbers are the v1.2.3 matrix above.
 
 Machine: Linux 7.0 x86_64, Intel Xeon Platinum 8358 (12 logical CPUs), 62 GiB RAM.
 Server and bots share one process (`examples/bots.rs`), so CPU and RSS include the 800 bot

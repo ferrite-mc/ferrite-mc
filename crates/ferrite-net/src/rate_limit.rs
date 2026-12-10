@@ -125,6 +125,28 @@ impl PlayerLimiter {
             action: limits.action,
         }
     }
+    #[inline]
+    pub fn check_now(&mut self, packet: &ServerboundPlay) -> Verdict {
+        let bucket = match packet {
+            ServerboundPlay::Chat(_) => self.chat.as_mut(),
+            ServerboundPlay::ChatCommand(_) | ServerboundPlay::ChatCommandSigned(_) => {
+                self.command.as_mut()
+            }
+            _ => return Verdict::Allow,
+        };
+        let Some(bucket) = bucket else {
+            return Verdict::Allow;
+        };
+        if bucket.try_take(Instant::now()) {
+            Verdict::Allow
+        } else {
+            match self.action {
+                LimitAction::Kick => Verdict::Kick,
+                LimitAction::Drop => Verdict::Drop,
+            }
+        }
+    }
+
     pub fn check(&mut self, packet: &ServerboundPlay, now: Instant) -> Verdict {
         let bucket = match packet {
             ServerboundPlay::Chat(_) => self.chat.as_mut(),

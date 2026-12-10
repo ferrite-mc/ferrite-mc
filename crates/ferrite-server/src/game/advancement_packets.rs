@@ -253,8 +253,11 @@ impl AdvancementSync {
     }
 }
 
-/// The chat line for a finished advancement, e.g. `Alice has made the advancement [Stone Age]`.
-pub fn announcement(player: &str, id: &str) -> Option<String> {
+/// Translatable chat component for a finished advancement (`chat.type.advancement.*`).
+pub fn announcement_component(
+    player: &str,
+    id: &str,
+) -> Option<ferrite_protocol::types::PlainText> {
     let entry = entries().get(id)?;
     if !entry.announce {
         return None;
@@ -264,14 +267,26 @@ pub fn announcement(player: &str, id: &str) -> Option<String> {
         .unwrap_or(id)
         .replace('/', ".");
     let title = super::feedback::render(&format!("advancements.{path}.title"), &[]);
-    let key = match entry.frame.as_str() {
-        "goal" => "chat.type.advancement.goal",
-        "challenge" => "chat.type.advancement.challenge",
-        _ => "chat.type.advancement.task",
+    let (key, color) = match entry.frame.as_str() {
+        "goal" => ("chat.type.advancement.goal", Some("green")),
+        "challenge" => ("chat.type.advancement.challenge", Some("dark_purple")),
+        _ => ("chat.type.advancement.task", Some("green")),
     };
-    Some(super::feedback::render(
+    let bracketed = format!("[{title}]");
+    let fallback = super::feedback::render(key, &[player, &bracketed]);
+    // The title argument is itself translatable, so a localized client renders the advancement
+    // name in its own language instead of the server's English fallback.
+    let title_arg = ferrite_protocol::types::PlainText::translatable(
+        &format!("advancements.{path}.title"),
+        &[],
+        None,
+        Some(&bracketed),
+    );
+    Some(ferrite_protocol::types::PlainText::translatable(
         key,
-        &[player, &format!("[{title}]")],
+        &[player.to_owned(), title_arg.0],
+        color,
+        Some(&fallback),
     ))
 }
 
@@ -390,18 +405,23 @@ mod tests {
     #[test]
     fn announcements_use_the_frame_and_the_lang_title() {
         // Needs the extracted data; without it nothing is announced.
-        match announcement("Alice", "minecraft:story/mine_stone") {
+        match announcement_component("Alice", "minecraft:story/mine_stone") {
             None => {
                 assert!(entries().is_empty() || !entries()["minecraft:story/mine_stone"].announce)
             }
-            Some(text) => {
+            Some(component) => {
+                // The English fallback is what a client without the key renders.
+                let mut bytes = Vec::new();
+                use ferrite_protocol::{Decode as _, Encode as _, types::PlainText};
+                component.encode(&mut bytes);
+                let text = PlainText::decode(&mut bytes.as_slice()).unwrap().0;
                 assert!(
                     text.starts_with("Alice has made the advancement ["),
                     "{text}"
                 );
             }
         }
-        assert_eq!(announcement("Alice", "t:unknown"), None);
+        assert_eq!(announcement_component("Alice", "t:unknown"), None);
     }
 
     #[test]

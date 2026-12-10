@@ -198,6 +198,29 @@ mod tests {
     use super::*;
 
     #[test]
+    fn translatable_nests_component_arguments() {
+        let mob = PlainText::translatable("entity.minecraft.zombie", &[], None, Some("Zombie"));
+        let text = PlainText::translatable(
+            "death.attack.mob",
+            &["haru".to_owned(), mob.0],
+            None,
+            Some("haru was slain by Zombie"),
+        );
+        let mut out = Vec::new();
+        text.encode(&mut out);
+        assert_eq!(out[0], 10, "a translatable is a compound component");
+        let with = out
+            .windows(7)
+            .position(|w| w == b"\x09\x00\x04with")
+            .expect("with list");
+        assert_eq!(out[with + 7], 10, "with elements are compounds");
+        // The nested argument keeps its own translate key instead of pre-rendered text.
+        assert!(out.windows(23).any(|w| w == b"entity.minecraft.zombie"));
+        let back = PlainText::decode(&mut out.as_slice()).unwrap();
+        assert_eq!(back.0, "haru was slain by Zombie");
+    }
+
+    #[test]
     fn lp_vec3_matches_vanilla_quantization() {
         let mut out = Vec::new();
         LpVec3([1e-6, 0.0, -1e-6]).encode(&mut out);
@@ -318,65 +341,287 @@ impl Decode for NetworkText {
     }
 }
 
+const TRANSLATE_PREFIX: &str = "\0ft";
+const COLORED_PREFIX: &str = "\0fc";
+
+/// Appends one length-prefixed field (`\x1f<len>:<bytes>`) to a component spec. The length keeps
+/// nested specs (which contain their own separators) unambiguous.
+fn push_spec_field(spec: &mut String, field: &str) {
+    spec.push('\x1f');
+    spec.push_str(&field.len().to_string());
+    spec.push(':');
+    spec.push_str(field);
+}
+
+/// Reads the next length-prefixed field of a component spec, or `None` at the end.
+fn next_spec_field<'a>(rest: &mut &'a str) -> Option<&'a str> {
+    let tail = rest.strip_prefix('\x1f')?;
+    let (len, body) = tail.split_once(':')?;
+    let len: usize = len.parse().ok()?;
+    let field = body.get(..len)?;
+    *rest = &body[len..];
+    Some(field)
+}
+
+fn encode_mutf8_str(text: &str, out: &mut Vec<u8>) {
+    let mut bytes = Vec::with_capacity(text.len());
+    for c in text.encode_utf16() {
+        if (1..=0x7f).contains(&c) {
+            bytes.push(c as u8);
+        } else if c <= 0x7ff {
+            bytes.push((0xc0 | (c >> 6)) as u8);
+            bytes.push((0x80 | (c & 0x3f)) as u8);
+        } else {
+            bytes.push((0xe0 | (c >> 12)) as u8);
+            bytes.push((0x80 | ((c >> 6) & 0x3f)) as u8);
+            bytes.push((0x80 | (c & 0x3f)) as u8);
+        }
+    }
+    u16::try_from(bytes.len())
+        .expect("NBT string exceeds 65535 bytes")
+        .encode(out);
+    out.extend_from_slice(&bytes);
+}
+
+fn decode_mutf8_str(buf: &mut &[u8]) -> Result<String, DecodeError> {
+    let n = u16::decode(buf)? as usize;
+    let b = crate::codec::take(buf, n)?;
+    let mut units = Vec::with_capacity(n);
+    let mut i = 0;
+    while i < b.len() {
+        let x = b[i];
+        let (value, width) = if (1..=0x7f).contains(&x) {
+            (x as u16, 1)
+        } else if x & 0xe0 == 0xc0 && i + 1 < b.len() && b[i + 1] & 0xc0 == 0x80 {
+            ((((x & 31) as u16) << 6) | ((b[i + 1] & 63) as u16), 2)
+        } else if x & 0xf0 == 0xe0
+            && i + 2 < b.len()
+            && b[i + 1] & 0xc0 == 0x80
+            && b[i + 2] & 0xc0 == 0x80
+        {
+            (
+                (((x & 15) as u16) << 12)
+                    | (((b[i + 1] & 63) as u16) << 6)
+                    | ((b[i + 2] & 63) as u16),
+                3,
+            )
+        } else {
+            return Err(DecodeError::Invalid("invalid modified UTF-8"));
+        };
+        units.push(value);
+        i += width;
+    }
+    String::from_utf16(&units).map_err(|_| DecodeError::Invalid("invalid modified UTF-8"))
+}
+
+fn skip_nbt_payload(tag: u8, buf: &mut &[u8]) -> Result<(), DecodeError> {
+    match tag {
+        0 => Ok(()),
+        1 => {
+            let _ = crate::codec::take(buf, 1)?;
+            Ok(())
+        }
+        2 => {
+            let _ = crate::codec::take(buf, 2)?;
+            Ok(())
+        }
+        3 | 5 => {
+            let _ = crate::codec::take(buf, 4)?;
+            Ok(())
+        }
+        4 | 6 => {
+            let _ = crate::codec::take(buf, 8)?;
+            Ok(())
+        }
+        7 => {
+            let n = i32::decode(buf)?.max(0) as usize;
+            let _ = crate::codec::take(buf, n)?;
+            Ok(())
+        }
+        8 => {
+            let n = u16::decode(buf)? as usize;
+            let _ = crate::codec::take(buf, n)?;
+            Ok(())
+        }
+        9 => {
+            let elem = u8::decode(buf)?;
+            let n = i32::decode(buf)?.max(0) as usize;
+            for _ in 0..n {
+                skip_nbt_payload(elem, buf)?;
+            }
+            Ok(())
+        }
+        10 => loop {
+            let child = u8::decode(buf)?;
+            if child == 0 {
+                return Ok(());
+            }
+            let _ = decode_mutf8_str(buf)?;
+            skip_nbt_payload(child, buf)?;
+        },
+        11 => {
+            let n = i32::decode(buf)?.max(0) as usize;
+            let _ = crate::codec::take(buf, n.saturating_mul(4))?;
+            Ok(())
+        }
+        12 => {
+            let n = i32::decode(buf)?.max(0) as usize;
+            let _ = crate::codec::take(buf, n.saturating_mul(8))?;
+            Ok(())
+        }
+        _ => Err(DecodeError::Invalid("unknown NBT tag")),
+    }
+}
+
 /// A plain-text network NBT component encoded as a nameless TAG_String.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PlainText(pub String);
-impl Encode for PlainText {
-    fn encode(&self, out: &mut Vec<u8>) {
-        let mut bytes = Vec::new();
-        for c in self.0.encode_utf16() {
-            if (1..=0x7f).contains(&c) {
-                bytes.push(c as u8);
-            } else if c <= 0x7ff {
-                bytes.push((0xc0 | (c >> 6)) as u8);
-                bytes.push((0x80 | (c & 0x3f)) as u8);
-            } else {
-                bytes.push((0xe0 | (c >> 12)) as u8);
-                bytes.push((0x80 | ((c >> 6) & 0x3f)) as u8);
-                bytes.push((0x80 | (c & 0x3f)) as u8);
-            }
+impl PlainText {
+    /// Builds a vanilla translatable NBT text component (`{"translate": key, "with": args, ...}`).
+    /// Clients translate `key` in their own locale and only use `fallback` if the key is absent.
+    pub fn translatable(
+        key: &str,
+        args: &[String],
+        color: Option<&str>,
+        fallback: Option<&str>,
+    ) -> Self {
+        let mut s = String::with_capacity(
+            TRANSLATE_PREFIX.len()
+                + key.len()
+                + color.map_or(0, str::len)
+                + fallback.map_or(0, str::len)
+                + 16,
+        );
+        s.push_str(TRANSLATE_PREFIX);
+        push_spec_field(&mut s, color.unwrap_or(""));
+        push_spec_field(&mut s, key);
+        push_spec_field(&mut s, fallback.unwrap_or(""));
+        for arg in args {
+            push_spec_field(&mut s, arg);
+        }
+        Self(s)
+    }
+
+    /// Builds a colored literal NBT text component (`{"text": text, "color": color}`).
+    pub fn colored(text: &str, color: &str) -> Self {
+        let mut s = String::with_capacity(COLORED_PREFIX.len() + color.len() + 1 + text.len());
+        s.push_str(COLORED_PREFIX);
+        push_spec_field(&mut s, color);
+        push_spec_field(&mut s, text);
+        Self(s)
+    }
+}
+/// Whether `spec` describes a compound component rather than a plain literal string.
+fn is_component_spec(spec: &str) -> bool {
+    spec.starts_with(TRANSLATE_PREFIX) || spec.starts_with(COLORED_PREFIX)
+}
+
+/// Writes the payload of a nameless `TAG_Compound` text component for `spec` (a
+/// [`PlainText::translatable`]/[`PlainText::colored`] spec, or a plain literal). Returns `false`
+/// when `spec` is a plain literal, whose caller writes a `TAG_String` instead.
+///
+/// `with` arguments that are themselves component specs are encoded as nested compounds, so a
+/// client translates them in its own locale (e.g. `death.attack.mob`'s `entity.minecraft.zombie`
+/// argument) instead of receiving pre-rendered English.
+fn encode_component_payload(spec: &str, out: &mut Vec<u8>) -> bool {
+    if let Some(mut rest) = spec.strip_prefix(TRANSLATE_PREFIX) {
+        let color = next_spec_field(&mut rest).unwrap_or("");
+        let key = next_spec_field(&mut rest).unwrap_or("");
+        let fallback = next_spec_field(&mut rest).unwrap_or("");
+        let mut args: Vec<&str> = Vec::new();
+        while let Some(arg) = next_spec_field(&mut rest) {
+            args.push(arg);
         }
         8u8.encode(out);
-        u16::try_from(bytes.len())
-            .expect("NBT string exceeds 65535 bytes")
-            .encode(out);
-        out.extend_from_slice(&bytes);
+        encode_mutf8_str("translate", out);
+        encode_mutf8_str(key, out);
+        if !color.is_empty() {
+            8u8.encode(out);
+            encode_mutf8_str("color", out);
+            encode_mutf8_str(color, out);
+        }
+        if !fallback.is_empty() {
+            8u8.encode(out);
+            encode_mutf8_str("fallback", out);
+            encode_mutf8_str(fallback, out);
+        }
+        if !args.is_empty() {
+            9u8.encode(out);
+            encode_mutf8_str("with", out);
+            10u8.encode(out);
+            (args.len() as i32).encode(out);
+            for arg in args {
+                if !encode_component_payload(arg, out) {
+                    // A plain argument becomes `{"text": "..."}`.
+                    8u8.encode(out);
+                    encode_mutf8_str("text", out);
+                    encode_mutf8_str(arg, out);
+                    0u8.encode(out);
+                }
+            }
+        }
+        0u8.encode(out);
+        return true;
+    }
+    if let Some(mut rest) = spec.strip_prefix(COLORED_PREFIX)
+        && let (Some(color), Some(text)) = (next_spec_field(&mut rest), next_spec_field(&mut rest))
+    {
+        8u8.encode(out);
+        encode_mutf8_str("text", out);
+        encode_mutf8_str(text, out);
+        if !color.is_empty() {
+            8u8.encode(out);
+            encode_mutf8_str("color", out);
+            encode_mutf8_str(color, out);
+        }
+        0u8.encode(out);
+        return true;
+    }
+    false
+}
+
+impl Encode for PlainText {
+    fn encode(&self, out: &mut Vec<u8>) {
+        if is_component_spec(&self.0) {
+            10u8.encode(out);
+            encode_component_payload(&self.0, out);
+            return;
+        }
+        8u8.encode(out);
+        encode_mutf8_str(&self.0, out);
     }
 }
 impl Decode for PlainText {
     fn decode(buf: &mut &[u8]) -> Result<Self, DecodeError> {
-        if u8::decode(buf)? != 8 {
-            return Err(DecodeError::Invalid("expected NBT string"));
+        let tag = u8::decode(buf)?;
+        if tag == 8 {
+            return Ok(Self(decode_mutf8_str(buf)?));
         }
-        let n = u16::decode(buf)? as usize;
-        let b = crate::codec::take(buf, n)?;
-        let mut units = Vec::new();
-        let mut i = 0;
-        while i < b.len() {
-            let x = b[i];
-            let (value, width) = if (1..=0x7f).contains(&x) {
-                (x as u16, 1)
-            } else if x & 0xe0 == 0xc0 && i + 1 < b.len() && b[i + 1] & 0xc0 == 0x80 {
-                ((((x & 31) as u16) << 6) | ((b[i + 1] & 63) as u16), 2)
-            } else if x & 0xf0 == 0xe0
-                && i + 2 < b.len()
-                && b[i + 1] & 0xc0 == 0x80
-                && b[i + 2] & 0xc0 == 0x80
-            {
-                (
-                    (((x & 15) as u16) << 12)
-                        | (((b[i + 1] & 63) as u16) << 6)
-                        | ((b[i + 2] & 63) as u16),
-                    3,
-                )
-            } else {
-                return Err(DecodeError::Invalid("invalid modified UTF-8"));
-            };
-            units.push(value);
-            i += width;
+        if tag == 10 {
+            let mut text = None;
+            let mut translate = None;
+            let mut fallback = None;
+            loop {
+                let child = u8::decode(buf)?;
+                if child == 0 {
+                    break;
+                }
+                let name = decode_mutf8_str(buf)?;
+                if child == 8 {
+                    let val = decode_mutf8_str(buf)?;
+                    match name.as_str() {
+                        "text" => text = Some(val),
+                        "translate" => translate = Some(val),
+                        "fallback" => fallback = Some(val),
+                        _ => {}
+                    }
+                } else {
+                    skip_nbt_payload(child, buf)?;
+                }
+            }
+            let rendered = text.or(fallback).or(translate).unwrap_or_default();
+            return Ok(Self(rendered));
         }
-        Ok(Self(String::from_utf16(&units).map_err(|_| {
-            DecodeError::Invalid("invalid modified UTF-8")
-        })?))
+        Err(DecodeError::Invalid("expected NBT string or compound"))
     }
 }

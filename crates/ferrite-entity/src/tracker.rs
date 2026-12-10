@@ -431,8 +431,8 @@ pub fn track_arc_batched<S: std::hash::BuildHasher + Sync>(
     let threads = if work < 24_576 || n_entities < 96 || viewers.len() < GRID_MIN_VIEWERS {
         1
     } else {
-        std::thread::available_parallelism()
-            .map_or(1, |n| n.get())
+        static AVAIL_THREADS: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+        (*AVAIL_THREADS.get_or_init(|| std::thread::available_parallelism().map_or(1, |n| n.get())))
             .min(8)
             .min(n_entities / 32)
             .max(1)

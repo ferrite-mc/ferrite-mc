@@ -6,7 +6,7 @@ use std::sync::{
     Arc,
     atomic::{AtomicBool, AtomicUsize, Ordering},
 };
-use tokio::sync::{mpsc, watch};
+use tokio::sync::mpsc;
 use uuid::Uuid;
 /// Messages decoded from a play connection, with no world state in the transport.
 #[derive(Debug, Clone)]
@@ -202,6 +202,9 @@ pub enum Outbound {
     /// Zero-copy shared pre-framed wire bytes for crowded broadcast fan-out.
     SharedFramedBytes(Arc<[u8]>),
     Disconnect(String),
+    /// Sentinel queued when the byte budget overflows, so the writer wakes on the queue itself
+    /// instead of a second `watch` channel (and its per-wait waker registration).
+    Overflow,
 }
 impl Outbound {
     /// Returns the uncompressed packet body bytes regardless of whether this message carries a
@@ -213,7 +216,7 @@ impl Outbound {
             Self::SharedFrame(shared) => Some(&shared.raw),
             Self::SharedBatch(_) => None,
             Self::FramedBytes(_) | Self::SharedFramedBytes(_) => None,
-            Self::Disconnect(_) => None,
+            Self::Disconnect(_) | Self::Overflow => None,
         }
     }
 }
@@ -281,15 +284,12 @@ struct PaddedAtomicBool(AtomicBool);
 #[derive(Debug)]
 struct Budget {
     limit: usize,
-    overflow_tx: watch::Sender<bool>,
     bytes: PaddedAtomicUsize,
     overflow: PaddedAtomicBool,
 }
 impl Budget {
-    fn mark_overflow(&self) {
-        if !self.overflow.0.swap(true, Ordering::AcqRel) {
-            let _ = self.overflow_tx.send(true);
-        }
+    fn mark_overflow(&self) -> bool {
+        !self.overflow.0.swap(true, Ordering::AcqRel)
     }
     fn release(&self, size: usize) {
         self.bytes.0.fetch_sub(size, Ordering::AcqRel);
@@ -310,17 +310,14 @@ pub struct OutboundSender {
 pub struct OutboundReceiver {
     rx: mpsc::UnboundedReceiver<Outbound>,
     budget: Arc<Budget>,
-    overflow: watch::Receiver<bool>,
 }
 impl OutboundSender {
     /// `limit` is the maximum number of still-uncompressed packet bytes queued for this
     /// connection.
     pub fn channel(limit: usize) -> (Self, OutboundReceiver) {
         let (tx, rx) = mpsc::unbounded_channel();
-        let (overflow_tx, overflow) = watch::channel(false);
         let budget = Arc::new(Budget {
             limit,
-            overflow_tx,
             bytes: PaddedAtomicUsize(AtomicUsize::new(0)),
             overflow: PaddedAtomicBool(AtomicBool::new(false)),
         });
@@ -329,11 +326,7 @@ impl OutboundSender {
                 tx,
                 budget: budget.clone(),
             },
-            OutboundReceiver {
-                rx,
-                budget,
-                overflow,
-            },
+            OutboundReceiver { rx, budget },
         )
     }
     /// Queue a packet without blocking. A full queue latches the connection into the
@@ -349,12 +342,16 @@ impl OutboundSender {
             Outbound::SharedBatch(frames) => frames.iter().map(|f| f.raw.len()).sum(),
             Outbound::FramedBytes(bytes) => bytes.len(),
             Outbound::SharedFramedBytes(bytes) => bytes.len(),
-            Outbound::Disconnect(_) => 0,
+            Outbound::Disconnect(_) | Outbound::Overflow => 0,
         };
         let previous = self.budget.bytes.0.fetch_add(size, Ordering::AcqRel);
         if previous + size > self.budget.limit {
             self.budget.bytes.0.fetch_sub(size, Ordering::AcqRel);
-            self.budget.mark_overflow();
+            if self.budget.mark_overflow() {
+                // Wake the writer through the queue it already awaits; the sentinel carries no
+                // bytes, so it never affects the budget accounting.
+                let _ = self.tx.send(Outbound::Overflow);
+            }
             return Err(SendError::Full);
         }
         if self.tx.send(msg).is_err() {
@@ -377,11 +374,17 @@ pub enum Incoming {
 impl OutboundReceiver {
     pub async fn recv(&mut self) -> Option<Outbound> {
         let msg = self.rx.recv().await?;
+        if matches!(msg, Outbound::Overflow) {
+            return None;
+        }
         self.release(&msg);
         Some(msg)
     }
     pub fn try_recv(&mut self) -> Option<Outbound> {
         let msg = self.rx.try_recv().ok()?;
+        if matches!(msg, Outbound::Overflow) {
+            return None;
+        }
         self.release(&msg);
         Some(msg)
     }
@@ -399,7 +402,7 @@ impl OutboundReceiver {
             }
             Outbound::FramedBytes(bytes) => self.budget.release(bytes.len()),
             Outbound::SharedFramedBytes(bytes) => self.budget.release(bytes.len()),
-            Outbound::Disconnect(_) => {}
+            Outbound::Disconnect(_) | Outbound::Overflow => {}
         }
     }
     /// Wait for the next packet. Cancel-safe: used directly inside the writer's `select!`.
@@ -410,19 +413,20 @@ impl OutboundReceiver {
             return Incoming::Overflow;
         }
         if let Ok(msg) = self.rx.try_recv() {
+            if matches!(msg, Outbound::Overflow) {
+                return Incoming::Overflow;
+            }
             self.release(&msg);
             return Incoming::Message(msg);
         }
-        tokio::select! {
-            msg = self.rx.recv() => match msg {
-                Some(msg) => {
-                    self.release(&msg);
-                    Incoming::Message(msg)
-                }
-                // All senders are gone and the queue is empty.
-                None => Incoming::Closed,
-            },
-            _ = self.overflow.changed() => Incoming::Overflow,
+        match self.rx.recv().await {
+            Some(Outbound::Overflow) => Incoming::Overflow,
+            Some(msg) => {
+                self.release(&msg);
+                Incoming::Message(msg)
+            }
+            // All senders are gone and the queue is empty.
+            None => Incoming::Closed,
         }
     }
     pub fn overflowed(&self) -> bool {
