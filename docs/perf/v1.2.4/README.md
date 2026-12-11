@@ -189,6 +189,34 @@ measured `4,374.5 µs/chunk`.
 
 ![Worldgen scaling](bench-worldgen.png)
 
+## Comparison with other servers
+
+Three charts, three different data sets. None is a same-run A/B against 1.2.4; read the caveat under each.
+
+![100-bot join and memory, same external harness](compare-join-memory.png)
+
+**Join and memory, 100 bots.** Paper, Folia, Pumpkin and Vanilla (2026-11-25 / 12-01) and Ferrite 1.2.0
+(2026-12-02) all ran in the external harness of [`../2026-12-01/README.md`](../2026-12-01/README.md) section 2
+(`view-distance=8`, seed 0, `online-mode=false`). Ratios against Ferrite 1.2.0 (45.59 ms, 142.8 MB):
+Paper 13.2x / 18.1x, Folia 75.2x / 17.7x, Pumpkin 2.5x / 4.4x, Vanilla 4.0x / 14.7x. The 1.2.4 bar
+(3.72 ms, 135.9 MiB, superflat) is from this report's own harness and is shown without a ratio.
+
+![Same-run comparison at 50 to 400 bots](compare-same-run.png)
+
+**Same run, 50 to 400 bots.** Every server started fresh and run one after another on the same host
+([`../2026-11-23/server-comparison.md`](../2026-11-23/server-comparison.md), view distance 10, Ferrite build
+`5e76edd2`). Ferrite 400 bots: 72 ms join p50, 981 MiB, 20.0 TPS; Leaf / Paper / Purpur: 11,107 / 12,556 /
+11,555 ms, 4,468 / 2,483 / 3,034 MiB, TPS 20.0 / 12.8 / 20.0. Folia stopped at 275 of 400 players. JVM tick mean is
+plotted for the JVM servers only because Ferrite's `/mspt` measures a different quantity. Host load was `2.25-12.23`.
+
+![Mechanism evidence](compare-mechanisms.png)
+
+**Mechanisms.** (a) `SharedFrame` fan-out, 200 players, `69.34 -> 0.36 ms` (195.2x, carried from 1.2.2).
+(b) Stage self time per region tick, 1.2.3 vs 1.2.4. (c) Overworld worldgen scaling, 5.11x on 12 threads against
+perfect scaling. (d) CPU used at 400 bots, same-run test: Ferrite 943% against 446-473%, which is more CPU, not less.
+
+Charts: `python3 tools/bench_charts_v1_2_4.py`. Reasons and limits: [README, "Why Ferrite is faster"](../../../README.md#why-ferrite-is-faster).
+
 ## Storage, SLP, pre-generation and fan-out
 
 **Not re-measured in 1.2.4.** The values in [`metrics.json`](metrics.json) are carried over from

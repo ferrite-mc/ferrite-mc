@@ -16,6 +16,7 @@
   <a href="#quick-start--deployment">Quick Start</a> ·
   <a href="#highlights">Highlights</a> ·
   <a href="#performance">Performance</a> ·
+  <a href="#why-ferrite-is-faster">Why faster</a> ·
   <a href="#the-windows-app">Windows App</a> ·
   <a href="#architecture">Architecture</a> ·
   <a href="#vanilla-parity">Vanilla Parity</a> ·
@@ -47,6 +48,16 @@ Measured on 2026-12-11 on a shared 12-vCPU Xeon 8358. Lower is better except for
 
 The 1,000 chunks/s worldgen goal was **not** reached. The 400-bot superflat average moved +9%, which is within noise on the shared host.
 Full matrix and raw logs: [v1.2.4 report](docs/perf/v1.2.4/README.md).
+
+**Against other servers** (details and limits in [Why Ferrite is faster](#why-ferrite-is-faster)):
+
+| | Ferrite | Others | Source |
+|---|---:|---:|---|
+| 100-bot join p50 | **45.59 ms** (1.2.0) | Paper 602.62 ms, Folia 3,427 ms | same external harness |
+| 100-bot peak memory | **142.8 MB** (1.2.0) | Paper 2,586 MB, Folia 2,527 MB | same external harness |
+| 400 bots, join p50 / TPS | **72 ms / 20.0** | Paper 12,556 ms / 12.8 | same-run, older build |
+
+Not a same-run A/B for the first two rows; Ferrite uses 2-4x more CPU than the JVM servers in the same-run test.
 
 ---
 
@@ -169,17 +180,28 @@ All charts: v1.2.3 in gray, v1.2.4 in blue, same shared host. Source data is in 
 
 ### Compared with Paper, Folia, Pumpkin and Vanilla
 
-| Server | 100-bot join p50 | 100-bot peak RSS |
-|---|---:|---:|
-| **Ferrite 1.2.4** | **3.72 ms** | **135.9 MiB** |
-| Paper 26.3 | 603 ms | 2,586 MiB |
-| Folia 26.3 | 3,427 ms | 2,527 MiB |
-| Pumpkin 0.2.2 | 114 ms | 625 MiB |
-| Vanilla 26.3 | 182 ms | 2,095 MiB |
+<p align="center">
+  <img src="docs/perf/v1.2.4/compare-join-memory.png" alt="100-bot join time p50 and peak memory for Ferrite, Pumpkin, Vanilla, Paper and Folia in the same external harness" width="100%">
+</p>
 
-Ferrite joins **162× faster than Paper and 920× faster than Folia**, with **19.0× / 18.6× less
-memory**. The Ferrite row is the 2026-12-11 1.2.4 run; the other four are the published
-2026-12-01 external-harness snapshot. [Method and original table](docs/perf/2026-12-01/README.md).
+| Server | 100-bot join p50 | 100-bot peak RSS | vs Ferrite 1.2.0, same harness |
+|---|---:|---:|---|
+| **Ferrite 1.2.4** (repo harness) | **3.72 ms** | **135.9 MiB** | not comparable, see below |
+| **Ferrite 1.2.0** (external harness) | **45.59 ms** | **142.8 MB** | baseline |
+| Pumpkin 0.2.2 | 114 ms | 625 MB | 2.5x slower, 4.4x more memory |
+| Vanilla 26.3 | 182 ms | 2,095 MB | 4.0x slower, 14.7x more memory |
+| Paper 26.3 | 603 ms | 2,586 MB | 13.2x slower, 18.1x more memory |
+| Folia 26.3 | 3,427 ms | 2,527 MB | 75.2x slower, 17.7x more memory |
+
+The like-for-like ratios are the last column: Ferrite 1.2.0 ran in the same external harness as the
+other four. The 1.2.4 row comes from the repo's own bot harness (superflat, a different client and
+settings), so earlier README versions that divided the external numbers by 3.72 ms (162x, 920x)
+overstated the gap and are replaced by the table above. Details and the full method:
+[`docs/perf/2026-12-01/README.md`](docs/perf/2026-12-01/README.md).
+
+**This is not a same-run A/B.** Pumpkin, Paper and Vanilla were measured on 2026-11-25, Folia on
+2026-11-25 (join, RSS) and 2026-12-01 (boot, SLP), Ferrite 1.2.0 on 2026-12-02, all with
+`online-mode=false`, `view-distance=8` and seed 0 on the same 12-vCPU host, one run each.
 
 <details>
 <summary><b>Full release matrix</b> — all 13 bot scenarios</summary>
@@ -245,6 +267,54 @@ path and the 1.2.0 SLP rerun.
 The [1.2.3 report](docs/perf/v1.2.3/README.md) is the previous full matrix; [1.2.2](docs/perf/v1.2.2/README.md), [1.2.1](docs/perf/v1.2.1/README.md)
 and [1.2.0](docs/perf/v1.2.0/README.md) remain the reference for the earlier microbenchmarks.
 1.1.3 and 1.1.4 are archived under [`docs/perf/`](docs/perf/README.md).
+
+---
+
+## Why Ferrite is faster
+
+<p align="center">
+  <img src="docs/perf/v1.2.4/compare-same-run.png" alt="Join time, peak memory, TPS and tick time for 50 to 400 bots: Ferrite against Folia, Leaf, Paper and Purpur in one sequential run" width="100%">
+</p>
+
+*The only run where every server was started fresh, one after another, on the same host with the same bots
+([2026-11-23](docs/perf/2026-11-23/server-comparison.md), Ferrite build `5e76edd2`, not 1.2.4). At 400 bots
+Ferrite holds 20.0 TPS with a 72 ms median join; Paper falls to 12.8 TPS with a 12.6 s join; Folia closed the
+run at 275 of 400 players.*
+
+### The evidence, reason by reason
+
+| # | Claim | Measured number | Why (where it is in the code) |
+|---|---|---|---|
+| 1 | Joins stay fast as load grows | 400 bots, same run: **72 ms** vs 11,107-12,556 ms (Leaf / Purpur / Paper), 154-174x. 100 bots, external harness: 45.59 ms vs Paper 602.62 ms (13.2x) | Rust server with no JVM warm-up (the JVM runs were cold-started, so JIT warm-up is inside their numbers), login and registry work prewarmed before accept, status answered in one write (`ferrite-net`). The run does not isolate which part matters most. |
+| 2 | Work spreads over all cores | **943%** CPU (about 9.4 of 12 cores) at 400 bots vs 446-473% for Leaf, Paper and Purpur; 800 bots / view 10 uses 669.8% | Regions are independent units with their own entities, fluids and redstone; the scheduler in `ferrite-region` hands the region with the earliest deadline to any free worker, one thread per logical CPU by default. This is a throughput-for-latency trade, not a CPU saving. |
+| 3 | The tick stays inside its budget | 400 bots: **20.0 TPS** vs Paper 12.8 (Leaf and Purpur also 20.0). 800 bots / view 10: 19.72 ms average, 36.25 ms p99 | Per-region ticks mean a busy area does not hold a global lock. Paper's drop includes join-storm ticks, so read it with the TPS caveat in the [2026-11-23 report](docs/perf/2026-11-23/server-comparison.md). |
+| 4 | Chunks are encoded once, sent to many | 200 players: per-socket zlib **69.34 ms** vs `SharedFrame` **0.36 ms**, **195.2x** | `SharedFrame` in `ferrite-net/src/game.rs` holds the framed bytes behind an `Arc`, so N recipients reuse one compression pass. This is a Ferrite microbenchmark against its own naive path, not against another server. |
+| 5 | Per-tick bookkeeping is cache-sized | Entity tracker **8.152 to 4.789 ms** per region tick (-41.3%), fluids -59.3%, gravity/redstone -75.2% (1.2.3 to 1.2.4, 800 bots / view 10) | Viewer-major tracker with a cache, per-viewer packet batches, and a dense `SeenSet` bitset of 128 bytes per observer instead of 64 KiB of per-pair entries (`ferrite-server/src/game/global.rs`). The outbound queue (`Mutex` + `Notify`) never blocks a tick and is capped per client; the 1.2.4 microbenchmark measured packet send at -55%. |
+| 6 | Small memory footprint | 400 bots: **981 MiB** vs 2,483-4,468 MiB (2.5-4.6x). 100 bots: 142.8 MB vs Paper 2,585.6 MB (18.1x) | Native binary with `mimalloc` (`ferrite-server/src/main.rs`), lazy registry tables, no JVM heap. The JVM servers ran with `-Xms1G -Xmx4G`, so part of their figure is configured heap, not live data. |
+| 7 | Worldgen is pure Rust and parallel | **133.4 chunks/s** on 12 threads (26.1 on one), bit-identical terrain hash `7f1092f91dd440a0` | Chunk generation is plain Rust with no JVM; see the limits below for how far it scales. There are no other-server worldgen numbers in the repo, so no comparison is made. |
+
+<p align="center">
+  <img src="docs/perf/v1.2.4/compare-mechanisms.png" alt="Mechanism evidence: SharedFrame fan-out 195.2x, per-region tick stage savings, worldgen thread scaling and CPU used compared with JVM servers" width="100%">
+</p>
+
+### Where Ferrite is not better
+
+- **Worldgen is below target.** The 1,000 chunks/s goal was not reached: 133.4 chunks/s overworld on 12 threads,
+  and the host scales only 5.11x (42.6% efficiency). One thread still spends about 40 ms of CPU per overworld chunk.
+- **More CPU, not less.** Ferrite used 919-944% CPU in the same-run test against 222-473% for the JVM servers.
+  Joins are faster and TPS holds, but a host with fewer cores gets less of the advantage.
+- **No tick-time win over Leaf or Purpur is claimed.** They also held 20.0 TPS up to 400 bots; the difference there
+  is joins and memory. Ferrite's `/mspt` reads a different quantity from the JVM probe, so tick time is shown for the
+  JVM servers only.
+- **Plugin coverage is partial.** The embedded JVM host covers 100% of non-NMS methods across 10 core Bukkit/Paper
+  API classes, not the whole ecosystem, and NMS plugins are out of scope.
+- **The desktop app is Windows only.** There is no Linux desktop GUI; Linux runs `--headless`.
+- **The comparison is a snapshot, not an A/B.** Competitor numbers are from 2026-11-23 to 2026-12-01 on one shared
+  host with load up to 12.2, one run per point, older Ferrite builds (1.2.0 and `5e76edd2`), and the other servers
+  were not tuned beyond the settings in the linked reports. They have not been rerun against 1.2.4.
+- Sources: [`docs/perf/2026-12-01/README.md`](docs/perf/2026-12-01/README.md),
+  [`docs/perf/2026-11-23/server-comparison.md`](docs/perf/2026-11-23/server-comparison.md),
+  [`docs/perf/v1.2.4/metrics.json`](docs/perf/v1.2.4/metrics.json).
 
 ---
 
