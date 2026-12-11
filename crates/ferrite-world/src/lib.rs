@@ -1,5 +1,6 @@
 //! Chunk storage primitives.
 
+pub mod convert;
 pub mod section_intern;
 use std::sync::Arc;
 pub mod simd_heightmap;

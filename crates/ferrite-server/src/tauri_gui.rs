@@ -359,30 +359,21 @@ struct ToolFinished {
     success: bool,
 }
 
-/// Runs one of the command-line tools bundled next to the launcher and streams its output to
-/// the UI, so fetch/convert/plugin-convert no longer need a separate terminal.
+/// Runs one of this binary's maintenance subcommands in a child process and streams its output
+/// to the UI, so fetch/convert/plugin-convert need no separate terminal.
 #[tauri::command]
 async fn run_tool(app: AppHandle, tool: String, args: Vec<String>) -> Result<(), String> {
-    let name = match tool.as_str() {
-        "fetch" => "ferrite-fetch",
-        "convert" => "ferrite-convert",
-        "plugin-convert" => "ferrite-plugin-convert",
-        other => return Err(format!("알 수 없는 도구입니다: {other}")),
-    };
-    let exe = std::env::current_exe()
+    if !matches!(tool.as_str(), "fetch" | "convert" | "plugin-convert") {
+        return Err(format!("알 수 없는 도구입니다: {tool}"));
+    }
+    let path = std::env::current_exe()
         .map_err(|error| format!("실행 경로를 찾을 수 없습니다: {error}"))?;
-    let dir = exe
+    let dir = path
         .parent()
         .ok_or_else(|| "실행 폴더를 찾을 수 없습니다.".to_owned())?;
-    let path = dir.join(format!("{name}{}", std::env::consts::EXE_SUFFIX));
-    if !path.is_file() {
-        return Err(format!(
-            "{name} 이(가) 실행기 옆에 없습니다: {}",
-            path.display()
-        ));
-    }
     let mut command = tokio::process::Command::new(&path);
     command
+        .arg(&tool)
         .args(&args)
         .current_dir(dir)
         .stdout(std::process::Stdio::piped())
@@ -392,7 +383,7 @@ async fn run_tool(app: AppHandle, tool: String, args: Vec<String>) -> Result<(),
     command.creation_flags(0x0800_0000);
     let mut child = command
         .spawn()
-        .map_err(|error| format!("{name} 실행 실패: {error}"))?;
+        .map_err(|error| format!("{tool} 실행 실패: {error}"))?;
     let mut readers = Vec::new();
     if let Some(stdout) = child.stdout.take() {
         let app = app.clone();
@@ -429,7 +420,7 @@ async fn run_tool(app: AppHandle, tool: String, args: Vec<String>) -> Result<(),
     let status = child
         .wait()
         .await
-        .map_err(|error| format!("{name} 종료 대기 실패: {error}"))?;
+        .map_err(|error| format!("{tool} 종료 대기 실패: {error}"))?;
     for reader in readers {
         let _ = reader.await;
     }

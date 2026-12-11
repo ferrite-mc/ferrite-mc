@@ -5,9 +5,9 @@ COPY . .
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/usr/local/cargo/git \
     --mount=type=cache,target=/src/target \
-    cargo build --release --bin ferrite-server --bin ferrite-convert --bin ferrite-fetch \
+    cargo build --release --bin ferrite-server \
     && mkdir -p /out \
-    && cp target/release/ferrite-server target/release/ferrite-convert target/release/ferrite-fetch /out/
+    && cp target/release/ferrite-server /out/
 
 FROM debian:bookworm-slim AS runtime
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates \
@@ -15,8 +15,6 @@ RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates
     && useradd -m -u 10001 -s /usr/sbin/nologin ferrite
 WORKDIR /data
 COPY --from=builder /out/ferrite-server /usr/local/bin/ferrite-server
-COPY --from=builder /out/ferrite-convert /usr/local/bin/ferrite-convert
-COPY --from=builder /out/ferrite-fetch /usr/local/bin/ferrite-fetch
 RUN chown -R ferrite:ferrite /data
 USER ferrite
 EXPOSE 25565/tcp 25575/tcp 9100/tcp

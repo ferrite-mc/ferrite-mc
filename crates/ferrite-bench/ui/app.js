@@ -544,7 +544,7 @@
       currentRun.joinsPerSecond = Number(m[2]);
       renderWalkedChip();
     }
-    if ((m = line.match(/^(superflat|fixture): bots=(\d+),\s*avg_mspt=([\d.]+),\s*p50_mspt=([\d.]+),\s*p90_mspt=([\d.]+),\s*p99_mspt=([\d.]+),\s*p99_9_mspt=([\d.]+),\s*rss_mb=([\d.]+),\s*cpu_percent=([\d.]+)/))) {
+    if ((m = line.match(/^(superflat|fixture): bots=(\d+),\s*avg_mspt=([\d.]+),\s*p50_mspt=([\d.]+),\s*p90_mspt=([\d.]+),\s*p99_mspt=([\d.]+),\s*p99_9_mspt=([\d.]+),\s*rss_mb=([\d.]+),.*?\bcpu_percent=([\d.]+)/))) {
       const metrics = worldMetrics(m[1]);
       Object.assign(metrics, {
         bots: Number(m[2]),

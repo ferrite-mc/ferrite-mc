@@ -2,6 +2,7 @@
 
 pub mod bytecode;
 pub mod classfile;
+pub mod cli;
 pub mod compat;
 pub mod scaffold;
 

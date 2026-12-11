@@ -8,6 +8,8 @@
 //! This crate intentionally has **no** dependency on `ferrite-data` or `ferrite-item`, so
 //! `cargo run -p ferrite-fetch` compiles and runs on a fresh checkout before `vanilla/` exists.
 
+pub mod cli;
+
 use std::collections::HashSet;
 use std::fs;
 use std::io::{Cursor, Read};

@@ -524,17 +524,17 @@
   }
 
   function bindTools() {
-    $('#toolFetchButton')?.addEventListener('click', () => runTool('fetch', ['--root', '.'], 'ferrite-fetch --root .'));
-    $('#toolFetchForceButton')?.addEventListener('click', () => runTool('fetch', ['--root', '.', '--force'], 'ferrite-fetch --root . --force'));
+    $('#toolFetchButton')?.addEventListener('click', () => runTool('fetch', ['--root', '.'], 'ferrite-server fetch --root .'));
+    $('#toolFetchForceButton')?.addEventListener('click', () => runTool('fetch', ['--root', '.', '--force'], 'ferrite-server fetch --root . --force'));
     $('#toolConvertButton')?.addEventListener('click', () => {
       const direction = $('#toolConvertDirection')?.value || 'anvil-to-fworld';
       const compression = $('#toolConvertCompression')?.value || 'zstd';
       const input = ($('#toolConvertInput')?.value || '').trim();
       const output = ($('#toolConvertOutput')?.value || '').trim();
       if (!input || !output) { toast('입력/출력 경로를 입력하세요.'); return; }
-      runTool('convert', [direction, input, output, '--compression', compression], `ferrite-convert ${direction} ${input} ${output}`);
+      runTool('convert', [direction, input, output, '--compression', compression], `ferrite-server convert ${direction} ${input} ${output}`);
     });
-    $('#toolPluginConvertButton')?.addEventListener('click', () => runTool('plugin-convert', ['scan-dir', 'plugins', '--out', 'plugins/native'], 'ferrite-plugin-convert scan-dir plugins --out plugins/native'));
+    $('#toolPluginConvertButton')?.addEventListener('click', () => runTool('plugin-convert', ['scan-dir', 'plugins', '--out', 'plugins/native'], 'ferrite-server plugin-convert scan-dir plugins --out plugins/native'));
     $('#toolClearButton')?.addEventListener('click', () => {
       toolLines = [];
       const output = $('#toolOutput');

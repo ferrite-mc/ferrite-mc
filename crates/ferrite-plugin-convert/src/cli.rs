@@ -1,4 +1,4 @@
-//! CLI for inspecting Paper/Spigot/Folia `.jar` compatibility with Ferrite and generating
+//! ``ferrite-server plugin-convert``: inspecting Paper/Spigot/Folia `.jar` compatibility with Ferrite and generating
 //! Rust native plugin scaffolds.
 
 use std::path::PathBuf;
@@ -6,12 +6,12 @@ use std::process::ExitCode;
 
 fn print_usage() {
     eprintln!(
-        "Usage:\n  ferrite-plugin-convert inspect <plugin.jar> [--json]\n  ferrite-plugin-convert scaffold <plugin.jar> --out <dir>\n  ferrite-plugin-convert auto-build <plugin.jar> --out <plugins/native>\n  ferrite-plugin-convert scan-dir <plugins_dir> --out <plugins/native>"
+        "Usage:\n  ferrite-server plugin-convert inspect <plugin.jar> [--json]\n  ferrite-server plugin-convert scaffold <plugin.jar> --out <dir>\n  ferrite-server plugin-convert auto-build <plugin.jar> --out <plugins/native>\n  ferrite-server plugin-convert scan-dir <plugins_dir> --out <plugins/native>"
     );
 }
 
-fn main() -> ExitCode {
-    let args: Vec<String> = std::env::args().skip(1).collect();
+/// Runs the subcommand: `args` are the words after `plugin-convert`.
+pub fn run(args: &[String]) -> ExitCode {
     if args.len() < 2 {
         print_usage();
         return ExitCode::FAILURE;
@@ -21,7 +21,7 @@ fn main() -> ExitCode {
         "inspect" => {
             let jar = PathBuf::from(&args[1]);
             let as_json = args.iter().any(|a| a == "--json");
-            match ferrite_plugin_convert::inspect_jar(&jar) {
+            match crate::inspect_jar(&jar) {
                 Ok((_, _, report)) => {
                     if as_json {
                         println!("{}", serde_json::to_string_pretty(&report).unwrap());
@@ -59,13 +59,8 @@ fn main() -> ExitCode {
                 print_usage();
                 return ExitCode::FAILURE;
             };
-            match ferrite_plugin_convert::inspect_jar(&jar).and_then(|(meta, config, report)| {
-                ferrite_plugin_convert::generate_scaffold(
-                    &meta,
-                    config.as_deref(),
-                    &report,
-                    &out_dir,
-                )?;
+            match crate::inspect_jar(&jar).and_then(|(meta, config, report)| {
+                crate::generate_scaffold(&meta, config.as_deref(), &report, &out_dir)?;
                 Ok(report)
             }) {
                 Ok(report) => {
@@ -90,15 +85,15 @@ fn main() -> ExitCode {
                 print_usage();
                 return ExitCode::FAILURE;
             };
-            match ferrite_plugin_convert::auto_build_native_plugin(&jar, &out_dir) {
-                Ok(ferrite_plugin_convert::AutoBuildOutcome::Built(path)) => {
+            match crate::auto_build_native_plugin(&jar, &out_dir) {
+                Ok(crate::AutoBuildOutcome::Built(path)) => {
                     println!(
                         "Auto-built zero-JNI Rust native plugin at {}",
                         path.display()
                     );
                     ExitCode::SUCCESS
                 }
-                Ok(ferrite_plugin_convert::AutoBuildOutcome::FallbackToJvm(reason)) => {
+                Ok(crate::AutoBuildOutcome::FallbackToJvm(reason)) => {
                     println!("Fallback to embedded JVM host: {reason}");
                     ExitCode::SUCCESS
                 }
@@ -115,7 +110,7 @@ fn main() -> ExitCode {
                 print_usage();
                 return ExitCode::FAILURE;
             };
-            match ferrite_plugin_convert::scan_and_convert_dir(&plugins_dir, &out_dir) {
+            match crate::scan_and_convert_dir(&plugins_dir, &out_dir) {
                 Ok(entries) => {
                     let mut built = 0usize;
                     let mut fallback = 0usize;
@@ -125,11 +120,11 @@ fn main() -> ExitCode {
                     );
                     for entry in &entries {
                         let status = match &entry.outcome {
-                            ferrite_plugin_convert::AutoBuildOutcome::Built(p) => {
+                            crate::AutoBuildOutcome::Built(p) => {
                                 built += 1;
                                 format!("NATIVE_BUILT ({})", p.display())
                             }
-                            ferrite_plugin_convert::AutoBuildOutcome::FallbackToJvm(reason) => {
+                            crate::AutoBuildOutcome::FallbackToJvm(reason) => {
                                 fallback += 1;
                                 format!("JVM_HOST ({reason})")
                             }

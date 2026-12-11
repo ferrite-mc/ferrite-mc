@@ -100,11 +100,6 @@ jobs:
           RUSTUP_TOOLCHAIN: ${{ matrix.toolchain }}
         run: cargo run -p ferrite-fetch
 
-      - name: Build converters & fetcher
-        env:
-          RUSTUP_TOOLCHAIN: ${{ matrix.toolchain }}
-        run: cargo build --release -p ferrite-world -p ferrite-plugin-convert -p ferrite-fetch --bin ferrite-convert --bin ferrite-plugin-convert --bin ferrite-fetch
-
       - name: Build benchmark harness
         env:
           RUSTUP_TOOLCHAIN: ${{ matrix.toolchain }}
@@ -154,11 +149,7 @@ jobs:
           rm -rf package
           mkdir -p package/tools/extractor
           cp target/release/ferrite-server package/
-          cp target/release/ferrite-fetch package/
-          cp target/release/ferrite-convert package/
-          cp target/release/ferrite-plugin-convert package/
           cp target/release/ferrite-bench package/ferrite-bench
-          cp target/release/ferrite-convert "ferrite-convert-${TAG}-${PLATFORM}"
           cp target/release/ferrite-bench "ferrite-bench-${TAG}-${PLATFORM}"
           cp LICENSE NOTICE.md ferrite.toml.example package/
           cp tools/extractor/*.java package/tools/extractor/
@@ -168,17 +159,17 @@ jobs:
           Run ./ferrite-server --headless from a Ferrite working directory.
           On first launch after setting eula=true, Ferrite automatically downloads
           the official Minecraft 26.3 server jar and extracts vanilla/26.3/generated/
-          if Java 25 JDK is installed (or run ./ferrite-fetch manually).
+          if Java 25 JDK is installed (or run ./ferrite-server fetch manually).
 
           World maintenance (Anvil .mca <-> .fworld FWRD v3):
-            ./ferrite-convert anvil-to-fworld <world_dir> <world.fworld>
-            ./ferrite-convert fworld-to-anvil <world.fworld> <world_dir>
-            ./ferrite-convert snapshot <world.fworld> <backup_dir> --keep 5
-            ./ferrite-convert verify <world.fworld>
-            ./ferrite-convert recompress <in.fworld> <out.fworld> --compression lz4
+            ./ferrite-server convert anvil-to-fworld <world_dir> <world.fworld>
+            ./ferrite-server convert fworld-to-anvil <world.fworld> <world_dir>
+            ./ferrite-server convert snapshot <world.fworld> <backup_dir> --keep 5
+            ./ferrite-server convert verify <world.fworld>
+            ./ferrite-server convert recompress <in.fworld> <out.fworld> --compression lz4
 
           Plugin conversion (Paper/Spigot .jar -> C-ABI v2 native Rust plugin):
-            ./ferrite-plugin-convert auto-build <plugin.jar> --out plugins/native
+            ./ferrite-server plugin-convert auto-build <plugin.jar> --out plugins/native
 
           Benchmark harness (in-process server + protocol bots):
             ./ferrite-bench 200
@@ -244,11 +235,7 @@ jobs:
           if (Test-Path package) { Remove-Item -Recurse -Force package }
           New-Item -ItemType Directory -Force package/tools/extractor | Out-Null
           Copy-Item target/release/ferrite-server.exe package/
-          Copy-Item target/release/ferrite-fetch.exe package/
-          Copy-Item target/release/ferrite-convert.exe package/
-          Copy-Item target/release/ferrite-plugin-convert.exe package/
           Copy-Item target/release/ferrite-bench.exe package/ferrite-bench.exe
-          Copy-Item target/release/ferrite-convert.exe "ferrite-convert-$tag-windows-x86_64.exe"
           Copy-Item target/release/ferrite-bench.exe "ferrite-bench-$tag-windows-x86_64.exe"
           Copy-Item LICENSE, NOTICE.md, ferrite.toml.example package/
           Copy-Item tools/extractor/*.java package/tools/extractor/
@@ -259,17 +246,17 @@ jobs:
           ferrite-server.exe --headless for the terminal console.
           On first launch after setting eula=true, Ferrite automatically downloads
           the official Minecraft 26.3 server jar and extracts vanilla\26.3\generated\
-          if Java 25 JDK is installed (or run ferrite-fetch.exe manually).
+          if Java 25 JDK is installed (or run ferrite-server.exe fetch manually).
 
           World maintenance (Anvil .mca <-> .fworld FWRD v3):
-            ferrite-convert.exe anvil-to-fworld <world_dir> <world.fworld>
-            ferrite-convert.exe fworld-to-anvil <world.fworld> <world_dir>
-            ferrite-convert.exe snapshot <world.fworld> <backup_dir> --keep 5
-            ferrite-convert.exe verify <world.fworld>
-            ferrite-convert.exe recompress <in.fworld> <out.fworld> --compression lz4
+            ferrite-server.exe convert anvil-to-fworld <world_dir> <world.fworld>
+            ferrite-server.exe convert fworld-to-anvil <world.fworld> <world_dir>
+            ferrite-server.exe convert snapshot <world.fworld> <backup_dir> --keep 5
+            ferrite-server.exe convert verify <world.fworld>
+            ferrite-server.exe convert recompress <in.fworld> <out.fworld> --compression lz4
 
           Plugin conversion (Paper/Spigot .jar -> C-ABI v2 native Rust plugin):
-            ferrite-plugin-convert.exe auto-build <plugin.jar> --out plugins\native
+            ferrite-server.exe plugin-convert auto-build <plugin.jar> --out plugins\native
 
           Benchmark harness (double-click ferrite-bench.exe for the Liquid Glass UI, or run CLI):
             ferrite-bench.exe          (opens Tauri 2 desktop benchmark UI)
@@ -346,7 +333,6 @@ jobs:
           path: |
             Ferrite-*.tar.gz
             Ferrite-*.zip
-            ferrite-convert-*
             ferrite-bench-*
           if-no-files-found: error
 
@@ -382,8 +368,7 @@ jobs:
           else
             gh release edit "$TAG" --repo "$REPO" --title "Ferrite ${TAG#v}" --latest
           fi
-          # Only the portable archives are published; ferrite-bench, ferrite-convert and
-          # ferrite-fetch ship inside them.
+          # Only the portable archives are published; ferrite-bench ships inside them.
           gh release upload "$TAG" --repo "$REPO" packages/Ferrite-* --clobber
 
       - name: Update package notes and checksums
@@ -412,7 +397,7 @@ jobs:
           body += f"""## Release packages
 
           Three portable archives. Each one contains the Ferrite server binary and desktop
-          launcher, `ferrite-fetch`, the converters, the benchmark harness
+          launcher (with the `fetch`, `convert` and `plugin-convert` subcommands), the benchmark harness
           (`ferrite-bench` / `ferrite-bench.exe`), `LICENSE`, `NOTICE.md`, `BENCH-README.txt`
           and `START-HERE.txt`. No separate binaries are published. Vanilla-generated data is
           not bundled; follow `START-HERE.txt` to prepare it locally.
@@ -424,8 +409,7 @@ jobs:
           - **Windows x86_64:** `Ferrite-{tag}-windows-x86_64.zip`
             SHA-256: `{os.environ["windows_sha"]}`
 
-          `ferrite-fetch`, `ferrite-convert` and `ferrite-plugin-convert` are also available
-          from the launcher's Tools section. `ferrite-bench` starts an in-process Ferrite
+          The data fetcher and converters are `ferrite-server` subcommands. `ferrite-bench` starts an in-process Ferrite
           server and drives it with protocol 777 bots. It needs `vanilla/26.3/generated`;
           when that is missing and Java 25 is installed, the first run extracts it from the
           official server jar. See `BENCH-README.txt`.

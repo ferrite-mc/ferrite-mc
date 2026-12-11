@@ -1,23 +1,23 @@
-//! Standalone converter between Vanilla Anvil (`.mca`) worlds and Ferrite `.fworld` (`FWRD` v3) blobs.
+//! Converter between Vanilla Anvil (`.mca`) worlds and Ferrite `.fworld` (`FWRD` v3) blobs.
 
 use std::collections::HashMap;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
+use crate::{BlobCompression, FworldColdStore, RegionCompression, RegionFile};
 use ferrite_nbt::{Tag, binary};
-use ferrite_world::{BlobCompression, FworldColdStore, RegionCompression, RegionFile};
 use flate2::read::GzDecoder;
 
 const USAGE: &str = "\
 Ferrite World Converter & Maintenance Tool (Anvil .mca <-> .fworld FWRD v3)
 
 USAGE:
-  ferrite-convert anvil-to-fworld <WORLD_DIR> <OUT_FWORLD> [--compression <lz4|zlib|gzip|none>]
-  ferrite-convert fworld-to-anvil <IN_FWORLD> <WORLD_DIR>  [--compression <zlib|lz4|gzip|none>]
-  ferrite-convert snapshot        <IN_FWORLD> <BACKUP_DIR> [--keep <N>]
-  ferrite-convert verify          <IN_FWORLD>
-  ferrite-convert recompress      <IN_FWORLD> <OUT_FWORLD> [--compression <zstd|lz4|zlib|gzip|none>]
+  ferrite-server convert anvil-to-fworld <WORLD_DIR> <OUT_FWORLD> [--compression <lz4|zlib|gzip|none>]
+  ferrite-server convert fworld-to-anvil <IN_FWORLD> <WORLD_DIR>  [--compression <zlib|lz4|gzip|none>]
+  ferrite-server convert snapshot        <IN_FWORLD> <BACKUP_DIR> [--keep <N>]
+  ferrite-server convert verify          <IN_FWORLD>
+  ferrite-server convert recompress      <IN_FWORLD> <OUT_FWORLD> [--compression <zstd|lz4|zlib|gzip|none>]
 
 NOTES:
   - Automatically handles Overworld (region/), Nether (DIM-1/region/ <-> <stem>.nether.fworld),
@@ -403,13 +403,14 @@ fn recompress_fworld(
     Ok(())
 }
 
-fn run(args: &[String]) -> Result<(), String> {
+/// Runs `ferrite-server convert`: `args` are the words after the subcommand.
+pub fn run(args: &[String]) -> Result<(), String> {
     if args.is_empty() || args.iter().any(|a| a == "-h" || a == "--help") {
         println!("{USAGE}");
         return Ok(());
     }
     if args.iter().any(|a| a == "-V" || a == "--version") {
-        println!("ferrite-convert {}", env!("CARGO_PKG_VERSION"));
+        println!("ferrite-server convert {}", env!("CARGO_PKG_VERSION"));
         return Ok(());
     }
 
@@ -504,14 +505,6 @@ fn run(args: &[String]) -> Result<(), String> {
             convert_fworld_to_anvil(Path::new(positional[0]), Path::new(positional[1]), comp)
         }
         other => Err(format!("unknown subcommand '{other}'\n\n{USAGE}")),
-    }
-}
-
-fn main() {
-    let args: Vec<String> = std::env::args().skip(1).collect();
-    if let Err(err) = run(&args) {
-        eprintln!("error: {err}");
-        std::process::exit(1);
     }
 }
 

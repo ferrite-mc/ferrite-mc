@@ -37,3 +37,14 @@ fn main() {
 
     harness::run_cli(bots);
 }
+
+#[cfg(test)]
+mod ui_tests {
+    /// The harness prints `rss_peak_mb` and `rss_growth_mb` between `rss_mb` and `cpu_percent`;
+    /// a UI pattern that required them to be adjacent left the whole comparison panel empty.
+    #[test]
+    fn the_summary_pattern_allows_fields_between_rss_and_cpu() {
+        let ui = include_str!("../ui/app.js");
+        assert!(ui.contains(r"rss_mb=([\d.]+),.*?\bcpu_percent="));
+    }
+}

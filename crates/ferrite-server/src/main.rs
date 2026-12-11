@@ -557,6 +557,9 @@ Ferrite Server
 
 USAGE:
   ferrite-server [OPTIONS]
+  ferrite-server fetch [version] [--force] [--root <dir>]
+  ferrite-server convert <anvil-to-fworld|fworld-to-anvil|snapshot|verify|recompress> ...
+  ferrite-server plugin-convert <inspect|scaffold|auto-build|scan-dir> ...
 
 OPTIONS:
   --headless                          Run without desktop GUI (Windows)
@@ -760,12 +763,98 @@ fn effective_view_distance(configured: u8) -> u8 {
     configured.clamp(MIN_VIEW_DISTANCE, MAX_VIEW_DISTANCE)
 }
 
+/// The maintenance tools built into the server binary.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Tool {
+    Fetch,
+    Convert,
+    PluginConvert,
+}
+
+impl Tool {
+    fn from_arg(arg: &str) -> Option<Self> {
+        match arg {
+            "fetch" => Some(Self::Fetch),
+            "convert" => Some(Self::Convert),
+            "plugin-convert" => Some(Self::PluginConvert),
+            _ => None,
+        }
+    }
+}
+
+/// Runs `ferrite-server <tool> ...` instead of the server. Returns `None` when the first
+/// argument names no tool.
+fn run_tool() -> Option<std::process::ExitCode> {
+    use std::process::ExitCode;
+
+    let mut args = std::env::args().skip(1);
+    let tool = Tool::from_arg(&args.next()?)?;
+    let args: Vec<String> = args.collect();
+    #[cfg(windows)]
+    attach_parent_console();
+    Some(match tool {
+        Tool::PluginConvert => ferrite_plugin_convert::cli::run(&args),
+        Tool::Convert => match ferrite_world::convert::run(&args) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("error: {error}");
+                ExitCode::FAILURE
+            }
+        },
+        Tool::Fetch => {
+            init_tracing(LaunchOptions::default().lang);
+            let result = build_tokio_runtime(None)
+                .and_then(|runtime| runtime.block_on(ferrite_fetch::cli::run(args.into_iter())));
+            match result {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(error) => {
+                    eprintln!("error: {error:#}");
+                    ExitCode::FAILURE
+                }
+            }
+        }
+    })
+}
+
+/// The release binary uses the GUI subsystem, so it starts without a console. A tool run from
+/// a terminal borrows that terminal. Attaching replaces the standard handles, so the ones that
+/// were already redirected (`> log.txt 2>&1`, pipes) are put back.
+#[cfg(windows)]
+fn attach_parent_console() {
+    use std::ffi::c_void;
+
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn AttachConsole(process_id: u32) -> i32;
+        fn GetStdHandle(which: u32) -> *mut c_void;
+        fn SetStdHandle(which: u32, handle: *mut c_void) -> i32;
+    }
+    // STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, STD_ERROR_HANDLE.
+    const STREAMS: [u32; 3] = [-10_i32 as u32, -11_i32 as u32, -12_i32 as u32];
+    // SAFETY: no memory is dereferenced; the handles are only read and written back, and
+    // failing to attach (no parent console) changes nothing.
+    unsafe {
+        let before = STREAMS.map(|stream| GetStdHandle(stream));
+        if AttachConsole(u32::MAX) == 0 {
+            return;
+        }
+        for (stream, handle) in STREAMS.into_iter().zip(before) {
+            if !handle.is_null() {
+                SetStdHandle(stream, handle);
+            }
+        }
+    }
+}
+
 #[cfg(not(windows))]
-fn main() -> anyhow::Result<()> {
+fn main() -> anyhow::Result<std::process::ExitCode> {
+    if let Some(code) = run_tool() {
+        return Ok(code);
+    }
     let launch = parse_cli_args(std::env::args().skip(1))?;
     if launch.show_help {
         println!("{CLI_HELP}");
-        return Ok(());
+        return Ok(std::process::ExitCode::SUCCESS);
     }
     init_tracing(launch.lang);
     let runtime_threads = match launch.threads {
@@ -773,11 +862,17 @@ fn main() -> anyhow::Result<()> {
         None => read_configured_threads(),
     };
     let runtime = build_tokio_runtime(runtime_threads)?;
-    runtime.block_on(run_server(stdin_commands(), None, None, launch))
+    runtime.block_on(run_server(stdin_commands(), None, None, launch))?;
+    Ok(std::process::ExitCode::SUCCESS)
 }
 
 #[cfg(windows)]
-fn main() {
+fn main() -> std::process::ExitCode {
+    use std::process::ExitCode;
+
+    if let Some(code) = run_tool() {
+        return code;
+    }
     let launch = match parse_cli_args(std::env::args().skip(1)) {
         Ok(opts) => opts,
         Err(error) => {
@@ -787,7 +882,7 @@ fn main() {
     };
     if launch.show_help {
         println!("{CLI_HELP}");
-        return;
+        return ExitCode::SUCCESS;
     }
     // Keep a console-capable mode for service managers, scripts and the integration tests.
     // Normal Windows launches use the embedded GUI; Linux always enters the headless path above.
@@ -796,7 +891,7 @@ fn main() {
             eprintln!("Ferrite Server failed: {error:#}");
             std::process::exit(1);
         }
-        return;
+        return ExitCode::SUCCESS;
     }
 
     if let Err(error) = tauri_gui::run() {
@@ -804,6 +899,7 @@ fn main() {
             "Ferrite Server GUI를 시작하지 못했습니다.\n\n{error:#}"
         ));
     }
+    ExitCode::SUCCESS
 }
 
 #[cfg(windows)]
@@ -2290,3 +2386,17 @@ mod tests {
 
 #[cfg(windows)]
 mod tauri_gui;
+
+#[cfg(test)]
+mod tool_tests {
+    use super::Tool;
+
+    #[test]
+    fn only_tool_names_leave_the_server_launch_path() {
+        assert_eq!(Tool::from_arg("fetch"), Some(Tool::Fetch));
+        assert_eq!(Tool::from_arg("convert"), Some(Tool::Convert));
+        assert_eq!(Tool::from_arg("plugin-convert"), Some(Tool::PluginConvert));
+        assert_eq!(Tool::from_arg("--headless"), None);
+        assert_eq!(Tool::from_arg("--world"), None);
+    }
+}
