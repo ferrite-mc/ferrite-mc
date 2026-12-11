@@ -505,7 +505,7 @@ fn load_config_in(root: &std::path::Path) -> anyhow::Result<(Config, bool)> {
     }
 }
 
-#[cfg(any(windows, target_os = "linux"))]
+#[cfg(windows)]
 struct GuiDefaults {
     address: String,
     storage: StorageMode,
@@ -522,7 +522,7 @@ struct GuiDefaults {
 }
 
 /// Read UI defaults from `ferrite.toml` without creating or logging the file.
-#[cfg(any(windows, target_os = "linux"))]
+#[cfg(windows)]
 fn configured_gui_defaults() -> GuiDefaults {
     let config = std::fs::read_to_string("ferrite.toml")
         .ok()
@@ -765,18 +765,6 @@ fn main() -> anyhow::Result<()> {
     let launch = parse_cli_args(std::env::args().skip(1))?;
     if launch.show_help {
         println!("{CLI_HELP}");
-        return Ok(());
-    }
-    // A desktop session gets the same launcher as Windows; servers and CI without a display
-    // keep the headless path, and `--headless` always forces it.
-    let has_display =
-        std::env::var_os("DISPLAY").is_some() || std::env::var_os("WAYLAND_DISPLAY").is_some();
-    if !launch.headless && has_display {
-        if let Err(error) = tauri_gui::run() {
-            tauri_gui::fatal_error(&format!(
-                "Ferrite Server GUI를 시작하지 못했습니다.\n\n{error:#}"
-            ));
-        }
         return Ok(());
     }
     init_tracing(launch.lang);
@@ -2300,5 +2288,5 @@ mod tests {
     }
 }
 
-#[cfg(any(windows, target_os = "linux"))]
+#[cfg(windows)]
 mod tauri_gui;

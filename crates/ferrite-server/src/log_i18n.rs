@@ -42,7 +42,7 @@ impl LogLang {
     }
 
     /// The stable two-letter code used by the GUI language selector.
-    #[cfg(any(windows, target_os = "linux", test))]
+    #[cfg(any(windows, test))]
     pub fn code(self) -> &'static str {
         match self {
             Self::En => "en",
