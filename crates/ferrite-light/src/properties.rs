@@ -2,6 +2,7 @@
 use ferrite_data::block_props;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(C)]
 pub struct LightProperties {
     pub emission: u8,
     pub opacity: u8,

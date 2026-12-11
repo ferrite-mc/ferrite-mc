@@ -18,6 +18,15 @@ use uuid::Uuid;
 type CachedChunkSlot = Option<((i32, i32), Arc<ferrite_world::Chunk>)>;
 type PendingUpdates = FxMap<Uuid, (OutboundSender, Vec<Arc<[u8]>>)>;
 
+/// The block updates one chunk collected this tick and the players that see that chunk. Updates
+/// are fanned out to viewers once per chunk at flush time instead of once per block change, which
+/// would cost a map lookup per viewer per change (800 viewers x thousands of changes).
+#[derive(Default)]
+struct ChunkBatch {
+    viewers: Vec<(Uuid, OutboundSender)>,
+    packets: Vec<Arc<[u8]>>,
+}
+
 /// Per-tick chunk read cache backed by shared [`Arc<ferrite_world::Chunk>`] handles and a
 /// 2x2 direct-mapped slot front-cache so neighbor boundary lookups skip hashing.
 #[derive(Default)]
@@ -113,8 +122,7 @@ pub(super) struct RegionFluidWorld<'a> {
     pub(super) washed: Vec<([i32; 3], u16)>,
     /// When set, block updates are queued per viewer and sent as one batch by [`Self::flush_updates`].
     batch_updates: bool,
-    pending_updates: PendingUpdates,
-    chunk_viewers: FxMap<(i32, i32), Vec<(Uuid, OutboundSender)>>,
+    chunk_batches: FxMap<(i32, i32), ChunkBatch>,
     dirty_chunks: FxSet<(i32, i32)>,
     write_gen: u32,
     /// Single-entry cache for [`Self::owns`] so consecutive lookups in the same chunk skip
@@ -150,8 +158,7 @@ impl<'a> RegionFluidWorld<'a> {
             signals: None,
             washed: Vec::new(),
             batch_updates: false,
-            pending_updates: FxMap::default(),
-            chunk_viewers: FxMap::default(),
+            chunk_batches: FxMap::default(),
             dirty_chunks: FxSet::default(),
             write_gen: 0,
             last_owned: Cell::new((i32::MIN, i32::MIN, false)),
@@ -186,10 +193,21 @@ impl<'a> RegionFluidWorld<'a> {
                 tracing::warn!(%error, "deferred fluid chunk re-encode failed");
             }
         }
-        for (_, (outbound, packets)) in std::mem::take(&mut self.pending_updates) {
-            if !packets.is_empty() {
-                let _ = outbound.send(Outbound::Batch(packets));
+        let mut pending = PendingUpdates::default();
+        for (_, batch) in std::mem::take(&mut self.chunk_batches) {
+            if batch.packets.is_empty() {
+                continue;
             }
+            for (uuid, outbound) in batch.viewers {
+                pending
+                    .entry(uuid)
+                    .or_insert_with(|| (outbound, Vec::new()))
+                    .1
+                    .extend(batch.packets.iter().map(Arc::clone));
+            }
+        }
+        for (_, (outbound, packets)) in pending {
+            let _ = outbound.send(Outbound::Batch(packets));
         }
     }
     /// Lets the world hand cross-region writes to the chunk owner instead of dropping them.
@@ -349,32 +367,32 @@ impl FluidWorld for RegionFluidWorld<'_> {
         };
         let chunk = (x.div_euclid(16), z.div_euclid(16));
         if self.batch_updates {
-            let pending = &mut self.pending_updates;
             let world_id = self.source.world_id();
-            let viewers = self.chunk_viewers.entry(chunk).or_insert_with(|| {
+            let batch = self.chunk_batches.entry(chunk).or_insert_with(|| {
                 let observers = self.tracking.lock().unwrap();
-                observers
-                    .iter()
-                    .filter(|(_, (world, chunks, _))| *world == world_id && chunks.contains(&chunk))
-                    .map(|(uuid, (_, _, outbound))| (*uuid, outbound.clone()))
-                    .collect()
+                ChunkBatch {
+                    viewers: observers
+                        .viewers_of(world_id, chunk)
+                        .iter()
+                        .filter_map(|uuid| {
+                            observers
+                                .get(uuid)
+                                .map(|(_, _, outbound)| (*uuid, outbound.clone()))
+                        })
+                        .collect(),
+                    packets: Vec::new(),
+                }
             });
             // A fluid change in a chunk no player can see still has to update the world, but
             // encoding the block-update packet for zero recipients is pure waste.
-            if viewers.is_empty() {
+            if batch.viewers.is_empty() {
                 return;
             }
             let message = ferrite_net::game::packet(&packet);
             let Outbound::Packet(bytes) = message else {
                 return;
             };
-            for (uuid, outbound) in viewers.iter() {
-                pending
-                    .entry(*uuid)
-                    .or_insert_with(|| (outbound.clone(), Vec::new()))
-                    .1
-                    .push(Arc::clone(&bytes));
-            }
+            batch.packets.push(bytes);
         } else {
             let message = ferrite_net::game::packet(&packet);
             let Outbound::Packet(bytes) = message else {
@@ -421,7 +439,7 @@ mod tests {
         let overworld = AnvilChunkSource::new_memory_dimension(None, Dimension::Overworld);
         let nether = AnvilChunkSource::new_memory_dimension(None, Dimension::Nether);
         let held = HashMap::new();
-        let tracking = Arc::new(Mutex::new(HashMap::new()));
+        let tracking = Tracking::default();
         let normal = RegionFluidWorld::with_source_rules(&overworld, &held, &tracking, false, true);
         let hot = RegionFluidWorld::with_source_rules(&nether, &held, &tracking, true, false);
 
@@ -444,7 +462,7 @@ mod tests {
     async fn missing_and_unowned_chunks_are_solid_and_not_loaded() {
         let source = super::super::anvil::AnvilChunkSource::new_memory();
         let held = HashMap::from([(ferrite_region::ChunkPos(0, 0), 1)]);
-        let tracking = Arc::new(Mutex::new(HashMap::new()));
+        let tracking = Tracking::default();
         let mut world = RegionFluidWorld::new(&source, &held, &tracking);
         let stone = u32::from(ferrite_data::blocks::default_state("stone").unwrap());
         assert_eq!(world.block(0, 65, 0), stone);
@@ -488,7 +506,7 @@ mod tests {
         }
         source.set_block(8, 64, 8, water).unwrap();
         let held = HashMap::from([(ChunkPos(0, 0), 1)]);
-        let tracking = Arc::new(Mutex::new(HashMap::new()));
+        let tracking = Tracking::default();
         let world = RegionFluidWorld::new(&source, &held, &tracking);
 
         assert!(world.is_stable_source_water(8, 65, 8));
@@ -509,7 +527,7 @@ mod tests {
             tokio::time::sleep(std::time::Duration::from_millis(10)).await;
         }
         let held = HashMap::from([(ferrite_region::ChunkPos(0, 0), 1)]);
-        let tracking = Arc::new(Mutex::new(HashMap::new()));
+        let tracking = Tracking::default();
         let id = |name: &str| u32::from(ferrite_data::blocks::default_state(name).unwrap());
         source.set_block(1, 65, 1, id("oak_sapling")).unwrap();
         source.set_block(2, 65, 1, id("oak_sapling")).unwrap();
@@ -537,7 +555,7 @@ mod tests {
         source.set_block(15, 64, 0, stone).unwrap();
         assert_eq!(source.block(16, 65, 0), None);
         let held = HashMap::from([(ChunkPos(0, 0), 1)]);
-        let tracking = Arc::new(Mutex::new(HashMap::new()));
+        let tracking = Tracking::default();
         let mut world = RegionFluidWorld::new(&source, &held, &tracking);
         let mut ticks = ferrite_fluid::FluidTicks::default();
         ticks.schedule((15, 65, 0), 0);
@@ -558,7 +576,7 @@ mod tests {
         }
         let before = source.block(16, 65, 0).unwrap();
         let held = HashMap::from([(ferrite_region::ChunkPos(0, 0), 1)]);
-        let tracking = Arc::new(Mutex::new(HashMap::new()));
+        let tracking = Tracking::default();
         let (signals, mut received) = tokio::sync::mpsc::unbounded_channel();
         let mut world = RegionFluidWorld::new(&source, &held, &tracking).with_signals(&signals);
         let water = u32::from(ferrite_data::blocks::default_state("water").unwrap());
@@ -606,7 +624,7 @@ mod tests {
     #[tokio::test]
     async fn delayed_fluid_handoff_does_not_overwrite_a_new_solid_block() {
         let source = two_loaded_chunks().await;
-        let tracking = Arc::new(Mutex::new(HashMap::new()));
+        let tracking = Tracking::default();
         let stone = u32::from(ferrite_data::blocks::default_state("stone").unwrap());
         let water = u32::from(ferrite_data::blocks::default_state("water").unwrap());
         let mut east = super::super::region::Region::default();
@@ -622,7 +640,7 @@ mod tests {
     #[tokio::test]
     async fn a_handed_off_water_washes_a_plant_and_drops_its_loot() {
         let source = two_loaded_chunks().await;
-        let tracking = Arc::new(Mutex::new(HashMap::new()));
+        let tracking = Tracking::default();
         let sapling = u32::from(ferrite_data::blocks::default_state("oak_sapling").unwrap());
         let water = u32::from(ferrite_data::blocks::default_state("water").unwrap());
         source.set_block(16, 66, 1, sapling).unwrap();
@@ -643,7 +661,7 @@ mod tests {
     async fn water_crosses_a_chunk_border_inside_one_region() {
         let source = two_loaded_chunks().await;
         let held = HashMap::from([(ChunkPos(0, 0), 1), (ChunkPos(1, 0), 1)]);
-        let tracking = Arc::new(Mutex::new(HashMap::new()));
+        let tracking = Tracking::default();
         let mut world = RegionFluidWorld::new(&source, &held, &tracking);
         let mut ticks = ferrite_fluid::FluidTicks::default();
         ticks.schedule((15, 65, 0), 0);
@@ -659,7 +677,7 @@ mod tests {
     async fn water_crosses_a_region_border_through_the_hand_off() {
         let source = two_loaded_chunks().await;
         let air = source.block(16, 65, 0).unwrap();
-        let tracking = Arc::new(Mutex::new(HashMap::new()));
+        let tracking = Tracking::default();
         let (signals, mut received) = tokio::sync::mpsc::unbounded_channel();
 
         let mut west = super::super::region::Region::default();
@@ -696,5 +714,68 @@ mod tests {
             ferrite_fluid::FluidKind::Water,
             "east keeps flowing"
         );
+    }
+
+    /// Batched updates are grouped per chunk and fanned out to the chunk's viewers at flush
+    /// time: each viewer gets exactly the updates of the chunks it observes, in write order per
+    /// chunk, as one message.
+    #[tokio::test]
+    async fn batched_updates_reach_only_the_viewers_of_each_chunk() {
+        use ferrite_protocol::{VarInt, packets::play::BlockUpdate, types::BlockPos};
+        let source = super::super::anvil::AnvilChunkSource::new_memory();
+        for cx in 0..2 {
+            loop {
+                if let Some(result) = source.get(cx, 0, 0) {
+                    result.unwrap();
+                    break;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+        }
+        let held = HashMap::from([(ChunkPos(0, 0), 1), (ChunkPos(1, 0), 1)]);
+        let (both_tx, mut both_rx) = OutboundSender::channel(1 << 20);
+        let (east_tx, mut east_rx) = OutboundSender::channel(1 << 20);
+        let (none_tx, mut none_rx) = OutboundSender::channel(1 << 20);
+        let world_id = source.world_id();
+        let chunks = |list: &[(i32, i32)]| Arc::new(list.iter().copied().collect::<FxSet<_>>());
+        let tracking: Tracking = Arc::new(Mutex::new(
+            HashMap::from([
+                (
+                    Uuid::from_u128(1),
+                    (world_id, chunks(&[(0, 0), (1, 0)]), both_tx),
+                ),
+                (Uuid::from_u128(2), (world_id, chunks(&[(1, 0)]), east_tx)),
+                (Uuid::from_u128(3), (world_id, chunks(&[(5, 5)]), none_tx)),
+            ])
+            .into(),
+        ));
+        let water = u32::from(ferrite_data::blocks::default_state("water").unwrap());
+        let expected = |x: i32| match ferrite_net::game::packet(&BlockUpdate {
+            location: BlockPos::new(x, 65, 1).pack(),
+            block_state: VarInt(water as i32),
+        }) {
+            Outbound::Packet(bytes) => bytes,
+            _ => unreachable!(),
+        };
+        let bodies = |message: Outbound| match message {
+            Outbound::Batch(packets) => packets,
+            _ => panic!("expected one batch per viewer"),
+        };
+        let mut world = RegionFluidWorld::new(&source, &held, &tracking).with_batched_updates();
+        // Interleave the two chunks to prove grouping keeps the per-chunk order.
+        for x in [1, 17, 2, 18] {
+            world.set_block(x, 65, 1, water);
+        }
+        assert!(both_rx.try_recv().is_none(), "nothing is sent before flush");
+        world.flush_updates();
+        let both = bodies(both_rx.try_recv().unwrap());
+        assert_eq!(both.len(), 4);
+        for x in [1, 2, 17, 18] {
+            assert!(both.contains(&expected(x)), "missing update for x={x}");
+        }
+        assert!(both_rx.try_recv().is_none(), "one message per viewer");
+        let east = bodies(east_rx.try_recv().unwrap());
+        assert_eq!(east, vec![expected(17), expected(18)]);
+        assert!(none_rx.try_recv().is_none());
     }
 }

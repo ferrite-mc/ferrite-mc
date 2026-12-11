@@ -11,6 +11,7 @@ use ferrite_world::{
 };
 use ferrite_worldgen::biome::{EndBiomeSource, MultiNoiseBiomeSource, Parameter, ParameterPoint};
 use ferrite_worldgen::chunk_gen::{NoiseChunkGenerator, SurfaceBiomeIds, TerrainPalette};
+use ferrite_worldgen::stage::{self, Stage};
 use ferrite_worldgen::vanilla_loader::{
     load_end_generator, load_multi_noise_biomes, load_nether_generator, load_overworld_generator,
 };
@@ -3171,7 +3172,9 @@ impl RustGenerator {
     fn terrain_of(&self, x: i32, z: i32) -> Arc<Terrain> {
         let slot = self.floors.slot((x, z));
         Arc::clone(slot.get_or_init(|| {
-            let beardifier = self.beardifier_for_chunk(Dimension::Overworld, x, z);
+            let beardifier = stage::time(Stage::Beardifier, || {
+                self.beardifier_for_chunk(Dimension::Overworld, x, z)
+            });
             let mut buffer = Vec::new();
             let (chunk, active) = self.overworld.generate_chunk_into_u16_with(
                 x,
@@ -3180,6 +3183,7 @@ impl RustGenerator {
                 beardifier.as_ref(),
                 true,
             );
+            let _post_timer = stage::enter(Stage::TerrainPost);
             let min_y = chunk.min_y();
             let height = chunk.height_blocks();
             let biomes = chunk_biomes(&chunk);
@@ -3258,7 +3262,7 @@ impl RustGenerator {
         let _ = slot.set(terrain);
     }
 
-    fn generator_for(&self, dimension: Dimension) -> &NoiseChunkGenerator {
+    pub fn generator_for(&self, dimension: Dimension) -> &NoiseChunkGenerator {
         match dimension {
             Dimension::Overworld => &self.overworld,
             Dimension::Nether => self.nether_gen(),
@@ -3870,6 +3874,7 @@ impl ChunkGenerator for RustGenerator {
         thread_local! {
             static RAW_BLOCKS: std::cell::RefCell<Vec<u16>> = const { std::cell::RefCell::new(Vec::new()) };
         }
+        let _generate_timer = stage::enter(Stage::Generate);
         let mut raw_blocks = RAW_BLOCKS.with(|cell| std::mem::take(&mut *cell.borrow_mut()));
         let mut prebuilt = self.prebuilt.remove(&(dimension, x, z));
         if prebuilt.is_none() && dimension == Dimension::Overworld {
@@ -3883,7 +3888,9 @@ impl ChunkGenerator for RustGenerator {
             mineshaft_entities = built.entities;
             (built.chunk, built.active)
         } else {
-            let beardifier = self.beardifier_for_chunk(dimension, x, z);
+            let beardifier = stage::time(Stage::Beardifier, || {
+                self.beardifier_for_chunk(dimension, x, z)
+            });
             self.generator_for(dimension).generate_chunk_into_u16_with(
                 x,
                 z,
@@ -3897,6 +3904,7 @@ impl ChunkGenerator for RustGenerator {
         let height_blocks = chunk.height_blocks();
         let sections = chunk.sections().len();
         // [PATCH NOTE: AVX2-HEIGHTMAP-SCAN] Runtime-dispatched AVX2 16-lane surface scan.
+        let scan_timer = stage::enter(Stage::HeightScan);
         let air_u16 = self.deco.air as u16;
         let mut surface_h = [0u16; 256];
         ferrite_world::simd_heightmap::scan_surface_heights_u16_air2(
@@ -3916,6 +3924,7 @@ impl ChunkGenerator for RustGenerator {
         } else {
             (None, None)
         };
+        drop(scan_timer);
         if !mineshafts_placed
             && let (Some(biomes), true) = (&own_biomes, dimension == Dimension::Overworld)
         {
@@ -3965,6 +3974,7 @@ impl ChunkGenerator for RustGenerator {
                 biome_sets: std::cell::RefCell::new(FxMap::default()),
             }
         });
+        let lakes_timer = stage::enter(Stage::LakesGeodes);
         if let (Some(host), Some(ow)) = (&shared_ore_host, ow_feats)
             && (ow.lake.is_some() || ow.geode.is_some())
         {
@@ -3998,8 +4008,10 @@ impl ChunkGenerator for RustGenerator {
         // The trial chambers belong to `underground_structures`, so they are written before the
         // `monster_room` dungeons of the same step: a dungeon that intersects a chamber carves its
         // cobblestone and cave air into the chamber walls afterwards.
+        drop(lakes_timer);
         let pool_features =
             ow_feats.and_then(|ow| ow.vegetation.as_ref().or(ow.surface_structure.as_ref()));
+        let struct_timer = stage::enter(Stage::StructBlocks);
         let mut structure_entities = self.place_structure_blocks(
             dimension,
             x,
@@ -4019,6 +4031,8 @@ impl ChunkGenerator for RustGenerator {
                 }),
             StructureSteps::Underground,
         );
+        drop(struct_timer);
+        let lakes_timer = stage::enter(Stage::LakesGeodes);
         if let (Some(host), Some(ow)) = (&shared_ore_host, ow_feats)
             && let Some(ug_structs) = &ow.underground_structure
         {
@@ -4048,6 +4062,8 @@ impl ChunkGenerator for RustGenerator {
             ));
         }
 
+        drop(lakes_timer);
+        let struct_timer = stage::enter(Stage::StructBlocks);
         let starts = self.structure_starts(dimension, x, z).unwrap_or_default();
         let assembled_structure: Option<Vec<([i32; 3], u32)>> =
             starts.first().and_then(|(structure_id, bounds)| {
@@ -4142,6 +4158,7 @@ impl ChunkGenerator for RustGenerator {
         );
         let stronghold_entities =
             self.place_strongholds(x, z, min_y, height_blocks, &mut raw_blocks);
+        drop(struct_timer);
         let starts: Vec<_> = starts
             .into_iter()
             .filter(|(id, _)| {
@@ -4155,6 +4172,7 @@ impl ChunkGenerator for RustGenerator {
             .collect();
         let nether_feats = (dimension == Dimension::Nether).then(|| self.nether_features());
         let end_feats = (dimension == Dimension::End).then(|| self.end_features());
+        let decorate_timer = stage::enter(Stage::Decorate);
         let (max_deco_y, mut deco_block_entities) = decorate::decorate_chunk_u16(
             decorate::DecorateSpec {
                 seed: self.seed,
@@ -4179,6 +4197,7 @@ impl ChunkGenerator for RustGenerator {
             },
             &mut raw_blocks,
         );
+        drop(decorate_timer);
 
         // The underground structures (mineshafts, dungeons) come before the ores in vanilla's
         // step order, so the ores only fill the stone they left.
@@ -4200,6 +4219,7 @@ impl ChunkGenerator for RustGenerator {
             self.remember_terrain(x, z, own_terrain.clone());
             let host = shared_ore_host.as_ref().unwrap();
             host.seen.borrow_mut().insert((x, z), own_terrain);
+            let ore_timer = stage::enter(Stage::Ores);
             ores.apply_with_overlay(
                 self.seed,
                 (x, z),
@@ -4210,6 +4230,8 @@ impl ChunkGenerator for RustGenerator {
                 worldgen_heights.as_ref(),
                 &mut cross_chunk_overlay,
             );
+            drop(ore_timer);
+            let _ug_timer = stage::enter(Stage::UgDeco);
             if let Some(ug_deco) = &ow.underground_decoration {
                 ug_deco.apply_with_overlay(
                     self.seed,
@@ -4224,6 +4246,8 @@ impl ChunkGenerator for RustGenerator {
             }
             // `fluid_springs` runs after `underground_ores`: a spring only fills the stone the
             // ores left, and it is read back from the blocks already written above.
+            drop(_ug_timer);
+            let _spring_timer = stage::enter(Stage::Springs);
             if let Some(springs) = &ow.spring {
                 springs.apply_with_overlay(
                     self.seed,
@@ -4236,6 +4260,8 @@ impl ChunkGenerator for RustGenerator {
                     &mut cross_chunk_overlay,
                 );
             }
+            drop(_spring_timer);
+            let _veg_timer = stage::enter(Stage::Vegetation);
             if let Some(vegetation) = &ow.vegetation {
                 vegetation.apply_with_overlay(
                     self.seed,
@@ -4248,6 +4274,8 @@ impl ChunkGenerator for RustGenerator {
                     &mut cross_chunk_overlay,
                 );
             }
+            drop(_veg_timer);
+            let _top_timer = stage::enter(Stage::TopLayer);
             if let Some(top_layer) = &ow.top_layer {
                 top_layer.apply_with_overlay(
                     self.seed,
@@ -4338,6 +4366,7 @@ impl ChunkGenerator for RustGenerator {
         } else {
             0
         };
+        let pack_timer = stage::enter(Stage::Pack);
         let mut final_sections = active_sections.max(deco_sections);
         for sy in (final_sections..sections).rev() {
             if raw_blocks[sy * 4096..(sy + 1) * 4096]
@@ -4399,16 +4428,21 @@ impl ChunkGenerator for RustGenerator {
                 }
             }
         }
-        chunk.compute_heightmaps_from_u16(
-            &raw_blocks[..final_sections * 4096],
-            self.registry.as_ref(),
-        );
-        let light = initial_light_from_u16(
-            dimension,
-            &chunk,
-            &raw_blocks[..final_sections * 4096],
-            self.registry.as_ref(),
-        );
+        drop(pack_timer);
+        stage::time(Stage::Heightmaps, || {
+            chunk.compute_heightmaps_from_u16(
+                &raw_blocks[..final_sections * 4096],
+                self.registry.as_ref(),
+            )
+        });
+        let light = stage::time(Stage::Light, || {
+            initial_light_from_u16(
+                dimension,
+                &chunk,
+                &raw_blocks[..final_sections * 4096],
+                self.registry.as_ref(),
+            )
+        });
         RAW_BLOCKS.with(|cell| {
             *cell.borrow_mut() = raw_blocks;
         });
@@ -4933,6 +4967,178 @@ mod tests {
     }
 
     use super::*;
+
+    /// FNV-1a over the network encoding of every chunk of a seed-777 overworld grid, features
+    /// included. Pins the decoration step (ore veins, trees, ...) bit for bit across
+    /// performance work; the value was taken from the code before the ore-placement rewrite.
+    const OVERWORLD_FEATURES_HASH: u64 = 1_953_490_932_214_804_893;
+
+    #[test]
+    fn overworld_full_generation_checksum_is_stable() {
+        let base = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../vanilla/26.3/generated");
+        if !base.exists() {
+            return;
+        }
+        let registry = Arc::new(RuntimeRegistry::load(&base).unwrap());
+        let generator = RustGenerator::with_vanilla_data(777, Arc::clone(&registry), &base);
+        let mut hash = 0xcbf2_9ce4_8422_2325_u64;
+        let mut feed = |bytes: &[u8]| {
+            for byte in bytes {
+                hash = (hash ^ u64::from(*byte)).wrapping_mul(0x0000_0100_0000_01b3);
+            }
+        };
+        for cz in -3..3 {
+            for cx in -3..3 {
+                let generated = generator.generate(Dimension::Overworld, cx, cz).unwrap();
+                for section in generated.chunk.sections() {
+                    feed(&section.encode_network());
+                }
+                feed(&(generated.chunk.block_entities.len() as u64).to_le_bytes());
+            }
+        }
+        eprintln!("overworld features hash: {hash}");
+        assert_eq!(hash, OVERWORLD_FEATURES_HASH);
+    }
+
+    fn fnv_bytes(hash: &mut u64, bytes: impl IntoIterator<Item = u8>) {
+        for byte in bytes {
+            *hash = (*hash ^ u64::from(byte)).wrapping_mul(0x0000_0100_0000_01b3);
+        }
+    }
+
+    /// Differential pin for the whole generator (terrain, surface rules, carvers, features) over
+    /// several seeds and far-apart regions, 3x3 chunks each. The values were taken from the code
+    /// before the surface-rule performance work (jitter memo, ore vein gates); `worldgen_hash`
+    /// (`cargo run --release -p ferrite-server --example worldgen_hash`) prints the same table.
+    #[test]
+    fn overworld_multi_seed_checksums_are_stable() {
+        let base = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../vanilla/26.3/generated");
+        if !base.exists() {
+            return;
+        }
+        // `(seed, chunk x, chunk z, hash)`
+        const EXPECTED: &[(u64, i32, i32, u64)] = &[
+            (1, 0, 0, 17_847_355_155_495_440_620),
+            (4242, 600, -300, 16_164_676_043_063_733_959),
+            (9001, -2000, 1500, 631_495_281_735_894_964),
+            (31337, 40, 4000, 16_678_162_199_943_685_955),
+            (2024, -770, -90, 9_652_374_623_464_672_839),
+            (777, 3000, 3000, 3_782_843_082_229_859_846),
+            (0xDEAD_BEEF, -1500, -2500, 9_727_597_549_285_516_622),
+            (123_456_789, 250, 250, 10_621_029_030_494_033_889),
+        ];
+        let registry = Arc::new(RuntimeRegistry::load(&base).unwrap());
+        for &(seed, ox, oz, want) in EXPECTED {
+            let generator = RustGenerator::with_vanilla_data(seed, Arc::clone(&registry), &base);
+            let mut hash = 0xcbf2_9ce4_8422_2325_u64;
+            for cz in oz..oz + 3 {
+                for cx in ox..ox + 3 {
+                    let generated = generator.generate(Dimension::Overworld, cx, cz).unwrap();
+                    for section in generated.chunk.sections() {
+                        fnv_bytes(&mut hash, section.encode_network());
+                    }
+                    fnv_bytes(
+                        &mut hash,
+                        (generated.chunk.block_entities.len() as u64).to_le_bytes(),
+                    );
+                }
+            }
+            assert_eq!(hash, want, "seed {seed} at chunk ({ox}, {oz})");
+        }
+    }
+
+    /// `(seed, chunk x, chunk z)` of badlands (all three kinds), desert, mangrove swamp, frozen
+    /// ocean, ice spikes, bamboo jungle and peaks, found with `surface_hash scan`; each is swept as
+    /// a 4x4 chunk block so every surface rule branch (bands, icebergs, pillars) is exercised.
+    const SURFACE_TARGETS: &[(u64, i32, i32)] = &[
+        (2, -360, -90),
+        (2, -400, 0),
+        (2, -380, -100),
+        (2, 300, -250),
+        (3, 290, -160),
+        (3, 390, 170),
+        (3, -190, -400),
+        (5, -300, -330),
+        (5, -380, -370),
+        (5, -90, -80),
+        (6, 10, -340),
+        (6, 0, -330),
+        (6, 40, -130),
+        (1, -250, -160),
+        (1, -100, -110),
+        (1, -380, -400),
+        (4, 0, -380),
+        (10, -70, -50),
+        (7, 320, -400),
+        (8, -310, 20),
+        (8, -340, 10),
+        (2, 230, -260),
+        (4, 290, -300),
+        (3, 140, -300),
+    ];
+
+    /// The raw blocks (surface rules, carvers and the carved top-material fix-up included) of
+    /// the chunk, FNV-1a folded into `hash`.
+    fn fold_surface(generator: &RustGenerator, cx: i32, cz: i32, hash: &mut u64) {
+        let mut raw = Vec::new();
+        generator
+            .generator_for(Dimension::Overworld)
+            .generate_chunk_into_u16_with(cx, cz, &mut raw, None, true);
+        for block in &raw {
+            fnv_bytes(hash, block.to_le_bytes());
+        }
+    }
+
+    /// Differential pin for the surface pass on the rare-biome regions. Taken from the code before
+    /// the surface-rule performance work; `surface_hash` prints the same value as `targets`.
+    #[test]
+    fn overworld_surface_rare_biomes_checksum_is_stable() {
+        let base = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../vanilla/26.3/generated");
+        if !base.exists() {
+            return;
+        }
+        let registry = Arc::new(RuntimeRegistry::load(&base).unwrap());
+        let mut hash = 0xcbf2_9ce4_8422_2325_u64;
+        for &(seed, ox, oz) in SURFACE_TARGETS {
+            let generator = RustGenerator::with_vanilla_data(seed, Arc::clone(&registry), &base);
+            for cz in oz..oz + 4 {
+                for cx in ox..ox + 4 {
+                    fold_surface(&generator, cx, cz, &mut hash);
+                }
+            }
+        }
+        assert_eq!(hash, 11_552_378_414_217_048_615);
+    }
+
+    /// The wide surface sweep: 16 x 16 chunks spaced 8 apart for six seeds (1536 chunks). Run it
+    /// in release: `cargo test --release -p ferrite-server --lib surface_sweep -- --ignored`.
+    #[test]
+    #[ignore = "slow in debug builds"]
+    fn overworld_surface_sweep_checksums_are_stable() {
+        let base = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../vanilla/26.3/generated");
+        if !base.exists() {
+            return;
+        }
+        const EXPECTED: &[(u64, u64)] = &[
+            (1, 1_855_648_052_740_740_408),
+            (2, 11_064_659_554_820_576_904),
+            (3, 9_987_009_868_887_396_764),
+            (4, 12_257_026_719_602_402_676),
+            (5, 11_514_462_642_403_211_194),
+            (6, 13_598_936_315_150_523_407),
+        ];
+        let registry = Arc::new(RuntimeRegistry::load(&base).unwrap());
+        for &(seed, want) in EXPECTED {
+            let generator = RustGenerator::with_vanilla_data(seed, Arc::clone(&registry), &base);
+            let mut hash = 0xcbf2_9ce4_8422_2325_u64;
+            for iz in 0..16 {
+                for ix in 0..16 {
+                    fold_surface(&generator, ix * 8 - 64, iz * 8 - 64, &mut hash);
+                }
+            }
+            assert_eq!(hash, want, "seed {seed}");
+        }
+    }
 
     /// FNV-1a of the nether structure starts a real 26.3 server generated for seed 777.
     const NETHER_ORACLE_HASH: u64 = 10_983_507_094_488_291_412;

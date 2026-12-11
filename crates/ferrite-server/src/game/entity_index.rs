@@ -581,6 +581,50 @@ mod tests {
     }
 
     #[test]
+    fn a_published_snapshot_keeps_its_metadata_until_the_next_publish() {
+        use ferrite_entity::mob::{MobKind, new_mob};
+        use ferrite_protocol::packets::play::MetaValue;
+        let mut store = EntityStore::default();
+        let sheep = store.insert(new_mob(
+            MobKind::Sheep,
+            Vec3::new(0.5, 64.0, 0.5),
+            &mut ferrite_entity::Rng::new(3),
+        ));
+        let uuid = store.data(sheep).unwrap().uuid;
+        let mut index = EntityIndex::default();
+        let mut owned = std::collections::HashSet::new();
+        let dim = crate::game::Dimension::Overworld;
+        let published_wool = |index: &EntityIndex| {
+            index.published[&uuid]
+                .snapshot
+                .as_ref()
+                .and_then(|record| record.data.metadata.get(ferrite_entity::sheep::WOOL_INDEX))
+                .cloned()
+        };
+        index.sync(&mut owned, &store, dim);
+        let before = published_wool(&index);
+        assert!(matches!(before, Some(MetaValue::Byte(_))));
+        // The live metadata changes during the next tick; commands still see the published
+        // value until the region publishes again.
+        store
+            .data_mut(sheep)
+            .unwrap()
+            .metadata
+            .set(ferrite_entity::sheep::WOOL_INDEX, MetaValue::Byte(0x1b));
+        assert_eq!(published_wool(&index), before);
+        // An entity spawned in the same tick is published together with the changed one.
+        let fresh = store.insert(record(9.5, 64.0, 9.5));
+        let fresh_uuid = store.data(fresh).unwrap().uuid;
+        index.sync(&mut owned, &store, dim);
+        assert_eq!(published_wool(&index), Some(MetaValue::Byte(0x1b)));
+        assert_eq!(
+            index.get(fresh_uuid).map(|entry| entry.pos),
+            Some([9.5, 64.0, 9.5])
+        );
+        assert!(index.nbt_of(fresh_uuid).is_some());
+    }
+
+    #[test]
     fn sync_publishes_a_mobs_relations_for_execute_on() {
         use ferrite_entity::mob::{MobKind, new_mob};
         let mut store = EntityStore::default();

@@ -117,7 +117,35 @@ pub(crate) struct Plan {
     pub(crate) failed: Vec<PluginFailure>,
 }
 
+/// Whether `jar` is one of `skip`, comparing resolved paths so `plugins/a.jar` and
+/// `./plugins/a.jar` match.
+fn is_skipped_jar(skip: &[PathBuf], jar: &Path) -> bool {
+    let resolved = |path: &Path| std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let jar = resolved(jar);
+    skip.iter().any(|skipped| resolved(skipped) == jar)
+}
+
 impl Plan {
+    /// Removes plugins whose jar the server already runs another way.
+    fn drop_skipped(&mut self, skip: &[PathBuf]) {
+        if skip.is_empty() {
+            return;
+        }
+        for list in [&mut self.startup, &mut self.postworld] {
+            list.retain(|plugin| {
+                let skipped = is_skipped_jar(skip, &plugin.source);
+                if skipped {
+                    tracing::info!(
+                        plugin = plugin.name(),
+                        jar = %plugin.source.display(),
+                        "jar already runs as a converted plugin; the JVM host skips it"
+                    );
+                }
+                !skipped
+            });
+        }
+    }
+
     fn from_load_plan(plan: LoadPlan) -> Self {
         let failed = plan
             .failed
@@ -199,7 +227,8 @@ impl PluginHost {
                 )));
             }
         };
-        let plan = Plan::from_load_plan(scanned);
+        let mut plan = Plan::from_load_plan(scanned);
+        plan.drop_skipped(&config.skip_jars);
         for failure in &plan.failed {
             tracing::warn!(
                 plugin = failure.plugin.as_deref().unwrap_or("<unknown>"),
@@ -983,6 +1012,43 @@ fn run_jobs(receiver: Receiver<Job>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Regression: a jar the server had already auto-converted was still loaded by the JVM
+    /// host, so its handlers ran twice. Skipped jars must leave the plan; others must stay.
+    #[test]
+    fn jars_the_server_already_runs_are_dropped_from_the_load_plan() {
+        let directory = tempfile::tempdir().unwrap();
+        let plugin = |name: &str| {
+            let jar = directory.path().join(format!("{name}.jar"));
+            std::fs::write(&jar, b"jar").unwrap();
+            let yaml = format!("name: {name}\nversion: '1'\nmain: x.{name}\n");
+            LoadedPlugin {
+                source: jar,
+                meta: ferrite_plugin_meta::parse_plugin_meta(
+                    ferrite_plugin_meta::ManifestFormat::PluginYml,
+                    &yaml,
+                )
+                .unwrap(),
+            }
+        };
+        let converted = plugin("Converted");
+        let kept = plugin("Kept");
+        let mut plan = Plan {
+            startup: vec![converted.clone(), kept.clone()],
+            postworld: vec![converted.clone()],
+            failed: Vec::new(),
+        };
+        // A differently spelled path to the same file still matches.
+        let dotted = directory.path().join(".").join("Converted.jar");
+        plan.drop_skipped(&[dotted]);
+        let names =
+            |list: &[LoadedPlugin]| list.iter().map(|p| p.name().to_owned()).collect::<Vec<_>>();
+        assert_eq!(names(&plan.startup), ["Kept"]);
+        assert!(plan.postworld.is_empty());
+        // An empty skip list changes nothing.
+        plan.drop_skipped(&[]);
+        assert_eq!(names(&plan.startup), ["Kept"]);
+    }
 
     #[test]
     fn disabled_returns_error_and_does_not_touch_the_directory() {

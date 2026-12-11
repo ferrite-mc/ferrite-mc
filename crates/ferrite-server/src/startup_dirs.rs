@@ -3,6 +3,9 @@
 //! Ferrite creates only the directories it actually owns:
 //!
 //! - `<root>/config` — server configuration directory loaded by `ferrite-config`
+//! - `<root>/plugins` and `<root>/plugins/native` — JVM jars and converted Rust libraries
+//! - `<root>/logs` — rolling server logs
+//! - `<root>/backups` — snapshots and world backups
 //! - `<world>/` (resolved against `<root>` when relative, or used as-is when absolute)
 //!   and its Overworld subdirectories:
 //!   - `<world>/data` — world saved data (game rules, chunk tickets, saved maps)
@@ -13,8 +16,7 @@
 //! - `<root>/playerdata` instead of `<world>/playerdata` when running without an on-disk world
 //! - `<worldgen>` (default `<root>/worldgen`) only when the vanilla worldgen host is enabled
 //!
-//! Plugin directories are intentionally never created (plugins are out of scope). Existing
-//! directories and user files are never overwritten or removed.
+//! Existing directories and user files are never overwritten or removed.
 
 use anyhow::Context;
 use std::path::{Path, PathBuf};
@@ -36,6 +38,9 @@ pub struct StartupLayout<'a> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StartupDirectories {
     pub config: PathBuf,
+    pub plugins: PathBuf,
+    pub logs: PathBuf,
+    pub backups: PathBuf,
     pub world: Option<PathBuf>,
     pub playerdata: PathBuf,
     pub worldgen: Option<PathBuf>,
@@ -46,7 +51,16 @@ impl StartupDirectories {
     /// Compute the exact directories Ferrite owns for `layout` without touching disk.
     pub fn plan(layout: &StartupLayout<'_>) -> Self {
         let config = resolve(layout.root, Path::new("config"));
-        let mut directories = vec![config.clone()];
+        let plugins = resolve(layout.root, Path::new("plugins"));
+        let logs = resolve(layout.root, Path::new("logs"));
+        let backups = resolve(layout.root, Path::new("backups"));
+        let mut directories = vec![
+            config.clone(),
+            plugins.clone(),
+            plugins.join("native"),
+            logs.clone(),
+            backups.clone(),
+        ];
 
         let (world, playerdata) = match layout.world {
             Some(world_path) => {
@@ -79,6 +93,9 @@ impl StartupDirectories {
 
         Self {
             config,
+            plugins,
+            logs,
+            backups,
             world,
             playerdata,
             worldgen,
@@ -126,7 +143,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn fresh_install_creates_expected_directories_without_plugins() {
+    fn fresh_install_creates_expected_directories() {
         let root = tempfile::tempdir().unwrap();
         let plan = StartupDirectories::plan(&StartupLayout {
             root: root.path(),
@@ -139,6 +156,10 @@ mod tests {
 
         for expected in [
             "config",
+            "plugins",
+            "plugins/native",
+            "logs",
+            "backups",
             "world",
             "world/data",
             "world/datapacks",
@@ -153,14 +174,7 @@ mod tests {
             );
         }
 
-        for excluded in [
-            "plugins",
-            "logs",
-            "debug",
-            "vanilla",
-            "world/DIM-1",
-            "world/DIM1",
-        ] {
+        for excluded in ["debug", "vanilla", "world/DIM-1", "world/DIM1"] {
             assert!(
                 !root.path().join(excluded).exists(),
                 "did not expect {excluded} to be created"
@@ -225,9 +239,11 @@ mod tests {
         assert!(root.path().join("worlds/survival/datapacks").is_dir());
         assert!(root.path().join("worlds/survival/playerdata").is_dir());
         assert!(root.path().join("cache/worldgen").is_dir());
+        assert!(root.path().join("plugins/native").is_dir());
+        assert!(root.path().join("logs").is_dir());
+        assert!(root.path().join("backups").is_dir());
         assert!(!root.path().join("world").exists());
         assert!(!root.path().join("worldgen").exists());
-        assert!(!root.path().join("plugins").exists());
 
         let abs_world = external.path().join("abs-world");
         let abs_worldgen = external.path().join("abs-worldgen");
@@ -262,7 +278,7 @@ mod tests {
         superflat.ensure().unwrap();
         assert!(superflat_root.path().join("world/playerdata").is_dir());
         assert!(!superflat_root.path().join("worldgen").exists());
-        assert!(!superflat_root.path().join("plugins").exists());
+        assert!(superflat_root.path().join("plugins").is_dir());
 
         let memory_root = tempfile::tempdir().unwrap();
         let memory = StartupDirectories::plan(&StartupLayout {
@@ -273,9 +289,9 @@ mod tests {
         memory.ensure().unwrap();
         assert!(memory_root.path().join("config").is_dir());
         assert!(memory_root.path().join("playerdata").is_dir());
+        assert!(memory_root.path().join("plugins").is_dir());
         assert!(!memory_root.path().join("world").exists());
         assert!(!memory_root.path().join("worldgen").exists());
-        assert!(!memory_root.path().join("plugins").exists());
     }
 
     #[test]

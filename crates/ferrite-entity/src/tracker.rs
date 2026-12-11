@@ -53,6 +53,9 @@ pub struct Viewer<'a, S = std::collections::hash_map::RandomState> {
     pub view_distance: i32,
     /// Chunks already sent to the player (vanilla `isChunkTracked`).
     pub chunks: &'a HashSet<(i32, i32), S>,
+    /// Version of `chunks`: it must differ whenever the set's content differs. `0` means
+    /// unknown, which keeps the tick's visibility bits from being reused.
+    pub chunks_epoch: u64,
 }
 
 /// Where tracker packets go: `(player, encoded packet with its id)`.
@@ -240,16 +243,21 @@ impl ViewerGrid {
         if let Some(index) = self.index_of.get() {
             return index.get(&key).copied();
         }
-        let found = viewers.iter().position(|v| v.key == key)?;
-        // A stale hint is rare; build the lookup once so a join/leave reorder does not
-        // degrade every remaining pairing in this tick to a linear scan.
-        let index: FastMap<ViewerKey, usize> = viewers
-            .iter()
-            .enumerate()
-            .map(|(i, viewer)| (viewer.key, i))
-            .collect();
-        let _ = self.index_of.set(index);
-        Some(found)
+        if viewers.len() < GRID_MIN_VIEWERS {
+            return viewers.iter().position(|v| v.key == key);
+        }
+        // A stale hint is rare, but a pairing whose viewer is not in this region's list at all
+        // (an entity handed over from a region whose players are elsewhere) misses on every
+        // tick: build the lookup on the first lookup of either kind so neither a join/leave
+        // reorder nor such pairings degrade to a linear scan each.
+        let index = self.index_of.get_or_init(|| {
+            viewers
+                .iter()
+                .enumerate()
+                .map(|(i, viewer)| (viewer.key, i))
+                .collect()
+        });
+        index.get(&key).copied()
     }
 
     /// Viewers within `range` of `pos`, plus previously paired viewers that must receive a
@@ -304,7 +312,7 @@ pub fn track_arc<S: std::hash::BuildHasher + Sync>(
     sink: &mut ArcSink<'_>,
 ) {
     track_arc_batched(store, viewers, &mut |_vi, key, pkts| {
-        for pkt in pkts {
+        for pkt in pkts.iter() {
             sink(key, pkt);
         }
     });
@@ -416,10 +424,27 @@ impl TrackerPool {
 /// `on_batch(Some(vi), viewers[vi].key, pkts)` receives batches for `viewers[vi]`;
 /// `on_batch(None, key, pkts)` receives remove packets for previously paired viewers
 /// that are no longer in `viewers`.
+///
+/// The batch is handed over as `&mut Vec`: a callback that keeps the packets can drain them
+/// (a move, no refcount traffic on the buffers shared by every viewer); whatever it leaves is
+/// cleared afterwards.
 pub fn track_arc_batched<S: std::hash::BuildHasher + Sync>(
     store: &mut EntityStore,
     viewers: &[Viewer<'_, S>],
-    on_batch: &mut impl FnMut(Option<usize>, ViewerKey, &[Arc<[u8]>]),
+    on_batch: &mut impl FnMut(Option<usize>, ViewerKey, &mut Vec<Arc<[u8]>>),
+) {
+    SHARED_VIS.with(|cell| {
+        track_arc_batched_cached(store, viewers, &mut cell.borrow_mut(), on_batch);
+    });
+}
+
+/// [`track_arc_batched`] reusing `cache` between ticks: a region keeps one so the per-chunk
+/// viewer bitsets are only recomputed for viewers whose loaded set changed.
+pub fn track_arc_batched_cached<S: std::hash::BuildHasher + Sync>(
+    store: &mut EntityStore,
+    viewers: &[Viewer<'_, S>],
+    cache: &mut VisibilityCache,
+    on_batch: &mut impl FnMut(Option<usize>, ViewerKey, &mut Vec<Arc<[u8]>>),
 ) {
     if (viewers.is_empty() && store.is_empty()) || store.is_empty() {
         return;
@@ -470,7 +495,7 @@ pub fn track_arc_batched<S: std::hash::BuildHasher + Sync>(
                 }
             }
             for (key, pkt) in offline.drain(..) {
-                on_batch(None, key, std::slice::from_ref(&pkt));
+                on_batch(None, key, &mut vec![pkt]);
             }
         });
         return;
@@ -527,49 +552,11 @@ pub fn track_arc_batched<S: std::hash::BuildHasher + Sync>(
         );
     }
 
-    // Precompute per-chunk viewer visibility bitsets ONCE for the unique entity chunks so 8
-    // worker threads do not repeat the same `v.chunks.contains(&chunk)` lookups 8x.
-    SHARED_VIS.with(|vis_cell| {
-        let mut vis_cache = vis_cell.borrow_mut();
-        let (vis, vis_pool) = &mut *vis_cache;
-        vis.clear(vis_pool);
-        let vis_words = viewers.len().div_ceil(64);
-        for &p in pos {
-            let chunk = chunk_of(p);
-            if vis.slots.contains_key(&chunk) {
-                continue;
-            }
-            let mut words = vis_pool.pop().unwrap_or_default();
-            words.clear();
-            words.resize(vis_words, 0);
-            vis.slots.insert(chunk, vis.bits.len());
-            vis.bits.push(words);
-        }
-        // Pick the cheaper direction: scan every viewer for each unique entity chunk, or walk
-        // each viewer's loaded chunks once. The old form always did the former; 1,000 bots at
-        // view 2 have far more viewer/chunk pairs than loaded chunks.
-        let unique_chunks = vis.bits.len();
-        let loaded_total: usize = viewers.iter().map(|viewer| viewer.chunks.len()).sum();
-        if unique_chunks.saturating_mul(viewers.len()) <= loaded_total {
-            let SharedVis { slots, bits } = &mut *vis;
-            for (chunk, &slot) in slots.iter() {
-                for (vi, viewer) in viewers.iter().enumerate() {
-                    if viewer.chunks.contains(chunk) {
-                        bits[slot][vi >> 6] |= 1u64 << (vi & 63);
-                    }
-                }
-            }
-        } else {
-            for (vi, viewer) in viewers.iter().enumerate() {
-                let bit = 1u64 << (vi & 63);
-                let word = vi >> 6;
-                for &chunk in viewer.chunks {
-                    if let Some(bits) = vis.slots.get(&chunk) {
-                        vis.bits[*bits][word] |= bit;
-                    }
-                }
-            }
-        }
+    // Per-chunk viewer visibility bitsets, shared by the workers so each does not repeat the
+    // same `v.chunks.contains(&chunk)` lookups. Rows persist across ticks in `cache`.
+    {
+        cache.refresh(pos, viewers);
+        let vis = &cache.vis;
         let shared_vis_ref: &SharedVis = vis;
 
         let chunk_len = n_entities.div_ceil(threads);
@@ -689,10 +676,10 @@ pub fn track_arc_batched<S: std::hash::BuildHasher + Sync>(
                 }
             }
             for (key, pkt) in offline.drain(..) {
-                on_batch(None, key, std::slice::from_ref(&pkt));
+                on_batch(None, key, &mut vec![pkt]);
             }
         });
-    });
+    }
 }
 
 /// A stack of one `minecraft:saddle`, resolved once; `ItemStack::from_name` is a registry lookup.
@@ -920,7 +907,217 @@ impl SharedVis {
     }
 }
 
-type SharedVisCache = (SharedVis, Vec<Vec<u64>>);
+/// Viewer visibility bits that survive from one tracker tick to the next.
+///
+/// A row (one per unique entity chunk) holds one bit per viewer: whether that viewer has the
+/// chunk loaded. Rows depend only on the viewers' loaded sets, so while a viewer's
+/// [`Viewer::chunks_epoch`] is unchanged its column is still right and only changed viewers
+/// are re-probed.
+#[derive(Default)]
+pub struct VisibilityCache {
+    vis: SharedVis,
+    pool: Vec<Vec<u64>>,
+    /// The viewers (and their set versions) the rows were computed for.
+    viewers: Vec<(ViewerKey, u64)>,
+    used: Vec<bool>,
+    by_slot: Vec<(i32, i32)>,
+    changed: Vec<usize>,
+    /// Whether the last [`Self::refresh`] had to recompute every row from scratch.
+    last_full: bool,
+}
+
+impl VisibilityCache {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    fn row_bits<S: std::hash::BuildHasher>(
+        words: &mut [u64],
+        chunk: (i32, i32),
+        viewers: &[Viewer<'_, S>],
+    ) {
+        for (vi, viewer) in viewers.iter().enumerate() {
+            if viewer.chunks.contains(&chunk) {
+                words[vi >> 6] |= 1u64 << (vi & 63);
+            }
+        }
+    }
+
+    fn new_row(&mut self, chunk: (i32, i32), vis_words: usize) -> usize {
+        let mut words = self.pool.pop().unwrap_or_default();
+        words.clear();
+        words.resize(vis_words, 0);
+        let slot = self.vis.bits.len();
+        self.vis.slots.insert(chunk, slot);
+        self.vis.bits.push(words);
+        slot
+    }
+
+    /// Brings the rows up to date for the unique chunks of `pos` and the given viewers.
+    fn refresh<S: std::hash::BuildHasher>(&mut self, pos: &[Vec3], viewers: &[Viewer<'_, S>]) {
+        let n = viewers.len();
+        let vis_words = n.div_ceil(64);
+        let same = self.viewers.len() == n
+            && viewers
+                .iter()
+                .zip(&self.viewers)
+                .all(|(viewer, (key, _))| viewer.key == *key);
+        self.last_full = !same;
+        if same {
+            self.refresh_incremental(pos, viewers, vis_words);
+        } else {
+            self.refresh_full(pos, viewers, vis_words);
+        }
+        self.viewers.clear();
+        self.viewers
+            .extend(viewers.iter().map(|v| (v.key, v.chunks_epoch)));
+    }
+
+    fn refresh_full<S: std::hash::BuildHasher>(
+        &mut self,
+        pos: &[Vec3],
+        viewers: &[Viewer<'_, S>],
+        vis_words: usize,
+    ) {
+        self.vis.clear(&mut self.pool);
+        for &p in pos {
+            let chunk = chunk_of(p);
+            if !self.vis.slots.contains_key(&chunk) {
+                self.new_row(chunk, vis_words);
+            }
+        }
+        // Pick the cheaper direction: scan every viewer for each unique entity chunk, or walk
+        // each viewer's loaded chunks once. 1,000 bots at view 2 have far more viewer/chunk
+        // pairs than loaded chunks.
+        let vis = &mut self.vis;
+        let unique_chunks = vis.bits.len();
+        let loaded_total: usize = viewers.iter().map(|viewer| viewer.chunks.len()).sum();
+        if unique_chunks.saturating_mul(viewers.len()) <= loaded_total {
+            // Viewer-major: one viewer's chunk set stays cache-hot while it is probed with every
+            // unique entity chunk. Chunk-major probed 800 different sets for each chunk in turn
+            // and missed the cache on nearly every lookup.
+            let SharedVis { slots, bits } = vis;
+            let by_slot = &mut self.by_slot;
+            by_slot.clear();
+            by_slot.resize(bits.len(), (0, 0));
+            for (&chunk, &slot) in slots.iter() {
+                by_slot[slot] = chunk;
+            }
+            for (vi, viewer) in viewers.iter().enumerate() {
+                let bit = 1u64 << (vi & 63);
+                let word = vi >> 6;
+                for (slot, chunk) in by_slot.iter().enumerate() {
+                    if viewer.chunks.contains(chunk) {
+                        bits[slot][word] |= bit;
+                    }
+                }
+            }
+        } else {
+            for (vi, viewer) in viewers.iter().enumerate() {
+                let bit = 1u64 << (vi & 63);
+                let word = vi >> 6;
+                for &chunk in viewer.chunks {
+                    if let Some(slot) = vis.slots.get(&chunk) {
+                        vis.bits[*slot][word] |= bit;
+                    }
+                }
+            }
+        }
+    }
+
+    fn refresh_incremental<S: std::hash::BuildHasher>(
+        &mut self,
+        pos: &[Vec3],
+        viewers: &[Viewer<'_, S>],
+        vis_words: usize,
+    ) {
+        let old_rows = self.vis.bits.len();
+        self.used.clear();
+        self.used.resize(old_rows, false);
+        // Rows for chunks entities moved into; their bits are filled below.
+        for &p in pos {
+            let chunk = chunk_of(p);
+            match self.vis.slots.get(&chunk) {
+                Some(&slot) => {
+                    if slot < old_rows {
+                        self.used[slot] = true;
+                    }
+                }
+                None => {
+                    self.new_row(chunk, vis_words);
+                }
+            }
+        }
+        // Viewers whose loaded set changed since the rows were computed.
+        self.changed.clear();
+        for (vi, viewer) in viewers.iter().enumerate() {
+            if viewer.chunks_epoch == 0 || viewer.chunks_epoch != self.viewers[vi].1 {
+                self.changed.push(vi);
+            }
+        }
+        if !self.changed.is_empty() && old_rows > 0 {
+            self.by_slot.clear();
+            self.by_slot.resize(self.vis.bits.len(), (0, 0));
+            for (&chunk, &slot) in self.vis.slots.iter() {
+                self.by_slot[slot] = chunk;
+            }
+            for &vi in &self.changed {
+                let bit = 1u64 << (vi & 63);
+                let word = vi >> 6;
+                for slot in 0..old_rows {
+                    if !self.used[slot] {
+                        continue;
+                    }
+                    let has = viewers[vi].chunks.contains(&self.by_slot[slot]);
+                    let cell = &mut self.vis.bits[slot][word];
+                    if has {
+                        *cell |= bit;
+                    } else {
+                        *cell &= !bit;
+                    }
+                }
+            }
+        }
+        // New rows see every viewer's current set.
+        if self.vis.bits.len() > old_rows {
+            let new_rows: Vec<((i32, i32), usize)> = self
+                .vis
+                .slots
+                .iter()
+                .filter(|(_, slot)| **slot >= old_rows)
+                .map(|(chunk, slot)| (*chunk, *slot))
+                .collect();
+            for (chunk, slot) in new_rows {
+                Self::row_bits(&mut self.vis.bits[slot], chunk, viewers);
+            }
+        }
+        // Forget rows no entity stands in any more; their bits would go stale.
+        if self.used.iter().any(|used| !used) {
+            self.used.resize(self.vis.bits.len(), true);
+            let mut remap = vec![usize::MAX; self.used.len()];
+            let mut kept = Vec::with_capacity(self.used.len());
+            let old_bits = std::mem::take(&mut self.vis.bits);
+            for (slot, words) in old_bits.into_iter().enumerate() {
+                if self.used[slot] {
+                    remap[slot] = kept.len();
+                    kept.push(words);
+                } else {
+                    let mut words = words;
+                    words.clear();
+                    self.pool.push(words);
+                }
+            }
+            self.vis.bits = kept;
+            self.vis.slots.retain(|_, slot| {
+                let to = remap[*slot];
+                *slot = to;
+                to != usize::MAX
+            });
+        }
+    }
+}
+
+type SharedVisCache = VisibilityCache;
 
 thread_local! {
     static TRACK_SCRATCH: std::cell::RefCell<TrackScratch> =
@@ -928,7 +1125,7 @@ thread_local! {
     static SINGLE_BATCH: std::cell::RefCell<SingleBatchBuf> =
         const { std::cell::RefCell::new((Vec::new(), Vec::new())) };
     static SHARED_VIS: std::cell::RefCell<SharedVisCache> =
-        std::cell::RefCell::new((SharedVis::default(), Vec::new()));
+        std::cell::RefCell::new(VisibilityCache::default());
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1537,6 +1734,7 @@ mod tests {
             pos: Vec3::new(x, 64.0, z),
             view_distance: view,
             chunks,
+            chunks_epoch: 0,
         }
     }
 
@@ -1575,6 +1773,98 @@ mod tests {
         // A short view distance caps the range; walking out of it removes the entity.
         let viewers = [viewer(near, 8.0, 48.0, 2, &chunks)];
         assert_eq!(ids(&tick(&mut store, &viewers)), [RemoveEntities::ID]);
+    }
+
+    #[test]
+    fn reordering_the_viewer_list_keeps_pairings_without_respawning() {
+        // Pairings remember the index of their viewer; a reordered list must resolve them
+        // through the key lookup and neither respawn nor drop anyone.
+        let mut store = EntityStore::default();
+        spawn(&mut store, Vec3::new(8.0, 64.0, 8.0));
+        let chunks = HashSet::from([(0, 0)]);
+        let keys: Vec<ViewerKey> = (1..=24).map(|n| (Uuid::from_u128(n), 0)).collect();
+        let viewers: Vec<Viewer> = keys
+            .iter()
+            .map(|key| viewer(*key, 10.0, 10.0, 10, &chunks))
+            .collect();
+        let first = tick(&mut store, &viewers);
+        for key in &keys {
+            assert_eq!(
+                first
+                    .iter()
+                    .filter(|p| p.0 == *key && p.1 == AddEntity::ID)
+                    .count(),
+                1
+            );
+        }
+        let mut reversed: Vec<Viewer> = viewers.iter().rev().map(|v| Viewer { ..*v }).collect();
+        // The viewer that is now first walks out of range with a short view distance.
+        let leaver = reversed[0].key;
+        reversed[0].view_distance = 0;
+        let second = tick(&mut store, &reversed);
+        assert!(
+            second.iter().all(|p| p.1 != AddEntity::ID),
+            "{:?}",
+            ids(&second)
+        );
+        let removed: Vec<ViewerKey> = second
+            .iter()
+            .filter(|p| p.1 == RemoveEntities::ID)
+            .map(|p| p.0)
+            .collect();
+        assert_eq!(removed, [leaver]);
+        // Back in the original order the others are still paired, so nothing is respawned.
+        let third = tick(&mut store, &viewers);
+        let adds: Vec<ViewerKey> = third
+            .iter()
+            .filter(|p| p.1 == AddEntity::ID)
+            .map(|p| p.0)
+            .collect();
+        assert_eq!(adds, [leaver]);
+    }
+
+    #[test]
+    fn a_draining_batch_callback_receives_the_same_packets_and_leaves_nothing_behind() {
+        let chunks = HashSet::from([(0, 0)]);
+        let keys: Vec<ViewerKey> = (1..=20).map(|n| (Uuid::from_u128(n), 0)).collect();
+        let viewers: Vec<Viewer> = keys
+            .iter()
+            .map(|key| viewer(*key, 10.0, 10.0, 10, &chunks))
+            .collect();
+        let collect = |store: &mut EntityStore, drain: bool| {
+            let mut got: Vec<(usize, Vec<Vec<u8>>)> = Vec::new();
+            track_arc_batched(store, &viewers, &mut |vi, _key, pkts| {
+                let taken: Vec<Arc<[u8]>> = if drain {
+                    #[allow(clippy::drain_collect)]
+                    let moved = pkts.drain(..).collect();
+                    moved
+                } else {
+                    pkts.to_vec()
+                };
+                got.push((vi.unwrap(), taken.iter().map(|p| p.to_vec()).collect()));
+            });
+            got
+        };
+        let mut a = EntityStore::default();
+        let mut b = EntityStore::default();
+        // Same entity ids in both stores so the encoded bytes are comparable.
+        let ka = spawn(&mut a, Vec3::new(8.0, 64.0, 8.0));
+        let id = a.data(ka).unwrap().id;
+        let kb = spawn(&mut b, Vec3::new(8.0, 64.0, 8.0));
+        let uuid = a.data(ka).unwrap().uuid;
+        {
+            let data = b.data_mut(kb).unwrap();
+            data.id = id;
+            data.uuid = uuid;
+        }
+        let first_keep = collect(&mut a, false);
+        let first_drain = collect(&mut b, true);
+        assert_eq!(first_keep.len(), 20);
+        assert_eq!(first_keep, first_drain);
+        // Nothing is left behind in the per-viewer buffers: the next tick matches too.
+        let second_keep = collect(&mut a, false);
+        let second_drain = collect(&mut b, true);
+        assert_eq!(second_keep, second_drain);
     }
 
     #[test]
@@ -1753,6 +2043,152 @@ mod tests {
         let add = AddEntity::decode(&mut add.2.as_slice()).unwrap();
         assert_eq!(add.entity_type.0, i32::from(kind));
         assert_eq!(add.data.0, 41);
+    }
+
+    fn assert_rows_match_scan(cache: &VisibilityCache, pos: &[Vec3], viewers: &[Viewer<'_>]) {
+        for &p in pos {
+            let chunk = chunk_of(p);
+            let row = cache.vis.get(&chunk).expect("row for every entity chunk");
+            for (vi, viewer) in viewers.iter().enumerate() {
+                assert_eq!(
+                    (row[vi >> 6] >> (vi & 63)) & 1 != 0,
+                    viewer.chunks.contains(&chunk),
+                    "viewer {vi} chunk {chunk:?}"
+                );
+            }
+        }
+        let unique: HashSet<(i32, i32)> = pos.iter().map(|p| chunk_of(*p)).collect();
+        assert_eq!(
+            cache.vis.bits.len(),
+            unique.len(),
+            "no row outlives its chunk"
+        );
+    }
+
+    fn epoch_viewers<'a>(
+        sets: &'a [HashSet<(i32, i32)>],
+        epochs: &[u64],
+        skip: Option<usize>,
+    ) -> Vec<Viewer<'a>> {
+        sets.iter()
+            .enumerate()
+            .filter(|(i, _)| Some(*i) != skip)
+            .map(|(i, set)| Viewer {
+                key: (Uuid::from_u128(i as u128 + 1), 0),
+                pos: Vec3::new(0.0, 64.0, 0.0),
+                view_distance: 8,
+                chunks: set,
+                chunks_epoch: epochs[i],
+            })
+            .collect()
+    }
+
+    fn grid_positions() -> Vec<Vec3> {
+        (0..40)
+            .map(|i| {
+                Vec3::new(
+                    f64::from(i % 10) * 16.0 + 3.0,
+                    64.0,
+                    f64::from(i / 10) * 16.0,
+                )
+            })
+            .collect()
+    }
+
+    #[test]
+    fn the_visibility_cache_equals_a_scan_through_every_kind_of_change() {
+        let mut sets: Vec<HashSet<(i32, i32)>> = (0..70)
+            .map(|i| {
+                (-3..=3)
+                    .flat_map(|x| (-3..=3).map(move |z| (x + i % 9, z + i / 9)))
+                    .collect()
+            })
+            .collect();
+        let mut epochs: Vec<u64> = (1..=70).collect();
+        let mut next_epoch = 100;
+        let mut pos = grid_positions();
+        let mut cache = VisibilityCache::new();
+
+        let viewers = epoch_viewers(&sets, &epochs, None);
+        cache.refresh(&pos, &viewers);
+        assert!(cache.last_full);
+        assert_rows_match_scan(&cache, &pos, &viewers);
+
+        // Nothing changed: reused as is.
+        cache.refresh(&pos, &viewers);
+        assert!(!cache.last_full);
+        assert_rows_match_scan(&cache, &pos, &viewers);
+
+        // A viewer's set changed (and its epoch with it), including one past a word boundary.
+        for who in [3, 66] {
+            sets[who].insert((2, 2));
+            sets[who].remove(&(-3, -3));
+            next_epoch += 1;
+            epochs[who] = next_epoch;
+            let viewers = epoch_viewers(&sets, &epochs, None);
+            cache.refresh(&pos, &viewers);
+            assert!(!cache.last_full);
+            assert_rows_match_scan(&cache, &pos, &viewers);
+        }
+
+        // Entities walk into new chunks and leave old ones.
+        pos = pos[..25].to_vec();
+        pos.push(Vec3::new(500.0, 64.0, 500.0));
+        pos.push(Vec3::new(-300.0, 64.0, 7.0));
+        let viewers = epoch_viewers(&sets, &epochs, None);
+        cache.refresh(&pos, &viewers);
+        assert!(!cache.last_full);
+        assert_rows_match_scan(&cache, &pos, &viewers);
+
+        // Rows that were dropped come back with current bits, not their old ones.
+        sets[0].insert((0, 0));
+        next_epoch += 1;
+        epochs[0] = next_epoch;
+        pos = grid_positions();
+        let viewers = epoch_viewers(&sets, &epochs, None);
+        cache.refresh(&pos, &viewers);
+        assert_rows_match_scan(&cache, &pos, &viewers);
+
+        // Epoch 0 means unknown: never reused, always re-probed.
+        let mut unknown = epochs.clone();
+        unknown[10] = 0;
+        let viewers = epoch_viewers(&sets, &unknown, None);
+        cache.refresh(&pos, &viewers);
+        sets[10].insert((9, 3));
+        let viewers = epoch_viewers(&sets, &unknown, None);
+        cache.refresh(&pos, &viewers);
+        assert_rows_match_scan(&cache, &pos, &viewers);
+
+        // A viewer leaves: every index shifts, so the rows are rebuilt.
+        let viewers = epoch_viewers(&sets, &epochs, Some(5));
+        cache.refresh(&pos, &viewers);
+        assert!(cache.last_full);
+        assert_rows_match_scan(&cache, &pos, &viewers);
+        // ... and one joins back.
+        let viewers = epoch_viewers(&sets, &epochs, None);
+        cache.refresh(&pos, &viewers);
+        assert!(cache.last_full);
+        assert_rows_match_scan(&cache, &pos, &viewers);
+    }
+
+    #[test]
+    fn a_pairing_to_a_viewer_missing_from_the_list_does_not_scan_the_list_each_time() {
+        let sets: Vec<HashSet<(i32, i32)>> = (0..40).map(|_| HashSet::new()).collect();
+        let epochs = vec![1; 40];
+        let viewers = epoch_viewers(&sets, &epochs, None);
+        let grid = ViewerGrid::new(&viewers);
+        assert!(grid.index_of.get().is_none());
+        let absent = (Uuid::from_u128(9_999), 0);
+        assert_eq!(grid.index_of_viewer(&viewers, absent), None);
+        assert!(grid.index_of.get().is_some(), "a miss builds the lookup");
+        let present = viewers[17].key;
+        assert_eq!(grid.index_of_viewer(&viewers, present), Some(17));
+        // Small lists keep the plain scan and build nothing.
+        let few = epoch_viewers(&sets[..4], &epochs, None);
+        let small = ViewerGrid::new(&few);
+        assert_eq!(small.index_of_viewer(&few, few[2].key), Some(2));
+        assert_eq!(small.index_of_viewer(&few, absent), None);
+        assert!(small.index_of.get().is_none());
     }
 
     /// Past `GRID_MIN_VIEWERS` the grid picks the candidates; it must pair the near viewers, skip

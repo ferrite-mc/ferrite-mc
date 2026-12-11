@@ -366,3 +366,68 @@ fn grids_that_match_nothing_return_none() {
             .is_none_or(|recipe| recipe.id != "minecraft:crafting_table")
     );
 }
+
+/// Every shaped and shapeless recipe in the data is accepted by the matcher when its slots are
+/// filled with the first item each ingredient resolves to, and what the matcher picks makes the
+/// same result item and count (another recipe may legitimately win a shared grid, but then it
+/// must be an equivalent one).
+#[test]
+fn every_shaped_and_shapeless_recipe_matches_its_own_grid() {
+    use ferrite_recipe::RecipeKind;
+    let book = book();
+    let mut checked = 0;
+    for recipe in book.recipes() {
+        let (grid, width, height, result): (Vec<Option<String>>, usize, usize, _) = match &recipe
+            .kind
+        {
+            RecipeKind::CraftingShaped(shaped) => {
+                let mut grid = Vec::new();
+                for row in &shaped.pattern {
+                    for cell in row {
+                        grid.push(cell.as_ref().map(|ingredient| {
+                            ingredient
+                                .resolved_items(book.tags())
+                                .into_iter()
+                                .next()
+                                .unwrap_or_else(|| panic!("{} has an empty ingredient", recipe.id))
+                        }));
+                    }
+                }
+                (grid, shaped.width, shaped.height, &shaped.result)
+            }
+            RecipeKind::CraftingShapeless(shapeless) => {
+                let grid: Vec<Option<String>> = shapeless
+                    .ingredients
+                    .iter()
+                    .map(|ingredient| ingredient.resolved_items(book.tags()).into_iter().next())
+                    .collect();
+                assert!(
+                    grid.iter().all(Option::is_some),
+                    "{} empty ingredient",
+                    recipe.id
+                );
+                let mut grid = grid;
+                grid.resize(9, None);
+                (grid, 3, 3, &shapeless.result)
+            }
+            _ => continue,
+        };
+        let refs: Vec<Option<&str>> = grid.iter().map(|cell| cell.as_deref()).collect();
+        let found = book
+            .match_crafting(&refs, width, height)
+            .unwrap_or_else(|| panic!("{}: its own grid {grid:?} matches nothing", recipe.id));
+        let got = found.result().expect("crafting result");
+        // A grid may be shared with another recipe; vanilla takes the first by id.
+        if found.id != recipe.id {
+            assert_eq!(
+                (got.item.as_str(), got.count),
+                (result.item.as_str(), result.count),
+                "{} shadowed by {}",
+                recipe.id,
+                found.id
+            );
+        }
+        checked += 1;
+    }
+    assert!(checked > 1_100, "{checked}");
+}

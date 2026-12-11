@@ -5,6 +5,7 @@
 //! of orbs merged into one entity, exactly like vanilla: pickup awards the value once per count.
 
 use crate::metadata::experience::VALUE;
+use crate::mob::MobKind;
 use crate::physics::{self, BlockGetter};
 use crate::rng::Rng;
 use crate::store::{EntityData, EntityRecord, EntityStore, Flags};
@@ -99,6 +100,44 @@ pub fn experience_value(max: i32) -> i32 {
         }
     }
     1
+}
+
+/// The experience a mob of `kind` gives its killer (vanilla `Mob.xpReward` through
+/// `getBaseExperienceReward`), without the armour bonus.
+///
+/// Monsters give 5 unless their class sets another value; a baby zombie gives
+/// `(int)(5 * 2.5)`; slimes and magma cubes give their size; animals and water animals roll
+/// `1 + nextInt(3)` when adult and nothing as a baby; villagers, golems, bats and allays give
+/// nothing. The wither and the ender dragon have their own awards and return 0 here.
+pub fn mob_reward(kind: MobKind, baby: bool, cube_size: u8, rng: &mut Rng) -> i32 {
+    use MobKind as K;
+    match kind {
+        K::Wither | K::EnderDragon => 0,
+        K::Villager
+        | K::WanderingTrader
+        | K::IronGolem
+        | K::SnowGolem
+        | K::CopperGolem
+        | K::Allay
+        | K::Bat
+        | K::Creaking => 0,
+        K::Zombie | K::Husk | K::Drowned | K::ZombieVillager | K::ZombifiedPiglin => {
+            if baby {
+                12
+            } else {
+                5
+            }
+        }
+        K::Slime | K::MagmaCube => i32::from(cube_size.max(1)),
+        K::PiglinBrute | K::Ravager => 20,
+        K::Blaze | K::Guardian | K::ElderGuardian | K::Evoker | K::Breeze => 10,
+        K::Vex | K::Endermite => 3,
+        // New in 26.3 and not verifiable here: leave them without an award.
+        K::SulfurCube | K::Parched | K::ZombieNautilus | K::HappyGhast => 0,
+        kind if kind.is_hostile() => 5,
+        _ if baby => 0,
+        _ => 1 + rng.next_int(3),
+    }
 }
 
 /// `ExperienceOrb.award`: splits `amount` into vanilla-sized orbs at `pos`.
@@ -243,7 +282,9 @@ fn merge_nearby(store: &mut EntityStore, key: EntityKey) {
         let (Some(this), Some(that)) = (store.data(key), store.data(other)) else {
             continue;
         };
-        if that.kind != kind || that.orb.is_none() {
+        // `ExperienceOrb.canMerge`: only orbs of the same value fold together; merging a 3 into
+        // a 1 would hand out `count` times the wrong value.
+        if that.kind != kind || that.orb.is_none() || value(that) != value(this) {
             continue;
         }
         if store
@@ -319,6 +360,26 @@ pub fn player_touch(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn killing_a_mob_awards_the_vanilla_xp_reward() {
+        let mut rng = Rng::new(3);
+        // `Monster` sets `xpReward = 5`; the exceptions are the constructors that override it.
+        assert_eq!(mob_reward(MobKind::Zombie, false, 1, &mut rng), 5);
+        assert_eq!(mob_reward(MobKind::Zombie, true, 1, &mut rng), 12);
+        assert_eq!(mob_reward(MobKind::Creeper, false, 1, &mut rng), 5);
+        assert_eq!(mob_reward(MobKind::Blaze, false, 1, &mut rng), 10);
+        assert_eq!(mob_reward(MobKind::Ravager, false, 1, &mut rng), 20);
+        assert_eq!(mob_reward(MobKind::Endermite, false, 1, &mut rng), 3);
+        assert_eq!(mob_reward(MobKind::Slime, false, 4, &mut rng), 4);
+        assert_eq!(mob_reward(MobKind::Villager, false, 1, &mut rng), 0);
+        assert_eq!(mob_reward(MobKind::Wither, false, 1, &mut rng), 0);
+        for _ in 0..50 {
+            let animal = mob_reward(MobKind::Cow, false, 1, &mut rng);
+            assert!((1..=3).contains(&animal), "{animal}");
+            assert_eq!(mob_reward(MobKind::Cow, true, 1, &mut rng), 0);
+        }
+    }
     use crate::physics::tests::TestWorld;
 
     #[test]
@@ -360,6 +421,24 @@ mod tests {
     }
 
     #[test]
+    fn orbs_of_different_values_never_merge() {
+        // Regression: the merge scan ignored the value, so a death award split into 3 + 1 + 1
+        // folded into one orb and the player collected the wrong total.
+        let world = TestWorld::flat(64);
+        let mut store = EntityStore::default();
+        let mut rng = Rng::new(5);
+        let big = store.insert(new_orb(Vec3::new(0.5, 64.0, 0.5), 3));
+        let small = store.insert(new_orb(Vec3::new(0.7, 64.0, 0.5), 1));
+        for _ in 0..41 {
+            tick_orbs(&mut store, &world, &[], &mut rng);
+        }
+        assert!(!store.flags(big).unwrap().has(Flags::REMOVED));
+        assert!(!store.flags(small).unwrap().has(Flags::REMOVED));
+        assert_eq!(store.data(big).unwrap().orb.unwrap().count, 1);
+        assert_eq!(store.data(small).unwrap().orb.unwrap().count, 1);
+    }
+
+    #[test]
     fn pickup_awards_the_value_and_sends_take_item_entity() {
         use std::collections::HashSet;
         let mut store = EntityStore::default();
@@ -370,6 +449,7 @@ mod tests {
             pos: Vec3::new(0.5, 64.0, 0.5),
             view_distance: 2,
             chunks: &chunks,
+            chunks_epoch: 0,
         };
         let mut sent = Vec::new();
         {

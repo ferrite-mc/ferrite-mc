@@ -2,11 +2,12 @@ use ferrite_protocol::{
     Decode, DecodeError, Packet, VarInt, encode_packet,
     packets::{login::Property, play::*},
 };
+use std::collections::VecDeque;
 use std::sync::{
-    Arc,
-    atomic::{AtomicBool, AtomicUsize, Ordering},
+    Arc, Mutex,
+    atomic::{AtomicBool, Ordering},
 };
-use tokio::sync::mpsc;
+use tokio::sync::Notify;
 use uuid::Uuid;
 /// Messages decoded from a play connection, with no world state in the transport.
 #[derive(Debug, Clone)]
@@ -271,97 +272,164 @@ pub enum SendError {
     /// The writer task has already stopped.
     Closed,
 }
-#[repr(align(64))]
-#[derive(Debug)]
-struct PaddedAtomicUsize(AtomicUsize);
+/// Consumer wait state, kept under the queue lock so producers decide about a wake-up with the
+/// same lock hold that pushed their message (no fences needed, no lost wake-ups).
+const CONSUMER_RUNNING: u8 = 0;
+/// Parked until any message arrives.
+const CONSUMER_WAIT_ANY: u8 = 1;
+/// Parked inside the batching linger: only a disconnect, an overflow or a closed queue wakes it;
+/// ordinary packets are collected when the linger ends, so a burst costs no wake-ups at all.
+const CONSUMER_WAIT_URGENT: u8 = 2;
 
-#[repr(align(64))]
 #[derive(Debug)]
-struct PaddedAtomicBool(AtomicBool);
-
-/// Bytes-based budget shared by the game side (producer) and the writer task (consumer).
-/// Producer/consumer atomics sit on separate 64-byte cache lines to avoid false sharing.
-#[derive(Debug)]
-struct Budget {
-    limit: usize,
-    bytes: PaddedAtomicUsize,
-    overflow: PaddedAtomicBool,
+struct Inner {
+    queue: Vec<Outbound>,
+    /// Bytes pushed since the consumer last drained the queue. Accounted under the same lock as
+    /// the push, so `send` needs no separate atomic read-modify-write for the budget.
+    bytes: usize,
+    senders: usize,
+    receiver_alive: bool,
+    wait: u8,
 }
-impl Budget {
-    fn mark_overflow(&self) -> bool {
-        !self.overflow.0.swap(true, Ordering::AcqRel)
-    }
-    fn release(&self, size: usize) {
-        self.bytes.0.fetch_sub(size, Ordering::AcqRel);
-    }
-    fn overflowed(&self) -> bool {
-        self.overflow.0.load(Ordering::Acquire)
+
+/// Queue shared by every [`OutboundSender`] clone of one connection and its receiver.
+#[derive(Debug)]
+struct Chan {
+    limit: usize,
+    inner: Mutex<Inner>,
+    notify: Notify,
+    overflow: AtomicBool,
+}
+impl Chan {
+    fn lock(&self) -> std::sync::MutexGuard<'_, Inner> {
+        self.inner.lock().unwrap_or_else(|e| e.into_inner())
     }
 }
 /// Per-connection outbound queue. `send` never blocks: ticks push bytes and move on, and a
 /// client that stops reading gets its queue capped instead of growing without bound.
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 pub struct OutboundSender {
-    tx: mpsc::UnboundedSender<Outbound>,
-    budget: Arc<Budget>,
+    chan: Arc<Chan>,
+}
+impl Clone for OutboundSender {
+    fn clone(&self) -> Self {
+        self.chan.lock().senders += 1;
+        Self {
+            chan: Arc::clone(&self.chan),
+        }
+    }
+}
+impl Drop for OutboundSender {
+    fn drop(&mut self) {
+        let last = {
+            let mut inner = self.chan.lock();
+            inner.senders -= 1;
+            inner.senders == 0 && std::mem::replace(&mut inner.wait, CONSUMER_RUNNING) != 0
+        };
+        if last {
+            self.chan.notify.notify_one();
+        }
+    }
 }
 /// Receiving end owned by the connection's writer task.
 #[derive(Debug)]
 pub struct OutboundReceiver {
-    rx: mpsc::UnboundedReceiver<Outbound>,
-    budget: Arc<Budget>,
+    chan: Arc<Chan>,
+    /// Messages already moved out of the shared queue, oldest first.
+    local: VecDeque<Outbound>,
+}
+impl Drop for OutboundReceiver {
+    fn drop(&mut self) {
+        let mut inner = self.chan.lock();
+        inner.receiver_alive = false;
+        inner.bytes = 0;
+        let queue = std::mem::take(&mut inner.queue);
+        drop(inner);
+        drop(queue);
+    }
+}
+fn outbound_size(msg: &Outbound) -> usize {
+    match msg {
+        Outbound::Packet(body) => body.len(),
+        Outbound::Batch(packets) => packets.iter().map(|body| body.len()).sum(),
+        Outbound::SharedFrame(shared) => shared.raw.len(),
+        Outbound::SharedBatch(frames) => frames.iter().map(|f| f.raw.len()).sum(),
+        Outbound::FramedBytes(bytes) => bytes.len(),
+        Outbound::SharedFramedBytes(bytes) => bytes.len(),
+        Outbound::Disconnect(_) | Outbound::Overflow => 0,
+    }
 }
 impl OutboundSender {
     /// `limit` is the maximum number of still-uncompressed packet bytes queued for this
     /// connection.
     pub fn channel(limit: usize) -> (Self, OutboundReceiver) {
-        let (tx, rx) = mpsc::unbounded_channel();
-        let budget = Arc::new(Budget {
+        let chan = Arc::new(Chan {
             limit,
-            bytes: PaddedAtomicUsize(AtomicUsize::new(0)),
-            overflow: PaddedAtomicBool(AtomicBool::new(false)),
+            inner: Mutex::new(Inner {
+                queue: Vec::new(),
+                bytes: 0,
+                senders: 1,
+                receiver_alive: true,
+                wait: CONSUMER_RUNNING,
+            }),
+            notify: Notify::new(),
+            overflow: AtomicBool::new(false),
         });
         (
             Self {
-                tx,
-                budget: budget.clone(),
+                chan: Arc::clone(&chan),
             },
-            OutboundReceiver { rx, budget },
+            OutboundReceiver {
+                chan,
+                local: VecDeque::new(),
+            },
         )
     }
     /// Queue a packet without blocking. A full queue latches the connection into the
     /// "Timed out" path and drops this packet.
     pub fn send(&self, msg: Outbound) -> Result<(), SendError> {
-        if self.budget.overflowed() {
+        let chan = &*self.chan;
+        if chan.overflow.load(Ordering::Acquire) {
             return Err(SendError::Closed);
         }
-        let size = match &msg {
-            Outbound::Packet(body) => body.len(),
-            Outbound::Batch(packets) => packets.iter().map(|body| body.len()).sum(),
-            Outbound::SharedFrame(shared) => shared.raw.len(),
-            Outbound::SharedBatch(frames) => frames.iter().map(|f| f.raw.len()).sum(),
-            Outbound::FramedBytes(bytes) => bytes.len(),
-            Outbound::SharedFramedBytes(bytes) => bytes.len(),
-            Outbound::Disconnect(_) | Outbound::Overflow => 0,
-        };
-        let previous = self.budget.bytes.0.fetch_add(size, Ordering::AcqRel);
-        if previous + size > self.budget.limit {
-            self.budget.bytes.0.fetch_sub(size, Ordering::AcqRel);
-            if self.budget.mark_overflow() {
-                // Wake the writer through the queue it already awaits; the sentinel carries no
-                // bytes, so it never affects the budget accounting.
-                let _ = self.tx.send(Outbound::Overflow);
+        let size = outbound_size(&msg);
+        let urgent = matches!(msg, Outbound::Disconnect(_));
+        let mut inner = chan.lock();
+        if !inner.receiver_alive {
+            return Err(SendError::Closed);
+        }
+        if inner.bytes + size > chan.limit {
+            // The sentinel carries no bytes, so it never affects the budget accounting; it
+            // wakes the writer through the queue it already awaits.
+            let first = !chan.overflow.swap(true, Ordering::AcqRel);
+            let wake = first && {
+                inner.queue.push(Outbound::Overflow);
+                std::mem::replace(&mut inner.wait, CONSUMER_RUNNING) != CONSUMER_RUNNING
+            };
+            drop(inner);
+            if wake {
+                chan.notify.notify_one();
             }
             return Err(SendError::Full);
         }
-        if self.tx.send(msg).is_err() {
-            self.budget.bytes.0.fetch_sub(size, Ordering::AcqRel);
-            return Err(SendError::Closed);
+        inner.bytes += size;
+        inner.queue.push(msg);
+        let wake = match inner.wait {
+            CONSUMER_RUNNING => false,
+            CONSUMER_WAIT_URGENT if !urgent => false,
+            _ => {
+                inner.wait = CONSUMER_RUNNING;
+                true
+            }
+        };
+        drop(inner);
+        if wake {
+            chan.notify.notify_one();
         }
         Ok(())
     }
     pub fn is_overflowed(&self) -> bool {
-        self.budget.overflowed()
+        self.chan.overflow.load(Ordering::Acquire)
     }
 }
 /// One step of the writer task: a queued packet, a latched overflow, or a closed queue.
@@ -371,72 +439,89 @@ pub enum Incoming {
     Overflow,
     Closed,
 }
+enum Poll {
+    Message(Outbound),
+    Closed,
+    Wait,
+}
 impl OutboundReceiver {
-    pub async fn recv(&mut self) -> Option<Outbound> {
-        let msg = self.rx.recv().await?;
-        if matches!(msg, Outbound::Overflow) {
-            return None;
+    /// Moves everything producers queued into `local`, refunding the whole byte budget. With
+    /// `park` set, an empty queue also registers the consumer for a wake-up under the same lock.
+    fn poll(&mut self, park: u8) -> Poll {
+        if let Some(msg) = self.local.pop_front() {
+            return Poll::Message(msg);
         }
-        self.release(&msg);
-        Some(msg)
+        let mut inner = self.chan.lock();
+        if inner.queue.is_empty() {
+            if inner.senders == 0 {
+                return Poll::Closed;
+            }
+            if park != CONSUMER_RUNNING {
+                inner.wait = park;
+            }
+            return Poll::Wait;
+        }
+        inner.bytes = 0;
+        inner.wait = CONSUMER_RUNNING;
+        self.local.extend(inner.queue.drain(..));
+        drop(inner);
+        match self.local.pop_front() {
+            Some(msg) => Poll::Message(msg),
+            None => Poll::Wait,
+        }
+    }
+    pub async fn recv(&mut self) -> Option<Outbound> {
+        loop {
+            match self.poll(CONSUMER_WAIT_ANY) {
+                Poll::Message(Outbound::Overflow) | Poll::Closed => return None,
+                Poll::Message(msg) => return Some(msg),
+                Poll::Wait => self.chan.notify.notified().await,
+            }
+        }
     }
     pub fn try_recv(&mut self) -> Option<Outbound> {
-        let msg = self.rx.try_recv().ok()?;
-        if matches!(msg, Outbound::Overflow) {
-            return None;
-        }
-        self.release(&msg);
-        Some(msg)
-    }
-    fn release(&self, msg: &Outbound) {
-        match msg {
-            Outbound::Packet(body) => self.budget.release(body.len()),
-            Outbound::Batch(packets) => {
-                self.budget
-                    .release(packets.iter().map(|body| body.len()).sum());
-            }
-            Outbound::SharedFrame(shared) => self.budget.release(shared.raw.len()),
-            Outbound::SharedBatch(frames) => {
-                self.budget
-                    .release(frames.iter().map(|f| f.raw.len()).sum());
-            }
-            Outbound::FramedBytes(bytes) => self.budget.release(bytes.len()),
-            Outbound::SharedFramedBytes(bytes) => self.budget.release(bytes.len()),
-            Outbound::Disconnect(_) | Outbound::Overflow => {}
+        match self.poll(CONSUMER_RUNNING) {
+            Poll::Message(Outbound::Overflow) | Poll::Closed | Poll::Wait => None,
+            Poll::Message(msg) => Some(msg),
         }
     }
     /// Wait for the next packet. Cancel-safe: used directly inside the writer's `select!`.
     /// A latched overflow wakes `next` even when packets are still queued, so the writer can
     /// drop the backlog and deliver the disconnect promptly.
     pub async fn next(&mut self) -> Incoming {
-        if self.budget.overflowed() {
-            return Incoming::Overflow;
-        }
-        if let Ok(msg) = self.rx.try_recv() {
-            if matches!(msg, Outbound::Overflow) {
+        self.next_parked(CONSUMER_WAIT_ANY).await
+    }
+    /// Like [`Self::next`], for the batching linger: when the queue is empty, only a
+    /// disconnect, an overflow or a closed queue wakes the caller. Ordinary packets that arrive
+    /// meanwhile stay queued for the `try_recv` drain once the linger ends, so a crowded
+    /// fan-out does not wake the writer task once per packet.
+    pub async fn next_lingering(&mut self) -> Incoming {
+        self.next_parked(CONSUMER_WAIT_URGENT).await
+    }
+    async fn next_parked(&mut self, park: u8) -> Incoming {
+        loop {
+            if self.chan.overflow.load(Ordering::Acquire) {
                 return Incoming::Overflow;
             }
-            self.release(&msg);
-            return Incoming::Message(msg);
-        }
-        match self.rx.recv().await {
-            Some(Outbound::Overflow) => Incoming::Overflow,
-            Some(msg) => {
-                self.release(&msg);
-                Incoming::Message(msg)
+            match self.poll(park) {
+                Poll::Message(Outbound::Overflow) => return Incoming::Overflow,
+                Poll::Message(msg) => return Incoming::Message(msg),
+                Poll::Closed => return Incoming::Closed,
+                Poll::Wait => self.chan.notify.notified().await,
             }
-            // All senders are gone and the queue is empty.
-            None => Incoming::Closed,
         }
     }
     pub fn overflowed(&self) -> bool {
-        self.budget.overflowed()
+        self.chan.overflow.load(Ordering::Acquire)
     }
     /// Drop every queued packet and refund its budget. Used once the connection is closing.
     pub fn discard(&mut self) {
-        while let Ok(msg) = self.rx.try_recv() {
-            self.release(&msg);
-        }
+        self.local.clear();
+        let mut inner = self.chan.lock();
+        inner.bytes = 0;
+        let queue = std::mem::take(&mut inner.queue);
+        drop(inner);
+        drop(queue);
     }
 }
 pub fn decode_play(data: &[u8]) -> Result<Option<ServerboundPlay>, DecodeError> {
@@ -684,6 +769,236 @@ mod queue_tests {
         let first = rx.recv().await.unwrap();
         assert!(matches!(first, Outbound::Packet(_)));
         rx.discard();
+    }
+}
+#[cfg(test)]
+mod queue_concurrency_tests {
+    use super::*;
+    use std::time::Duration;
+
+    fn flatten(msg: Outbound, out: &mut Vec<Vec<u8>>) {
+        match msg {
+            Outbound::Packet(body) => out.push(body.to_vec()),
+            Outbound::Batch(packets) => out.extend(packets.iter().map(|p| p.to_vec())),
+            other => panic!("unexpected {other:?}"),
+        }
+    }
+
+    /// Several producers interleave single packets and batches; each producer's packets must
+    /// arrive complete and in its own send order, with exactly the bytes that were sent.
+    #[tokio::test]
+    async fn interleaved_single_and_batch_sends_keep_order_and_bytes() {
+        const THREADS: u8 = 4;
+        const PER_THREAD: u32 = 2000;
+        let (tx, mut rx) = OutboundSender::channel(usize::MAX / 2);
+        let handles: Vec<_> = (0..THREADS)
+            .map(|t| {
+                let tx = tx.clone();
+                std::thread::spawn(move || {
+                    let mut seq = 0u32;
+                    while seq < PER_THREAD {
+                        let packet = |n: u32| -> Arc<[u8]> {
+                            let mut v = vec![t];
+                            v.extend_from_slice(&n.to_be_bytes());
+                            v.extend(std::iter::repeat_n(t ^ 0x5a, (n % 7) as usize));
+                            v.into()
+                        };
+                        if seq.is_multiple_of(3) {
+                            let batch: Vec<_> =
+                                (seq..(seq + 3).min(PER_THREAD)).map(packet).collect();
+                            seq += batch.len() as u32;
+                            tx.send(Outbound::Batch(batch)).unwrap();
+                        } else {
+                            tx.send(Outbound::Packet(packet(seq))).unwrap();
+                            seq += 1;
+                        }
+                    }
+                })
+            })
+            .collect();
+        drop(tx);
+        let mut got = Vec::new();
+        while let Some(msg) = rx.recv().await {
+            flatten(msg, &mut got);
+        }
+        for h in handles {
+            h.join().unwrap();
+        }
+        assert_eq!(got.len(), THREADS as usize * PER_THREAD as usize);
+        let mut next = [0u32; THREADS as usize];
+        for p in got {
+            let t = p[0];
+            let n = u32::from_be_bytes(p[1..5].try_into().unwrap());
+            assert_eq!(n, next[t as usize], "producer {t} reordered");
+            next[t as usize] += 1;
+            assert_eq!(p.len(), 5 + (n % 7) as usize);
+            assert!(p[5..].iter().all(|b| *b == t ^ 0x5a));
+        }
+    }
+
+    /// The limit is the same as before: exactly `limit` queued bytes fit, one more does not,
+    /// and draining refunds the budget.
+    #[tokio::test]
+    async fn byte_limit_triggers_at_exactly_the_same_threshold() {
+        let (tx, mut rx) = OutboundSender::channel(10);
+        let pkt = |n: usize| Outbound::Packet(Arc::from(vec![0u8; n]));
+        tx.send(pkt(4)).unwrap();
+        tx.send(Outbound::Batch(vec![
+            Arc::from([0u8; 3].as_slice()),
+            Arc::from([0u8; 3].as_slice()),
+        ]))
+        .unwrap(); // 10 bytes queued: exactly the limit
+        assert!(!rx.overflowed());
+        assert_eq!(tx.send(pkt(1)).unwrap_err(), SendError::Full);
+        assert!(rx.overflowed() && tx.is_overflowed());
+        assert_eq!(tx.send(pkt(0)).unwrap_err(), SendError::Closed);
+        rx.discard();
+
+        // After draining, the freed budget is usable again (limit is on queued bytes).
+        let (tx, mut rx) = OutboundSender::channel(10);
+        tx.send(pkt(10)).unwrap();
+        assert!(rx.try_recv().is_some());
+        tx.send(pkt(10)).unwrap();
+        assert_eq!(tx.send(pkt(1)).unwrap_err(), SendError::Full);
+        // Zero-size control messages never count against the budget.
+        let (tx, _rx) = OutboundSender::channel(0);
+        tx.send(Outbound::Disconnect("bye".into())).unwrap();
+    }
+
+    #[tokio::test]
+    async fn dropping_every_sender_closes_after_the_backlog() {
+        let (tx, mut rx) = OutboundSender::channel(100);
+        let tx2 = tx.clone();
+        tx.send(Outbound::Packet(Arc::from([1u8].as_slice())))
+            .unwrap();
+        drop(tx);
+        assert!(matches!(rx.next().await, Incoming::Message(_)));
+        let waiting = tokio::spawn(async move { (rx.next().await, rx) });
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        drop(tx2);
+        let (incoming, _rx) = tokio::time::timeout(Duration::from_secs(1), waiting)
+            .await
+            .expect("closing must wake the writer")
+            .unwrap();
+        assert!(matches!(incoming, Incoming::Closed));
+    }
+
+    /// A lost wake-up would park the writer with packets queued. Producers send single packets
+    /// at irregular gaps (so the consumer parks between most of them) from several threads while
+    /// the consumer alternates plain and lingering waits; every packet must arrive promptly.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn parked_consumer_never_misses_a_packet() {
+        const THREADS: usize = 4;
+        const PER_THREAD: usize = 1500;
+        let (tx, mut rx) = OutboundSender::channel(usize::MAX / 2);
+        let producers: Vec<_> = (0..THREADS)
+            .map(|t| {
+                let tx = tx.clone();
+                std::thread::spawn(move || {
+                    let mut state = 0x9e37_79b9u32.wrapping_mul(t as u32 + 1);
+                    for n in 0..PER_THREAD {
+                        state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                        if state >> 28 < 3 {
+                            std::thread::sleep(Duration::from_micros(u64::from(
+                                (state >> 20) & 0x3ff,
+                            )));
+                        }
+                        let mut body = vec![t as u8];
+                        body.extend_from_slice(&(n as u32).to_be_bytes());
+                        tx.send(Outbound::Packet(body.into())).unwrap();
+                    }
+                })
+            })
+            .collect();
+        drop(tx);
+        let mut next = [0u32; THREADS];
+        let mut total = 0;
+        let mut lingering = false;
+        while total < THREADS * PER_THREAD {
+            lingering = !lingering;
+            let step = async {
+                if lingering {
+                    // A lingering wait is only woken by urgent messages; fall back to a plain
+                    // drain after a short linger, as the writer does.
+                    match tokio::time::timeout(Duration::from_millis(2), rx.next_lingering()).await
+                    {
+                        Ok(incoming) => incoming,
+                        Err(_) => match rx.try_recv() {
+                            Some(msg) => Incoming::Message(msg),
+                            None => rx.next().await,
+                        },
+                    }
+                } else {
+                    rx.next().await
+                }
+            };
+            let incoming = tokio::time::timeout(Duration::from_secs(5), step)
+                .await
+                .expect("the consumer stayed parked with packets queued");
+            let Incoming::Message(Outbound::Packet(body)) = incoming else {
+                panic!("queue closed early after {total} packets");
+            };
+            let t = usize::from(body[0]);
+            let n = u32::from_be_bytes(body[1..5].try_into().unwrap());
+            assert_eq!(n, next[t], "producer {t} reordered");
+            next[t] += 1;
+            total += 1;
+        }
+        for p in producers {
+            p.join().unwrap();
+        }
+        assert!(matches!(rx.next().await, Incoming::Closed));
+    }
+
+    #[tokio::test]
+    async fn send_after_the_receiver_is_dropped_reports_closed() {
+        let (tx, rx) = OutboundSender::channel(100);
+        drop(rx);
+        let err = tx
+            .send(Outbound::Packet(Arc::from([1u8].as_slice())))
+            .unwrap_err();
+        assert_eq!(err, SendError::Closed);
+    }
+
+    /// While lingering, ordinary packets do not wake the consumer, but a disconnect and an
+    /// overflow still do.
+    #[tokio::test]
+    async fn lingering_consumer_wakes_only_for_urgent_messages() {
+        let (tx, mut rx) = OutboundSender::channel(8);
+        let waiting = tokio::spawn(async move {
+            let incoming = rx.next_lingering().await;
+            (incoming, rx)
+        });
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        tx.send(Outbound::Packet(Arc::from([1u8].as_slice())))
+            .unwrap();
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        assert!(
+            !waiting.is_finished(),
+            "a plain packet must not wake the lingering writer"
+        );
+        tx.send(Outbound::Disconnect("x".into())).unwrap();
+        let (incoming, mut rx) = tokio::time::timeout(Duration::from_secs(1), waiting)
+            .await
+            .expect("disconnect must wake the lingering writer")
+            .unwrap();
+        // The queued packet is delivered first, in order.
+        assert!(matches!(incoming, Incoming::Message(Outbound::Packet(_))));
+        assert!(matches!(rx.try_recv(), Some(Outbound::Disconnect(_))));
+
+        let (tx, mut rx) = OutboundSender::channel(2);
+        let waiting = tokio::spawn(async move { rx.next_lingering().await });
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        assert_eq!(
+            tx.send(Outbound::Packet(Arc::from([0u8; 3].as_slice())))
+                .unwrap_err(),
+            SendError::Full
+        );
+        let incoming = tokio::time::timeout(Duration::from_secs(1), waiting)
+            .await
+            .expect("overflow must wake the lingering writer")
+            .unwrap();
+        assert!(matches!(incoming, Incoming::Overflow));
     }
 }
 #[cfg(test)]

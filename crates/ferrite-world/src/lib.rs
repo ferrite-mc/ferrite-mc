@@ -119,6 +119,68 @@ pub(crate) fn write_be_u64_slice(out: &mut Vec<u8>, words: &[u64]) {
     }
 }
 
+/// Counts one state of [`PalettedContainer::from_states_u16`], tracking the most recent entry so
+/// runs of one state cost a single increment.
+#[inline(always)]
+fn count_state(
+    counts: &mut Vec<(u16, u16)>,
+    last_state: &mut u16,
+    last_idx: &mut usize,
+    state: u16,
+    global_bits: u8,
+) -> Result<(), PaletteError> {
+    if state == *last_state {
+        counts[*last_idx].1 += 1;
+    } else if let Some(pos) = counts.iter().position(|&(s, _)| s == state) {
+        counts[pos].1 += 1;
+        *last_state = state;
+        *last_idx = pos;
+    } else {
+        if u64::from(state) >= (1u64 << global_bits) {
+            return Err(PaletteError::Value);
+        }
+        *last_state = state;
+        *last_idx = counts.len();
+        counts.push((state, 1));
+    }
+    Ok(())
+}
+
+/// Packs `states` through the palette-index lookup table, `PER` states per word, reusing the
+/// previous word when `PER` consecutive states repeat it.
+fn pack_lut_runs<const PER: usize>(
+    data: &mut [u64],
+    states: &[u16],
+    lut: &[(u32, u8); 64],
+    bits: usize,
+) {
+    debug_assert_eq!(PER, 64 / bits);
+    let index = |s: u16| u64::from(lut[(usize::from(s).wrapping_mul(0x9e37) >> 10) & 63].1);
+    let (chunks, tail) = states.as_chunks::<PER>();
+    let mut prev: Option<(&[u16; PER], u64)> = None;
+    for (dst, chunk) in data.iter_mut().zip(chunks) {
+        if let Some((prev_chunk, prev_word)) = prev
+            && prev_chunk == chunk
+        {
+            *dst = prev_word;
+            continue;
+        }
+        let mut w = 0u64;
+        for (lane, &s) in chunk.iter().enumerate() {
+            w |= index(s) << (lane * bits);
+        }
+        *dst = w;
+        prev = Some((chunk, w));
+    }
+    if !tail.is_empty() {
+        let mut w = 0u64;
+        for (lane, &s) in tail.iter().enumerate() {
+            w |= index(s) << (lane * bits);
+        }
+        data[chunks.len()] = w;
+    }
+}
+
 impl PalettedContainer {
     pub fn new(kind: PaletteKind, value: u32, global_bits: u8) -> Result<Self, PaletteError> {
         if global_bits <= kind.max_bits() || global_bits > 32 {
@@ -189,21 +251,32 @@ impl PalettedContainer {
         counts_u16.push((first, first_diff as u16));
         let mut last_state = first;
         let mut last_idx = 0usize;
-        for &state in &states[first_diff..] {
-            if state == last_state {
-                counts_u16[last_idx].1 += 1;
-            } else if let Some(pos) = counts_u16.iter().position(|&(s, _)| s == state) {
-                counts_u16[pos].1 += 1;
-                last_state = state;
-                last_idx = pos;
-            } else {
-                if u64::from(state) >= (1u64 << global_bits) {
-                    return Err(PaletteError::Value);
-                }
-                last_state = state;
-                last_idx = counts_u16.len();
-                counts_u16.push((state, 1));
+        let (blocks16, tail) = states[first_diff..].as_chunks::<16>();
+        for block in blocks16 {
+            // Terrain is dominated by long runs of one state, so a whole 16-state block equal to
+            // the running state is counted with one vector compare instead of 16 branches.
+            if block.iter().all(|&s| s == last_state) {
+                counts_u16[last_idx].1 += 16;
+                continue;
             }
+            for &state in block {
+                count_state(
+                    &mut counts_u16,
+                    &mut last_state,
+                    &mut last_idx,
+                    state,
+                    global_bits,
+                )?;
+            }
+        }
+        for &state in tail {
+            count_state(
+                &mut counts_u16,
+                &mut last_state,
+                &mut last_idx,
+                state,
+                global_bits,
+            )?;
         }
         counts_u16.sort_unstable_by_key(|&(s, _)| s);
 
@@ -251,14 +324,16 @@ impl PalettedContainer {
                     lut[h] = (u32::from(s), idx as u8);
                 }
             }
-            if lut_ok && bits == 4 {
-                for (dst, chunk16) in data.iter_mut().zip(states.as_chunks::<16>().0) {
-                    let mut w = 0u64;
-                    for (lane, &s) in chunk16.iter().enumerate() {
-                        let h = (usize::from(s).wrapping_mul(0x9e37) >> 10) & 63;
-                        w |= u64::from(lut[h].1) << (lane * 4);
-                    }
-                    *dst = w;
+            if lut_ok && (4..=8).contains(&bits) {
+                // A whole word's worth of states identical to the previous word's packs to the
+                // same word, which turns every run of one block (most of a terrain section) into
+                // a vector compare. `bits` fixes how many states share a word.
+                match bits {
+                    4 => pack_lut_runs::<16>(&mut data, states, &lut, 4),
+                    5 => pack_lut_runs::<12>(&mut data, states, &lut, 5),
+                    6 => pack_lut_runs::<10>(&mut data, states, &lut, 6),
+                    7 => pack_lut_runs::<9>(&mut data, states, &lut, 7),
+                    _ => pack_lut_runs::<8>(&mut data, states, &lut, 8),
                 }
             } else if lut_ok {
                 let mut word_idx = 0usize;
@@ -793,9 +868,12 @@ impl PalettedContainer {
     }
 }
 mod chunk_nbt;
+mod chunk_save;
 pub use chunk_nbt::{
-    ChunkNbtError, DATA_VERSION, chunk_from_nbt, chunk_from_nbt_bytes, chunk_to_nbt,
+    ChunkNbtError, DATA_VERSION, chunk_and_light_from_nbt_bytes, chunk_from_nbt,
+    chunk_from_nbt_bytes, chunk_to_nbt,
 };
+pub use chunk_save::chunk_to_nbt_bytes;
 
 #[cfg(test)]
 mod frequency_tests {
@@ -857,6 +935,87 @@ mod frequency_tests {
         }
     }
 
+    /// Differential test of the run-skipping fast paths in `from_states_u16` against a naive
+    /// reference packer: runs of every length and alignment (so blocks of 16 equal states start
+    /// and end at every offset), small and large palettes, and the maximum state id.
+    #[test]
+    fn from_states_u16_run_fast_paths_match_a_naive_packer() {
+        let mut rng = 0x2545_f491_4f6c_dd1du64;
+        let mut next = move || {
+            rng ^= rng << 13;
+            rng ^= rng >> 7;
+            rng ^= rng << 17;
+            rng
+        };
+        for pool in [2usize, 3, 9, 16, 17, 33, 40, 200] {
+            for max_run in [3u64, 17, 33, 700, 5000] {
+                for round in 0..4 {
+                    let ids: Vec<u16> = (0..pool)
+                        .map(|i| {
+                            if i == 0 && round == 3 {
+                                u16::MAX
+                            } else {
+                                (next() % 2000) as u16
+                            }
+                        })
+                        .collect();
+                    let mut states = Vec::with_capacity(4096);
+                    while states.len() < 4096 {
+                        let id = ids[(next() % pool as u64) as usize];
+                        let run = 1 + (next() % max_run) as usize;
+                        states.extend(std::iter::repeat_n(id, run.min(4096 - states.len())));
+                    }
+                    let fast = PalettedContainer::from_states_u16(PaletteKind::Blocks, &states, 16)
+                        .unwrap();
+                    let mut palette: Vec<u16> = states.clone();
+                    palette.sort_unstable();
+                    palette.dedup();
+                    let bits = if palette.len() == 1 {
+                        0
+                    } else {
+                        let b = ((usize::BITS - (palette.len() - 1).leading_zeros()) as u8)
+                            .max(PaletteKind::Blocks.min_bits());
+                        if b > PaletteKind::Blocks.max_bits() {
+                            16
+                        } else {
+                            b
+                        }
+                    };
+                    assert_eq!(fast.bits_per_entry(), bits, "pool {pool} run {max_run}");
+                    assert_eq!(
+                        fast.palette(),
+                        palette.iter().map(|&s| u32::from(s)).collect::<Vec<_>>()
+                    );
+                    let mut counts = BTreeMap::new();
+                    for &s in &states {
+                        *counts.entry(u32::from(s)).or_insert(0usize) += 1;
+                    }
+                    assert_eq!(fast.value_counts().collect::<BTreeMap<_, _>>(), counts);
+                    if bits != 0 {
+                        let per = 64 / usize::from(bits);
+                        let mut words = vec![0u64; 4096usize.div_ceil(per)];
+                        for (i, &s) in states.iter().enumerate() {
+                            let raw = if bits == 16 {
+                                u64::from(s)
+                            } else {
+                                palette.binary_search(&s).unwrap() as u64
+                            };
+                            words[i / per] |= raw << ((i % per) * usize::from(bits));
+                        }
+                        assert_eq!(
+                            fast.packed_data(),
+                            words.as_slice(),
+                            "pool {pool} run {max_run}"
+                        );
+                    }
+                    for (i, &s) in states.iter().enumerate() {
+                        assert_eq!(fast.get(i), Some(u32::from(s)));
+                    }
+                }
+            }
+        }
+    }
+
     // Regression: state id 65,535 was the hash table's empty marker, so a section
     // containing it could pack a collision bucket with the wrong palette index.
     #[test]
@@ -913,6 +1072,71 @@ mod frequency_tests {
         let error = PalettedContainer::from_values(PaletteKind::Biomes, &[0u32; 64], 64)
             .expect_err("64 global bits cannot be encoded");
         assert_eq!(error, PaletteError::InvalidBits);
+    }
+
+    /// Naive packing of `states` against their sorted distinct values.
+    fn naive_pack(states: &[u16], bits: usize) -> Vec<u64> {
+        let mut palette: Vec<u16> = states.to_vec();
+        palette.sort_unstable();
+        palette.dedup();
+        let per = 64 / bits;
+        let mut data = vec![0u64; states.len().div_ceil(per)];
+        for (i, s) in states.iter().enumerate() {
+            let idx = palette.binary_search(s).unwrap() as u64;
+            data[i / per] |= idx << ((i % per) * bits);
+        }
+        data
+    }
+
+    // Regression/differential: the run-skipping packer for 4 to 8 bit palettes writes the words of
+    // a naive per-state packing for run-heavy, striped and noisy sections (and every width, both
+    // with and without the hash table path).
+    #[test]
+    fn from_states_u16_packs_like_a_naive_loop_for_every_width() {
+        let mut rng = 0x1234_5678u32;
+        let mut next = move || {
+            rng = rng.wrapping_mul(1664525).wrapping_add(1013904223);
+            rng >> 8
+        };
+        let mut seen = [false; 9];
+        for distinct in [2u32, 9, 16, 17, 24, 32, 33, 60, 129, 200] {
+            for pattern in 0..5 {
+                let mut states = [0u16; 4096];
+                // Distinct values spread over the id range so the hash table sees real ids.
+                let ids: Vec<u16> = (0..distinct).map(|i| (i * 37 + 3) as u16 % 20000).collect();
+                let mut cur = ids[0];
+                for (i, s) in states.iter_mut().enumerate() {
+                    *s = match pattern {
+                        0 => ids[(i / 700) % ids.len()],
+                        1 => ids[(i / 16) % ids.len()],
+                        2 => ids[(i / 5) % ids.len()],
+                        3 => ids[next() as usize % ids.len()],
+                        _ => {
+                            if next() % 40 == 0 {
+                                cur = ids[next() as usize % ids.len()];
+                            }
+                            cur
+                        }
+                    };
+                }
+                let fast =
+                    PalettedContainer::from_states_u16(PaletteKind::Blocks, &states, 15).unwrap();
+                let bits = usize::from(fast.bits_per_entry());
+                if bits == 0 {
+                    continue;
+                }
+                seen[bits] = true;
+                assert_eq!(
+                    fast.packed_data(),
+                    &naive_pack(&states, bits)[..],
+                    "distinct {distinct} pattern {pattern} bits {bits}"
+                );
+                for (i, &s) in states.iter().enumerate().step_by(97) {
+                    assert_eq!(fast.get(i), Some(u32::from(s)));
+                }
+            }
+        }
+        assert!(seen[4..=8].iter().all(|&b| b), "widths seen: {seen:?}");
     }
 
     #[test]

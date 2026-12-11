@@ -4,7 +4,7 @@
 use crate::mob::{self, MobKind};
 use crate::rng::Rng;
 use crate::store::{EntityData, EntityRecord, EntityStore, Flags};
-use crate::{allocate_id, random_uuid};
+use crate::{EntityKey, allocate_id, random_uuid};
 use ferrite_math::{AABB, Vec3};
 use std::sync::OnceLock;
 
@@ -36,6 +36,22 @@ pub fn new_lightning(pos: Vec3) -> EntityRecord {
     }
 }
 
+/// `LightningBolt.thunderHit`: 5 `lightning_bolt` damage, recorded so loot tables can see the
+/// source (the turtle's bowl needs `#minecraft:is_lightning`).
+fn strike_hurt(store: &mut EntityStore, key: EntityKey) {
+    if mob::hurt(store, key, STRIKE_DAMAGE, None).is_some() {
+        mob::record_damage(
+            store,
+            key,
+            mob::LastDamage {
+                damage_type: "minecraft:lightning_bolt",
+                attacker: None,
+                direct: Some("lightning_bolt"),
+            },
+        );
+    }
+}
+
 /// Spawns a `minecraft:lightning_bolt` entity at `pos` and applies vanilla `Entity.thunderHit`
 /// conversions and 5.0 damage + fire to nearby mobs. Returns names of struck mob types.
 pub fn strike(store: &mut EntityStore, pos: Vec3, rng: &mut Rng) -> Vec<&'static str> {
@@ -62,7 +78,7 @@ pub fn strike(store: &mut EntityStore, pos: Vec3, rng: &mut Rng) -> Vec<&'static
         match kind {
             MobKind::Creeper => {
                 crate::creeper::thunder_hit(store, key);
-                mob::hurt(store, key, STRIKE_DAMAGE, None);
+                strike_hurt(store, key);
             }
             MobKind::Mooshroom => {
                 if let Some(state) = mob::state_mut(store, key) {
@@ -71,7 +87,7 @@ pub fn strike(store: &mut EntityStore, pos: Vec3, rng: &mut Rng) -> Vec<&'static
                 if let Some(data) = store.data_mut(key) {
                     mob::sync_state_metadata(data);
                 }
-                mob::hurt(store, key, STRIKE_DAMAGE, None);
+                strike_hurt(store, key);
             }
             MobKind::Pig => {
                 if let Some(at) = store.pos(key) {
@@ -90,7 +106,7 @@ pub fn strike(store: &mut EntityStore, pos: Vec3, rng: &mut Rng) -> Vec<&'static
                 }
             }
             _ => {
-                mob::hurt(store, key, STRIKE_DAMAGE, None);
+                strike_hurt(store, key);
                 if !kind.is_fire_immune() {
                     mob::ignite(store, key, 160);
                 }
@@ -129,6 +145,20 @@ pub fn tick_lightning(store: &mut EntityStore) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Vanilla `LightningBolt.thunderHit` hurts with the `lightning_bolt` damage type, which
+    /// `entities/turtle` needs (`#minecraft:is_lightning`) for its bowl.
+    #[test]
+    fn a_struck_mob_records_lightning_as_its_damage_source() {
+        let mut store = EntityStore::default();
+        let mut rng = Rng::new(3);
+        let at = Vec3::new(0.5, 64.0, 0.5);
+        let turtle = store.insert(mob::new_mob(MobKind::Turtle, at, &mut rng));
+        strike(&mut store, at, &mut rng);
+        let damage = mob::state(&store, turtle).unwrap().last_damage.unwrap();
+        assert_eq!(damage.damage_type, "minecraft:lightning_bolt");
+        assert_eq!(damage.attacker, None);
+    }
 
     #[test]
     fn lightning_bolt_converts_pig_villager_creeper_and_expires() {

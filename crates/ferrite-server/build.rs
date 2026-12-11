@@ -1,4 +1,4 @@
 fn main() {
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "linux"))]
     tauri_build::build();
 }

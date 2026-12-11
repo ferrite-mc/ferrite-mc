@@ -18,7 +18,7 @@ use ferrite_protocol::{
 };
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
-    net::{TcpListener, TcpStream},
+    net::TcpStream,
 };
 /// Bytes read from the server by every bot in this process (for throughput).
 static BYTES_RX: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -368,7 +368,7 @@ async fn run_world(path: Option<std::path::PathBuf>, n: usize) {
     } else {
         ferrite_server::game::World::start()
     };
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let listener = ferrite_net::bind_listener("127.0.0.1:0").unwrap();
     let addr = listener.local_addr().unwrap();
     // The server's own view distance sets the chunk radius it streams. Client information is
     // recorded per player but does not widen the server radius, so a benchmark that only sets

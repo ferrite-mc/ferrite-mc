@@ -355,10 +355,8 @@ pub enum Breath {
 }
 
 fn water_at(blocks: &impl BlockGetter, x: i32, y: i32, z: i32) -> bool {
-    blocks
-        .block_state(x, y, z)
-        .and_then(ferrite_data::blocks::state)
-        .is_some_and(|(name, _)| name == "minecraft:water")
+    // By fluid, not block name: kelp and seagrass are water too.
+    crate::turtle::is_water_block(blocks, [x, y, z])
 }
 
 /// One tick of `Entity` air handling, `Dolphin.aiStep` moisture and the two priority-0 goals.

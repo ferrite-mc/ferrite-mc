@@ -221,9 +221,44 @@ struct GenSurfaceEnv<'a> {
     min_quart_y: i32,
     max_quart_y: i32,
     veins: crate::ore_vein::VeinGrids,
+    /// Per vein: the `y` gate of its density function (`None` = not built yet,
+    /// `Some(None)` = the tree has no `y`-only top level range).
+    vein_gates: Vec<Option<Option<crate::ore_vein::VeinFast<'a>>>>,
 }
 
-impl GenSurfaceEnv<'_> {
+impl<'a> GenSurfaceEnv<'a> {
+    /// The shortcuts of vein `vein`'s density function, built on first use.
+    fn vein_gate(&mut self, vein: usize) -> Option<&crate::ore_vein::VeinFast<'a>> {
+        if self.vein_gates.len() <= vein {
+            self.vein_gates.resize_with(vein + 1, || None);
+        }
+        if self.vein_gates[vein].is_none() {
+            let generator = self.generator;
+            let gate = generator
+                .settings
+                .ore_veins
+                .get(vein)
+                .and_then(|functions| {
+                    let min_y = generator.settings.min_y;
+                    let mut ctx = crate::ore_vein::VeinContext {
+                        noises: &generator.noises,
+                        cache: &mut *self.cache,
+                        base_x: self.base_x,
+                        base_z: self.base_z,
+                        min_y,
+                    };
+                    crate::ore_vein::VeinFast::build(
+                        &functions.density,
+                        &mut ctx,
+                        min_y,
+                        min_y + generator.settings.height - 1,
+                    )
+                });
+            self.vein_gates[vein] = Some(gate);
+        }
+        self.vein_gates[vein].as_ref().and_then(Option::as_ref)
+    }
+
     fn vein_value(
         &mut self,
         vein: usize,
@@ -372,7 +407,29 @@ impl crate::material::SurfaceEnv for GenSurfaceEnv<'_> {
     }
 
     fn vein_density(&mut self, vein: usize, x: i32, y: i32, z: i32) -> f32 {
+        if self.vein_gate(vein).is_some() {
+            let generator = self.generator;
+            let mut ctx = crate::ore_vein::VeinContext {
+                noises: &generator.noises,
+                cache: &mut *self.cache,
+                base_x: self.base_x,
+                base_z: self.base_z,
+                min_y: generator.settings.min_y,
+            };
+            let gate = self.vein_gates[vein].as_ref().and_then(Option::as_ref);
+            if let Some(value) = gate.and_then(|g| g.quick(&mut self.veins, &mut ctx, x, y, z)) {
+                return value;
+            }
+        }
         self.vein_value(vein, x, y, z, |v| &v.density)
+    }
+
+    fn vein_may_apply(&mut self, vein: usize, y: i32) -> bool {
+        // `OreVeinRule` only places blocks where the density is positive.
+        !self
+            .vein_gate(vein)
+            .and_then(|gate| gate.y.constant_at(y))
+            .is_some_and(|value| value <= 0.0)
     }
 
     fn vein_richness(&mut self, vein: usize, x: i32, y: i32, z: i32) -> f32 {
@@ -932,6 +989,7 @@ impl NoiseChunkGenerator {
 
         // Pre-warm all 2D `Cached` nodes in post-order across the `5x5` cell corners via batched
         // SIMD noise evaluation so subsequent vertical Y loops hit `slots_2d` with zero misses.
+        let prewarm_timer = crate::stage::enter(crate::stage::Stage::Prewarm2d);
         if cells_x * cells_z <= 32 {
             let mut wx_arr = [0i32; 32];
             let mut wz_arr = [0i32; 32];
@@ -951,6 +1009,8 @@ impl NoiseChunkGenerator {
                 eval_cache,
             );
         }
+        drop(prewarm_timer);
+        let corners_timer = crate::stage::enter(crate::stage::Stage::Corners);
 
         // Sample density at cell corners (column-major so 2D caches stay hot across all Y).
         thread_local! {
@@ -1172,6 +1232,8 @@ impl NoiseChunkGenerator {
             }
         }
 
+        drop(corners_timer);
+        let _cell_fill_timer = crate::stage::enter(crate::stage::Stage::CellFill);
         let pal = self.settings.palette;
         let sea_level = self.settings.sea_level;
         let dim = self.settings.dimension;
@@ -1607,6 +1669,7 @@ impl NoiseChunkGenerator {
         let top_gen_y = min_y + gen_height - 1;
         // The aquifer keeps the terrain cache borrowed until the carvers are done.
         let mut surface_cache = take_eval_cache(self.cache_count);
+        let biomes_timer = crate::stage::enter(crate::stage::Stage::Biomes);
         // Populate 4x4x4 biome cells (fast 2D path when climate does not depend on Y) and
         // capture 4x4 surface biome ids for biome-aware surface material placement.
         let sections = (chunk_height as usize) / 16;
@@ -1767,6 +1830,7 @@ impl NoiseChunkGenerator {
         GEN_BIOMES.with(|cell| {
             *cell.borrow_mut() = section_biomes;
         });
+        drop(biomes_timer);
 
         // Biome-aware top-down surface pass starting from each column's highest solid block.
         let sb = &self.settings.surface_biomes;
@@ -1908,8 +1972,10 @@ impl NoiseChunkGenerator {
             min_quart_y,
             max_quart_y,
             veins: Default::default(),
+            vein_gates: Vec::new(),
         };
         let material = self.settings.material.as_deref();
+        let surface_timer = crate::stage::enter(crate::stage::Stage::SurfaceRules);
         let surface_heights = material.map(|material| {
             material.build_surface(
                 &mut surface_env,
@@ -1925,6 +1991,8 @@ impl NoiseChunkGenerator {
             )
         });
 
+        drop(surface_timer);
+        let _carver_timer = crate::stage::enter(crate::stage::Stage::Carvers);
         // Carvers cut caves, rooms and ravines into the finished terrain; the aquifer (or the
         // dimension's global fluid) decides what fills each carved block.
         if carve && !self.settings.carvers.is_empty() {

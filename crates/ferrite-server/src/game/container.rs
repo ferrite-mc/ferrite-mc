@@ -854,7 +854,8 @@ impl Player {
         }
         emit(self, out);
         if xp > 0.0 {
-            self.add_experience(xp);
+            let points = whole_points(xp, &mut self.rng);
+            self.add_experience(points);
         }
         if levels > 0 {
             self.spend_levels(levels);
@@ -2514,9 +2515,37 @@ fn holds_potion(stack: &ItemStack) -> bool {
     )
 }
 
+/// `AbstractFurnaceBlockEntity.createExperience`: the whole points of `xp`, plus one more with
+/// the fraction as its chance, so 0.7 per iron ingot is not rounded away.
+fn whole_points(xp: f32, rng: &mut ferrite_entity::Rng) -> f32 {
+    let whole = xp.floor();
+    let fraction = xp - whole;
+    if fraction > 0.0 && rng.next_f32() < fraction {
+        whole + 1.0
+    } else {
+        whole
+    }
+}
+
 #[cfg(test)]
 mod click_name_tests {
     use super::*;
+
+    #[test]
+    fn a_fractional_smelting_reward_rounds_up_with_its_fraction_as_the_chance() {
+        // Regression: the fraction was always dropped, so a lone iron ingot (0.7) gave nothing.
+        let mut rng = ferrite_entity::Rng::new(12);
+        let total: f32 = (0..2000).map(|_| whole_points(0.7, &mut rng)).sum();
+        assert!((1300.0..1500.0).contains(&total), "{total}");
+        assert_eq!(whole_points(2.0, &mut rng), 2.0);
+        let five_six: Vec<f32> = (0..200).map(|_| whole_points(5.6, &mut rng)).collect();
+        assert!(
+            five_six
+                .iter()
+                .all(|points| *points == 5.0 || *points == 6.0)
+        );
+        assert!(five_six.contains(&5.0) && five_six.contains(&6.0));
+    }
 
     #[test]
     fn clicks_map_to_bukkit_names() {

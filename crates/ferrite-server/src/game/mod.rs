@@ -178,9 +178,9 @@ mod tests {
                     |_| {},
                 )
             }),
-            transient_entities: Some(Arc::new(Mutex::new(HashMap::new()))),
+            transient_entities: Some(Arc::default()),
             persistent_entities: false,
-            tracking: Arc::new(Mutex::new(HashMap::new())),
+            tracking: Arc::default(),
         };
         let mut holds = HashMap::new();
         let (signals, _) = mpsc::unbounded_channel();
@@ -236,9 +236,9 @@ mod tests {
             .into_iter()
             .collect(),
             scheduler_factory: Arc::new(move |_, _| make()),
-            transient_entities: Some(Arc::new(Mutex::new(HashMap::new()))),
+            transient_entities: Some(Arc::default()),
             persistent_entities: false,
-            tracking: Arc::new(Mutex::new(HashMap::new())),
+            tracking: Arc::default(),
         };
         (worlds, runtime)
     }
@@ -473,7 +473,7 @@ mod tests {
             scheduler_factory: Arc::new(|_, _| unreachable!("no world is created here")),
             transient_entities: None,
             persistent_entities: false,
-            tracking: Arc::new(Mutex::new(HashMap::new())),
+            tracking: Arc::default(),
         };
         let (west, east) = (ChunkPos(0, 0), ChunkPos(200, 0));
         let mut holds = HashMap::new();
@@ -620,7 +620,7 @@ mod tests {
         region.entities.insert(mob);
         let cache = Arc::new(Mutex::new(HashMap::new()));
         let transient = Some(Arc::clone(&cache));
-        let tracking = Arc::new(Mutex::new(HashMap::new()));
+        let tracking = Arc::default();
         let (signals, mut received) = mpsc::unbounded_channel();
         release_chunk_entities(
             &mut region,
@@ -658,9 +658,9 @@ mod tests {
         let worlds = Worlds {
             schedulers: [(world, make())].into_iter().collect(),
             scheduler_factory: Arc::new(move |_, _| make()),
-            transient_entities: Some(Arc::new(Mutex::new(HashMap::new()))),
+            transient_entities: Some(Arc::default()),
             persistent_entities: true,
-            tracking: Arc::new(Mutex::new(HashMap::new())),
+            tracking: Arc::default(),
         };
         (worlds, world, tempfile::tempdir().unwrap())
     }
@@ -1347,6 +1347,7 @@ mod gravity;
 mod hopper;
 mod mob_spawner;
 mod neighbors;
+mod observers;
 pub mod piston;
 mod raid;
 mod random_tick;
@@ -1897,6 +1898,66 @@ impl Default for WorldSettings {
         }
     }
 }
+/// Feedback a console or RCON command produced (vanilla `CommandSourceStack.sendSuccess` /
+/// `sendFailure` as seen by an RCON client), collected while the command runs. A command that
+/// finishes on a region thread (`/setblock`, `/fill`) registers itself with [`Self::begin`] so
+/// the caller can wait for its message.
+#[derive(Default)]
+pub struct ConsoleCapture {
+    lines: Mutex<Vec<String>>,
+    pending: AtomicU32,
+}
+impl ConsoleCapture {
+    /// Records one feedback line with its formatting codes removed (RCON output is plain text).
+    pub fn push(&self, text: &str) {
+        let plain = strip_formatting(text);
+        self.lines
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push(plain);
+    }
+    fn begin(&self) {
+        self.pending.fetch_add(1, Ordering::AcqRel);
+    }
+    fn finish(&self) {
+        self.pending.fetch_sub(1, Ordering::AcqRel);
+    }
+    fn settled(&self) -> bool {
+        self.pending.load(Ordering::Acquire) == 0
+    }
+    fn take(&self) -> Vec<String> {
+        std::mem::take(&mut *self.lines.lock().unwrap_or_else(|e| e.into_inner()))
+    }
+}
+/// Removes `§x` legacy formatting codes.
+pub fn strip_formatting(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut chars = text.chars();
+    while let Some(c) = chars.next() {
+        if c == '\u{a7}' {
+            chars.next();
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+/// Captures waiting for the game loop to pick up their command.
+#[derive(Default)]
+struct CaptureSlots(Mutex<Vec<(String, Arc<ConsoleCapture>)>>);
+impl CaptureSlots {
+    fn put(&self, command: String, capture: Arc<ConsoleCapture>) {
+        self.0
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push((command, capture));
+    }
+    fn take_for(&self, command: &str) -> Option<Arc<ConsoleCapture>> {
+        let mut slots = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        let at = slots.iter().position(|(queued, _)| queued == command)?;
+        Some(slots.remove(at).1)
+    }
+}
 pub struct World {
     pub sender: mpsc::UnboundedSender<GameMessage>,
     /// The world loop's region signal channel (tests inject entities through it).
@@ -1911,6 +1972,7 @@ pub struct World {
     stop: tokio::sync::watch::Receiver<bool>,
     game_rules: Arc<Mutex<ferrite_command::gamerule::GameRules>>,
     batch_chunk_holders: Arc<AtomicBool>,
+    console_capture: Arc<CaptureSlots>,
 }
 impl World {
     pub fn start() -> Self {
@@ -1955,6 +2017,7 @@ impl World {
         ));
         let game_rules = Arc::new(Mutex::new(rules));
         let batch_chunk_holders = Arc::new(AtomicBool::new(true));
+        let console_capture = Arc::new(CaptureSlots::default());
         let metrics = LoopMetrics {
             game_rules: Arc::clone(&game_rules),
             random_tick_speed: Arc::clone(&random_tick_speed),
@@ -1962,6 +2025,7 @@ impl World {
             profiler: Arc::clone(&profiler),
             stop: stop_tx,
             batch_chunk_holders: Arc::clone(&batch_chunk_holders),
+            console_capture: Arc::clone(&console_capture),
         };
         let task = tokio::spawn(run(
             Channels {
@@ -1989,6 +2053,7 @@ impl World {
             stop,
             game_rules,
             batch_chunk_holders,
+            console_capture,
         }
     }
     /// Controls whether player chunk-stream and `/forceload` holder updates batch into one
@@ -2044,6 +2109,39 @@ impl World {
         done.await
             .map_err(|_| anyhow::anyhow!("console response lost"))?
             .map_err(anyhow::Error::msg)
+    }
+    /// Runs `command` as the server console and returns its feedback as plain text, one line
+    /// per message (what an RCON client receives), and whether it asked the server to stop. `Err`
+    /// carries the failure message.
+    pub async fn console_command_output(&self, command: String) -> Result<(bool, String), String> {
+        let capture = Arc::new(ConsoleCapture::default());
+        self.console_capture
+            .put(command.clone(), Arc::clone(&capture));
+        let (complete, done) = oneshot::channel();
+        if self
+            .sender
+            .send(GameMessage::Console {
+                command: command.clone(),
+                complete,
+            })
+            .is_err()
+        {
+            self.console_capture.take_for(&command);
+            return Err("game loop stopped".to_owned());
+        }
+        let Ok(result) = done.await else {
+            return Err("console response lost".to_owned());
+        };
+        // Region-side effects (`/setblock`, `/fill`) report once the region ran them.
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(2);
+        while !capture.settled() && tokio::time::Instant::now() < deadline {
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        let text = capture.take().join("\n");
+        match result {
+            Ok(stop) => Ok((stop, text)),
+            Err(error) => Err(strip_formatting(&error)),
+        }
     }
     pub async fn create_runtime_world(
         &self,
@@ -2549,6 +2647,7 @@ struct LoopMetrics {
     /// Set once `/stop` or an explicit shutdown is requested.
     stop: tokio::sync::watch::Sender<bool>,
     batch_chunk_holders: Arc<AtomicBool>,
+    console_capture: Arc<CaptureSlots>,
 }
 /// Both ends of the world loop's event and region signal channels.
 struct Channels {
@@ -2688,7 +2787,7 @@ async fn run(
         signal_tx,
         mut signals,
     } = channels;
-    let tracking: region::Tracking = Arc::new(Mutex::new(HashMap::new()));
+    let tracking: region::Tracking = Arc::default();
     let positions = Arc::new(Mutex::new(HashMap::new()));
 
     let LoopMetrics {
@@ -2698,6 +2797,7 @@ async fn run(
         profiler,
         stop: stop_tx,
         batch_chunk_holders,
+        console_capture,
     } = metrics;
     let command_entities: Arc<Mutex<entity_index::EntityIndex>> = Default::default();
     // The command tree and state exist before the tick context: command blocks run through
@@ -2722,7 +2822,13 @@ async fn run(
     commands::load_lang(&registry_dir);
     commands_more::load_version(&registry_dir);
     commands_more::load_dialogs(&registry_dir.join("../data"));
-    let world_path = source.as_ref().and_then(|source| source.path());
+    // A `.fworld` blob holds chunks only; entities, world time/weather and difficulty live in a
+    // sidecar folder next to it (`world.fworld` -> `world/`), or restarts would lose them.
+    let fworld_sidecar = source.as_ref().and_then(|source| source.fworld_sidecar());
+    let world_path = source
+        .as_ref()
+        .and_then(|source| source.path())
+        .or(fworld_sidecar.as_deref());
     let entity_world = world_path.map(std::path::Path::to_path_buf);
     let mut runtime_world_catalog = RuntimeWorldCatalog::default();
     let disabled_packs = world_path.map(functions::read_disabled).unwrap_or_default();
@@ -2851,7 +2957,7 @@ async fn run(
     let mut worlds = Worlds {
         schedulers,
         scheduler_factory,
-        transient_entities: Some(Arc::new(Mutex::new(HashMap::new()))),
+        transient_entities: Some(Arc::default()),
         persistent_entities: entity_world.is_some(),
         tracking: tracking.clone(),
     };
@@ -3233,7 +3339,7 @@ async fn run(
                     let (arrived_pos, arrived_yaw, arrived_pitch) = (player.pos, player.yaw, player.pitch);
                     let online_before = online.get(&id).map(|p| (p.dimension, p.pos));
                     worlds.add_chunk_world(world,chunk);worlds.schedule_at_world_chunk(world,chunk,move |r|{r.players.insert(id,*player);});
-                    if let Some((tracked_world, _, _)) = tracking.lock().unwrap_or_else(|e| e.into_inner()).get_mut(&id) { *tracked_world = world; }
+                    tracking.lock().unwrap_or_else(|e| e.into_inner()).set_world(id, world);
                     if let Some(online)=online.get_mut(&id){
                         online.dimension=dimension;
                         online_spatial_rev = online_spatial_rev.wrapping_add(1);
@@ -3271,7 +3377,7 @@ async fn run(
                     worlds.schedule_global(move |g| g.set_world(id, dimension, world));
                   },
                   Signal::Leave{world,uuid,chunk,held}=>{
-                    tracking.lock().unwrap_or_else(|e| e.into_inner()).remove(&uuid);
+                    tracking.lock().unwrap_or_else(|e| e.into_inner()).remove(uuid);
                     positions.lock().unwrap_or_else(|e| e.into_inner()).remove(&uuid);
                     {
                         let mut game = command_state.lock().unwrap_or_else(|e| e.into_inner());
@@ -3805,7 +3911,7 @@ async fn run(
                       let runtime_dimension = online.get(&uuid).map_or(Dimension::Overworld, |p| p.dimension);
                       let runtime_world = player_worlds.get(&uuid).copied().unwrap_or(WorldId::Vanilla(runtime_dimension));
                       let mut runtime = CommandRuntime {
-                          reply: Reply { outbound: Some(outbound) },
+                          reply: Reply { outbound: Some(outbound), capture: None },
                           source_uuid: Some(uuid),
                           source_name,
                           origin,
@@ -4045,6 +4151,8 @@ async fn run(
                       let _ = complete.send(result);
                   },
                   GameMessage::Console{command,complete}=>{
+                      let capture = console_capture.take_for(&command);
+                      let say = |text: &str| { tracing::info!("{text}"); if let Some(capture) = &capture { capture.push(text); } };
                       let (actions, mut received) = mpsc::unbounded_channel();
                       let command_source = commands::Source { permission: 4, origin: [0.0; 3], yaw: 0.0, pitch: 0.0, uuid: None, name: None, anchor: ferrite_command::EntityAnchor::Feet, dimension: Dimension::Overworld, world: source.clone(), admin: admin.clone(), state: command_state.clone(), actions, tree: Some(Arc::clone(&command_tree)), function_depth: 0 };
                       if entity_index::reads_entity_slots(&command) { let entities = command_state.lock().unwrap_or_else(|e| e.into_inner()).entities.clone(); entity_index::publish_player_slots(&entities, mailboxes.iter().map(|(player, entry)| (*player, &entry.1)), entity_index::PLAYER_SLOT_WAIT); }
@@ -4083,7 +4191,7 @@ async fn run(
                       command_state.lock().unwrap_or_else(|e| e.into_inner()).entities.lock().unwrap_or_else(|e| e.into_inner()).clear_player_slots();
                       let mut stop = false;
                       let mut runtime = CommandRuntime {
-                          reply: Reply { outbound: None },
+                          reply: Reply { outbound: None, capture: capture.as_ref() },
                           source_uuid: None,
                           source_name: "Server".to_owned(),
                           origin: [0.0; 3],
@@ -4119,11 +4227,11 @@ async fn run(
                           | commands::Action::Weather { .. }) => {
                               broadcast_world_state_action(&action, &command_state, runtime.online);
                           }
-                          commands::Action::Feedback(feedback) => tracing::info!("{}", feedback.text),
+                          commands::Action::Feedback(feedback) => say(&feedback.text),
                           commands::Action::Broadcast(feedback) => { let text = feedback.text; worlds.schedule_global(move |g| g.broadcast_text(&text)); },
                           commands::Action::GameRule(name, value) => match apply_game_rule(&game_rules, source.as_ref(), &command_speed, &name, value.as_deref()) {
                               Ok(message) => {
-                                  tracing::info!("{message}");
+                                  say(&message);
                                   if value.is_some() {
                                       let canon = ferrite_command::gamerule::canonical_name(&name);
                                       if let Some(val) = game_rules.lock().ok().and_then(|r| r.get(&canon)) {
@@ -4131,17 +4239,17 @@ async fn run(
                                       }
                                   }
                               }
-                              Err(error) => tracing::warn!("{error}"),
+                              Err(error) => { tracing::warn!("{error}"); if let Some(capture) = &capture { capture.push(&error); } }
                           },
                           commands::Action::Stop => stop = true,
-                          commands::Action::Tps => for line in profiler.tps_lines_plain() { tracing::info!("{line}"); },
-                          commands::Action::Mspt => for line in profiler.mspt_lines_plain() { tracing::info!("{line}"); },
+                          commands::Action::Tps => for line in profiler.tps_lines_plain() { say(&line); },
+                          commands::Action::Mspt => for line in profiler.mspt_lines_plain() { say(&line); },
                           commands::Action::Pregen { radius, start, count, dimension } => {
                               let msg = match (start, count) {
                                   (Some((x, z)), Some(total)) => spawn_pregen_area(Arc::clone(&dimensions), x, z, total, dimension),
                                   _ => spawn_pregen_job(Arc::clone(&dimensions), radius, dimension),
                               };
-                              tracing::info!("{msg}");
+                              say(&msg);
                           },
                           commands::Action::ProfileStart => if let Err(error) = profiler.start_profile() { tracing::warn!(%error, "profile start failed"); } else { tracing::info!("profiling started; run profile stop to dump the slowest systems"); },
                           commands::Action::ProfileStop => match profiler.stop_profile() {
@@ -4187,7 +4295,42 @@ async fn run(
                                   });
                               }
                           },
-                          commands::Action::GameMode { .. } | commands::Action::PlayerFeedback { .. } => tracing::warn!("command requires a player"),
+                          commands::Action::GameMode { mode, targets } => {
+                              // Console commands change the shared player state inside the command
+                              // handler, but the client only learns about it from SetMode / GameEvent.
+                              // Dropping the action here left the server and the client disagreeing.
+                              let mode_name = match mode {
+                                  1 => "CREATIVE",
+                                  2 => "ADVENTURE",
+                                  3 => "SPECTATOR",
+                                  _ => "SURVIVAL",
+                              };
+                              for target in targets {
+                                  {
+                                      let more = &mut command_state.lock().unwrap_or_else(|e| e.into_inner()).more;
+                                      let changed = if mode == 3 {
+                                          more.spectators.insert(target)
+                                      } else {
+                                          more.spectators.remove(&target)
+                                      };
+                                      if changed {
+                                          more.waypoints_rev = more.waypoints_rev.wrapping_add(1);
+                                      }
+                                  }
+                                  if let Some(provider) = &settings.state_provider {
+                                      provider.update_player_game_mode(target, mode_name);
+                                  }
+                                  if let Some((_, target_mailbox, _)) = mailboxes.get(&target) {
+                                      target_mailbox.lock().unwrap_or_else(|e| e.into_inner()).push_back(Command::SetMode(mode));
+                                  }
+                                  worlds.schedule_global(move |g| g.set_mode(target, mode));
+                              }
+                          }
+                          commands::Action::PlayerFeedback { uuid: target, feedback } => {
+                              if let Some((_, _, target_outbound)) = mailboxes.get(&target) {
+                                  emit(target_outbound, &SystemChat { content: feedback.to_plain_text(), overlay: false });
+                              }
+                          }
                           commands::Action::Clear { targets, item, max_count } => { for target in targets { if let Some((_, target_mailbox, _)) = mailboxes.get(&target) { let target_name = names.get(&target).cloned().unwrap_or_default(); target_mailbox.lock().unwrap_or_else(|e| e.into_inner()).push_back(Command::Clear { target, target_name, item, max_count, feedback: None }); } } },
                           commands::Action::Give { targets, item, count, item_name, components } => { for target in targets { if let Some((_, target_mailbox, _)) = mailboxes.get(&target) { let target_name = names.get(&target).cloned().unwrap_or_default(); target_mailbox.lock().unwrap_or_else(|e| e.into_inner()).push_back(Command::Give { target, target_name, item, count, item_name: item_name.clone(), components: components.clone(), feedback: None }); } } },
                           commands::Action::Experience { operation, targets, amount, unit } => { for target in targets { if let Some((_, target_mailbox, _)) = mailboxes.get(&target) { let target_name = names.get(&target).cloned().unwrap_or_default(); target_mailbox.lock().unwrap_or_else(|e| e.into_inner()).push_back(Command::Experience { target, target_name, operation, amount, unit, feedback: None }); } } },
@@ -4204,7 +4347,7 @@ async fn run(
                               if worlds.owner(runtime.dimension, chunk).is_some() {
                                   let hard = command_state.lock().unwrap_or_else(|e| e.into_inner()).difficulty == 3;
                                   worlds.schedule_at_chunk(runtime.dimension, chunk, move |region| { region.summon_with_difficulty(kind, pos, no_ai, hard); });
-                                  tracing::info!("Summoned new {} at {pos:?}", kind.display_name());
+                                  say(&format!("Summoned new {}", kind.display_name()));
                               } else {
                                   tracing::warn!("summon target chunk is not loaded");
                               }
@@ -4213,7 +4356,7 @@ async fn run(
                               let label = summon_display_name(&entity);
                               let hard = command_state.lock().unwrap_or_else(|e| e.into_inner()).difficulty == 3;
                               if summon_entity_in_difficulty(&worlds, WorldId::Vanilla(dimension), entity, pos, nbt, None, hard) {
-                                  tracing::info!("Summoned new {label} at {pos:?}");
+                                  say(&format!("Summoned new {label}"));
                               } else {
                                   tracing::warn!("summon target chunk is not loaded");
                               }
@@ -5898,6 +6041,8 @@ fn hand_off(
 /// Where command feedback goes: a player's chat, or the console log.
 struct Reply<'a> {
     outbound: Option<&'a OutboundSender>,
+    /// The console/RCON feedback sink: the text is logged and handed back to the caller.
+    capture: Option<&'a Arc<ConsoleCapture>>,
 }
 
 impl Reply<'_> {
@@ -5908,7 +6053,12 @@ impl Reply<'_> {
     fn text(&self, text: &str) {
         match self.outbound {
             Some(outbound) => chat(outbound, text),
-            None => tracing::info!("{text}"),
+            None => {
+                tracing::info!("{text}");
+                if let Some(capture) = self.capture {
+                    capture.push(text);
+                }
+            }
         }
     }
 }
@@ -6628,13 +6778,42 @@ impl CommandRuntime<'_> {
                         // each one stands in, after the blocks are written.
                         let spawns = commands_world::template_spawns(&command, &origin);
                         let strict = command.is_strict();
+                        // The player path wakes fluids through `change_block`'s signal and
+                        // queues neighbour updates; the console does the same from the region.
+                        let signals = self.signals.clone();
+                        let dimension = self.dimension;
+                        let capture = self.reply.capture.cloned();
+                        if let Some(capture) = &capture {
+                            capture.begin();
+                        }
                         self.worlds
                             .schedule_at_world_chunk(self.world_id, chunk, move |region| {
-                                if let Ok(outcome) = commands_world::apply_world_result(
+                                let message = match commands_world::apply_world_result(
                                     &command, &origin, &*source, &tracking,
-                                ) && !strict
-                                {
-                                    region.queue_command_updates(&outcome.changes);
+                                ) {
+                                    Ok(outcome) => {
+                                        for change in &outcome.changes {
+                                            let at = ferrite_protocol::types::BlockPos::unpack(
+                                                change.location,
+                                            );
+                                            let _ = signals.send(Signal::FluidChange {
+                                                dimension,
+                                                x: at.x,
+                                                y: at.y,
+                                                z: at.z,
+                                            });
+                                        }
+                                        if !strict {
+                                            region.queue_command_updates(&outcome.changes);
+                                        }
+                                        outcome.message
+                                    }
+                                    Err(message) => message,
+                                };
+                                tracing::info!("{message}");
+                                if let Some(capture) = &capture {
+                                    capture.push(&message);
+                                    capture.finish();
                                 }
                             });
                         for (at, record) in spawns {
@@ -6651,15 +6830,16 @@ impl CommandRuntime<'_> {
                             }
                         }
                     }
-                } else if let Some(source) = self.source
-                    && let Err(error) = commands_world::execute_with_limit(
+                } else if let Some(source) = self.source {
+                    match commands_world::execute_with_limit(
                         &command,
                         &origin,
                         &**source,
                         ferrite_command::limits::max_block_modifications() as u128,
-                    )
-                {
-                    self.reply.text(&error);
+                    ) {
+                        Ok(outcome) => self.reply.text(&outcome.message),
+                        Err(error) => self.reply.text(&error),
+                    }
                 }
                 false
             }
@@ -8425,6 +8605,190 @@ async fn forceload_batches_and_unbatched_modes_both_settle_region_holds() {
         );
         world.shutdown().await.unwrap();
     }
+}
+
+#[tokio::test]
+async fn console_command_output_returns_vanilla_feedback_text() {
+    let world = World::start();
+    let (stop, list) = world.console_command_output("list".into()).await.unwrap();
+    assert!(!stop);
+    assert_eq!(list, "There are 0 of a max of 20 players online: ");
+    let (_, time) = world
+        .console_command_output("/time query time".into())
+        .await
+        .unwrap();
+    assert!(
+        time.starts_with("Clock minecraft:overworld is at "),
+        "{time}"
+    );
+    assert!(!time.contains('\u{a7}'));
+    let error = world
+        .console_command_output("definitelynotacommand".into())
+        .await
+        .unwrap_err();
+    assert!(!error.is_empty());
+    assert!(!error.contains('\u{a7}'));
+    let (stop, _) = world.console_command_output("stop".into()).await.unwrap();
+    assert!(stop);
+    world.shutdown().await.unwrap();
+}
+
+#[test]
+fn console_capture_strips_formatting_codes() {
+    let capture = ConsoleCapture::default();
+    capture.push("\u{a7}cRed \u{a7}rplain");
+    capture.push("second");
+    assert_eq!(
+        capture.take(),
+        vec!["Red plain".to_owned(), "second".to_owned()]
+    );
+}
+
+/// A console `/setblock` must reach the same fluid scheduling as the player path: water placed
+/// over air flows on its own, and the command's feedback comes back as text.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn console_setblock_water_schedules_fluid_ticks_and_reports() {
+    let source = anvil::AnvilChunkSource::new_memory();
+    let world = World::start_with(Some(source.clone()), [0, 65, 0]);
+    world
+        .console_command("forceload add 0 0 0 0".into())
+        .await
+        .unwrap();
+    loop {
+        if let Some(result) = source.get(0, 0, 0) {
+            result.unwrap();
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    world
+        .sync_chunk_holds(Dimension::Overworld, vec![ChunkPos(0, 0)], true)
+        .await
+        .unwrap();
+    let (_, text) = world
+        .console_command_output("setblock 8 80 8 minecraft:water".into())
+        .await
+        .unwrap();
+    assert_eq!(text, "Changed the block at 8, 80, 8");
+    tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        while source.block(8, 79, 8).unwrap_or(0) == 0 {
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("water placed by the console flows down");
+    world.shutdown().await.unwrap();
+}
+
+/// RCON over a real TCP socket reaches the same console pipeline: replies carry the command
+/// feedback and a console `/setblock` of water wakes the fluid.
+#[tokio::test(flavor = "multi_thread", worker_threads = 3)]
+async fn rcon_round_trip_returns_feedback_and_runs_side_effects() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    async fn send(stream: &mut tokio::net::TcpStream, id: i32, kind: i32, body: &str) {
+        let mut buf = Vec::new();
+        buf.extend_from_slice(&((body.len() + 10) as i32).to_le_bytes());
+        buf.extend_from_slice(&id.to_le_bytes());
+        buf.extend_from_slice(&kind.to_le_bytes());
+        buf.extend_from_slice(body.as_bytes());
+        buf.extend_from_slice(&[0, 0]);
+        stream.write_all(&buf).await.unwrap();
+    }
+    async fn receive(stream: &mut tokio::net::TcpStream) -> (i32, i32, String) {
+        let mut len = [0u8; 4];
+        stream.read_exact(&mut len).await.unwrap();
+        let mut payload = vec![0u8; i32::from_le_bytes(len) as usize];
+        stream.read_exact(&mut payload).await.unwrap();
+        let id = i32::from_le_bytes(payload[0..4].try_into().unwrap());
+        let kind = i32::from_le_bytes(payload[4..8].try_into().unwrap());
+        let end = payload.len() - 2;
+        (
+            id,
+            kind,
+            String::from_utf8(payload[8..end].to_vec()).unwrap(),
+        )
+    }
+    let source = anvil::AnvilChunkSource::new_memory();
+    let world = Arc::new(World::start_with(Some(source.clone()), [0, 65, 0]));
+    world
+        .console_command("forceload add 0 0 0 0".into())
+        .await
+        .unwrap();
+    loop {
+        if let Some(result) = source.get(0, 0, 0) {
+            result.unwrap();
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    world
+        .sync_chunk_holds(Dimension::Overworld, vec![ChunkPos(0, 0)], true)
+        .await
+        .unwrap();
+    let port = {
+        let probe = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        probe.local_addr().unwrap().port()
+    };
+    let runtime = tokio::runtime::Handle::current();
+    let handler_world = Arc::clone(&world);
+    let handler: crate::rcon::RconCommandHandler = Arc::new(move |command: String| {
+        match runtime.block_on(handler_world.console_command_output(command)) {
+            Ok((_, text)) => text,
+            Err(error) => error,
+        }
+    });
+    let server = crate::rcon::spawn_rcon_server(
+        crate::rcon::RconConfig {
+            bind_address: format!("127.0.0.1:{port}"),
+            password: "secret".into(),
+        },
+        handler,
+    )
+    .await
+    .unwrap();
+    let mut stream = tokio::net::TcpStream::connect(("127.0.0.1", port))
+        .await
+        .unwrap();
+    send(&mut stream, 7, 3, "secret").await;
+    assert_eq!(receive(&mut stream).await, (7, 2, String::new()));
+    send(&mut stream, 8, 2, "list").await;
+    assert_eq!(
+        receive(&mut stream).await,
+        (
+            8,
+            0,
+            "There are 0 of a max of 20 players online: ".to_owned()
+        )
+    );
+    send(&mut stream, 9, 2, "time query time").await;
+    let (id, kind, clock) = receive(&mut stream).await;
+    assert_eq!((id, kind), (9, 0));
+    assert!(
+        clock.starts_with("Clock minecraft:overworld is at "),
+        "{clock}"
+    );
+    send(&mut stream, 10, 2, "time query daytime").await;
+    let (id, _, failure) = receive(&mut stream).await;
+    assert_eq!(id, 10);
+    assert_eq!(
+        failure,
+        "Unknown element 'minecraft:daytime' of type 'minecraft:timeline'"
+    );
+    send(&mut stream, 11, 2, "setblock 8 80 8 minecraft:water").await;
+    assert_eq!(
+        receive(&mut stream).await,
+        (11, 0, "Changed the block at 8, 80, 8".to_owned())
+    );
+    tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        while source.block(8, 79, 8).unwrap_or(0) == 0 {
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("water placed over RCON flows down");
+    server.abort();
+    drop(stream);
+    assert!(world.console_command("stop".into()).await.unwrap());
 }
 
 #[tokio::test]

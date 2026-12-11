@@ -2,6 +2,7 @@
 //! with its default and a dirty bit, so trackers send only what changed.
 
 use ferrite_protocol::packets::play::{MetaEntry, MetaValue};
+use std::sync::Arc;
 
 /// Accessor indices every entity defines (vanilla `Entity`).
 pub mod base {
@@ -468,7 +469,10 @@ struct Item {
 /// The data values of one entity.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Metadata {
-    items: Vec<Item>,
+    /// Copy-on-write so the per-tick command-index snapshot of an entity (a `Clone` of its whole
+    /// `EntityData`) shares this list instead of deep-copying every value and default; the first
+    /// write after a snapshot clones it, and only an entity whose metadata really changed pays.
+    items: Arc<Vec<Item>>,
     dirty: bool,
     revision: u64,
 }
@@ -478,7 +482,7 @@ impl Default for Metadata {
     /// until components are supported; it is never non-default, so nothing is lost on the wire.
     fn default() -> Self {
         let mut data = Self {
-            items: Vec::new(),
+            items: Arc::default(),
             dirty: false,
             revision: 0,
         };
@@ -510,9 +514,10 @@ impl Metadata {
             default,
             dirty: false,
         };
-        match self.items.binary_search_by_key(&index, |i| i.index) {
-            Ok(at) => self.items[at] = item,
-            Err(at) => self.items.insert(at, item),
+        let items = Arc::make_mut(&mut self.items);
+        match items.binary_search_by_key(&index, |i| i.index) {
+            Ok(at) => items[at] = item,
+            Err(at) => items.insert(at, item),
         }
     }
 
@@ -525,14 +530,15 @@ impl Metadata {
 
     /// Sets a defined value; a changed value becomes dirty. Undefined indices are ignored.
     pub fn set(&mut self, index: u8, value: MetaValue) {
-        if let Ok(at) = self.items.binary_search_by_key(&index, |i| i.index) {
-            let item = &mut self.items[at];
-            if item.value != value {
-                item.value = value;
-                item.dirty = true;
-                self.dirty = true;
-                self.revision = self.revision.wrapping_add(1);
-            }
+        if let Ok(at) = self.items.binary_search_by_key(&index, |i| i.index)
+            && self.items[at].value != value
+        {
+            // Only a changed value un-shares the list from a published snapshot.
+            let item = &mut Arc::make_mut(&mut self.items)[at];
+            item.value = value;
+            item.dirty = true;
+            self.dirty = true;
+            self.revision = self.revision.wrapping_add(1);
         }
     }
 
@@ -549,9 +555,8 @@ impl Metadata {
     /// Removes any accessor entries at or above `min_index` (used when converting between mob types
     /// whose type-specific accessor indices differ, e.g., `Piglin` -> `ZombifiedPiglin`).
     pub fn clear_accessors_from(&mut self, min_index: u8) {
-        let before = self.items.len();
-        self.items.retain(|item| item.index < min_index);
-        if self.items.len() != before {
+        if self.items.iter().any(|item| item.index >= min_index) {
+            Arc::make_mut(&mut self.items).retain(|item| item.index < min_index);
             self.dirty = true;
             self.revision = self.revision.wrapping_add(1);
         }
@@ -1234,8 +1239,10 @@ impl Metadata {
     /// Clears all dirty bits without emitting packets (used after restoring from save NBT).
     pub fn clear_dirty(&mut self) {
         self.dirty = false;
-        for item in &mut self.items {
-            item.dirty = false;
+        if self.items.iter().any(|item| item.dirty) {
+            for item in Arc::make_mut(&mut self.items).iter_mut() {
+                item.dirty = false;
+            }
         }
     }
 
@@ -1245,8 +1252,7 @@ impl Metadata {
             return None;
         }
         self.dirty = false;
-        let out = self
-            .items
+        let out = Arc::make_mut(&mut self.items)
             .iter_mut()
             .filter_map(|i| std::mem::take(&mut i.dirty).then_some(&*i))
             .map(|i| MetaEntry {
@@ -1306,6 +1312,56 @@ mod tests {
         data.set(item::ITEM, stone);
         assert!(!data.is_dirty());
         assert_eq!(data.non_default().len(), 1);
+    }
+
+    #[test]
+    fn a_cloned_snapshot_shares_the_list_until_either_side_writes() {
+        let mut live = Metadata::default();
+        live.define_mob(crate::mob::MobKind::Creeper);
+        let snapshot = live.clone();
+        assert!(
+            Arc::ptr_eq(&live.items, &snapshot.items),
+            "a clone must not deep-copy every value"
+        );
+        // An equal write changes nothing and keeps sharing.
+        live.set(living::HEALTH, MetaValue::Float(20.0));
+        live.clear_dirty();
+        assert!(Arc::ptr_eq(&live.items, &snapshot.items));
+        // A changed value un-shares: the snapshot keeps the old value, the live side the new.
+        live.set(living::HEALTH, MetaValue::Float(7.5));
+        assert!(!Arc::ptr_eq(&live.items, &snapshot.items));
+        assert_eq!(live.get(living::HEALTH), Some(&MetaValue::Float(7.5)));
+        assert_eq!(snapshot.get(living::HEALTH), Some(&MetaValue::Float(20.0)));
+        assert!(live.is_dirty());
+        assert!(!snapshot.is_dirty());
+        assert_ne!(live, snapshot);
+    }
+
+    #[test]
+    fn dirty_packing_and_redefinition_never_leak_into_a_snapshot() {
+        let mut live = Metadata::default();
+        live.set(base::SHARED_FLAGS, MetaValue::Byte(0x20));
+        let snapshot = live.clone();
+        // The snapshot was taken while the flag was dirty; packing the live side clears only it.
+        let packed = live.pack_dirty().expect("dirty value");
+        assert_eq!(packed.len(), 1);
+        assert!(live.pack_dirty().is_none());
+        assert_eq!(snapshot.non_default().len(), 1);
+        let mut copy = snapshot.clone();
+        assert!(
+            copy.pack_dirty().is_some(),
+            "the snapshot keeps its own dirty bits"
+        );
+        // Redefining and trimming accessors on the live side leave the snapshot's list alone.
+        let mut live = snapshot.clone();
+        live.define(base::NO_GRAVITY, MetaValue::Boolean(true));
+        live.clear_accessors_from(base::POSE);
+        assert_eq!(
+            snapshot.get(base::NO_GRAVITY),
+            Some(&MetaValue::Boolean(false))
+        );
+        assert!(snapshot.get(base::POSE).is_some());
+        assert!(live.get(base::POSE).is_none());
     }
 
     #[test]

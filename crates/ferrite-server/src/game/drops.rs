@@ -304,6 +304,48 @@ pub fn block_drop_stacks(
         .collect()
 }
 
+/// The experience a player gets for breaking `state` with `tool` (vanilla
+/// `Block.spawnAfterBreak` -> `popExperience`): coal ore 0-2, nether gold ore 0-1, diamond and
+/// emerald ore 3-7, lapis and nether quartz ore 2-5, redstone ore 1-5, a spawner 15-43, sculk
+/// 1 and the sculk catalyst, sensors and shrieker 5. Nothing without the correct tool for
+/// drops, and Silk Touch's `minecraft:block_experience` effect sets it to 0.
+pub fn block_experience(
+    state: u16,
+    tool: &ferrite_item::ItemStack,
+    rng: &mut ferrite_entity::Rng,
+) -> i32 {
+    if usize::from(state) >= ferrite_data::blocks::STATE_COUNT {
+        return 0;
+    }
+    let Some((name, _)) = ferrite_data::blocks::state(state) else {
+        return 0;
+    };
+    let name = name.strip_prefix("minecraft:").unwrap_or(name);
+    let mut uniform = |low: i32, high: i32| low + rng.next_int(high - low + 1);
+    let xp = match name {
+        "coal_ore" | "deepslate_coal_ore" => uniform(0, 2),
+        "nether_gold_ore" => uniform(0, 1),
+        "diamond_ore" | "deepslate_diamond_ore" | "emerald_ore" | "deepslate_emerald_ore" => {
+            uniform(3, 7)
+        }
+        "lapis_ore" | "deepslate_lapis_ore" | "nether_quartz_ore" => uniform(2, 5),
+        "redstone_ore" | "deepslate_redstone_ore" => uniform(1, 5),
+        "spawner" => 15 + uniform(0, 14) + uniform(0, 14),
+        "sculk" => 1,
+        "sculk_catalyst" | "sculk_sensor" | "calibrated_sculk_sensor" | "sculk_shrieker" => 5,
+        _ => return 0,
+    };
+    if ferrite_data::block_props::get(state).requires_correct_tool
+        && (tool.count <= 0 || !tool_is_correct(tool.item, name))
+    {
+        return 0;
+    }
+    if ferrite_entity::combat::enchantment_level(tool, "minecraft:silk_touch") > 0 {
+        return 0;
+    }
+    xp
+}
+
 /// Rolls a mob's entity loot table with a player credited for the kill (vanilla
 /// `LivingEntity.dropFromLootTable`), for example leather and beef for a cow.
 #[cfg(test)]
@@ -393,14 +435,51 @@ pub fn roll_equipment_drops(
     dropped
 }
 
+/// What a mob died of, for the loot tables' `damage_source_properties` and `vehicle` conditions.
+/// Entity types are bare names (`skeleton`, `fireball`); `attacker` may also be `player`.
+#[derive(Debug, Clone, Default)]
+pub struct DeathCause {
+    /// Namespaced damage type; empty means `minecraft:generic`.
+    pub damage_type: String,
+    /// The entity responsible (`DamageSource.getEntity`).
+    pub attacker: Option<String>,
+    /// The entity that dealt the damage (`getDirectEntity`).
+    pub direct: Option<String>,
+    /// What the dying mob was riding.
+    pub vehicle: Option<String>,
+}
+
 /// [`mob_drops_by`] for a mob whose loot table reads more facts about it, such as a sheep's
 /// colour (`components/minecraft:sheep/color`) and `type_specific/sheep/sheared`.
+#[cfg(test)]
 pub fn mob_drops_with(
     kind: ferrite_entity::mob::MobKind,
     rng: &mut ferrite_entity::Rng,
     killer: Option<uuid::Uuid>,
     burning: bool,
     properties: &[(String, String)],
+) -> Vec<ItemStack> {
+    mob_drops_caused(
+        kind,
+        rng,
+        killer,
+        burning,
+        properties,
+        &DeathCause::default(),
+    )
+}
+
+/// [`mob_drops_with`] knowing the damage source: a recorded attacker or direct entity replaces
+/// the default (the credited player), so `entities/creeper` can see a skeleton's arrow and
+/// `entities/ghast` a player-owned fireball. `killed_by_player` and looting still follow
+/// `killer` alone, so a death nobody credited never drops player-only loot.
+pub fn mob_drops_caused(
+    kind: ferrite_entity::mob::MobKind,
+    rng: &mut ferrite_entity::Rng,
+    killer: Option<uuid::Uuid>,
+    burning: bool,
+    properties: &[(String, String)],
+    cause: &DeathCause,
 ) -> Vec<ItemStack> {
     let Some(table) = tables().and_then(|tables| tables.get(kind.loot_table())) else {
         return Vec::new();
@@ -419,6 +498,23 @@ pub fn mob_drops_with(
             .map(|held| (held.item.clone(), held.tool_enchantments.clone())),
         ..Default::default()
     };
+    // The credited player is the default attacker; a recorded source overrides it.
+    let facts_of = |name: &str| {
+        if name == "player" {
+            player.clone()
+        } else {
+            ferrite_loot::EntityFacts {
+                entity_type: format!("minecraft:{name}"),
+                ..Default::default()
+            }
+        }
+    };
+    let default_player = killer.map(|_| player.clone());
+    let default_damage = if killer.is_some() && cause.damage_type.is_empty() {
+        "minecraft:player_attack"
+    } else {
+        "minecraft:generic"
+    };
     let context = LootContext {
         killed_by_player: killer.is_some(),
         looting: weapon.as_ref().map_or(0, |held| held.looting),
@@ -426,12 +522,26 @@ pub fn mob_drops_with(
             entity_type: format!("minecraft:{}", kind.name().trim_start_matches("minecraft:")),
             on_fire: burning,
             properties: properties.iter().cloned().collect(),
+            vehicle: cause.vehicle.as_deref().map(|vehicle| {
+                Box::new(ferrite_loot::EntityFacts {
+                    entity_type: format!("minecraft:{vehicle}"),
+                    ..Default::default()
+                })
+            }),
             ..Default::default()
         }),
         damage_source: Some(ferrite_loot::DamageFacts {
-            damage_type: "minecraft:generic".to_owned(),
-            source_entity: killer.map(|_| player.clone()),
-            direct_entity: killer.map(|_| player),
+            damage_type: if cause.damage_type.is_empty() {
+                default_damage.to_owned()
+            } else {
+                cause.damage_type.clone()
+            },
+            source_entity: cause
+                .attacker
+                .as_deref()
+                .map(facts_of)
+                .or_else(|| default_player.clone()),
+            direct_entity: cause.direct.as_deref().map(facts_of).or(default_player),
         }),
         host: Some(default_host()),
         ..LootContext::default()
@@ -444,6 +554,21 @@ pub fn mob_drops_with(
             (count > 0).then_some(ItemStack { count, item_id })
         })
         .collect()
+}
+
+/// The loot facts of a slime or magma cube: `minecraft:type_specific/cube_mob` `size`, which the
+/// `entities/slime` (size 1 only) and `entities/magma_cube` (size 2 and up) tables test.
+pub fn cube_mob_properties(size: u8) -> Vec<(String, String)> {
+    vec![("type_specific/cube_mob/size".to_owned(), size.to_string())]
+}
+
+/// The loot facts of a raider: `minecraft:type_specific/raider` `is_captain`, which
+/// `entities/pillager` tests before dropping its ominous bottle.
+pub fn raider_properties(captain: bool) -> Vec<(String, String)> {
+    vec![(
+        "type_specific/raider/is_captain".to_owned(),
+        captain.to_string(),
+    )]
 }
 
 /// Rolls a shearing loot table for an entity with `properties`.
@@ -879,6 +1004,278 @@ mod tests {
             [drop_stack("minecraft:stone")]
         );
         assert!(block_drops(0, &empty, &mut rng).is_empty());
+    }
+
+    /// Vanilla `DropExperienceBlock`: ores give experience to a correct tool, Silk Touch and a
+    /// wrong tool give none.
+    #[test]
+    fn mining_an_ore_with_the_right_tool_gives_its_vanilla_experience() {
+        let tool = |name: &str| ferrite_item::ItemStack::from_name(name).expect("vanilla item");
+        let state = |name: &str| ferrite_data::blocks::default_state(name).expect(name);
+        let mut rng = ferrite_entity::Rng::new(8);
+        let iron = tool("minecraft:iron_pickaxe");
+        let mut seen = |block: &str, low: i32, high: i32| {
+            let mut counts = std::collections::BTreeSet::new();
+            for _ in 0..400 {
+                counts.insert(block_experience(state(block), &iron, &mut rng));
+            }
+            assert_eq!(counts.first(), Some(&low), "{block} {counts:?}");
+            assert_eq!(counts.last(), Some(&high), "{block} {counts:?}");
+        };
+        seen("coal_ore", 0, 2);
+        seen("deepslate_diamond_ore", 3, 7);
+        seen("emerald_ore", 3, 7);
+        seen("lapis_ore", 2, 5);
+        seen("nether_quartz_ore", 2, 5);
+        seen("redstone_ore", 1, 5);
+        seen("nether_gold_ore", 0, 1);
+        let mut rng = ferrite_entity::Rng::new(8);
+        let spawner = (0..400)
+            .map(|_| block_experience(state("spawner"), &iron, &mut rng))
+            .collect::<Vec<_>>();
+        assert!(
+            spawner.iter().all(|xp| (15..=43).contains(xp)),
+            "{spawner:?}"
+        );
+        assert_eq!(block_experience(state("sculk"), &iron, &mut rng), 1);
+        assert_eq!(
+            block_experience(state("sculk_shrieker"), &iron, &mut rng),
+            5
+        );
+        // A wooden pickaxe cannot harvest diamond ore, so nothing drops, XP included.
+        let wooden = tool("minecraft:wooden_pickaxe");
+        assert_eq!(block_experience(state("diamond_ore"), &wooden, &mut rng), 0);
+        // Silk Touch sets `block_experience` to 0.
+        let mut silk = iron.clone();
+        let mut enchantments = ferrite_item::Enchantments::new();
+        enchantments.set("minecraft:silk_touch", 1);
+        silk.components.insert(
+            ferrite_item::component_ids::ENCHANTMENTS,
+            ferrite_item::Component::Enchantments(enchantments),
+        );
+        assert_eq!(block_experience(state("diamond_ore"), &silk, &mut rng), 0);
+        // Plain blocks give none.
+        assert_eq!(block_experience(state("stone"), &iron, &mut rng), 0);
+        assert_eq!(block_experience(0, &iron, &mut rng), 0);
+    }
+
+    /// Regression: the cube size was never handed to the loot context, so no slime ever dropped
+    /// a slime ball (`entities/slime` needs size 1) nor a magma cube magma cream (size 2+).
+    #[test]
+    fn slimes_and_magma_cubes_drop_by_size() {
+        use ferrite_entity::mob::MobKind;
+        if tables().is_none() {
+            return;
+        }
+        let mut rng = ferrite_entity::Rng::new(6);
+        let total = |kind: MobKind, size: u8, rng: &mut ferrite_entity::Rng, item: &str| -> i32 {
+            let id = item_id(item);
+            (0..200)
+                .flat_map(|_| mob_drops_with(kind, rng, None, false, &cube_mob_properties(size)))
+                .filter(|stack| stack.item_id == id)
+                .map(|stack| stack.count)
+                .sum()
+        };
+        assert!(total(MobKind::Slime, 1, &mut rng, "minecraft:slime_ball") > 0);
+        assert_eq!(
+            total(MobKind::Slime, 2, &mut rng, "minecraft:slime_ball"),
+            0
+        );
+        assert!(total(MobKind::MagmaCube, 2, &mut rng, "minecraft:magma_cream") > 0);
+        assert_eq!(
+            total(MobKind::MagmaCube, 1, &mut rng, "minecraft:magma_cream"),
+            0
+        );
+    }
+
+    /// Regression: the raider facts were never provided, so a patrol captain (the pillager
+    /// wearing the ominous banner) never dropped the ominous bottle `entities/pillager` gives.
+    #[test]
+    fn a_pillager_captain_drops_an_ominous_bottle() {
+        use ferrite_entity::mob::MobKind;
+        if tables().is_none() {
+            return;
+        }
+        let mut rng = ferrite_entity::Rng::new(2);
+        let bottle = item_id("minecraft:ominous_bottle");
+        let drops = mob_drops_with(
+            MobKind::Pillager,
+            &mut rng,
+            None,
+            false,
+            &raider_properties(true),
+        );
+        assert!(
+            drops.iter().any(|stack| stack.item_id == bottle),
+            "{drops:?}"
+        );
+        let plain = mob_drops_with(
+            MobKind::Pillager,
+            &mut rng,
+            None,
+            false,
+            &raider_properties(false),
+        );
+        assert!(plain.iter().all(|stack| stack.item_id != bottle));
+    }
+
+    fn cause(damage: &str, attacker: Option<&str>, direct: Option<&str>) -> DeathCause {
+        DeathCause {
+            damage_type: damage.to_owned(),
+            attacker: attacker.map(str::to_owned),
+            direct: direct.map(str::to_owned),
+            vehicle: None,
+        }
+    }
+
+    fn drops_of(
+        kind: ferrite_entity::mob::MobKind,
+        killer: Option<uuid::Uuid>,
+        cause: &DeathCause,
+    ) -> Vec<ItemStack> {
+        let mut rng = ferrite_entity::Rng::new(5);
+        mob_drops_caused(kind, &mut rng, killer, false, &[], cause)
+    }
+
+    /// Vanilla `entities/creeper`: a creeper whose attacker is in `#minecraft:skeletons`
+    /// (skeleton, stray, bogged) drops a `#minecraft:creeper_drop_music_discs` disc; any other
+    /// attacker, or none, does not.
+    #[test]
+    fn a_creeper_killed_by_a_skeleton_drops_a_music_disc() {
+        use ferrite_entity::mob::MobKind;
+        if tables().is_none() {
+            return;
+        }
+        let is_disc = |drops: &[ItemStack]| {
+            drops.iter().any(|stack| {
+                ferrite_item::item_name(stack.item_id as u16)
+                    .is_some_and(|name| name.contains("music_disc"))
+            })
+        };
+        for shooter in ["skeleton", "stray", "bogged"] {
+            let drops = drops_of(
+                MobKind::Creeper,
+                None,
+                &cause("minecraft:arrow", Some(shooter), Some("arrow")),
+            );
+            assert!(is_disc(&drops), "{shooter}: {drops:?}");
+        }
+        let zombie = drops_of(
+            MobKind::Creeper,
+            None,
+            &cause("minecraft:mob_attack", Some("zombie"), Some("zombie")),
+        );
+        assert!(!is_disc(&zombie), "{zombie:?}");
+        assert!(!is_disc(&drops_of(
+            MobKind::Creeper,
+            None,
+            &DeathCause::default()
+        )));
+    }
+
+    /// Vanilla `entities/turtle`: the bowl needs a damage type in `#minecraft:is_lightning`.
+    #[test]
+    fn a_turtle_killed_by_lightning_drops_a_bowl() {
+        use ferrite_entity::mob::MobKind;
+        if tables().is_none() {
+            return;
+        }
+        let bowl = item_id("minecraft:bowl");
+        let struck = drops_of(
+            MobKind::Turtle,
+            None,
+            &cause("minecraft:lightning_bolt", None, Some("lightning_bolt")),
+        );
+        assert!(
+            struck.iter().any(|stack| stack.item_id == bowl),
+            "{struck:?}"
+        );
+        let other = drops_of(MobKind::Turtle, None, &DeathCause::default());
+        assert!(other.iter().all(|stack| stack.item_id != bowl));
+    }
+
+    /// Vanilla `entities/ghast`: the tear disc needs a `fireball` direct entity, a projectile
+    /// damage type and a player kill, so a ghast killed by anything else never drops it.
+    #[test]
+    fn a_ghast_killed_by_a_player_fireball_drops_the_tear_disc() {
+        use ferrite_entity::mob::MobKind;
+        if tables().is_none() {
+            return;
+        }
+        let disc = item_id("minecraft:music_disc_tears");
+        let player = Some(uuid::Uuid::from_u128(7));
+        let fireball = cause("minecraft:fireball", Some("player"), Some("fireball"));
+        let drops = drops_of(MobKind::Ghast, player, &fireball);
+        assert!(drops.iter().any(|stack| stack.item_id == disc), "{drops:?}");
+        // No player credit: `killed_by_player` fails.
+        let unowned = drops_of(MobKind::Ghast, None, &fireball);
+        assert!(unowned.iter().all(|stack| stack.item_id != disc));
+        // A melee kill has no fireball direct entity.
+        let melee = drops_of(MobKind::Ghast, player, &DeathCause::default());
+        assert!(melee.iter().all(|stack| stack.item_id != disc));
+    }
+
+    /// Vanilla `entities/zombie` and `entities/husk`: a rider of a zombie horse drops a red
+    /// mushroom, a husk on a camel husk a rabbit foot; on foot, neither.
+    #[test]
+    fn zombie_and_husk_riders_drop_by_vehicle() {
+        use ferrite_entity::mob::MobKind;
+        if tables().is_none() {
+            return;
+        }
+        let ride = |vehicle: &str| DeathCause {
+            vehicle: Some(vehicle.to_owned()),
+            ..DeathCause::default()
+        };
+        let mushroom = item_id("minecraft:red_mushroom");
+        let foot = item_id("minecraft:rabbit_foot");
+        let on_horse = drops_of(MobKind::Zombie, None, &ride("zombie_horse"));
+        assert!(
+            on_horse.iter().any(|s| s.item_id == mushroom),
+            "{on_horse:?}"
+        );
+        let walking = drops_of(MobKind::Zombie, None, &DeathCause::default());
+        assert!(walking.iter().all(|s| s.item_id != mushroom));
+        let on_chicken = drops_of(MobKind::Zombie, None, &ride("chicken"));
+        assert!(on_chicken.iter().all(|s| s.item_id != mushroom));
+        let on_camel = drops_of(MobKind::Husk, None, &ride("camel_husk"));
+        assert!(on_camel.iter().any(|s| s.item_id == foot), "{on_camel:?}");
+        let husk_walking = drops_of(MobKind::Husk, None, &DeathCause::default());
+        assert!(husk_walking.iter().all(|s| s.item_id != foot));
+    }
+
+    /// Every mob kind whose entity type has an `entities/<name>` loot table in the data points
+    /// at exactly that table, and no kind points at a table the data does not have.
+    #[test]
+    fn every_mob_kind_uses_its_entity_loot_table() {
+        let root = ferrite_protocol::vanilla_generated_dir(Some(std::path::Path::new(env!(
+            "CARGO_MANIFEST_DIR"
+        ))))
+        .join("data/minecraft/loot_table/entities");
+        let mut wrong = Vec::new();
+        for kind in ferrite_entity::mob::MobKind::ALL_MOBS {
+            let name = kind.name();
+            let name = name.strip_prefix("minecraft:").unwrap_or(name);
+            let exists = root.join(format!("{name}.json")).is_file();
+            let table = kind.loot_table();
+            if exists {
+                let empty = std::fs::read_to_string(root.join(format!("{name}.json")))
+                    .is_ok_and(|text| !text.contains("\"pools\""));
+                if table != format!("minecraft:entities/{name}") && !(table.is_empty() && empty) {
+                    wrong.push(format!("{name}: {table:?}"));
+                }
+            } else if !table.is_empty() {
+                let id = table.strip_prefix("minecraft:entities/").unwrap_or(table);
+                assert!(
+                    root.join(format!("{id}.json")).is_file(),
+                    "{name} points at a missing table {table}"
+                );
+            }
+        }
+        assert!(
+            wrong.is_empty(),
+            "kinds without their data table: {wrong:?}"
+        );
     }
 
     #[test]

@@ -40,13 +40,57 @@ pub enum RegistryError {
     #[error("invalid registry data: {0}")]
     Invalid(&'static str),
 }
-type LookupByName = HashMap<String, Vec<(Box<[(String, String)]>, u32)>>;
+/// Hasher for the registry's name-keyed tables. The std default (SipHash) costs more than the
+/// lookup it guards; every key here is a registry name (`minecraft:...`), the tables are filled
+/// once from trusted generated data, and callers only supply lookup keys, so flooding the table is
+/// not possible. Eight bytes are mixed per step instead of one.
+#[derive(Default)]
+pub(crate) struct NameHasher(u64);
+
+impl NameHasher {
+    const K: u64 = 0x517c_c1b7_2722_0a95;
+    #[inline(always)]
+    fn mix(&mut self, word: u64) {
+        self.0 = (self.0.rotate_left(5) ^ word).wrapping_mul(Self::K);
+    }
+}
+
+impl std::hash::Hasher for NameHasher {
+    #[inline]
+    fn write(&mut self, bytes: &[u8]) {
+        let (words, tail) = bytes.as_chunks::<8>();
+        for word in words {
+            self.mix(u64::from_le_bytes(*word));
+        }
+        if !tail.is_empty() {
+            let mut last = [0u8; 8];
+            last[..tail.len()].copy_from_slice(tail);
+            // Folding the length in keeps "ab" and "ab\0" apart.
+            self.mix(u64::from_le_bytes(last) ^ ((tail.len() as u64) << 56));
+        }
+    }
+    #[inline]
+    fn write_u8(&mut self, value: u8) {
+        self.mix(u64::from(value));
+    }
+    #[inline]
+    fn write_u32(&mut self, value: u32) {
+        self.mix(u64::from(value));
+    }
+    #[inline]
+    fn finish(&self) -> u64 {
+        self.0.rotate_left(26)
+    }
+}
+
+type NameMap<V> = HashMap<String, V, std::hash::BuildHasherDefault<NameHasher>>;
+type LookupByName = NameMap<Vec<(Box<[(String, String)]>, u32)>>;
 
 #[derive(Debug)]
 struct BlockTables {
     states: Vec<Option<Arc<BlockState>>>,
     lookup: OnceLock<LookupByName>,
-    defaults: HashMap<String, u32>,
+    defaults: NameMap<u32>,
 }
 
 impl BlockTables {
@@ -68,7 +112,7 @@ impl BlockTables {
         let blocks: HashMap<String, RawBlock> = serde_json::from_slice(&raw_blocks)?;
         drop(raw_blocks);
         let mut states: Vec<Option<Arc<BlockState>>> = Vec::with_capacity(30_000);
-        let mut defaults = HashMap::with_capacity(blocks.len());
+        let mut defaults = NameMap::with_capacity_and_hasher(blocks.len(), Default::default());
         for (name, block) in blocks {
             for state in block.states {
                 let id = state.id;
@@ -98,7 +142,8 @@ impl BlockTables {
 
     fn lookup_table(&self) -> &LookupByName {
         self.lookup.get_or_init(|| {
-            let mut map: LookupByName = HashMap::with_capacity(self.defaults.len());
+            let mut map: LookupByName =
+                NameMap::with_capacity_and_hasher(self.defaults.len(), Default::default());
             for (id, entry) in self.states.iter().enumerate() {
                 if let Some(state) = entry {
                     // `BTreeMap` iterates in sorted key order, so `pairs` is pre-sorted by key.
@@ -126,8 +171,8 @@ struct RuntimeRegistryInner {
     blocks_path: PathBuf,
     blocks: OnceLock<BlockTables>,
     biomes: Vec<String>,
-    biome_ids: HashMap<String, u32>,
-    entities: HashMap<String, u32>,
+    biome_ids: NameMap<u32>,
+    entities: NameMap<u32>,
     entity_names: HashMap<u32, String>,
 }
 
@@ -185,7 +230,10 @@ impl RuntimeRegistry {
         let raw_registries = std::fs::read(base.join("reports/registries.json"))?;
         let registries: RawRegistries = serde_json::from_slice(&raw_registries)?;
         drop(raw_registries);
-        let mut entities = HashMap::with_capacity(registries.block_entity_type.entries.len());
+        let mut entities = NameMap::with_capacity_and_hasher(
+            registries.block_entity_type.entries.len(),
+            Default::default(),
+        );
         let mut entity_names = HashMap::with_capacity(registries.block_entity_type.entries.len());
         for (name, entry) in registries.block_entity_type.entries {
             entity_names.insert(entry.protocol_id, name.clone());
@@ -337,5 +385,89 @@ mod tests {
             assert_eq!(mask, p.heightmaps, "state {id}");
             assert_eq!(f.fluid, p.fluid.is_some(), "state {id}");
         }
+    }
+    #[test]
+    fn name_hasher_separates_close_names() {
+        use std::hash::{BuildHasher, BuildHasherDefault};
+        let build = BuildHasherDefault::<NameHasher>::default();
+        let names = [
+            "",
+            "a",
+            "ab",
+            "ab\0",
+            "abcdefgh",
+            "abcdefgh\0",
+            "abcdefghi",
+            "minecraft:stone",
+            "minecraft:stone_",
+            "minecraft:stones",
+            "minecraft:dirt",
+            "minecraft:grass_block",
+            "minecraft:deepslate",
+            "minecraft:deepslate_coal_ore",
+        ];
+        let mut seen = std::collections::HashSet::new();
+        for name in names {
+            assert!(
+                seen.insert(build.hash_one(name)),
+                "hash collision for {name:?}"
+            );
+        }
+        let mut map: NameMap<usize> = NameMap::default();
+        for (i, name) in names.iter().enumerate() {
+            map.insert((*name).to_owned(), i);
+        }
+        for (i, name) in names.iter().enumerate() {
+            assert_eq!(map.get(*name), Some(&i));
+        }
+        assert_eq!(map.get("minecraft:missing"), None);
+    }
+
+    /// Every vanilla state, default block and biome resolves back to itself through the
+    /// name-hashed lookup tables.
+    #[test]
+    fn name_lookups_round_trip_every_vanilla_state_and_biome() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../vanilla/26.3/generated");
+        if !path.exists() {
+            eprintln!("SKIP: {} absent", path.display());
+            return;
+        }
+        let registry = RuntimeRegistry::load(path).unwrap();
+        let mut states = 0usize;
+        for id in 0..ferrite_data::block_props::STATE_COUNT as u32 {
+            let Some(state) = registry.block_state(id) else {
+                continue;
+            };
+            assert_eq!(
+                registry.block_id(&state.name, &state.properties),
+                Some(id),
+                "{}",
+                state.name
+            );
+            let pairs: Vec<(&str, &str)> = state
+                .properties
+                .iter()
+                .map(|(k, v)| (k.as_str(), v.as_str()))
+                .collect();
+            assert_eq!(registry.block_id_slices(&state.name, &pairs), Some(id));
+            states += 1;
+        }
+        assert!(states > 1000);
+        assert!(
+            registry
+                .block_id("minecraft:air", &BTreeMap::new())
+                .is_some()
+        );
+        assert_eq!(
+            registry.block_id("minecraft:not_a_block", &BTreeMap::new()),
+            None
+        );
+        let mut biome = 0;
+        while let Some(name) = registry.biome_name(biome) {
+            assert_eq!(registry.biome_id(name), Some(biome));
+            biome += 1;
+        }
+        assert!(biome > 10);
+        assert!(registry.entity_id("minecraft:chest").is_some());
     }
 }

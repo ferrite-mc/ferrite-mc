@@ -1091,8 +1091,20 @@
     }).catch(() => {});
   }
 
+  // A denied core:event permission used to fail silently: the run started, but the window
+  // never received bench-log/progress/done and sat on "워커 프로세스를 시작하는 중" forever.
+  const listenSafe = (name, handler) => {
+    const pending = listen(name, handler);
+    if (pending && typeof pending.catch === "function") {
+      pending.catch((err) => {
+        logLines.push(`[ERROR] cannot listen for "${name}" (core:event permission): ${err}`);
+        renderLogs();
+      });
+    }
+  };
+
   if (listen) {
-    listen("bench-log", (ev) => {
+    listenSafe("bench-log", (ev) => {
       const line = String(ev.payload ?? "");
       logLines.push(line);
       if (logLines.length > 5000) logLines.shift();
@@ -1101,16 +1113,18 @@
       // 1,000-bot log rates that made the GUI itself look like the bottleneck.
       scheduleRenderLogs();
     });
-    listen("bench-started", (ev) => {
+    listenSafe("bench-started", (ev) => {
       if (!running) return;
       clearTimeout(startTimer);
       starting = false;
+      // Leave the initial text as soon as the child exists; its first PROGRESS line follows.
+      $("progressDetail").textContent = tr("워커 프로세스 시작됨 · 데이터 준비 중…", "Worker started · preparing data…");
       if (ev.payload != null) logLines.push(`[Ferrite Bench] Worker process started (pid ${ev.payload}).`);
       renderLogs();
       if (running && !stopping) setPhase("running");
     });
-    listen("bench-stopping", () => setPhase("stopping"));
-    listen("bench-done", (ev) => {
+    listenSafe("bench-stopping", () => setPhase("stopping"));
+    listenSafe("bench-done", (ev) => {
       running = false;
       starting = false;
       stopping = false;

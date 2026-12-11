@@ -1,9 +1,10 @@
 use crate::{
-    BlockEntity, BlockStateRegistry, Chunk, ChunkError, ChunkSection, HeightmapKind, PaletteKind,
-    PalettedContainer,
+    BlockEntity, BlockStateRegistry, Chunk, ChunkError, ChunkSection, HeightmapKind, LightData,
+    LightSection, PaletteKind, PalettedContainer,
 };
 use ferrite_nbt::{Compound, List, Tag};
 use std::collections::BTreeMap;
+use std::sync::Arc;
 /// Data version from the 26.3 version.json world_version.
 pub const DATA_VERSION: i32 = 5023;
 #[derive(Debug, thiserror::Error)]
@@ -396,6 +397,93 @@ pub fn chunk_from_nbt(
     Ok(chunk)
 }
 
+/// Reads the big-endian long array of a packed container and counts how often each palette index
+/// occurs in its first `len` entries (the padding bits of the last word are ignored).
+///
+/// Returns the words in native order plus one counter per palette entry, or `None` when an entry
+/// refers past the end of the palette. Four interleaved histograms break the store-to-load
+/// dependency of consecutive equal indices (long runs of one block are the common case), and the
+/// width is a const generic so the per-word lane loop unrolls completely.
+fn histogram_palette_indices(
+    raw: &[u8],
+    bits: usize,
+    len: usize,
+    palette_len: usize,
+) -> Option<(Vec<u64>, Vec<u16>)> {
+    #[inline(always)]
+    fn flush_run<const BITS: usize>(hist: &mut [u16; 4 * 256], word: u64, repeat: u16) {
+        if repeat == 0 {
+            return;
+        }
+        let per = 64 / BITS;
+        let stride = 1usize << BITS;
+        let mask = (stride - 1) as u64;
+        for lane in 0..per {
+            let idx = ((word >> (lane * BITS)) & mask) as usize;
+            hist[(lane & 3) * stride + idx] += repeat;
+        }
+    }
+    fn run<const BITS: usize>(
+        raw: &[u8],
+        len: usize,
+        palette_len: usize,
+    ) -> Option<(Vec<u64>, Vec<u16>)> {
+        let per = 64 / BITS;
+        let stride = 1usize << BITS;
+        let mask = (stride - 1) as u64;
+        let mut hist = [0u16; 4 * 256];
+        let words = raw.as_chunks::<8>().0;
+        let mut data = Vec::with_capacity(words.len());
+        let full = (len / per).min(words.len());
+        // Consecutive identical words (a run of one block fills whole words) are counted once and
+        // added `repeat` times, so the lane loop runs per run instead of per word.
+        let mut run_word = 0u64;
+        let mut repeat = 0u16;
+        for chunk in &words[..full] {
+            let w = u64::from_be_bytes(*chunk);
+            data.push(w);
+            if repeat != 0 && w == run_word {
+                repeat += 1;
+                continue;
+            }
+            flush_run::<BITS>(&mut hist, run_word, repeat);
+            run_word = w;
+            repeat = 1;
+        }
+        flush_run::<BITS>(&mut hist, run_word, repeat);
+        for chunk in &words[full..] {
+            let w = u64::from_be_bytes(*chunk);
+            data.push(w);
+            for lane in 0..len - full * per {
+                let idx = ((w >> (lane * BITS)) & mask) as usize;
+                hist[(lane & 3) * stride + idx] += 1;
+            }
+        }
+        let mut freq = vec![0u16; palette_len];
+        for idx in 0..stride {
+            let total =
+                hist[idx] + hist[stride + idx] + hist[2 * stride + idx] + hist[3 * stride + idx];
+            if idx < palette_len {
+                freq[idx] = total;
+            } else if total != 0 {
+                return None;
+            }
+        }
+        Some((data, freq))
+    }
+    match bits {
+        1 => run::<1>(raw, len, palette_len),
+        2 => run::<2>(raw, len, palette_len),
+        3 => run::<3>(raw, len, palette_len),
+        4 => run::<4>(raw, len, palette_len),
+        5 => run::<5>(raw, len, palette_len),
+        6 => run::<6>(raw, len, palette_len),
+        7 => run::<7>(raw, len, palette_len),
+        8 => run::<8>(raw, len, palette_len),
+        _ => None,
+    }
+}
+
 fn decode_container_ref(
     c: ferrite_nbt::binary::CompoundRef<'_>,
     kind: PaletteKind,
@@ -565,23 +653,9 @@ fn decode_container_ref(
             sorted.windows(2).all(|w| w[0] != w[1])
         };
         if unique_ids {
-            let mut freq = vec![0u16; ids.len()];
-            let mut data_words = Vec::with_capacity(expected_words);
-            let mut rem = kind.len();
-            for word in long_words() {
-                let mut w = word as u64;
-                data_words.push(w);
-                let n = rem.min(per);
-                for _ in 0..n {
-                    let idx = (w & mask) as usize;
-                    let Some(slot) = freq.get_mut(idx) else {
-                        return Err(ChunkNbtError::Invalid("palette index"));
-                    };
-                    *slot += 1;
-                    w >>= bits;
-                }
-                rem -= n;
-            }
+            let (data_words, freq) =
+                histogram_palette_indices(raw_words, bits, kind.len(), ids.len())
+                    .ok_or(ChunkNbtError::Invalid("palette index"))?;
             let mut counts: Vec<(u32, u16)> = ids
                 .iter()
                 .copied()
@@ -695,7 +769,41 @@ pub fn chunk_from_nbt_bytes(
     height: u32,
     registry: &impl BlockStateRegistry,
 ) -> Result<Chunk, ChunkNbtError> {
+    decode_chunk_bytes(bytes, min_y, height, registry, None)
+}
+
+/// [`chunk_from_nbt_bytes`] plus the stored `SkyLight`/`BlockLight` arrays, read in the same walk
+/// over every section instead of a second one.
+///
+/// `light_sections` is the dimension's light section count (`sections + 2`); light index `i` maps
+/// to section `Y = min_y / 16 - 1 + i`. Light that is absent stays [`LightSection::Unknown`]. A
+/// light array that is not exactly 2048 bytes is an error, reported only after the chunk itself
+/// decoded (so a chunk error wins, as with two separate passes).
+pub fn chunk_and_light_from_nbt_bytes(
+    bytes: &[u8],
+    min_y: i32,
+    height: u32,
+    light_sections: usize,
+    registry: &impl BlockStateRegistry,
+) -> Result<(Chunk, LightData), ChunkNbtError> {
+    let mut light = LightData {
+        sky: vec![LightSection::Unknown; light_sections],
+        block: vec![LightSection::Unknown; light_sections],
+    };
+    let chunk = decode_chunk_bytes(bytes, min_y, height, registry, Some(&mut light))?;
+    Ok((chunk, light))
+}
+
+fn decode_chunk_bytes(
+    bytes: &[u8],
+    min_y: i32,
+    height: u32,
+    registry: &impl BlockStateRegistry,
+    mut light: Option<&mut LightData>,
+) -> Result<Chunk, ChunkNbtError> {
     use ferrite_nbt::binary::TagRef;
+
+    let mut light_error: Option<&'static str> = None;
 
     let (_, root_tag) = ferrite_nbt::binary::read_named_ref(bytes)
         .map_err(|_| ChunkNbtError::Invalid("malformed NBT"))?;
@@ -730,19 +838,66 @@ pub fn chunk_from_nbt_bytes(
         let TagRef::Compound(section) = sec_item else {
             return Err(ChunkNbtError::Invalid("expected compound"));
         };
-        let sy = match section.get("Y") {
+        // One walk over the section's fields (first occurrence of a key wins, like `get`).
+        let (mut y_tag, mut bs_tag, mut bio_tag, mut sky_tag, mut block_tag) =
+            (None, None, None, None, None);
+        for (key, value) in section.iter() {
+            let slot = match key.as_ref() {
+                "Y" => &mut y_tag,
+                "block_states" => &mut bs_tag,
+                "biomes" => &mut bio_tag,
+                "SkyLight" if light.is_some() => &mut sky_tag,
+                "BlockLight" if light.is_some() => &mut block_tag,
+                _ => continue,
+            };
+            if slot.is_none() {
+                *slot = Some(value);
+            }
+            if y_tag.is_some()
+                && bs_tag.is_some()
+                && bio_tag.is_some()
+                && (light.is_none() || (sky_tag.is_some() && block_tag.is_some()))
+            {
+                break;
+            }
+        }
+        let sy = match y_tag {
             Some(TagRef::Byte(v)) => i32::from(v),
             _ => return Err(ChunkNbtError::Invalid("section Y")),
         };
+        if let Some(light) = light.as_deref_mut() {
+            let light_idx = sy - min_y.div_euclid(16) + 1;
+            if (0..light.sky.len() as i32).contains(&light_idx) {
+                for (name, tag, target) in [
+                    ("SkyLight", sky_tag, &mut light.sky),
+                    ("BlockLight", block_tag, &mut light.block),
+                ] {
+                    if let Some(TagRef::ByteArray(light_bytes)) = tag {
+                        match <&[u8; 2048]>::try_from(light_bytes) {
+                            Ok(arr) => {
+                                target[light_idx as usize] = LightSection::Data(Arc::new(*arr));
+                            }
+                            Err(_) => {
+                                light_error.get_or_insert(if name == "SkyLight" {
+                                    "invalid SkyLight length"
+                                } else {
+                                    "invalid BlockLight length"
+                                });
+                            }
+                        }
+                    }
+                }
+            }
+        }
         let idx = sy - min_y.div_euclid(16);
         if idx < 0 || idx >= chunk.sections.len() as i32 {
             continue;
         }
-        let Some(TagRef::Compound(bs)) = section.get("block_states") else {
+        let Some(TagRef::Compound(bs)) = bs_tag else {
             return Err(ChunkNbtError::Invalid("missing block states"));
         };
         let blocks = decode_container_ref(bs, PaletteKind::Blocks, registry)?;
-        let Some(TagRef::Compound(bio)) = section.get("biomes") else {
+        let Some(TagRef::Compound(bio)) = bio_tag else {
             return Err(ChunkNbtError::Invalid("missing biomes"));
         };
         let biomes = decode_container_ref(bio, PaletteKind::Biomes, registry)?;
@@ -812,6 +967,9 @@ pub fn chunk_from_nbt_bytes(
     let max_sec = (min_y + height as i32).div_euclid(16);
     chunk.source = strip_source_nbt_ref(root, min_sec, max_sec);
     chunk.recompute_heightmaps(registry);
+    if let Some(message) = light_error {
+        return Err(ChunkNbtError::Invalid(message));
+    }
     Ok(chunk)
 }
 fn state_tag(id: u32, registry: &impl BlockStateRegistry) -> Result<Tag, ChunkNbtError> {
@@ -1118,60 +1276,61 @@ mod tests {
         ));
     }
 
+    struct TinyReg([crate::BlockState; 2]);
+    impl TinyReg {
+        fn new() -> Self {
+            Self([
+                crate::BlockState {
+                    name: "minecraft:air".into(),
+                    properties: BTreeMap::new(),
+                },
+                crate::BlockState {
+                    name: "minecraft:stone".into(),
+                    properties: BTreeMap::new(),
+                },
+            ])
+        }
+    }
+    impl crate::BlockInfo for TinyReg {
+        fn flags(&self, state: u32) -> BlockFlags {
+            BlockFlags {
+                air: state == 0,
+                ..BlockFlags::default()
+            }
+        }
+    }
+    impl BlockStateRegistry for TinyReg {
+        fn block_id(&self, name: &str, _: &BTreeMap<String, String>) -> Option<u32> {
+            self.0
+                .iter()
+                .position(|s| s.name == name)
+                .and_then(|i| u32::try_from(i).ok())
+        }
+        fn block_state(&self, id: u32) -> Option<&crate::BlockState> {
+            self.0.get(id as usize)
+        }
+        fn biome_id(&self, name: &str) -> Option<u32> {
+            (name == "minecraft:plains").then_some(0)
+        }
+        fn biome_name(&self, id: u32) -> Option<&str> {
+            (id == 0).then_some("minecraft:plains")
+        }
+        fn entity_id(&self, _name: &str) -> Option<u32> {
+            None
+        }
+        fn entity_name(&self, _id: u32) -> Option<&str> {
+            None
+        }
+        fn block_bits(&self) -> u8 {
+            15
+        }
+        fn biome_bits(&self) -> u8 {
+            6
+        }
+    }
+
     #[test]
     fn chunk_from_nbt_bytes_matches_owned_tag_loader() {
-        struct TinyReg([crate::BlockState; 2]);
-        impl TinyReg {
-            fn new() -> Self {
-                Self([
-                    crate::BlockState {
-                        name: "minecraft:air".into(),
-                        properties: BTreeMap::new(),
-                    },
-                    crate::BlockState {
-                        name: "minecraft:stone".into(),
-                        properties: BTreeMap::new(),
-                    },
-                ])
-            }
-        }
-        impl crate::BlockInfo for TinyReg {
-            fn flags(&self, state: u32) -> BlockFlags {
-                BlockFlags {
-                    air: state == 0,
-                    ..BlockFlags::default()
-                }
-            }
-        }
-        impl BlockStateRegistry for TinyReg {
-            fn block_id(&self, name: &str, _: &BTreeMap<String, String>) -> Option<u32> {
-                self.0
-                    .iter()
-                    .position(|s| s.name == name)
-                    .and_then(|i| u32::try_from(i).ok())
-            }
-            fn block_state(&self, id: u32) -> Option<&crate::BlockState> {
-                self.0.get(id as usize)
-            }
-            fn biome_id(&self, name: &str) -> Option<u32> {
-                (name == "minecraft:plains").then_some(0)
-            }
-            fn biome_name(&self, id: u32) -> Option<&str> {
-                (id == 0).then_some("minecraft:plains")
-            }
-            fn entity_id(&self, _name: &str) -> Option<u32> {
-                None
-            }
-            fn entity_name(&self, _id: u32) -> Option<&str> {
-                None
-            }
-            fn block_bits(&self) -> u8 {
-                15
-            }
-            fn biome_bits(&self) -> u8 {
-                6
-            }
-        }
         let reg = TinyReg::new();
         let mut orig = Chunk::new(0, 16, 0, 0, 15, 6).unwrap();
         orig.set_block(1, 2, 3, 1, &reg).unwrap();
@@ -1181,5 +1340,221 @@ mod tests {
         let zerocopy = chunk_from_nbt_bytes(&bytes, 0, 16, &reg).unwrap();
         assert_eq!(zerocopy.block(1, 2, 3), owned.block(1, 2, 3));
         assert_eq!(zerocopy.block(0, 0, 0), owned.block(0, 0, 0));
+    }
+    /// The unrolled histogram must match a naive per-entry count for every width, section length
+    /// (including a partial last word) and palette size, and must reject out-of-palette indices.
+    #[test]
+    fn palette_histogram_matches_naive_count_and_rejects_bad_indices() {
+        let mut rng = 0x9e37_79b9_7f4a_7c15u64;
+        let mut next = move || {
+            rng ^= rng << 13;
+            rng ^= rng >> 7;
+            rng ^= rng << 17;
+            rng
+        };
+        for bits in 1..=8usize {
+            let per = 64 / bits;
+            for len in [64usize, 4096, 63, 100] {
+                let words = len.div_ceil(per);
+                for palette_len in [2usize, 1usize << bits] {
+                    let mut entries = Vec::new();
+                    let mut raw = Vec::new();
+                    let mut rem = len;
+                    for word_index in 0..words {
+                        // Alternate groups of five words repeat one pattern (zero padding, as vanilla
+                        // writes it), forming runs of equal words next to random ones.
+                        let rem_words_is_run = (word_index / 5) % 2 == 0;
+                        let mut w = if rem_words_is_run { 0 } else { next() }; // else random padding bits
+                        let n = rem.min(per);
+                        for lane in 0..n {
+                            let v = if rem_words_is_run {
+                                (lane % palette_len) as u64
+                            } else if lane % 7 < 3 {
+                                0
+                            } else {
+                                next() % palette_len as u64
+                            };
+                            w &= !(((1u64 << bits) - 1) << (lane * bits));
+                            w |= v << (lane * bits);
+                            entries.push(v as usize);
+                        }
+                        rem -= n;
+                        raw.extend_from_slice(&w.to_be_bytes());
+                    }
+                    let mut naive = vec![0u16; palette_len];
+                    for &e in &entries {
+                        naive[e] += 1;
+                    }
+                    let (data, freq) =
+                        histogram_palette_indices(&raw, bits, len, palette_len).unwrap();
+                    assert_eq!(freq, naive, "bits {bits} len {len} palette {palette_len}");
+                    assert_eq!(data.len(), words);
+                    assert_eq!(data[0], u64::from_be_bytes(raw[..8].try_into().unwrap()));
+                    if palette_len > 2 {
+                        // One index past the palette is an error ...
+                        let mut bad = raw.clone();
+                        let mut w = u64::from_be_bytes(bad[..8].try_into().unwrap());
+                        w &= !((1u64 << bits) - 1);
+                        w |= (palette_len as u64).min((1u64 << bits) - 1);
+                        bad[..8].copy_from_slice(&w.to_be_bytes());
+                        if (w & ((1u64 << bits) - 1)) as usize >= palette_len {
+                            assert!(
+                                histogram_palette_indices(&bad, bits, len, palette_len).is_none()
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+    /// Builds chunk NBT bytes whose sections carry `SkyLight`/`BlockLight` in varied key orders,
+    /// with sections below, inside and above the chunk's Y range.
+    fn lit_chunk_bytes(reg: &TinyReg, bad_light: Option<(&str, usize)>) -> Vec<u8> {
+        let mut orig = Chunk::new(0, 48, 0, 0, 15, 6).unwrap();
+        orig.set_block(1, 2, 3, 1, reg).unwrap();
+        orig.set_block(4, 20, 5, 1, reg).unwrap();
+        let mut tag = chunk_to_nbt(&orig, reg).unwrap();
+        let Tag::Compound(root) = &mut tag else {
+            unreachable!()
+        };
+        let Some(Tag::List(List::Compound(sections))) = root.get_mut("sections") else {
+            panic!("sections")
+        };
+        // Extra sections: one below (Y = -1) and one above (Y = 3) the chunk range.
+        for y in [-1i8, 3] {
+            let mut extra = sections[0].clone();
+            extra.insert("Y".into(), Tag::Byte(y));
+            sections.push(extra);
+        }
+        for (i, section) in sections.iter_mut().enumerate() {
+            let sky = vec![(i as i8).wrapping_mul(7).wrapping_add(1); 2048];
+            let block = vec![(i as i8).wrapping_mul(13).wrapping_add(2); 2048];
+            // Alternate which light arrays exist and where they sit among the other keys.
+            let mut rebuilt = Compound::new();
+            if i % 2 == 0 {
+                rebuilt.insert("SkyLight".into(), Tag::ByteArray(sky.clone()));
+            }
+            for (k, v) in section.iter() {
+                rebuilt.insert(k.clone(), v.clone());
+            }
+            if i % 3 != 2 {
+                rebuilt.insert("BlockLight".into(), Tag::ByteArray(block));
+            }
+            if i % 2 == 1 {
+                rebuilt.insert("SkyLight".into(), Tag::ByteArray(sky));
+            }
+            if let Some((name, at)) = bad_light
+                && at == i
+            {
+                rebuilt.insert(name.into(), Tag::ByteArray(vec![1; 2047]));
+            }
+            *section = rebuilt;
+        }
+        ferrite_nbt::binary::write_named("", &tag).unwrap()
+    }
+
+    /// The old two-walk reader (`chunk_from_nbt_bytes` + a separate light walk), kept as the
+    /// reference the fused reader must match.
+    fn two_pass_reference(
+        bytes: &[u8],
+        light_sections: usize,
+        reg: &TinyReg,
+    ) -> Result<(Chunk, LightData), String> {
+        use ferrite_nbt::binary::{TagRef, read_named_ref};
+        let chunk = chunk_from_nbt_bytes(bytes, 0, 48, reg).map_err(|e| e.to_string())?;
+        let mut light = LightData {
+            sky: vec![LightSection::Unknown; light_sections],
+            block: vec![LightSection::Unknown; light_sections],
+        };
+        if let Ok((_, TagRef::Compound(root))) = read_named_ref(bytes)
+            && let Some(secs @ TagRef::List { elem_id: 10, .. }) = root.get("sections")
+            && let Some(iter) = secs.list_iter()
+        {
+            for item in iter {
+                let TagRef::Compound(section) = item else {
+                    continue;
+                };
+                let Some(TagRef::Byte(y)) = section.get("Y") else {
+                    continue;
+                };
+                let idx = i32::from(y) + 1;
+                if !(0..light.sky.len() as i32).contains(&idx) {
+                    continue;
+                }
+                for (name, target) in [
+                    ("SkyLight", &mut light.sky),
+                    ("BlockLight", &mut light.block),
+                ] {
+                    if let Some(TagRef::ByteArray(light_bytes)) = section.get(name) {
+                        let arr: &[u8; 2048] = light_bytes
+                            .try_into()
+                            .map_err(|_| format!("invalid {name} length"))?;
+                        target[idx as usize] = LightSection::Data(Arc::new(*arr));
+                    }
+                }
+            }
+        }
+        Ok((chunk, light))
+    }
+
+    #[test]
+    fn fused_light_reader_matches_the_two_pass_reader() {
+        let reg = TinyReg::new();
+        let bytes = lit_chunk_bytes(&reg, None);
+        let (chunk, light) = chunk_and_light_from_nbt_bytes(&bytes, 0, 48, 5, &reg).unwrap();
+        let (ref_chunk, ref_light) = two_pass_reference(&bytes, 5, &reg).unwrap();
+        assert_eq!(light.sky, ref_light.sky);
+        assert_eq!(light.block, ref_light.block);
+        assert!(light.sky.iter().any(|s| matches!(s, LightSection::Data(_))));
+        assert!(
+            light
+                .block
+                .iter()
+                .any(|s| matches!(s, LightSection::Unknown))
+        );
+        // Sections below/above the chunk range still deliver light inside the light range.
+        assert!(matches!(light.sky[0], LightSection::Data(_)));
+        assert_eq!(chunk.sections().len(), ref_chunk.sections().len());
+        for (a, b) in chunk.sections().iter().zip(ref_chunk.sections()) {
+            assert_eq!(a.blocks().packed_data(), b.blocks().packed_data());
+            assert_eq!(a.blocks().palette(), b.blocks().palette());
+            assert_eq!(a.block_count(), b.block_count());
+        }
+        assert_eq!(chunk.source, ref_chunk.source);
+        assert_eq!(
+            crate::encode_chunk_packet(0, 0, &chunk, &light).unwrap(),
+            crate::encode_chunk_packet(0, 0, &ref_chunk, &ref_light).unwrap()
+        );
+        // The chunk-only entry point is unchanged.
+        let plain = chunk_from_nbt_bytes(&bytes, 0, 48, &reg).unwrap();
+        assert_eq!(plain.source, chunk.source);
+    }
+
+    #[test]
+    fn fused_light_reader_reports_bad_light_like_the_two_pass_reader() {
+        let reg = TinyReg::new();
+        for (name, at) in [("SkyLight", 0usize), ("BlockLight", 1), ("SkyLight", 4)] {
+            let bytes = lit_chunk_bytes(&reg, Some((name, at)));
+            let fused = chunk_and_light_from_nbt_bytes(&bytes, 0, 48, 5, &reg)
+                .map(|_| ())
+                .expect_err("2047-byte light must be rejected");
+            let reference = two_pass_reference(&bytes, 5, &reg)
+                .map(|_| ())
+                .expect_err("reference rejects too");
+            assert!(
+                fused.to_string().ends_with(&reference),
+                "{fused} vs {reference}"
+            );
+        }
+        // A broken chunk is reported before broken light, as with two passes.
+        let mut bytes = lit_chunk_bytes(&reg, Some(("SkyLight", 0)));
+        let needle = b"minecraft:stone";
+        let at = bytes
+            .windows(needle.len())
+            .position(|w| w == needle)
+            .unwrap();
+        bytes[at + needle.len() - 1] = b'x';
+        let fused = chunk_and_light_from_nbt_bytes(&bytes, 0, 48, 5, &reg).unwrap_err();
+        assert!(matches!(fused, ChunkNbtError::Unknown(_)), "{fused}");
     }
 }

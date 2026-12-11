@@ -111,3 +111,81 @@ fn every_registry_has_a_tag() {
         );
     }
 }
+
+fn resolve(
+    root: &std::path::Path,
+    name: &str,
+    seen: &mut std::collections::BTreeSet<String>,
+    out: &mut std::collections::BTreeSet<String>,
+) {
+    if !seen.insert(name.to_owned()) {
+        return;
+    }
+    let path = root.join(format!("{name}.json"));
+    let json: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&path).unwrap_or_else(|e| {
+            panic!("{}: {e}", path.display());
+        }))
+        .unwrap();
+    for value in json["values"].as_array().unwrap() {
+        let value = value
+            .as_str()
+            .or_else(|| value["id"].as_str())
+            .unwrap()
+            .trim_start_matches("minecraft:")
+            .to_owned();
+        match value.strip_prefix('#') {
+            Some(inner) => resolve(root, inner.trim_start_matches("minecraft:"), seen, out),
+            None => {
+                out.insert(value);
+            }
+        }
+    }
+}
+
+/// Every tag file of the data pack (including nested `#tag` references) resolves to exactly the
+/// entries the server's tag table holds.
+#[test]
+fn every_tag_file_resolves_to_the_servers_set() {
+    let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../vanilla/26.3/generated/data/minecraft/tags");
+    let mut checked = 0;
+    for registry in [
+        "block",
+        "item",
+        "entity_type",
+        "fluid",
+        "game_event",
+        "enchantment",
+    ] {
+        let dir = root.join(registry);
+        let mut stack = vec![dir.clone()];
+        while let Some(current) = stack.pop() {
+            for entry in std::fs::read_dir(&current).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    stack.push(path);
+                    continue;
+                }
+                let name = path
+                    .strip_prefix(&dir)
+                    .unwrap()
+                    .with_extension("")
+                    .to_string_lossy()
+                    .replace('\\', "/");
+                let mut expected = std::collections::BTreeSet::new();
+                resolve(&dir, &name, &mut Default::default(), &mut expected);
+                let tag = ferrite_data::tags::get(registry, &name)
+                    .unwrap_or_else(|| panic!("{registry}/{name} is missing"));
+                let got: std::collections::BTreeSet<String> = tag
+                    .entries()
+                    .iter()
+                    .map(|e| e.trim_start_matches("minecraft:").to_owned())
+                    .collect();
+                assert_eq!(got, expected, "{registry}/{name}");
+                checked += 1;
+            }
+        }
+    }
+    assert!(checked > 600, "{checked}");
+}

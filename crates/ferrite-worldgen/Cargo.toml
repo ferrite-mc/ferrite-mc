@@ -4,6 +4,10 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 
+[features]
+# Per-stage wall-clock accounting (see `stage.rs`); benchmarks only.
+stage-timers = []
+
 [dependencies]
 ferrite-world.workspace = true
 ferrite-data.workspace = true

@@ -396,6 +396,10 @@ pub trait SurfaceEnv {
     fn vein_filler_gap(&mut self, _vein: usize, _x: i32, _y: i32, _z: i32) -> f32 {
         0.0
     }
+    /// `false` when ore vein `vein` cannot place a block at height `y`, whatever x and z are.
+    fn vein_may_apply(&mut self, _vein: usize, _y: i32) -> bool {
+        true
+    }
 }
 
 /// Where a chunk's blocks live: `blocks[(y - min_y) * 256 + local_z * 16 + local_x]`.
@@ -420,9 +424,74 @@ pub struct SurfaceStates {
     pub default_block: u16,
 }
 
+/// `rule` for a block that is below the preliminary surface: `above_preliminary_surface` is false
+/// there, so every `condition(above_preliminary_surface, ..)` node can never apply and is dropped.
+/// `None` when nothing is left.
+fn prune_above_surface(rule: &Rule) -> Option<Rule> {
+    match rule {
+        Rule::Condition(Cond::AbovePreliminarySurface, _) => None,
+        Rule::Condition(cond, then) => {
+            prune_above_surface(then).map(|then| Rule::Condition(cond.clone(), Box::new(then)))
+        }
+        Rule::Sequence(rules) => {
+            let kept: Vec<Rule> = rules.iter().filter_map(prune_above_surface).collect();
+            if kept.is_empty() {
+                None
+            } else {
+                Some(Rule::Sequence(kept))
+            }
+        }
+        other => Some(other.clone()),
+    }
+}
+
+/// `true` when evaluating `cond` can look a biome up. Biome lookups search the biome tree, whose
+/// thread-local `lastResult` hint (vanilla's, observable on exact ties) depends on the order of
+/// the searches, so a rule that may query biomes is never skipped.
+fn cond_looks_up_biomes(cond: &Cond) -> bool {
+    match cond {
+        Cond::Biome(_) | Cond::Temperature => true,
+        Cond::Not(inner) => cond_looks_up_biomes(inner),
+        _ => false,
+    }
+}
+
+/// Conservative test: `false` only when `rule` provably yields nothing at height `y` for every
+/// column (a `vertical_gradient` already past its false anchor, or an ore vein whose height gate
+/// is closed).
+fn rule_may_apply<E: SurfaceEnv + ?Sized>(
+    rule: &Rule,
+    y: i32,
+    (min_gen_y, gen_depth): (i32, i32),
+    env: &mut E,
+) -> bool {
+    match rule {
+        Rule::Block(_) | Rule::Bandlands => true,
+        Rule::Sequence(rules) => rules
+            .iter()
+            .any(|r| rule_may_apply(r, y, (min_gen_y, gen_depth), env)),
+        Rule::Condition(
+            Cond::Gradient {
+                true_at, false_at, ..
+            },
+            then,
+        ) => {
+            (y <= true_at.resolve(min_gen_y, gen_depth)
+                || y < false_at.resolve(min_gen_y, gen_depth))
+                && rule_may_apply(then, y, (min_gen_y, gen_depth), env)
+        }
+        Rule::Condition(cond, _) if cond_looks_up_biomes(cond) => true,
+        Rule::Condition(_, then) => rule_may_apply(then, y, (min_gen_y, gen_depth), env),
+        Rule::OreVein(vein) => env.vein_may_apply(vein.vein, y),
+    }
+}
+
 /// `MaterialSystem`.
 pub struct MaterialSystem {
     rule: Rule,
+    /// `rule` for blocks below the preliminary surface: every `above_preliminary_surface` branch
+    /// is false there, so it is dropped.
+    rule_below: Rule,
     noise_names: Vec<String>,
     noises: Vec<Arc<NormalNoise>>,
     gradients: Vec<PositionalRandom>,
@@ -610,6 +679,52 @@ fn floor(value: f64) -> i32 {
     value.floor() as i32
 }
 
+/// Memo of [`corner_fiddle`] over the quart corners a chunk's surface build reads (6 x 6 columns
+/// and the chunk's height). Neighbouring blocks, columns and heights share their corners, so each
+/// corner's six-step LCG chain runs once per chunk instead of once per quart change per column.
+struct JitterMemo {
+    min_x: i32,
+    min_y: i32,
+    min_z: i32,
+    height: usize,
+    /// `NaN` in the first slot marks an unfilled corner (real values are within +-0.45).
+    data: Vec<[f64; 3]>,
+}
+
+impl JitterMemo {
+    const WIDTH: i32 = 6;
+
+    fn new(min_x: i32, min_y: i32, min_z: i32, height: usize) -> Self {
+        Self {
+            min_x,
+            min_y,
+            min_z,
+            height,
+            data: vec![[f64::NAN; 3]; height * (Self::WIDTH * Self::WIDTH) as usize],
+        }
+    }
+
+    #[inline]
+    fn corner(&mut self, seed: i64, x: i32, y: i32, z: i32) -> [f64; 3] {
+        let (dx, dy, dz) = (x - self.min_x, y - self.min_y, z - self.min_z);
+        if (0..Self::WIDTH).contains(&dx)
+            && (0..Self::WIDTH).contains(&dz)
+            && dy >= 0
+            && (dy as usize) < self.height
+        {
+            let slot = &mut self.data[(dy as usize * Self::WIDTH as usize + dz as usize)
+                * Self::WIDTH as usize
+                + dx as usize];
+            if slot[0].is_nan() {
+                *slot = corner_fiddle(seed, x, y, z);
+            }
+            *slot
+        } else {
+            corner_fiddle(seed, x, y, z)
+        }
+    }
+}
+
 /// Per-column and per-block state the conditions read (`MaterialRuleContext`).
 struct Ctx<'a, E: SurfaceEnv + ?Sized> {
     sys: &'a MaterialSystem,
@@ -631,6 +746,10 @@ struct Ctx<'a, E: SurfaceEnv + ?Sized> {
     biome: Option<u32>,
     quart_jitter_key: (i32, i32, i32),
     quart_jitter: [[f64; 3]; 8],
+    jitter_memo: Option<JitterMemo>,
+    /// The last quart cell whose eight corners were uniform, and its biome. A cell found uniform
+    /// stays so (the grid only ever gains entries), so the lookup is skipped for the next blocks.
+    uniform_cell: Option<((i32, i32, i32), u32)>,
     noise_2d: Vec<(i32, f64)>,
     noise_3d: Vec<(i64, f64)>,
 }
@@ -643,7 +762,17 @@ impl<E: SurfaceEnv + ?Sized> Ctx<'_, E> {
         }
         let (abs_x, abs_y, abs_z) = (self.x - 2, self.y - 2, self.z - 2);
         let (px, py, pz) = (abs_x >> 2, abs_y >> 2, abs_z >> 2);
-        let b = if let Some(uniform) = self.env.uniform_quart_biome(px, py, pz) {
+        let uniform = match self.uniform_cell {
+            Some((key, biome)) if key == (px, py, pz) => Some(biome),
+            _ => {
+                let found = self.env.uniform_quart_biome(px, py, pz);
+                if let Some(biome) = found {
+                    self.uniform_cell = Some(((px, py, pz), biome));
+                }
+                found
+            }
+        };
+        let b = if let Some(uniform) = uniform {
             uniform
         } else {
             if self.quart_jitter_key != (px, py, pz) {
@@ -653,7 +782,10 @@ impl<E: SurfaceEnv + ?Sized> Ctx<'_, E> {
                     let cx = if i & 4 == 0 { px } else { px + 1 };
                     let cy = if i & 2 == 0 { py } else { py + 1 };
                     let cz = if i & 1 == 0 { pz } else { pz + 1 };
-                    *slot = corner_fiddle(seed, cx, cy, cz);
+                    *slot = match &mut self.jitter_memo {
+                        Some(memo) => memo.corner(seed, cx, cy, cz),
+                        None => corner_fiddle(seed, cx, cy, cz),
+                    };
                 }
             }
             let (fx, fy, fz) = (
@@ -968,6 +1100,7 @@ impl MaterialSystem {
             _ => None,
         };
         Some(Self {
+            rule_below: prune_above_surface(&compiled).unwrap_or(Rule::Sequence(Vec::new())),
             rule: compiled,
             noise_names: compiler.noise_names,
             noises,
@@ -1074,6 +1207,20 @@ impl MaterialSystem {
         }
         let (base_x, base_z) = (chunk.chunk_x * 16, chunk.chunk_z * 16);
         let mut ctx = self.new_ctx(env, chunk.min_gen_y, chunk.gen_depth);
+        let min_quart_y = (min_y - 2) >> 2;
+        let top_quart_y = ((max_y - 2) >> 2) + 1;
+        ctx.jitter_memo = Some(JitterMemo::new(
+            (base_x - 2) >> 2,
+            min_quart_y,
+            (base_z - 2) >> 2,
+            (top_quart_y - min_quart_y + 1).max(0) as usize,
+        ));
+        // Below the preliminary surface only the bedrock/deepslate gradients and the ore veins
+        // can apply; heights where none of them can are skipped without evaluating a rule.
+        let anchors = (chunk.min_gen_y, chunk.gen_depth);
+        let below_may_apply: Vec<bool> = (min_y..=max_y)
+            .map(|y| rule_may_apply(&self.rule_below, y, anchors, &mut *ctx.env))
+            .collect();
         for lx in 0..16usize {
             for lz in 0..16usize {
                 let col = lz * 16 + lx;
@@ -1133,15 +1280,23 @@ impl MaterialSystem {
                             }
                         }
                         stone_above += 1;
+                        if y < min_y || y > max_y {
+                            continue;
+                        }
                         ctx.y = y;
                         ctx.stone_above = stone_above;
                         ctx.stone_below = y.wrapping_sub(next_ceiling_stone_y).wrapping_add(1);
                         ctx.water_height = water_height;
                         ctx.biome = None;
-                        if y >= min_y
-                            && y <= max_y
-                            && let Some(state) = ctx.apply(&self.rule)
-                        {
+                        let rule = if y < ctx.min_surface_level() {
+                            if !below_may_apply[(y - min_y) as usize] {
+                                continue;
+                            }
+                            &self.rule_below
+                        } else {
+                            &self.rule
+                        };
+                        if let Some(state) = ctx.apply(rule) {
                             chunk.blocks[index(y, col)] = state;
                         }
                     }
@@ -1191,6 +1346,8 @@ impl MaterialSystem {
             biome: None,
             quart_jitter_key: (i32::MIN, i32::MIN, i32::MIN),
             quart_jitter: [[0.0; 3]; 8],
+            jitter_memo: None,
+            uniform_cell: None,
             noise_2d: vec![(i32::MIN, 0.0); self.noises.len()],
             noise_3d: vec![(i64::MIN, 0.0); self.noises.len()],
         }
@@ -1449,6 +1606,133 @@ mod tests {
             height_noise: SimplexNoise::new(&mut LegacyRandom::new(1234)),
             biomes: [(1, (base, frozen))].into_iter().collect(),
             sea_level: 63,
+        }
+    }
+
+    struct StubEnv {
+        open_vein_heights: std::ops::Range<i32>,
+    }
+
+    impl SurfaceEnv for StubEnv {
+        fn noise_biome(&mut self, _: i32, _: i32, _: i32) -> u32 {
+            0
+        }
+        fn preliminary_surface(&mut self, _: i32, _: i32) -> f32 {
+            0.0
+        }
+        fn vein_may_apply(&mut self, _vein: usize, y: i32) -> bool {
+            self.open_vein_heights.contains(&y)
+        }
+    }
+
+    fn vein_rule() -> Rule {
+        Rule::OreVein(OreVein {
+            vein: 0,
+            ore: 1,
+            raw_ore: 2,
+            filler: 3,
+            raw_ore_chance: 0.02,
+        })
+    }
+
+    fn floor_gradient(then: Rule) -> Rule {
+        Rule::Condition(
+            Cond::Gradient {
+                random: 0,
+                true_at: Anchor::AboveBottom(0),
+                false_at: Anchor::AboveBottom(5),
+            },
+            Box::new(then),
+        )
+    }
+
+    #[test]
+    fn pruning_drops_exactly_the_above_surface_branches() {
+        let rule = Rule::Sequence(vec![
+            floor_gradient(Rule::Block(1)),
+            vein_rule(),
+            Rule::Condition(Cond::AbovePreliminarySurface, Box::new(Rule::Block(2))),
+            Rule::Condition(
+                Cond::Steep,
+                Box::new(Rule::Sequence(vec![
+                    Rule::Condition(Cond::AbovePreliminarySurface, Box::new(Rule::Block(3))),
+                    Rule::Block(4),
+                ])),
+            ),
+            Rule::Condition(
+                Cond::Not(Box::new(Cond::AbovePreliminarySurface)),
+                Box::new(Rule::Block(5)),
+            ),
+        ]);
+        let pruned = prune_above_surface(&rule).expect("rules remain");
+        let Rule::Sequence(items) = pruned else {
+            panic!("a sequence stays a sequence");
+        };
+        assert_eq!(items.len(), 4);
+        assert!(matches!(
+            items[0],
+            Rule::Condition(Cond::Gradient { .. }, _)
+        ));
+        assert!(matches!(items[1], Rule::OreVein(_)));
+        let Rule::Condition(Cond::Steep, inner) = &items[2] else {
+            panic!("steep branch kept");
+        };
+        let Rule::Sequence(inner) = inner.as_ref() else {
+            panic!("inner sequence kept");
+        };
+        assert!(matches!(inner.as_slice(), [Rule::Block(4)]));
+        // A `not(above_preliminary_surface)` is evaluated, never assumed.
+        assert!(matches!(items[3], Rule::Condition(Cond::Not(_), _)));
+        let only_surface = Rule::Condition(Cond::AbovePreliminarySurface, Box::new(Rule::Block(9)));
+        assert!(prune_above_surface(&only_surface).is_none());
+    }
+
+    #[test]
+    fn rule_may_apply_closes_past_gradients_and_closed_veins() {
+        let rule = Rule::Sequence(vec![floor_gradient(Rule::Block(1)), vein_rule()]);
+        let mut env = StubEnv {
+            open_vein_heights: -20..-10,
+        };
+        let anchors = (-64, 384);
+        // Bedrock band -64..-59 (the gradient is false from -59 up).
+        assert!(rule_may_apply(&rule, -64, anchors, &mut env));
+        assert!(rule_may_apply(&rule, -60, anchors, &mut env));
+        assert!(!rule_may_apply(&rule, -59, anchors, &mut env));
+        assert!(!rule_may_apply(&rule, -30, anchors, &mut env));
+        // The vein is open here.
+        assert!(rule_may_apply(&rule, -15, anchors, &mut env));
+        assert!(!rule_may_apply(&rule, -9, anchors, &mut env));
+        // Unconditional blocks and unknown conditions stay possible.
+        let block = Rule::Condition(Cond::Steep, Box::new(Rule::Block(1)));
+        assert!(rule_may_apply(&block, 200, anchors, &mut env));
+        // A biome condition in front of a closed gradient still has to be evaluated: its biome
+        // lookup moves the biome tree's `lastResult` hint.
+        let biome_first = Rule::Condition(
+            Cond::Biome(BiomeSet::from_ids(vec![1])),
+            Box::new(floor_gradient(Rule::Block(1))),
+        );
+        assert!(rule_may_apply(&biome_first, 100, anchors, &mut env));
+        let hidden = Rule::Condition(
+            Cond::Not(Box::new(Cond::Temperature)),
+            Box::new(floor_gradient(Rule::Block(1))),
+        );
+        assert!(rule_may_apply(&hidden, 100, anchors, &mut env));
+    }
+
+    #[test]
+    fn jitter_memo_returns_corner_fiddle_for_every_corner() {
+        let seed = obfuscate_seed(777);
+        let mut memo = JitterMemo::new(-5, -17, 12, 20);
+        for _ in 0..2 {
+            for x in -9..4 {
+                for y in -20..8 {
+                    for z in 9..22 {
+                        let want = corner_fiddle(seed, x, y, z);
+                        let got = memo.corner(seed, x, y, z);
+                        assert_eq!(want.map(f64::to_bits), got.map(f64::to_bits), "{x} {y} {z}");
+                    }
+                }
+            }
         }
     }
 

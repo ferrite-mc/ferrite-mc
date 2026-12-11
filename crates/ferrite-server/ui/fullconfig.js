@@ -48,6 +48,10 @@
       text('plugins.api-version', 'API 버전', ''),
       text('plugins.host-jar', '호스트 jar', ''),
       list('plugins.runtime-classpath', '런타임 클래스패스', '한 줄에 jar 하나'),
+    ] },
+    // Split from the host card so the very tall plugin section does not leave a 500 px hole
+    // in the neighbouring column.
+    { title: '플러그인 호스트 · 제한', fields: [
       text('plugins.api-impl-class', 'API 구현 클래스', '비우면 NoopHostApi'),
       num('plugins.start-timeout-ms', '시작 타임아웃 (ms)', '', 1000, 3600000),
       num('plugins.call-timeout-ms', '호출 타임아웃 (ms)', '', 100, 3600000),
@@ -118,7 +122,8 @@
       card.append(h, listEl);
       frag.append(card);
     }
-    mount.append(frag);
+    // The mount also holds the hand-written cards; put the generated ones first.
+    mount.prepend(frag);
   }
 
   function fill(config) {

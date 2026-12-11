@@ -62,6 +62,10 @@ pub struct PluginHostConfig {
     pub call_timeout: Duration,
     /// Server metadata for `host.info`.
     pub server: ServerInfo,
+    /// Jars the host must not load because the server already runs them (auto-converted to a
+    /// native plugin or interpreted in-process). Loading them here too would handle every event
+    /// twice.
+    pub skip_jars: Vec<PathBuf>,
 }
 
 impl Default for PluginHostConfig {
@@ -80,6 +84,7 @@ impl Default for PluginHostConfig {
             start_timeout: Duration::from_secs(30),
             call_timeout: Duration::from_secs(10),
             server: ServerInfo::default(),
+            skip_jars: Vec::new(),
         }
     }
 }

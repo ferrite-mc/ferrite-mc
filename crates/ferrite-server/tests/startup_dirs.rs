@@ -29,7 +29,7 @@ fn run_headless_until_stop(dir: &Path) -> ExitStatus {
 }
 
 #[test]
-fn headless_fresh_install_creates_default_directories_without_plugins() {
+fn headless_fresh_install_creates_default_directories() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(
         dir.path().join("ferrite.toml"),
@@ -56,7 +56,7 @@ fn headless_fresh_install_creates_default_directories_without_plugins() {
         );
     }
     assert!(dir.path().join("world/level.dat").is_file());
-    assert!(!dir.path().join("plugins").exists());
+    assert!(dir.path().join("plugins").is_dir());
     assert!(!dir.path().join("worldgen").exists());
 }
 
@@ -101,7 +101,7 @@ fn headless_existing_install_fills_missing_dirs_without_overwriting_files() {
     );
     assert_eq!(std::fs::read(&player_sentinel).unwrap(), b"keep-player");
     assert_eq!(std::fs::read(&config_sentinel).unwrap(), b"keep-config");
-    assert!(!dir.path().join("plugins").exists());
+    assert!(dir.path().join("plugins").is_dir());
 }
 
 #[test]
@@ -137,7 +137,7 @@ fn headless_custom_world_path_creates_only_configured_world_tree() {
             .is_file()
     );
     assert!(!dir.path().join("world").exists());
-    assert!(!dir.path().join("plugins").exists());
+    assert!(dir.path().join("plugins").is_dir());
 }
 
 #[test]
@@ -170,7 +170,7 @@ fn headless_custom_absolute_world_path_creates_external_world_tree() {
     }
     assert!(abs_world.join("level.dat").is_file());
     assert!(!dir.path().join("world").exists());
-    assert!(!dir.path().join("plugins").exists());
+    assert!(dir.path().join("plugins").is_dir());
 }
 
 #[test]

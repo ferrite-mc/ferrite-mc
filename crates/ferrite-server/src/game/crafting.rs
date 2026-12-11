@@ -141,7 +141,12 @@ impl RecipeCrafter {
             FurnaceKind::BlastFurnace => CookingKind::Blasting,
             FurnaceKind::Smoker => CookingKind::Smoking,
         };
-        self.cooking_of(cooking_kind, input)
+        let mut output = self.cooking_of(cooking_kind, input)?;
+        if matches!(kind, FurnaceKind::BlastFurnace | FurnaceKind::Smoker) {
+            // `cooking/speed_default` is 2 in a `block/fast_cooking` block.
+            output.cook_time = (output.cook_time / 2).max(1);
+        }
+        Some(output)
     }
 
     /// The cooking recipe of any kind (campfires included) for `input`.
@@ -896,7 +901,11 @@ impl Crafter for RecipeCrafter {
     }
 
     fn burn_time(&self, item: &ItemStack) -> i32 {
-        item.name().map_or(0, fuel_burn_time)
+        fuel_burn_time(FurnaceKind::Furnace, item)
+    }
+
+    fn furnace_burn_time(&self, kind: FurnaceKind, item: &ItemStack) -> i32 {
+        fuel_burn_time(kind, item)
     }
 
     fn stonecutting(&self, input: &ItemStack) -> Vec<ItemStack> {
@@ -1059,57 +1068,65 @@ fn trim_material_of(item: &str) -> Option<&'static str> {
     })
 }
 
-/// Vanilla `FuelValues.burnDuration` for the 26.3 fuels this server knows (the generated data
-/// pack does not ship the `furnace_fuel` values, so the common fuels are listed here; anything
-/// absent is not a fuel).
-fn fuel_burn_time(name: &str) -> i32 {
-    let name = name.strip_prefix("minecraft:").unwrap_or(name);
-    match name {
-        "coal" | "charcoal" => 1600,
-        "coal_block" => 16000,
-        "lava_bucket" => 20000,
-        "blaze_rod" => 2400,
-        "dried_kelp_block" => 4000,
-        "magma_cream" => 800,
-        "bamboo" | "stick" | "bowl" => 100,
-        "sapling" => 100,
-        _ if name.ends_with("_sapling") => 100,
-        _ if name.ends_with("_planks")
-            || name.ends_with("_log")
-            || name.ends_with("_wood")
-            || name.ends_with("_fence")
-            || name.ends_with("_fence_gate")
-            || name.ends_with("_stairs")
-            || name == "crafting_table"
-            || name == "chest"
-            || name == "trapped_chest"
-            || name == "bookshelf"
-            || name == "ladder"
-            || name == "note_block"
-            || name == "jukebox"
-            || name == "cartography_table"
-            || name == "fletching_table"
-            || name == "smithing_table"
-            || name == "loom"
-            || name == "barrel" =>
-        {
-            300
-        }
-        _ if name.ends_with("_slab") => 150,
-        _ if name.ends_with("_wool") => 100,
-        _ if name.ends_with("_carpet") => 67,
-        _ if name.ends_with("_door") => 200,
-        _ if name.ends_with("_boat") || name.ends_with("_sign") => 200,
-        _ if name.ends_with("_wooden_sword")
-            || name.ends_with("_wooden_pickaxe")
-            || name.ends_with("_wooden_axe")
-            || name.ends_with("_wooden_shovel")
-            || name.ends_with("_wooden_hoe") =>
-        {
-            200
-        }
-        _ => 0,
+/// Burn ticks of a fuel in a furnace of `kind` (vanilla `FuelValues.burnDuration`), or 0 when the
+/// item is no fuel.
+///
+/// 26.3 moved the table into data: an item's `minecraft:cooking_fuel` component names a
+/// `context_int_provider/cooking/time_*` provider, which divides a base time by the
+/// `fast_burn_time_reduction_factor` (2) in a `block/fast_cooking` block (blast furnace and
+/// smoker) and by `normal_burn_time_reduction_factor` (1) otherwise.
+fn fuel_burn_time(kind: FurnaceKind, item: &ItemStack) -> i32 {
+    let Some(Component::Opaque(Tag::Compound(fuel))) =
+        item.effective_component(component_ids::COOKING_FUEL)
+    else {
+        return 0;
+    };
+    let Some(Tag::String(provider)) = fuel.get("burn_time") else {
+        return 0;
+    };
+    let provider = provider.strip_prefix("minecraft:").unwrap_or(provider);
+    let provider = provider.strip_prefix("cooking/").unwrap_or(provider);
+    let Some(&base) = fuel_times().get(provider) else {
+        return 0;
+    };
+    match kind {
+        FurnaceKind::Furnace => base,
+        FurnaceKind::BlastFurnace | FurnaceKind::Smoker => base / 2,
     }
+}
+
+/// The base burn ticks of every `context_int_provider/cooking/time_*` provider.
+fn fuel_times() -> &'static HashMap<String, i32> {
+    static TIMES: OnceLock<HashMap<String, i32>> = OnceLock::new();
+    TIMES.get_or_init(|| {
+        let mut times = HashMap::new();
+        let Some(dir) = data_dir() else {
+            return times;
+        };
+        let Ok(entries) = std::fs::read_dir(dir.join("context_int_provider/cooking")) else {
+            return times;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let Some(name) = path.file_stem().and_then(|name| name.to_str()) else {
+                continue;
+            };
+            let Ok(text) = std::fs::read_to_string(&path) else {
+                continue;
+            };
+            let Ok(value) = serde_json::from_str::<Value>(&text) else {
+                continue;
+            };
+            let base = value
+                .get("left")
+                .and_then(Value::as_i64)
+                .and_then(|base| i32::try_from(base).ok());
+            if let (true, Some(base)) = (name.starts_with("time_"), base) {
+                times.insert(name.to_owned(), base);
+            }
+        }
+        times
+    })
 }
 
 /// The generated vanilla data pack: `vanilla/26.3/generated` under the working directory, or
@@ -1205,6 +1222,89 @@ pub fn crafter() -> &'static dyn Crafter {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn fuel(name: &str, kind: FurnaceKind) -> i32 {
+        fuel_burn_time(kind, &ItemStack::from_name(name).expect("vanilla item"))
+    }
+
+    #[test]
+    fn fuel_burn_times_follow_the_26_3_cooking_fuel_component() {
+        // Regression: the hand-written table burnt every `_stairs`, `_slab`, `_door` and
+        // `_fence` (stone, iron, nether brick) and the nether woods, gave boats 200 instead of
+        // 1200, dried kelp blocks 4000 instead of the data's 4001, and burnt magma cream.
+        for name in [
+            "stone_stairs",
+            "cobblestone_slab",
+            "iron_door",
+            "nether_brick_fence",
+            "crimson_planks",
+            "warped_slab",
+            "magma_cream",
+            "diamond",
+        ] {
+            assert_eq!(fuel(name, FurnaceKind::Furnace), 0, "{name}");
+        }
+        assert_eq!(fuel("coal", FurnaceKind::Furnace), 1600);
+        assert_eq!(fuel("lava_bucket", FurnaceKind::Furnace), 20000);
+        assert_eq!(fuel("oak_boat", FurnaceKind::Furnace), 1200);
+        assert_eq!(fuel("oak_hanging_sign", FurnaceKind::Furnace), 800);
+        assert_eq!(fuel("oak_trapdoor", FurnaceKind::Furnace), 300);
+        assert_eq!(fuel("white_carpet", FurnaceKind::Furnace), 67);
+        assert_eq!(fuel("dried_kelp_block", FurnaceKind::Furnace), 4001);
+        // `block/fast_cooking` halves the burn time (and doubles the cook speed).
+        assert_eq!(fuel("coal", FurnaceKind::BlastFurnace), 800);
+        assert_eq!(fuel("coal", FurnaceKind::Smoker), 800);
+    }
+
+    #[test]
+    fn every_item_with_a_cooking_fuel_component_burns_and_no_other_does() {
+        let root =
+            ferrite_protocol::vanilla_generated_dir(Some(Path::new(env!("CARGO_MANIFEST_DIR"))))
+                .join("reports/minecraft/components/item");
+        let mut fuels = 0;
+        for entry in std::fs::read_dir(root).expect("item component reports") {
+            let path = entry.unwrap().path();
+            let name = path.file_stem().unwrap().to_str().unwrap().to_owned();
+            let report: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap())
+                .expect("item report json");
+            let is_fuel = report["components"]["minecraft:cooking_fuel"].is_object();
+            let burn = fuel(&name, FurnaceKind::Furnace);
+            assert_eq!(burn > 0, is_fuel, "{name} burn {burn}");
+            fuels += i32::from(is_fuel);
+        }
+        assert!(fuels > 300, "{fuels}");
+    }
+
+    #[test]
+    fn blast_furnaces_and_smokers_cook_twice_as_fast() {
+        let crafter =
+            RecipeCrafter(RecipeBook::load(data_dir().expect("vanilla data")).expect("recipes"));
+        let raw_iron = ItemStack::from_name("minecraft:raw_iron").unwrap();
+        let beef = ItemStack::from_name("minecraft:beef").unwrap();
+        // The 26.3 recipes say 200 ticks for all three; `cooking/speed_default` is 2 in a
+        // `block/fast_cooking` block.
+        assert_eq!(
+            crafter
+                .cooking(FurnaceKind::Furnace, &raw_iron)
+                .unwrap()
+                .cook_time,
+            200
+        );
+        assert_eq!(
+            crafter
+                .cooking(FurnaceKind::BlastFurnace, &raw_iron)
+                .unwrap()
+                .cook_time,
+            100
+        );
+        assert_eq!(
+            crafter
+                .cooking(FurnaceKind::Smoker, &beef)
+                .unwrap()
+                .cook_time,
+            100
+        );
+    }
 
     struct UnlockableCrafter;
 

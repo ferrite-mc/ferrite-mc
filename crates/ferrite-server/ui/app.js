@@ -288,8 +288,27 @@
     } catch { toast('클립보드 복사에 실패했습니다.'); }
   }
 
+  function showStartError(failure) {
+    const box = document.getElementById('startError');
+    if (!box) return;
+    const f = typeof failure === 'string' ? { title: failure, hint: '', detail: '' } : (failure || {});
+    document.getElementById('startErrorTitle').textContent = f.title || '서버를 시작하지 못했습니다.';
+    document.getElementById('startErrorHint').textContent = f.hint || '';
+    const detail = document.getElementById('startErrorDetail');
+    detail.textContent = f.detail || '';
+    detail.parentElement.hidden = !f.detail;
+    box.hidden = false;
+    appendLog(`ERROR ${f.title || ''} ${f.hint || ''}`.trim());
+  }
+  function hideStartError() {
+    const box = document.getElementById('startError');
+    if (box) box.hidden = true;
+  }
+  document.getElementById('startErrorClose')?.addEventListener('click', hideStartError);
+
   async function start() {
     if (state.phase !== 'stopped') return;
+    hideStartError();
     setPhase('starting');
     setView('console');
     const p = (input, fallback) => { const n = Number.parseInt(input?.value ?? '', 10); return Number.isFinite(n) ? n : fallback; };
@@ -306,7 +325,7 @@
       lightingPool: Boolean(el.lightingPool?.checked),
     };
     try { await invoke('start_server', { options }); }
-    catch (err) { setPhase('stopped'); toast(errorText(err)); }
+    catch (err) { setPhase('stopped'); showStartError(errorText(err)); }
   }
 
   async function stop() {
@@ -420,6 +439,7 @@
     setPhase('running');
     window.dispatchEvent(new CustomEvent('ferrite-server', { detail: 'started' }));
   }).catch(() => {});
+  listen('server-error', (e) => showStartError(e.payload)).catch(() => {});
   listen('server-stopped', () => {
     setPhase('stopped');
     appendLog('서버가 종료되었습니다.');

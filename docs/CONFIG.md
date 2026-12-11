@@ -68,7 +68,7 @@ Ferrite는 실행 디렉터리의 `ferrite.toml`을 읽습니다. 파일이 없�
 `eula.txt`에 동의한 뒤 서버가 시작되면 `ferrite_server::startup_dirs`가 필요한 디렉터리를 생성합니다.
 지원하지 않는 `plugins/` 디렉터리는 생성하지 않으며 기존 사용자 파일은 덮어쓰지 않습니다.
 
-- `storage = "fworld"`(기본값): `config/`, `playerdata/`만 생성하며 월드는 `<world>.fworld` 단일 블롭으로 저장(`world/` Anvil 트리 미생성).
+- `storage = "fworld"`(기본값): `config/`, `playerdata/`만 생성하며 월드는 `<world>.fworld` 단일 블롭으로 저장(`world/` Anvil 트리 미생성). 엔티티와 `level.dat`(시간/날씨/난이도)는 블롭 옆 `<world>-data/`에 저장됩니다.
 - `storage = "anvil"`: `config/`, `<world>/{data,datapacks,dimensions/minecraft/overworld/region,entities,playerdata}` 생성.
 
 ### EULA (`eula.txt`)

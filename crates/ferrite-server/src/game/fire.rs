@@ -103,7 +103,43 @@ fn air() -> u16 {
     blocks::default_state("air").expect("vanilla air")
 }
 
+/// Per-state memo of a pure block-state query: random ticks and fire spread ask the same few
+/// states over and over, and each uncached answer is several string-keyed tag lookups. `0` means
+/// not computed yet, so every stored value is non-zero; two threads that race compute the same
+/// value, which makes relaxed ordering enough.
+struct StateMemo(std::sync::OnceLock<Box<[std::sync::atomic::AtomicU32]>>);
+
+impl StateMemo {
+    const fn new() -> Self {
+        Self(std::sync::OnceLock::new())
+    }
+
+    fn get(&self, state: u16, compute: impl FnOnce(u16) -> u32) -> u32 {
+        use std::sync::atomic::{AtomicU32, Ordering};
+        let table = self.0.get_or_init(|| {
+            (0..block_props::STATE_COUNT)
+                .map(|_| AtomicU32::new(0))
+                .collect()
+        });
+        let Some(slot) = table.get(usize::from(state)) else {
+            return compute(state);
+        };
+        let cached = slot.load(Ordering::Relaxed);
+        if cached != 0 {
+            return cached;
+        }
+        let value = compute(state);
+        slot.store(value, Ordering::Relaxed);
+        value
+    }
+}
+
 pub fn is_fire(state: u16) -> bool {
+    static MEMO: StateMemo = StateMemo::new();
+    MEMO.get(state, |state| 1 + u32::from(is_fire_uncached(state))) == 2
+}
+
+fn is_fire_uncached(state: u16) -> bool {
     name(state).is_some_and(|name| tags::contains("block", "fire", name))
 }
 
@@ -114,8 +150,23 @@ pub fn is_soul_fire(state: u16) -> bool {
 /// Vanilla `FireBlock.FLAMMABLES` burn/flame odds, with membership taken from the generated
 /// block tags (planks, logs that burn, leaves, wool, wooden stairs/slabs/fences/doors/...).
 pub fn flammable(state: u16) -> Option<(i32, i32)> {
+    // `None` is stored as 1 and `Some((burn, flame))` as a flag bit over two 12-bit fields, which
+    // holds every vanilla odds pair (at most 100); the exhaustive test below checks the round trip.
+    static MEMO: StateMemo = StateMemo::new();
+    let packed = MEMO.get(state, |state| match flammable_uncached(state) {
+        None => 1,
+        Some((burn, flame)) => 0x8000_0000 | (burn as u32) << 12 | flame as u32,
+    });
+    (packed != 1).then_some((((packed >> 12) & 0xfff) as i32, (packed & 0xfff) as i32))
+}
+
+fn flammable_uncached(state: u16) -> Option<(i32, i32)> {
     let name = name(state)?;
     let short_name = short(name);
+    // The nether woods carry the same wooden tags but are fireproof (`#non_flammable_wood`).
+    if tags::contains("item", "non_flammable_wood", name) {
+        return None;
+    }
     if tags::contains("block", "planks", name)
         || tags::contains("block", "wooden_stairs", name)
         || tags::contains("block", "wooden_slabs", name)
@@ -126,13 +177,31 @@ pub fn flammable(state: u16) -> Option<(i32, i32)> {
     {
         return Some((5, 20));
     }
-    if tags::contains("block", "logs_that_burn", name) {
+    if tags::contains("block", "logs_that_burn", name)
+        || tags::contains("block", "bamboo_blocks", name)
+    {
         return Some((5, 5));
     }
     if tags::contains("block", "leaves", name) || tags::contains("block", "wool", name) {
         return Some((30, 60));
     }
+    if tags::contains("block", "wool_carpets", name) {
+        return Some((60, 20));
+    }
+    if tags::contains("block", "small_flowers", name) {
+        return Some((60, 100));
+    }
     Some(match short_name {
+        // `FireBlock.bootStrap`: grass, ferns and the tall flowers go up fastest.
+        "short_grass" | "fern" | "dead_bush" | "tall_grass" | "large_fern" | "sunflower"
+        | "lilac" | "rose_bush" | "peony" | "sweet_berry_bush" => (60, 100),
+        "tnt" => (15, 100),
+        "target" => (15, 20),
+        "glow_lichen" => (15, 100),
+        "dried_kelp_block" | "hanging_roots" => (30, 60),
+        "lectern" | "chiseled_bookshelf" | "bee_nest" => (30, 20),
+        "composter" | "beehive" | "mangrove_roots" => (5, 20),
+        "bamboo_mosaic" | "bamboo_mosaic_slab" | "bamboo_mosaic_stairs" => (5, 20),
         "hay_block" => (60, 20),
         "vine" => (15, 100),
         "coal_block" => (5, 10),
@@ -534,6 +603,22 @@ mod tests {
         blocks::default_state(name).unwrap()
     }
 
+    /// The memo must return exactly what the tag lookups return, for every state and on repeat
+    /// calls (the second call is served from the memo).
+    #[test]
+    fn memoized_fire_queries_match_the_tag_lookups_for_every_state() {
+        for id in 0..block_props::STATE_COUNT as u16 {
+            let (fuel, fire) = (flammable_uncached(id), is_fire_uncached(id));
+            for _ in 0..2 {
+                assert_eq!(flammable(id), fuel, "flammable({id})");
+                assert_eq!(is_fire(id), fire, "is_fire({id})");
+            }
+        }
+        // A state id past the table is answered without the memo and without panicking.
+        assert_eq!(flammable(u16::MAX), flammable_uncached(u16::MAX));
+        assert_eq!(is_fire(u16::MAX), is_fire_uncached(u16::MAX));
+    }
+
     #[test]
     fn flammability_comes_from_the_generated_tags() {
         assert_eq!(flammable(state("oak_planks")), Some((5, 20)));
@@ -544,6 +629,33 @@ mod tests {
         assert_eq!(flammable(state("hay_block")), Some((60, 20)));
         assert_eq!(flammable(state("stone")), None);
         assert_eq!(flammable(state("water")), None);
+    }
+
+    /// Vanilla `FireBlock.bootStrap`: the nether woods (`#non_flammable_wood`) never burn even
+    /// though `#planks` and the wooden stair/slab/fence tags list them, and grass, flowers,
+    /// carpets, TNT and the other overworld fuels have odds.
+    #[test]
+    fn nether_wood_is_fireproof_and_plants_and_tnt_burn() {
+        for name in [
+            "crimson_planks",
+            "warped_stairs",
+            "crimson_slab",
+            "warped_fence",
+            "crimson_fence_gate",
+            "crimson_stem",
+            "warped_hyphae",
+        ] {
+            assert_eq!(flammable(state(name)), None, "{name}");
+        }
+        assert_eq!(flammable(state("short_grass")), Some((60, 100)));
+        assert_eq!(flammable(state("dandelion")), Some((60, 100)));
+        assert_eq!(flammable(state("rose_bush")), Some((60, 100)));
+        assert_eq!(flammable(state("white_carpet")), Some((60, 20)));
+        assert_eq!(flammable(state("tnt")), Some((15, 100)));
+        assert_eq!(flammable(state("bamboo_block")), Some((5, 5)));
+        assert_eq!(flammable(state("dried_kelp_block")), Some((30, 60)));
+        assert_eq!(flammable(state("beehive")), Some((5, 20)));
+        assert_eq!(flammable(state("bee_nest")), Some((30, 20)));
     }
 
     /// A scheduled fire tick in a chunk outside the simulation distance stays queued untouched

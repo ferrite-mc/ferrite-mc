@@ -157,6 +157,32 @@ static PLAYERS: Mutex<Option<std::collections::HashMap<uuid::Uuid, (LivePlayer, 
 /// caller can skip building 41 inventory slots per player on ticks that will not publish.
 static PLAYERS_LAST: Mutex<Option<std::collections::HashMap<u64, Instant>>> = Mutex::new(None);
 
+/// Milliseconds (plus one) after [`poll_epoch`] at which [`players`] was last read; `0` = never.
+static PLAYERS_POLLED_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+fn poll_epoch() -> Instant {
+    static EPOCH: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
+    *EPOCH.get_or_init(Instant::now)
+}
+
+/// How long after the last [`players`] read regions keep publishing their live-player snapshot.
+const PLAYERS_DEMAND_MS: u64 = 10_000;
+
+/// Whether anything (the desktop player panel) read the live-player table recently. Without a
+/// reader, every region would still copy all online players with their 41 inventory slots into
+/// strings twice a second for nobody; a reader that arrives later gets the table filled within
+/// one 500 ms window of its first call.
+pub fn players_wanted() -> bool {
+    let last = PLAYERS_POLLED_MS.load(Ordering::Relaxed);
+    let now = u64::try_from(poll_epoch().elapsed().as_millis()).unwrap_or(u64::MAX);
+    demand_is_fresh(last, now)
+}
+
+/// `last` is the stored poll stamp (`0` = never polled, otherwise elapsed ms plus one).
+fn demand_is_fresh(last: u64, now_ms: u64) -> bool {
+    last != 0 && now_ms.saturating_sub(last - 1) < PLAYERS_DEMAND_MS
+}
+
 /// Whether `region` may publish its live-player snapshot now. Each region gets its own 500 ms
 /// window, so a busy region no longer starves the others (the old global window let one region
 /// publish per half second and left the rest stale for seconds).
@@ -197,6 +223,8 @@ pub fn publish_players(players: impl IntoIterator<Item = LivePlayer>) {
 
 /// Online players as of the last region publish, sorted by name for a stable UI.
 pub fn players() -> Vec<LivePlayer> {
+    let now = u64::try_from(poll_epoch().elapsed().as_millis()).unwrap_or(u64::MAX - 1);
+    PLAYERS_POLLED_MS.store(now.saturating_add(1), Ordering::Relaxed);
     let mut out: Vec<LivePlayer> = PLAYERS
         .lock()
         .ok()
@@ -502,6 +530,26 @@ mod tests {
         let done = pregen().unwrap();
         assert!(!done.running);
         assert_eq!(done.percent, 100.0);
+    }
+
+    #[test]
+    fn live_players_are_published_only_while_someone_reads_them() {
+        assert!(
+            !demand_is_fresh(0, 5_000),
+            "never polled: nothing to publish"
+        );
+        assert!(demand_is_fresh(1, 0), "polled at t=0");
+        assert!(
+            demand_is_fresh(1_001, 9_999),
+            "polled 1 s ago-ish stays fresh"
+        );
+        assert!(
+            !demand_is_fresh(1, PLAYERS_DEMAND_MS + 1),
+            "reader went away"
+        );
+        // A real read turns publication on.
+        let _ = players();
+        assert!(players_wanted());
     }
 
     #[test]

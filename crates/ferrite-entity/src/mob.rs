@@ -913,9 +913,22 @@ pub enum CrossbowState {
     ReadyToAttack,
 }
 
+/// The damage that last hurt a mob, as far as the loot tables can tell: the damage type, the
+/// entity responsible (`DamageSource.getEntity`, a projectile's owner) and the one that dealt it
+/// (`getDirectEntity`, the projectile). Entity types are bare names (`skeleton`, `arrow`).
+/// A mob hurt by an unrecorded source has no record.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LastDamage {
+    pub damage_type: &'static str,
+    pub attacker: Option<&'static str>,
+    pub direct: Option<&'static str>,
+}
+
 /// Living state of a mob; travels with the entity across region hand-offs.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct MobState {
+    /// The last recorded damage source (see [`LastDamage`]); cleared by every landed hit.
+    pub last_damage: Option<LastDamage>,
     pub kind: MobKind,
     pub health: f32,
     /// Ticks left before the mob can be hurt again.
@@ -1376,6 +1389,7 @@ impl MobState {
             moving: false,
             target: None,
             last_killer: None,
+            last_damage: None,
             attack_cooldown: 0,
             spear: crate::spear::SpearUse::default(),
             friend_timer: 0,
@@ -2516,6 +2530,7 @@ pub fn hurt_with(
     {
         let mob = state_mut(store, key)?;
         mob.health = health;
+        mob.last_damage = None;
         mob.last_hurt = raw_amount;
         if full_hit {
             mob.hurt_time = HURT_COOLDOWN;
@@ -2980,6 +2995,22 @@ pub fn credit(store: &mut EntityStore, key: EntityKey, player: uuid::Uuid) {
     if let Some(mob) = state_mut(store, key) {
         mob.last_killer = Some(player);
     }
+}
+
+/// Records what just hurt the mob at `key`, for the loot tables' damage source conditions. Call
+/// it right after the `hurt` that landed; the next landed hit clears it.
+pub fn record_damage(store: &mut EntityStore, key: EntityKey, damage: LastDamage) {
+    if let Some(mob) = state_mut(store, key) {
+        mob.last_damage = Some(damage);
+    }
+}
+
+/// The kind of the mob with `uuid`, if one is in the store.
+pub fn kind_of_uuid(store: &EntityStore, uuid: uuid::Uuid) -> Option<MobKind> {
+    store.keys().iter().find_map(|&key| {
+        let data = store.data(key)?;
+        (data.uuid == uuid).then_some(data.mob?.kind)
+    })
 }
 
 /// Kills a mob outright (`/kill`, lethal effects), bypassing the hurt cooldown. Unlike a lethal

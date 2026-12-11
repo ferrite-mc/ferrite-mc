@@ -526,7 +526,7 @@ pub type Mailbox = Arc<Mutex<VecDeque<Command>>>;
 /// Loaded chunk sets are shared copy-on-write. `track_entities` snapshots a remote viewer's
 /// set for the duration of one tick; without `Arc` every tick deep-copied one `HashSet` per
 /// remote viewer, which at 1,000 bots was tens of thousands of entries per second.
-pub type ChunkObservers = HashMap<Uuid, (super::WorldId, Arc<FxSet<(i32, i32)>>, OutboundSender)>;
+pub use super::observers::{ChunkObservers, LoadedChunks};
 pub type Tracking = Arc<Mutex<ChunkObservers>>;
 
 type ViewerMetaMap = ferrite_math::fx::FxMap<Uuid, (u64, i32, String)>;
@@ -924,8 +924,8 @@ pub(super) fn broadcast_tracked_chunk(
     update: &Outbound,
 ) {
     let world = world.into();
-    for (player_world, loaded, outbound) in players.values() {
-        if *player_world == world && loaded.contains(&chunk) {
+    for uuid in players.viewers_of(world, chunk) {
+        if let Some((_, _, outbound)) = players.get(uuid) {
             let _ = outbound.send(update.clone());
         }
     }
@@ -1223,6 +1223,74 @@ fn spawn_allowed(
 }
 
 /// Every player of this region as `(uuid, position)`, for `universal_anger` targeting.
+/// Keeps `order` listing exactly the keys of `present`, with surviving keys at their previous
+/// index and new keys appended. Tracker pairings remember the index of their viewer, so a
+/// stable order keeps those hints valid from tick to tick. A leaver is replaced by the last
+/// key (`swap_remove`) rather than shifting every later key down by one: players cross region
+/// borders constantly, and a shift invalidated the hint of roughly half the pairings each time.
+fn sync_viewer_order<V>(order: &mut Vec<Uuid>, present: &HashMap<Uuid, V>) {
+    let mut i = 0;
+    while i < order.len() {
+        if present.contains_key(&order[i]) {
+            i += 1;
+        } else {
+            order.swap_remove(i);
+        }
+    }
+    if order.len() != present.len() {
+        let known: super::fx::FxSet<Uuid> = order.iter().copied().collect();
+        order.extend(present.keys().filter(|uuid| !known.contains(uuid)).copied());
+    }
+}
+
+/// Vanilla `ChunkMap.anyPlayerCloseEnoughForSpawning`: the chunk centre lies within 128 blocks
+/// (horizontally) of some player.
+fn player_within_spawn_range(chunk: ChunkPos, positions: &[ferrite_math::Vec3]) -> bool {
+    let (cx, cz) = (f64::from(chunk.0 * 16 + 8), f64::from(chunk.1 * 16 + 8));
+    positions.iter().any(|p| {
+        let dx = p.x - cx;
+        let dz = p.z - cz;
+        dx * dx + dz * dz < 128.0 * 128.0
+    })
+}
+
+#[cfg(test)]
+mod spawn_range_tests {
+    use super::*;
+    use ferrite_math::Vec3;
+
+    /// The filter as it was written before the distance test moved first: ticking test, then range.
+    fn old_order(chunk: ChunkPos, positions: &[Vec3], ticking: impl Fn(ChunkPos) -> bool) -> bool {
+        ticking(chunk)
+            && positions.iter().any(|p| {
+                let dx = p.x - f64::from(chunk.0 * 16 + 8);
+                let dz = p.z - f64::from(chunk.1 * 16 + 8);
+                dx * dx + dz * dz < 128.0 * 128.0
+            })
+    }
+
+    #[test]
+    fn spawn_range_matches_the_vanilla_radius_and_the_old_filter_order() {
+        let players = [Vec3::new(8.0, 64.0, 8.0), Vec3::new(-300.5, 70.0, 200.25)];
+        // Chunk (8, 0) has its centre at x=136: exactly 128 blocks from the first player, which
+        // is excluded (`<`), while chunk (7, 0) at 120 is inside.
+        assert!(!player_within_spawn_range(ChunkPos(8, 0), &players[..1]));
+        assert!(player_within_spawn_range(ChunkPos(7, 0), &players[..1]));
+        assert!(!player_within_spawn_range(ChunkPos(0, 0), &[]));
+        let ticking = |c: ChunkPos| (c.0 + c.1).rem_euclid(3) != 0;
+        for x in -40..40 {
+            for z in -40..40 {
+                let chunk = ChunkPos(x, z);
+                assert_eq!(
+                    player_within_spawn_range(chunk, &players) && ticking(chunk),
+                    old_order(chunk, &players, ticking),
+                    "chunk {chunk:?}"
+                );
+            }
+        }
+    }
+}
+
 fn player_anger_targets(players: &HashMap<Uuid, Player>) -> Vec<(Uuid, ferrite_math::Vec3)> {
     players
         .iter()
@@ -1599,7 +1667,7 @@ pub struct Player {
     pub simulation_sent: i32,
     pub pending_teleport: Option<i32>,
     pub next_teleport: i32,
-    pub loaded: FxSet<(i32, i32)>,
+    pub loaded: LoadedChunks,
     pub queue: VecDeque<(i32, i32)>,
     /// How many queue-front chunks were already handed to the chunk source, so a tick does not
     /// take the shared cache lock again for each of them.
@@ -1805,6 +1873,8 @@ pub struct Region {
     pending_chunk_loads: Vec<ChunkPos>,
     /// Held chunks whose chunk-generation animal spawn was already checked.
     gen_checked: super::fx::FxSet<ChunkPos>,
+    /// `(held_epoch, held chunk count)` at which every held chunk was already in `gen_checked`.
+    gen_scan_settled: Option<(u64, usize)>,
     /// Tick monitor slot, assigned by the game loop on this region's first tick.
     pub profile_slot: Option<u32>,
     /// Scope tree attached by the game loop; `None` until the first tick.
@@ -1835,6 +1905,10 @@ pub struct Region {
     scratch_ids: Vec<Uuid>,
     scratch_vault_players: Vec<super::vault::VaultPlayer>,
     scratch_alive: Vec<ferrite_math::Vec3>,
+    /// Player order the tracker hands to `track_arc_batched`; see [`sync_viewer_order`].
+    tracker_viewer_order: Vec<Uuid>,
+    /// Per-chunk viewer visibility bits kept between ticks (see `VisibilityCache`).
+    tracker_visibility: tracker::VisibilityCache,
     scratch_entity_ids: FxMap<Uuid, i32>,
     /// Reused key list for the per-tick mob-effect pass; keeps that hot path allocation-free.
     scratch_effect_keys: Vec<ferrite_entity::EntityKey>,
@@ -2010,6 +2084,7 @@ impl RegionData for Region {
             summon_env: None,
             pending_chunk_loads: Vec::new(),
             gen_checked: super::fx::FxSet::default(),
+            gen_scan_settled: None,
             profile_slot: None,
             timings: self.timings.clone(),
             published_entities: Default::default(),
@@ -2020,6 +2095,8 @@ impl RegionData for Region {
             scratch_ids: Vec::new(),
             scratch_vault_players: Vec::new(),
             scratch_alive: Vec::new(),
+            tracker_viewer_order: Vec::new(),
+            tracker_visibility: tracker::VisibilityCache::new(),
             scratch_entity_ids: FxMap::default(),
             scratch_effect_keys: Vec::new(),
             scratch_entity_keys: Vec::new(),
@@ -2633,12 +2710,14 @@ impl Player {
             }
             {
                 let mut tracking = self.tracking.lock().unwrap();
-                if let Some((_, loaded, _)) = tracking.get_mut(&self.uuid) {
-                    let loaded = Arc::make_mut(loaded);
-                    for chunk in &released {
-                        loaded.remove(&(chunk.0, chunk.1));
-                    }
-                }
+                tracking.remove_chunks(
+                    self.uuid,
+                    released
+                        .iter()
+                        .map(|c| (c.0, c.1))
+                        .collect::<Vec<_>>()
+                        .iter(),
+                );
             }
             if self.batch_chunk_holders.load(Ordering::Relaxed) {
                 let _ = self.signals.send(Signal::HoldBatch {
@@ -2865,9 +2944,10 @@ impl Player {
             held.push(ChunkPos(x, z));
         }
         // Held only for this insert: loading and encoding above must not serialize the regions.
-        if let Some((_, loaded, _)) = self.tracking.lock().unwrap().get_mut(&self.uuid) {
-            Arc::make_mut(loaded).extend(held.iter().map(|c| (c.0, c.1)));
-        }
+        self.tracking
+            .lock()
+            .unwrap()
+            .add_chunks(self.uuid, held.iter().map(|c| (c.0, c.1)));
         let replay = if moving_pistons.is_empty() {
             Vec::new()
         } else {
@@ -5892,7 +5972,7 @@ impl Player {
                 .unwrap_or(spawn),
             None => spawn,
         };
-        let old_loaded = std::mem::take(&mut self.loaded);
+        let old_loaded = self.loaded.take();
         for (x, z) in old_loaded {
             let _ = self.signals.send(Signal::Hold {
                 world: self.world_id,
@@ -5900,9 +5980,7 @@ impl Player {
                 add: false,
             });
         }
-        if let Some((_, loaded, _)) = self.tracking.lock().unwrap().get_mut(&self.uuid) {
-            Arc::make_mut(loaded).clear();
-        }
+        self.tracking.lock().unwrap().clear_chunks(self.uuid);
         // The client discards every chunk and resets its chunk-batch ack state on `Respawn`.
         // Clearing `queue`/`prefetched`/`awaiting_batch` prevents chunk streaming from stalling
         // forever waiting for a pre-respawn `ChunkBatchReceived` ("Loading terrain..." -> timeout).
@@ -6078,7 +6156,7 @@ impl Player {
         }
         let old = self.world_id;
         let old_dimension = self.dimension;
-        let old_loaded = std::mem::take(&mut self.loaded);
+        let old_loaded = self.loaded.take();
         for (x, z) in old_loaded {
             let _ = self.signals.send(Signal::Hold {
                 world: old,
@@ -6086,10 +6164,10 @@ impl Player {
                 add: false,
             });
         }
-        if let Some((tracked_world, loaded, _)) = self.tracking.lock().unwrap().get_mut(&self.uuid)
         {
-            Arc::make_mut(loaded).clear();
-            *tracked_world = world;
+            let mut tracking = self.tracking.lock().unwrap();
+            tracking.clear_chunks(self.uuid);
+            tracking.set_world(self.uuid, world);
         }
         self.dimension = dimension;
         self.world_id = world;
@@ -9503,7 +9581,7 @@ impl Region {
             // Desktop player panel. Gate before building the 41-slot inventory snapshot: each
             // region gets its own 500 ms window, and the metrics store keeps stale entries for
             // 15 s so another region's publish never removes them.
-            if crate::metrics::players_due(self.census_id) {
+            if crate::metrics::players_wanted() && crate::metrics::players_due(self.census_id) {
                 crate::metrics::publish_players(self.players.values().map(|p| {
                     let inventory = (0..ferrite_inventory::SIZE)
                         .filter_map(|slot| {
@@ -10108,9 +10186,12 @@ impl Region {
                         ));
                     }
                 }
-                ai::MobEvent::LayEgg { at } => {
-                    // Vanilla `Chicken.spawnAtLocation(new ItemStack(Items.EGG))`.
-                    if let Some(stack) = ferrite_item::ItemStack::from_name("minecraft:egg") {
+                ai::MobEvent::LayEgg { at, variant } => {
+                    // `gameplay/chicken_lay`: temperate lays an egg, warm a brown egg, cold a
+                    // blue egg (`minecraft:chicken/variant`).
+                    if let Some(stack) = ferrite_item::ItemStack::from_name(
+                        ferrite_entity::breed::egg_for_variant(variant),
+                    ) {
                         let record = item::new_item_stack(
                             at,
                             ferrite_math::Vec3::new(0.0, 0.2, 0.0),
@@ -10448,17 +10529,14 @@ impl Region {
         let spawn_chunks: Vec<(i32, i32)> = self
             .held_chunks
             .keys()
+            // Both tests are pure, so the cheap distance check goes first: it spares the
+            // ticking-set hash probe for the chunks outside the 128 block radius.
             .filter(|chunk| {
-                self.ticking.entity_ticking(**chunk)
-                    && positions.iter().any(|p| {
-                        let dx = p.x - f64::from(chunk.0 * 16 + 8);
-                        let dz = p.z - f64::from(chunk.1 * 16 + 8);
-                        dx * dx + dz * dz < 128.0 * 128.0
-                    })
+                player_within_spawn_range(**chunk, &positions)
+                    && self.ticking.entity_ticking(**chunk)
             })
             .map(|chunk| (chunk.0, chunk.1))
             .collect();
-        let held: HashSet<ChunkPos> = self.held_chunks.keys().copied().collect();
         let spawn_env = RegionSpawnEnv {
             blocks,
             sky_darken: sky_darken(
@@ -10471,7 +10549,7 @@ impl Region {
             thundering,
             seed,
             slime_chance: surface_slime_chance(clock_time),
-            held: &held,
+            held: &self.held_chunks,
         };
         let spawn_hooks = ctx.hooks.as_deref().and_then(SharedPluginHooks::load);
         // Vanilla `NaturalSpawner.spawnForChunk` for every spawnable chunk and category.
@@ -10600,7 +10678,7 @@ impl Region {
             let jockey = if cfg!(test) {
                 None
             } else {
-                self.spider_jockey(&mut record)
+                Self::spider_jockey(&mut self.rng, &mut record)
             };
             self.entities.insert(record);
             if let Some(rider) = jockey {
@@ -10619,14 +10697,28 @@ impl Region {
         // `NaturalSpawner.spawnMobsForChunkGeneration`: animals of a freshly generated chunk.
         // A few held chunks are checked per tick; `claim_generation_spawn` answers `Some(true)`
         // once per chunk this server generated.
-        self.gen_checked.retain(|chunk| held.contains(chunk));
-        if let Some(source) = ctx.source.as_ref() {
-            let unchecked: Vec<ChunkPos> = held
-                .iter()
+        //
+        // Once every held chunk has been checked, nothing can change until the held set does
+        // (`held_epoch` moves on any add or remove, the length covers direct edits), so the
+        // per-tick `retain` and the walk over every held chunk are skipped until then.
+        let held_key = (self.held_epoch, self.held_chunks.len());
+        let gen_scan_needed = self.gen_scan_settled != Some(held_key);
+        if gen_scan_needed {
+            let held = &self.held_chunks;
+            self.gen_checked.retain(|chunk| held.contains_key(chunk));
+        }
+        if gen_scan_needed && let Some(source) = ctx.source.as_ref() {
+            let unchecked: Vec<ChunkPos> = self
+                .held_chunks
+                .keys()
                 .filter(|chunk| !self.gen_checked.contains(chunk))
                 .take(4)
                 .copied()
                 .collect();
+            let all_seen = unchecked.is_empty();
+            if all_seen {
+                self.gen_scan_settled = Some(held_key);
+            }
             for chunk in unchecked {
                 let Some(claimed) = source.claim_generation_spawn(chunk.0, chunk.1) else {
                     continue;
@@ -10785,10 +10877,13 @@ impl Region {
                     // `Raider.die`: only a patrol captain (not one leading a live raid) gives
                     // Bad Omen.
                     mob.raid_captain && mob.raid_home.is_none(),
+                    mob.last_damage,
                 ))
             })
             .collect();
-        for (key, kind, pos, baby, killer, burning, carried, captain) in dead {
+        for (key, kind, pos, baby, killer, burning, carried, captain, last_damage) in dead {
+            // What the mob was riding, for the loot tables' `vehicle` predicate.
+            let mut vehicle = None;
             if let Some(dead_uuid) = self.entities.data(key).map(|d| d.uuid)
                 && let Some(vehicle_uuid) = super::ride::vehicle_of(dead_uuid)
             {
@@ -10800,14 +10895,22 @@ impl Region {
                         && let Some(vstate) = mob::state_mut(&mut self.entities, vkey)
                     {
                         vstate.has_rider = false;
+                        let name = vstate.kind.name();
+                        vehicle = Some(name.strip_prefix("minecraft:").unwrap_or(name).to_owned());
                     }
                 }
                 super::ride::forget(dead_uuid);
             }
             // A sheep's table picks its wool by colour and sheared state.
             let facts = mob::state(&self.entities, key)
-                .filter(|s| s.kind == MobKind::Sheep)
-                .map(ferrite_entity::sheep::loot_properties)
+                .map(|s| match s.kind {
+                    MobKind::Sheep => ferrite_entity::sheep::loot_properties(s),
+                    MobKind::Slime | MobKind::MagmaCube => {
+                        super::drops::cube_mob_properties(s.cube_size)
+                    }
+                    MobKind::Pillager => super::drops::raider_properties(s.raid_captain),
+                    _ => Vec::new(),
+                })
                 .unwrap_or_default();
             if let Some(killer) = killer {
                 super::recipe_unlock::KILLS
@@ -10929,8 +11032,28 @@ impl Region {
             let mut drops = if baby || !mob_drops_enabled {
                 Vec::new()
             } else {
-                super::drops::mob_drops_with(kind, &mut self.rng, killer, burning, &facts)
+                let cause = super::drops::DeathCause {
+                    damage_type: last_damage
+                        .map(|damage| damage.damage_type.to_owned())
+                        .unwrap_or_default(),
+                    attacker: last_damage
+                        .and_then(|damage| damage.attacker)
+                        .map(str::to_owned),
+                    direct: last_damage
+                        .and_then(|damage| damage.direct)
+                        .map(str::to_owned),
+                    vehicle,
+                };
+                super::drops::mob_drops_caused(kind, &mut self.rng, killer, burning, &facts, &cause)
             };
+            // `LivingEntity.dropExperience`: a mob a player hurt in the last five seconds drops
+            // its `xpReward` as orbs while `mob_drops` is on.
+            if killer.is_some() && mob_drops_enabled {
+                let reward = experience::mob_reward(kind, baby, cube_size, &mut self.rng);
+                for orb in experience::award(pos, reward) {
+                    self.entities.insert(orb);
+                }
+            }
             // `EnderMan.dropCustomDeathLoot` drops the carried block even when the loot table
             // itself is empty.
             if kind == MobKind::Enderman
@@ -12880,6 +13003,11 @@ impl Region {
     }
 
     fn resolve_uses(&mut self, ctx: &TickContext) {
+        // The loop below only acts on queued uses; without any, skip the uuid list allocation
+        // and the per-player re-lookups.
+        if self.players.values().all(|p| p.uses.is_empty()) {
+            return;
+        }
         let uuids: Vec<Uuid> = self.players.keys().copied().collect();
         for uuid in uuids {
             let Some(p) = self.players.get_mut(&uuid) else {
@@ -13762,7 +13890,7 @@ impl Region {
     /// record for the caller to insert next to the spider; the spider is marked as carrying a
     /// rider so it stops leaping.
     fn spider_jockey(
-        &mut self,
+        rng: &mut Rng,
         spider: &mut ferrite_entity::EntityRecord,
     ) -> Option<ferrite_entity::EntityRecord> {
         let is_spider = spider
@@ -13770,10 +13898,10 @@ impl Region {
             .mob
             .as_ref()
             .is_some_and(|state| state.kind == MobKind::Spider);
-        if !is_spider || !ferrite_entity::spider::jockey_roll(&mut self.rng) {
+        if !is_spider || !ferrite_entity::spider::jockey_roll(rng) {
             return None;
         }
-        let rider = mob::new_mob(MobKind::Skeleton, spider.pos, &mut self.rng);
+        let rider = mob::new_mob(MobKind::Skeleton, spider.pos, rng);
         super::ride::mount_in(
             rider.data.uuid,
             spider.data.uuid,
@@ -16255,6 +16383,11 @@ impl Region {
                 {
                     continue;
                 }
+                // `Fireball.hurtServer`: hitting a ghast or blaze fireball sends it back along
+                // the look direction with the player as its owner.
+                if ferrite_entity::arrow::deflect(&mut self.entities, key, look, uuid) {
+                    continue;
+                }
                 let mob_kind = self.entities.data(key).and_then(|d| d.mob).map(|m| m.kind);
                 let aquatic_or_wet = mob_kind.is_some_and(mob::MobKind::is_aquatic)
                     || ctx
@@ -16620,6 +16753,11 @@ impl Region {
     /// body. The damage uses the player's base attack damage (1.0) plus
     /// `floor(relative_speed * 0.95)`, and needs 4.6 blocks/s of closing speed.
     fn tick_kinetic_weapons(&mut self, ctx: &TickContext) {
+        // Nobody is using a spear: every player below would `continue` after cloning their
+        // selected stack, so skip the rules lock, the uuid list and the clones outright.
+        if !self.players.values().any(|p| p.using_kinetic) {
+            return;
+        }
         let pvp_enabled = ctx
             .rules
             .lock()
@@ -16627,8 +16765,11 @@ impl Region {
             .unwrap_or(true);
         let ids: Vec<Uuid> = self.players.keys().copied().collect();
         for uuid in ids {
-            let Some((stack, using, dead, gamemode, ticks, yaw, pitch, pos, velocity)) =
-                self.players.get(&uuid).map(|p| {
+            let Some((stack, using, dead, gamemode, ticks, yaw, pitch, pos, velocity)) = self
+                .players
+                .get(&uuid)
+                .filter(|p| p.using_kinetic)
+                .map(|p| {
                     (
                         p.inventory.selected_item().clone(),
                         p.using_kinetic,
@@ -17709,6 +17850,26 @@ impl Region {
                 // A wither skull explodes with power 1, starts no fires, and inflicts Wither II
                 // (10s) to players caught in the blast.
                 let fire = landing.kind == arrow::Kind::Fireball;
+                // `LargeFireball.onHitEntity`: a fireball a player sent back hurts what it
+                // hits for 6 as a `fireball` source owned by the player, which is what lets
+                // a killed ghast drop its tear music disc.
+                if landing.kind == arrow::Kind::Fireball
+                    && let arrow::HitTarget::Mob(target) = landing.hit
+                    && let Some(owner) = landing.owner
+                    && mob::kind_of_uuid(&self.entities, owner).is_none()
+                    && mob::hurt(&mut self.entities, target, 6.0, Some(landing.pos)).is_some()
+                {
+                    mob::record_damage(
+                        &mut self.entities,
+                        target,
+                        mob::LastDamage {
+                            damage_type: "minecraft:fireball",
+                            attacker: Some("player"),
+                            direct: Some("fireball"),
+                        },
+                    );
+                    mob::credit(&mut self.entities, target, owner);
+                }
                 self.queued_explosions.push((
                     [landing.pos.x, landing.pos.y, landing.pos.z],
                     1.0,
@@ -18211,12 +18372,16 @@ impl Region {
             source: Some(source),
             seen: Default::default(),
         };
-        let world = super::fluid::RegionFluidWorld::new(source, &self.held_chunks, &ctx.tracking);
+        // Landings write blocks; batching re-encodes each touched chunk once after the pass
+        // instead of once per placed block.
+        let world = super::fluid::RegionFluidWorld::new(source, &self.held_chunks, &ctx.tracking)
+            .with_batched_updates();
         let mut adapter = FallingAdapter {
             read: &blocks,
             world,
         };
         ferrite_entity::falling::tick_falling_blocks(&mut self.entities, &mut adapter, -64, 320);
+        adapter.world.flush_updates();
     }
     /// Spawns the loot of the blocks a player broke in survival as item entities.
     fn drop_broken_blocks(&mut self, p: &mut Player, ctx: &TickContext, block_drops: bool) {
@@ -18240,6 +18405,15 @@ impl Region {
                 for stack in super::drops::block_drop_stacks(state, held, &mut self.rng, &entity) {
                     let record = item::pop_resource_stack(at, &stack, &mut self.rng);
                     self.entities.insert(record);
+                }
+                // `Block.spawnAfterBreak` -> `popExperience` at the block's centre (ores,
+                // spawners, sculk); survival players only.
+                if p.gamemode == 0 {
+                    let xp = super::drops::block_experience(state, held, &mut self.rng);
+                    let center = block_sound_center(at);
+                    for orb in experience::award(center, xp) {
+                        self.entities.insert(orb);
+                    }
                 }
             }
             // `TurtleEggBlock.playerDestroy` removes one egg from the cluster after the
@@ -21532,6 +21706,7 @@ impl Region {
             pos: ferrite_math::Vec3,
             view_distance: i32,
             chunks: Arc<FxSet<(i32, i32)>>,
+            epoch: u64,
             outbound: OutboundSender,
         }
         let mut remote_owned: Vec<RemoteViewerOwned> = Vec::new();
@@ -21579,6 +21754,7 @@ impl Region {
                             pos: ferrite_math::Vec3::new(p[0], p[1], p[2]),
                             view_distance,
                             chunks: Arc::clone(loaded),
+                            epoch: tracking.epoch(&uuid),
                             outbound: outbound.clone(),
                         });
                     }
@@ -21587,12 +21763,18 @@ impl Region {
         }
         let mut viewers = Vec::with_capacity(self.players.len() + remote_owned.len());
         let mut outbound_senders = Vec::with_capacity(self.players.len() + remote_owned.len());
-        for p in self.players.values() {
+        // `self.players` is taken apart and re-inserted every tick, so its iteration order
+        // drifts; a drifting viewer index made most `viewer_hint`s stale and sent every pairing
+        // through the slow lookup. Keep a persistent order instead.
+        let mut order = std::mem::take(&mut self.tracker_viewer_order);
+        sync_viewer_order(&mut order, &self.players);
+        for p in order.iter().filter_map(|uuid| self.players.get(uuid)) {
             viewers.push(Viewer {
                 key: (p.uuid, p.session),
                 pos: ferrite_math::Vec3::new(p.pos[0], p.pos[1], p.pos[2]),
                 view_distance: p.view,
-                chunks: &p.loaded,
+                chunks: p.loaded.set(),
+                chunks_epoch: p.loaded.epoch(),
             });
             outbound_senders.push(&p.outbound);
         }
@@ -21602,22 +21784,33 @@ impl Region {
                 pos: r.pos,
                 view_distance: r.view_distance,
                 chunks: &r.chunks,
+                chunks_epoch: r.epoch,
             });
             outbound_senders.push(&r.outbound);
         }
         let players = &self.players;
-        tracker::track_arc_batched(&mut self.entities, &viewers, &mut |vi, viewer, pkts| {
-            if let Some(vi) = vi {
-                let outbound = outbound_senders[vi];
-                if !pkts.is_empty() {
-                    let _ = outbound.send(Outbound::Batch(pkts.to_vec()));
+        self.tracker_viewer_order = order;
+        tracker::track_arc_batched_cached(
+            &mut self.entities,
+            &viewers,
+            &mut self.tracker_visibility,
+            &mut |vi, viewer, pkts| {
+                if let Some(vi) = vi {
+                    let outbound = outbound_senders[vi];
+                    if !pkts.is_empty() {
+                        // Moves the packets out without cloning their `Arc`s; `take` would also hand
+                        // away the buffer, which the tracker keeps warm for the next tick.
+                        #[allow(clippy::drain_collect)]
+                        let batch = pkts.drain(..).collect();
+                        let _ = outbound.send(Outbound::Batch(batch));
+                    }
+                } else {
+                    for pkt in pkts.iter() {
+                        deliver_arc(players, ctx, viewer, pkt);
+                    }
                 }
-            } else {
-                for pkt in pkts {
-                    deliver_arc(players, ctx, viewer, pkt);
-                }
-            }
-        });
+            },
+        );
     }
     /// Vanilla `ServerPlayer.respawn`: a bed or respawn anchor wins; otherwise use the world
     /// spawn, offset within `spawnRadius` when the rule is non-zero.
@@ -24145,7 +24338,7 @@ struct RegionSpawnEnv<'a> {
     seed: i64,
     /// `surface_slime_spawn_chance` of the current moon phase.
     slime_chance: f32,
-    held: &'a HashSet<ChunkPos>,
+    held: &'a HashMap<ChunkPos, usize>,
 }
 
 impl BlockGetter for RegionSpawnEnv<'_> {
@@ -24259,7 +24452,7 @@ impl SpawnEnv for RegionSpawnEnv<'_> {
     }
 
     fn can_spawn_in_chunk(&self, cx: i32, cz: i32) -> bool {
-        self.held.contains(&ChunkPos(cx, cz))
+        self.held.contains_key(&ChunkPos(cx, cz))
     }
 
     fn light(&self, x: i32, y: i32, z: i32) -> u8 {
@@ -24597,6 +24790,45 @@ fn mob_death_sound(kind: MobKind) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn viewer_order_is_stable_across_map_churn_and_tracks_membership() {
+        let id = Uuid::from_u128;
+        let mut map: HashMap<Uuid, u8> = (1..=64).map(|n| (id(n), 0)).collect();
+        let mut order = Vec::new();
+        sync_viewer_order(&mut order, &map);
+        assert_eq!(order.len(), 64);
+        let first = order.clone();
+        // Tick-style churn: every entry is removed and re-inserted, which may reshuffle the
+        // map's own iteration order but must not move anyone in the tracker's order.
+        for key in first.clone() {
+            let value = map.remove(&key).unwrap();
+            map.insert(key, value);
+        }
+        sync_viewer_order(&mut order, &map);
+        assert_eq!(order, first);
+        // A leaver is replaced by the last key and a joiner is appended: at most one existing
+        // key changes index, everyone else keeps theirs.
+        map.remove(&first[10]);
+        map.insert(id(1000), 0);
+        sync_viewer_order(&mut order, &map);
+        let mut expected = first.clone();
+        expected.swap_remove(10);
+        expected.push(id(1000));
+        assert_eq!(order, expected);
+        let moved = (0..first.len())
+            .filter(|&i| order.get(i) != first.get(i))
+            .count();
+        assert_eq!(
+            moved, 2,
+            "the hole is refilled and the joiner lands in the last slot"
+        );
+        let mut sorted = order.clone();
+        sorted.sort();
+        let mut keys: Vec<Uuid> = map.keys().copied().collect();
+        keys.sort();
+        assert_eq!(sorted, keys);
+    }
 
     #[test]
     fn mob_kills_name_the_attacker_in_the_death_message() {
@@ -25428,8 +25660,10 @@ mod tests {
         };
         region.tick_mobs(&ctx, &blocks);
         assert!(!region.entities.flags(zombie).unwrap().has(Flags::REMOVED));
-        ctx.tracking.lock().unwrap().get_mut(&player).unwrap().0 =
-            super::super::WorldId::Vanilla(super::super::Dimension::Nether);
+        ctx.tracking.lock().unwrap().set_world(
+            player,
+            super::super::WorldId::Vanilla(super::super::Dimension::Nether),
+        );
         region.tick_mobs(&ctx, &blocks);
         assert!(region.entities.flags(zombie).unwrap().has(Flags::REMOVED));
     }
@@ -26185,7 +26419,7 @@ mod tests {
             simulation_sent: 0,
             pending_teleport: None,
             next_teleport: 1,
-            loaded: FxSet::default(),
+            loaded: LoadedChunks::default(),
             queue: VecDeque::new(),
             prefetched: 0,
             awaiting_batch: false,
@@ -27410,6 +27644,69 @@ mod tests {
         );
     }
 
+    fn orb_values(region: &Region) -> Vec<i32> {
+        region
+            .entities
+            .keys()
+            .iter()
+            .filter_map(|&key| {
+                let data = region.entities.data(key)?;
+                let orb = data.orb.as_ref()?;
+                Some(experience::value(data) * orb.count.max(1))
+            })
+            .collect()
+    }
+
+    /// Vanilla `LivingEntity.dropExperience`: only a mob a player hurt drops its `xpReward`
+    /// (a zombie 5, a baby zombie 12, a cow 1-3), and a villager never does.
+    #[test]
+    fn a_mob_a_player_killed_drops_experience_and_others_do_not() {
+        for (kind, baby, killer, expect) in [
+            (
+                MobKind::Zombie,
+                false,
+                Some(Uuid::from_u128(5)),
+                Some((5, 5)),
+            ),
+            (
+                MobKind::Zombie,
+                true,
+                Some(Uuid::from_u128(5)),
+                Some((12, 12)),
+            ),
+            (MobKind::Cow, false, Some(Uuid::from_u128(5)), Some((1, 3))),
+            (MobKind::Zombie, false, None, None),
+            (MobKind::Villager, false, Some(Uuid::from_u128(5)), None),
+        ] {
+            let mut region = Region::default();
+            region.hold_chunk(ChunkPos(0, 0));
+            let key = region.entities.insert(mob::new_mob(
+                kind,
+                ferrite_math::Vec3::new(0.5, 64.0, 0.5),
+                &mut region.rng,
+            ));
+            {
+                let state = mob::state_mut(&mut region.entities, key).unwrap();
+                state.health = 0.0;
+                state.last_killer = killer;
+                if baby {
+                    state.age = -24000;
+                }
+            }
+            region.tick(&tick_context());
+            let total: i32 = orb_values(&region).iter().sum();
+            match expect {
+                Some((low, high)) => {
+                    assert!(
+                        (low..=high).contains(&total),
+                        "{kind:?} baby {baby}: {total}"
+                    );
+                }
+                None => assert_eq!(total, 0, "{kind:?} killer {killer:?}"),
+            }
+        }
+    }
+
     #[test]
     fn a_dead_sheep_drops_wool_of_its_colour_unless_it_was_sheared() {
         if super::super::drops::tables().is_none() {
@@ -28403,24 +28700,27 @@ mod tests {
         let viewer = Uuid::from_u128(2);
         let (sender, mut rx) = OutboundSender::channel(16);
         let (nether, mut nether_rx) = OutboundSender::channel(16);
-        let tracking: Tracking = Arc::new(Mutex::new(HashMap::from([
-            (
-                viewer,
+        let tracking: Tracking = Arc::new(Mutex::new(
+            HashMap::from([
                 (
-                    super::super::WorldId::Vanilla(Overworld),
-                    Arc::new(FxSet::default()),
-                    sender,
+                    viewer,
+                    (
+                        super::super::WorldId::Vanilla(Overworld),
+                        Arc::new(FxSet::default()),
+                        sender,
+                    ),
                 ),
-            ),
-            (
-                Uuid::from_u128(3),
                 (
-                    super::super::WorldId::Vanilla(Nether),
-                    Arc::new(FxSet::default()),
-                    nether,
+                    Uuid::from_u128(3),
+                    (
+                        super::super::WorldId::Vanilla(Nether),
+                        Arc::new(FxSet::default()),
+                        nether,
+                    ),
                 ),
-            ),
-        ])));
+            ])
+            .into(),
+        ));
         broadcast_shoulder_bytes(&tracking, Overworld, source, &left);
         assert_eq!(outbound_packets(&mut rx), vec![left]);
         assert!(outbound_packets(&mut nether_rx).is_empty());
@@ -28639,32 +28939,35 @@ mod tests {
         let (first, mut first_rx) = OutboundSender::channel(1024);
         let (second, mut second_rx) = OutboundSender::channel(1024);
         let (nether, mut nether_rx) = OutboundSender::channel(1024);
-        let tracking: Tracking = Arc::new(Mutex::new(HashMap::from([
-            (
-                Uuid::from_u128(2),
+        let tracking: Tracking = Arc::new(Mutex::new(
+            HashMap::from([
                 (
-                    super::super::WorldId::Vanilla(Overworld),
-                    Arc::new(FxSet::default()),
-                    first,
+                    Uuid::from_u128(2),
+                    (
+                        super::super::WorldId::Vanilla(Overworld),
+                        Arc::new(FxSet::default()),
+                        first,
+                    ),
                 ),
-            ),
-            (
-                Uuid::from_u128(3),
                 (
-                    super::super::WorldId::Vanilla(Overworld),
-                    Arc::new(FxSet::default()),
-                    second,
+                    Uuid::from_u128(3),
+                    (
+                        super::super::WorldId::Vanilla(Overworld),
+                        Arc::new(FxSet::default()),
+                        second,
+                    ),
                 ),
-            ),
-            (
-                Uuid::from_u128(4),
                 (
-                    super::super::WorldId::Vanilla(Nether),
-                    Arc::new(FxSet::default()),
-                    nether,
+                    Uuid::from_u128(4),
+                    (
+                        super::super::WorldId::Vanilla(Nether),
+                        Arc::new(FxSet::default()),
+                        nether,
+                    ),
                 ),
-            ),
-        ])));
+            ])
+            .into(),
+        ));
         let entity = 42;
 
         broadcast_player_metadata(&tracking, Overworld, source, entity, true);
@@ -28708,24 +29011,27 @@ mod tests {
         let source = Uuid::from_u128(1);
         let (viewer, mut viewer_rx) = OutboundSender::channel(1024);
         let (nether, mut nether_rx) = OutboundSender::channel(1024);
-        let tracking: Tracking = Arc::new(Mutex::new(HashMap::from([
-            (
-                Uuid::from_u128(2),
+        let tracking: Tracking = Arc::new(Mutex::new(
+            HashMap::from([
                 (
-                    super::super::WorldId::Vanilla(Overworld),
-                    Arc::new(FxSet::default()),
-                    viewer,
+                    Uuid::from_u128(2),
+                    (
+                        super::super::WorldId::Vanilla(Overworld),
+                        Arc::new(FxSet::default()),
+                        viewer,
+                    ),
                 ),
-            ),
-            (
-                Uuid::from_u128(3),
                 (
-                    super::super::WorldId::Vanilla(Nether),
-                    Arc::new(FxSet::default()),
-                    nether,
+                    Uuid::from_u128(3),
+                    (
+                        super::super::WorldId::Vanilla(Nether),
+                        Arc::new(FxSet::default()),
+                        nether,
+                    ),
                 ),
-            ),
-        ])));
+            ])
+            .into(),
+        ));
         let entity = 42;
         let mut spin_ticks = 20;
 
@@ -28944,7 +29250,7 @@ mod tests {
                 &mut region.rng,
             );
             let uuid = spider.data.uuid;
-            if let Some(rider) = region.spider_jockey(&mut spider) {
+            if let Some(rider) = Region::spider_jockey(&mut region.rng, &mut spider) {
                 jockeys += 1;
                 assert_eq!(rider.data.mob.as_ref().unwrap().kind, MobKind::Skeleton);
                 assert!(spider.data.mob.as_ref().unwrap().has_rider);
@@ -29254,7 +29560,7 @@ mod tests {
     fn chunk_updates_only_reach_the_matching_dimension() {
         let (overworld, mut overworld_rx) = OutboundSender::channel(1024);
         let (nether, mut nether_rx) = OutboundSender::channel(1024);
-        let mut players = HashMap::new();
+        let mut players = ChunkObservers::default();
         players.insert(
             Uuid::from_u128(1),
             (
@@ -30672,7 +30978,7 @@ mod tests {
             simulation_sent: 0,
             pending_teleport: None,
             next_teleport: 1,
-            loaded: FxSet::default(),
+            loaded: LoadedChunks::default(),
             queue: VecDeque::new(),
             prefetched: 0,
             awaiting_batch: false,
@@ -32184,7 +32490,6 @@ mod fluid_ownership_tests {
 mod neighbor_ownership_tests {
     use super::*;
     use crate::game::{anvil::AnvilChunkSource, fluid::RegionFluidWorld};
-    use std::sync::Mutex;
 
     async fn loaded(chunks: &[(i32, i32)]) -> Arc<AnvilChunkSource> {
         let source = AnvilChunkSource::new_memory();
@@ -32250,7 +32555,7 @@ mod neighbor_ownership_tests {
             }
         }
         source.set_block(8, 65, 8, water).unwrap();
-        let tracking = Arc::new(Mutex::new(HashMap::new()));
+        let tracking = Arc::default();
         let (signals, _rx) = tokio::sync::mpsc::unbounded_channel();
         let mut region = Region::default();
         region.hold_chunk(ChunkPos(0, 0));
@@ -32428,7 +32733,7 @@ mod neighbor_ownership_tests {
         region.hold_chunk(ChunkPos(1, 0));
         let (signals, _rx) = tokio::sync::mpsc::unbounded_channel();
         region.wake_loaded_chunks(&source, &signals);
-        let tracking = Arc::new(Mutex::new(HashMap::new()));
+        let tracking = Arc::default();
         for _ in 0..4 {
             region.tick_fluids(&source, &tracking, &signals, true, false);
         }
@@ -32499,7 +32804,7 @@ mod neighbor_ownership_tests {
         let (signals, _rx) = tokio::sync::mpsc::unbounded_channel();
         region.wake_loaded_chunks(&source, &signals);
 
-        let tracking = Arc::new(Mutex::new(HashMap::new()));
+        let tracking = Arc::default();
         let mut world =
             RegionFluidWorld::new(&source, &region.held_chunks, &tracking).with_signals(&signals);
         let mut removed = Vec::new();
@@ -32606,7 +32911,7 @@ mod neighbor_ownership_tests {
         let source = loaded(&[(0, 0), (1, 0)]).await;
         source.set_block(15, 64, 0, id("air")).unwrap();
         source.set_block(16, 64, 0, wall_torch()).unwrap();
-        let tracking = Arc::new(Mutex::new(HashMap::new()));
+        let tracking = Arc::default();
         let (signals, mut received) = tokio::sync::mpsc::unbounded_channel();
 
         let mut west = Region::default();
@@ -32646,7 +32951,7 @@ mod neighbor_ownership_tests {
         let source = loaded(&[(0, 0), (1, 0)]).await;
         source.set_block(15, 64, 0, id("air")).unwrap();
         source.set_block(16, 64, 0, wall_torch()).unwrap();
-        let tracking = Arc::new(Mutex::new(HashMap::new()));
+        let tracking = Arc::default();
         let (signals, mut received) = tokio::sync::mpsc::unbounded_channel();
         let mut region = Region::default();
         region.hold_chunk(ChunkPos(0, 0));
@@ -32665,7 +32970,7 @@ mod neighbor_ownership_tests {
     #[tokio::test]
     async fn a_border_change_next_to_an_unloaded_chunk_sends_nothing() {
         let source = loaded(&[(0, 0)]).await;
-        let tracking = Arc::new(Mutex::new(HashMap::new()));
+        let tracking = Arc::default();
         let (signals, mut received) = tokio::sync::mpsc::unbounded_channel();
         let mut region = Region::default();
         region.hold_chunk(ChunkPos(0, 0));
@@ -33951,7 +34256,7 @@ mod sapling_growth_tests {
     #[tokio::test]
     async fn random_ticks_skip_chunks_beyond_the_simulation_distance() {
         let (_host, source) = loaded_with_host(&[(0, 0), (6, 0)]).await;
-        let tracking = Arc::new(Mutex::new(HashMap::new()));
+        let tracking = Arc::default();
         let mut region = Region::default();
         region.hold_chunk(ChunkPos(0, 0));
         region.hold_chunk(ChunkPos(6, 0));
@@ -34001,7 +34306,7 @@ mod sapling_growth_tests {
     #[tokio::test]
     async fn stage_one_saplings_grow_all_supported_species_through_worldgen_boundary() {
         let (host, source) = loaded_with_host(&[(0, 0)]).await;
-        let tracking = Arc::new(Mutex::new(HashMap::new()));
+        let tracking = Arc::default();
         let mut region = Region::default();
         region.hold_chunk(ChunkPos(0, 0));
 
@@ -34179,7 +34484,7 @@ mod sapling_growth_tests {
     #[tokio::test]
     async fn sapling_growth_fails_cleanly_on_insufficient_space_or_host_failure() {
         let (host, source) = loaded_with_host(&[(0, 0)]).await;
-        let tracking = Arc::new(Mutex::new(HashMap::new()));
+        let tracking = Arc::default();
         let mut region = Region::default();
         region.hold_chunk(ChunkPos(0, 0));
         let (signals, _rx) = tokio::sync::mpsc::unbounded_channel();
@@ -34257,7 +34562,7 @@ mod sapling_growth_tests {
     #[tokio::test]
     async fn tree_growth_broadcasts_block_updates_and_cascades_neighbor_and_fluid_updates() {
         let (host, source) = loaded_with_host(&[(0, 0), (1, 0)]).await;
-        let tracking = Arc::new(Mutex::new(HashMap::new()));
+        let tracking: Tracking = Arc::default();
         let (out_tx, mut out_rx) = OutboundSender::channel(64 * 1024);
         tracking.lock().unwrap().insert(
             Uuid::new_v4(),
@@ -34343,7 +34648,7 @@ mod sapling_growth_tests {
     #[tokio::test]
     async fn cross_region_tree_growth_hands_foreign_chunks_to_owner() {
         let (host, source) = loaded_with_host(&[(0, 0), (1, 0)]).await;
-        let tracking = Arc::new(Mutex::new(HashMap::new()));
+        let tracking: Tracking = Arc::default();
         let (east_tx, mut east_rx) = OutboundSender::channel(64 * 1024);
         tracking.lock().unwrap().insert(
             Uuid::new_v4(),
@@ -34440,7 +34745,7 @@ mod sapling_growth_tests {
     #[tokio::test]
     async fn failed_2x2_tree_growth_clears_all_four_saplings() {
         let (_host, source) = loaded_with_host(&[(0, 0)]).await;
-        let tracking = Arc::new(Mutex::new(HashMap::new()));
+        let tracking = Arc::default();
         let mut region = Region::default();
         region.hold_chunk(ChunkPos(0, 0));
         let (signals, _rx) = tokio::sync::mpsc::unbounded_channel();
@@ -35240,5 +35545,126 @@ mod kinetic_weapon_tests {
             super::mob::state(&region.entities, cow).unwrap().health,
             10.0
         );
+    }
+}
+
+/// Regression tests for the per-tick scans that are skipped when nothing could trigger them:
+/// each one proves the skipped work still happens as soon as its trigger is present.
+#[cfg(test)]
+mod steady_state_skip_tests {
+    use super::tests::{bare_context, loaded_source, test_player, tick_context};
+    use super::{ChunkPos, MobKind, Region};
+    use uuid::Uuid;
+
+    fn spear_player(ctx: &super::TickContext, n: u128, using: bool) -> (Uuid, super::Player) {
+        let uuid = Uuid::from_u128(0x5EA0_0000 + n);
+        let mut player = test_player(uuid, 100 + n as i32, [0.5, 64.0, 0.5], 0, ctx);
+        player.inventory.set(
+            0,
+            ferrite_item::ItemStack::from_name("minecraft:iron_spear").unwrap(),
+        );
+        player.yaw = 0.0;
+        player.pitch = 5.0;
+        player.velocity = [0.0, 0.0, 0.3];
+        player.using_kinetic = using;
+        player.kinetic_ticks = 20;
+        (uuid, player)
+    }
+
+    fn cow_ahead(region: &mut Region) -> ferrite_entity::EntityKey {
+        let cow = region.entities.insert(super::mob::new_mob(
+            MobKind::Cow,
+            ferrite_math::Vec3::new(0.5, 64.0, 3.0),
+            &mut region.rng,
+        ));
+        if let Some(state) = super::mob::state_mut(&mut region.entities, cow) {
+            state.age = 0;
+            state.health = 10.0;
+        }
+        cow
+    }
+
+    /// Spear holders that are not using the spear are skipped; the one that is still stabs.
+    #[test]
+    fn kinetic_scan_skips_idle_players_but_a_user_still_stabs() {
+        let ctx = tick_context();
+        let mut region = Region::default();
+        for n in 0..40 {
+            let (uuid, player) = spear_player(&ctx, n, false);
+            region.players.insert(uuid, player);
+        }
+        let cow = cow_ahead(&mut region);
+        region.tick_kinetic_weapons(&ctx);
+        assert_eq!(
+            super::mob::state(&region.entities, cow).unwrap().health,
+            10.0,
+            "nobody uses a spear"
+        );
+        let (uuid, player) = spear_player(&ctx, 99, true);
+        region.players.insert(uuid, player);
+        region.tick_kinetic_weapons(&ctx);
+        let health = super::mob::state(&region.entities, cow).unwrap().health;
+        assert!((health - 4.0).abs() < 0.01, "health {health}");
+    }
+
+    /// The use queue is only drained by `resolve_uses`; the empty-queue early exit must not
+    /// swallow a queued use.
+    #[test]
+    fn queued_uses_are_still_resolved_after_idle_ticks() {
+        let ctx = tick_context();
+        let mut region = Region::default();
+        let uuid = Uuid::from_u128(0x0123);
+        region
+            .players
+            .insert(uuid, test_player(uuid, 7, [0.5, 64.0, 0.5], 0, &ctx));
+        region.resolve_uses(&ctx);
+        region.resolve_uses(&ctx);
+        region
+            .players
+            .get_mut(&uuid)
+            .unwrap()
+            .uses
+            .push((424_242, 0));
+        region.resolve_uses(&ctx);
+        assert!(region.players[&uuid].uses.is_empty());
+    }
+
+    /// The chunk-generation spawn scan settles once every held chunk was checked, stays idle while
+    /// the held set is unchanged, and starts again when a chunk is added.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn generation_spawn_scan_settles_and_restarts_for_a_new_chunk() {
+        let source = loaded_source().await;
+        for _ in 0..2_000 {
+            if let Some(result) = source.get(1, 0, 0) {
+                result.expect("neighbour chunk load");
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+        let ctx = bare_context(&source);
+        let mut region = Region::default();
+        region.hold_chunk(ChunkPos(0, 0));
+        let cow = super::mob::new_mob(
+            MobKind::Cow,
+            ferrite_math::Vec3::new(0.5, 64.0, 0.5),
+            &mut region.rng,
+        );
+        region.add_entities(vec![cow]);
+        region.tick(&ctx);
+        assert!(region.gen_checked.contains(&ChunkPos(0, 0)));
+        region.tick(&ctx);
+        assert!(
+            region.gen_scan_settled.is_some(),
+            "every held chunk is checked"
+        );
+        // While settled the per-tick `retain` is skipped, so a stale entry survives.
+        region.gen_checked.insert(ChunkPos(99, 99));
+        region.tick(&ctx);
+        assert!(region.gen_checked.contains(&ChunkPos(99, 99)));
+        // A new held chunk restarts the scan: it is checked and the stale entry is pruned.
+        region.hold_chunk(ChunkPos(1, 0));
+        region.tick(&ctx);
+        assert!(region.gen_checked.contains(&ChunkPos(1, 0)));
+        assert!(!region.gen_checked.contains(&ChunkPos(99, 99)));
     }
 }

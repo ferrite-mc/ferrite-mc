@@ -1,11 +1,12 @@
 # Documentation map
 
-Current as of **2026-12-10 (`v1.2.3`)**.
+Current as of **2026-12-11 (`v1.2.4`)**.
 
 ## Start here
 
 | Document | What it covers |
 |---|---|
+| [`release-notes-v1.2.4.md`](release-notes-v1.2.4.md) | 1.2.4 notes: batched fluid/gravity writes, viewer-major entity tracker, new outbound queue, waypoint pre-encoding, streaming chunk save, faster light engine and worldgen ore shortcuts; loot/crafting/tame/fire/XP parity, `.fworld` restart and RCON/console fixes; the 1,000 cps worldgen goal was not reached. |
 | [`release-notes-v1.2.3.md`](release-notes-v1.2.3.md) | 1.2.3 notes: region gamerule snapshots, scheduler timer leader, Fx mailboxes, 32-shard Anvil cache, plugin inbound fast path, reused configure timers, nested translatable and death/boss-bar components, plus the full 13-scenario rerun. |
 | [`release-notes-v1.2.2.md`](release-notes-v1.2.2.md) | 1.2.2 notes: `.fworld` v4 zstd storage, direct-to-disk pregen, the worldgen hash/Arc/biome pass and zero-copy broadcast. |
 | [`release-notes-v1.1.4.md`](release-notes-v1.1.4.md) | 1.1.4 notes: chunk-prefetch cap fast path, accepted-work watermark and next-tick retry, plus the full 13-scenario rerun. |
@@ -15,7 +16,7 @@ Current as of **2026-12-10 (`v1.2.3`)**.
 | [`release-notes-v1.1.0.md`](release-notes-v1.1.0.md) | 1.1.0 notes: granular bench items, world presets, upload/ranking, landing site, hub, CI fix and the release matrix. |
 | [`release-notes-v0.5.0.md`](release-notes-v0.5.0.md) | 0.5.0 pre-release notes: worldgen parity, vanilla gameplay, simulation distance, plugins, performance, limitations and packages. |
 | [`release-notes-v1.0.md`](release-notes-v1.0.md) | Historical 1.0.0 notes: warm join, pipelined status replies and the first official packages. |
-| [`../README.md`](../README.md) · [`../README.ko.md`](../README.ko.md) | Current README: v1.2.3 full 13-scenario benchmark, worldgen parity, architecture, quick start and crate map. |
+| [`../README.md`](../README.md) · [`../README.ko.md`](../README.ko.md) | Current README: v1.2.4 full 13-scenario benchmark, worldgen parity, architecture, quick start and crate map. |
 | [`BACKLOG.md`](BACKLOG.md) | The single open work queue. |
 | [`COMMANDS-STATUS.md`](COMMANDS-STATUS.md) | Command-tree parity and remaining command blockers. |
 
@@ -23,6 +24,7 @@ Current as of **2026-12-10 (`v1.2.3`)**.
 
 | Document | What it covers |
 |---|---|
+| [`perf/v1.2.4/README.md`](perf/v1.2.4/README.md) | v1.2.4 full 13-scenario rerun plus worldgen scaling and the terrain hash; charts, tick stages, join/RSS/CPU, raw logs and p99.9/peak RSS/CPU/network detail. Storage, SLP and pregen were not re-measured (carried from 1.2.2/1.2.3). |
 | [`perf/v1.2.3/README.md`](perf/v1.2.3/README.md) | v1.2.3 full 13-scenario rerun plus worldgen and the terrain hash; seven charts, tick stages, join/RSS/CPU, raw logs and p99.9/peak RSS/CPU/network detail. Storage, SLP and pregen were not rerun. |
 | [`perf/v1.2.2/README.md`](perf/v1.2.2/README.md) | v1.2.2 full 13-scenario rerun plus worldgen, pregen, storage and SLP; eight charts, tick stages, join/RSS/CPU, raw logs and p99.9/peak RSS/CPU/network detail (archive). |
 | [`perf/v1.1.4/README.md`](perf/v1.1.4/README.md) | v1.1.4 full 13-scenario rerun plus worldgen, SLP and storage; 12 embedded charts (latency matrix, resources, deltas, tick stages, storage, release progression), raw logs and p99.9/peak RSS/CPU/network detail. |

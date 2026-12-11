@@ -393,6 +393,12 @@ pub trait Crafter {
         0
     }
 
+    /// Burn ticks of a fuel in a furnace of `kind`; blast furnaces and smokers burn fuel for a
+    /// shorter time in 26.3. Defaults to `burn_time`.
+    fn furnace_burn_time(&self, _kind: FurnaceKind, item: &ItemStack) -> i32 {
+        self.burn_time(item)
+    }
+
     /// The result of brewing `ingredient` into the potion in `bottle` (vanilla
     /// `PotionBrewing.mix`), or `None` when the two do not brew.
     fn brew(&self, _ingredient: &ItemStack, _bottle: &ItemStack) -> Option<ItemStack> {
@@ -1995,7 +2001,7 @@ impl Menu {
         }
         if can_cook {
             if state.burn == 0 {
-                let burn = crafter.burn_time(&fuel);
+                let burn = crafter.furnace_burn_time(kind, &fuel);
                 if burn > 0 {
                     state.burn = burn;
                     state.burn_total = burn;

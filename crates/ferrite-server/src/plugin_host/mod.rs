@@ -99,6 +99,7 @@ impl PluginsSettings {
             start_timeout: Duration::from_millis(self.start_timeout_ms.max(1)),
             call_timeout: Duration::from_millis(self.call_timeout_ms.max(1)),
             server,
+            skip_jars: Vec::new(),
         }
     }
 }
@@ -116,10 +117,22 @@ impl RunningHost {
     /// Starts the host when `plugins.enabled` is true. A host/JVM failure is logged and the
     /// server continues without plugins.
     pub fn start(settings: &PluginsSettings, server: ServerInfo) -> Self {
+        Self::start_skipping(settings, server, Vec::new())
+    }
+
+    /// [`RunningHost::start`] without the jars the server already runs as converted plugins, so
+    /// no plugin is loaded twice.
+    pub fn start_skipping(
+        settings: &PluginsSettings,
+        server: ServerInfo,
+        skip_jars: Vec<std::path::PathBuf>,
+    ) -> Self {
         if !settings.enabled {
             return Self { host: None };
         }
-        match PluginHost::start(settings.to_host_config(server)) {
+        let mut config = settings.to_host_config(server);
+        config.skip_jars = skip_jars;
+        match PluginHost::start(config) {
             Ok(host) if host.is_running() => {
                 tracing::info!(plugins = host.loaded().len(), "plugin host started");
                 Self {

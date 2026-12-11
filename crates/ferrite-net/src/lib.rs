@@ -207,6 +207,7 @@ pub struct ServerConfig {
     pub perform_username_validation: bool,
     pub game: Option<tokio::sync::mpsc::UnboundedSender<game::GameMessage>>,
 }
+
 impl Default for ServerConfig {
     fn default() -> Self {
         Self {
@@ -243,6 +244,38 @@ impl Default for ServerConfig {
             game: None,
         }
     }
+}
+
+/// Binds a game listener with a join-storm sized accept queue.
+///
+/// `TcpListener::bind` leaves the Linux backlog at 128; hundreds of clients connecting in the
+/// same second overflow it (`TcpExtListenOverflows`) and get `ECONNRESET` before the accept
+/// loop reaches them.
+pub fn bind_listener(address: &str) -> std::io::Result<TcpListener> {
+    use socket2::{Domain, Protocol, Socket, Type};
+    let addr: std::net::SocketAddr = address.parse().map_err(|error| {
+        std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            format!("invalid bind address {address}: {error}"),
+        )
+    })?;
+    let socket = Socket::new(
+        if addr.is_ipv4() {
+            Domain::IPV4
+        } else {
+            Domain::IPV6
+        },
+        Type::STREAM,
+        Some(Protocol::TCP),
+    )?;
+    // SO_REUSEADDR on Windows would let another process steal the port; Linux needs it to
+    // rebind after a restart while old connections sit in TIME_WAIT.
+    #[cfg(unix)]
+    socket.set_reuse_address(true)?;
+    socket.set_nonblocking(true)?;
+    socket.bind(&addr.into())?;
+    socket.listen(4096)?;
+    TcpListener::from_std(socket.into())
 }
 
 pub async fn serve(listener: TcpListener, config: ServerConfig) -> Result<()> {
@@ -1257,7 +1290,7 @@ async fn write_loop_with<W: wire::BatchWriter + Send + 'static>(
                             tokio::select! {
                                 biased;
                                 _ = &mut linger => break,
-                                more = queue.next() => match more {
+                                more = queue.next_lingering() => match more {
                                     game::Incoming::Message(msg) => {
                                         queue_body(&mut bodies, msg, &mut close);
                                     }
@@ -3652,4 +3685,190 @@ mod game_channel_tests {
         );
     }
 }
+
+#[cfg(test)]
+mod outbound_fanout_tests {
+    use super::*;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    /// Counts every wire byte; the fan-out benchmark only needs the totals.
+    struct CountingWriter(Arc<AtomicU64>);
+    impl crate::wire::BatchWriter for CountingWriter {
+        async fn write_batch(&mut self, batch: &mut [u8]) -> std::io::Result<()> {
+            self.0.fetch_add(batch.len() as u64, Ordering::Relaxed);
+            Ok(())
+        }
+    }
+
+    struct RecordingWriter(Arc<std::sync::Mutex<Vec<u8>>>);
+    impl crate::wire::BatchWriter for RecordingWriter {
+        async fn write_batch(&mut self, batch: &mut [u8]) -> std::io::Result<()> {
+            self.0.lock().unwrap().extend_from_slice(batch);
+            Ok(())
+        }
+    }
+
+    /// What a client connection receives (through the real writer, with the batching linger
+    /// on) under interleaved single and batch sends from several threads: every producer's
+    /// packets arrive intact and in that producer's order, with exactly the bytes sent.
+    #[test]
+    fn writer_delivers_interleaved_sends_in_order_with_exact_bytes() {
+        const THREADS: u8 = 4;
+        const PER_THREAD: u32 = 1500;
+        let rt = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .build()
+            .unwrap();
+        let wire = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let (tx, rx) = game::OutboundSender::channel(64 << 20);
+        let task = rt.spawn(write_loop(
+            RecordingWriter(Arc::clone(&wire)),
+            settings::PingProbe::new(uuid::Uuid::nil()),
+            FrameEncoder::default(),
+            rx,
+            Duration::from_secs(5),
+        ));
+        let handles: Vec<_> = (0..THREADS)
+            .map(|t| {
+                let tx = tx.clone();
+                std::thread::spawn(move || {
+                    let packet = |n: u32| -> Arc<[u8]> {
+                        let mut v = vec![t];
+                        v.extend_from_slice(&n.to_be_bytes());
+                        v.extend(std::iter::repeat_n(t ^ 0x33, (n % 5) as usize));
+                        v.into()
+                    };
+                    let mut seq = 0;
+                    while seq < PER_THREAD {
+                        if seq.is_multiple_of(4) {
+                            let batch: Vec<_> =
+                                (seq..(seq + 3).min(PER_THREAD)).map(packet).collect();
+                            seq += batch.len() as u32;
+                            tx.send(game::Outbound::Batch(batch)).unwrap();
+                        } else {
+                            tx.send(game::Outbound::Packet(packet(seq))).unwrap();
+                            seq += 1;
+                        }
+                        if seq.is_multiple_of(97) {
+                            std::thread::sleep(Duration::from_millis(3));
+                        }
+                    }
+                })
+            })
+            .collect();
+        for h in handles {
+            h.join().unwrap();
+        }
+        drop(tx);
+        rt.block_on(task).unwrap().unwrap();
+        let bytes = wire.lock().unwrap().clone();
+        let mut decoder = FrameDecoder::default();
+        decoder.feed(&bytes);
+        let mut next = [0u32; THREADS as usize];
+        let mut total = 0;
+        while let Some(frame) = decoder.next_frame().unwrap() {
+            let t = frame[0] as usize;
+            let n = u32::from_be_bytes(frame[1..5].try_into().unwrap());
+            assert_eq!(n, next[t], "producer {t} reordered");
+            next[t] += 1;
+            assert_eq!(frame.len(), 5 + (n % 5) as usize);
+            assert!(frame[5..].iter().all(|b| *b == t as u8 ^ 0x33));
+            total += 1;
+        }
+        assert_eq!(total, THREADS as u32 * PER_THREAD);
+    }
+
+    fn cpu_ticks() -> u64 {
+        let stat = std::fs::read_to_string("/proc/self/stat").unwrap_or_default();
+        let after = stat.rsplit(')').next().unwrap_or("");
+        let f: Vec<&str> = after.split_whitespace().collect();
+        let get = |i: usize| f.get(i).and_then(|v| v.parse::<u64>().ok()).unwrap_or(0);
+        get(11) + get(12)
+    }
+
+    /// Micro-benchmark: K producer threads push the tracker's per-tick pattern (3 single
+    /// packets + one batch) to every one of M viewers, `ROUNDS` ticks, with the real writer.
+    /// Run: `cargo test -p ferrite-net --release outbound_fanout_bench -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn outbound_fanout_bench() {
+        const VIEWERS: usize = 800;
+        const THREADS: usize = 4;
+        const ROUNDS: usize = 60;
+        let rt = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(4)
+            .enable_all()
+            .build()
+            .unwrap();
+        let wire = Arc::new(AtomicU64::new(0));
+        let mut senders = Vec::new();
+        let mut tasks = Vec::new();
+        for _ in 0..VIEWERS {
+            let (tx, rx) = game::OutboundSender::channel(64 << 20);
+            senders.push(tx);
+            tasks.push(rt.spawn(write_loop(
+                CountingWriter(Arc::clone(&wire)),
+                settings::PingProbe::new(uuid::Uuid::nil()),
+                FrameEncoder::default(),
+                rx,
+                Duration::from_secs(5),
+            )));
+        }
+        let single: Arc<[u8]> = vec![7u8; 24].into();
+        let batch: Vec<Arc<[u8]>> = (0..4).map(|_| vec![9u8; 20].into()).collect();
+        let senders = Arc::new(senders);
+        let barrier = Arc::new(std::sync::Barrier::new(THREADS));
+        let cpu0 = cpu_ticks();
+        let t0 = std::time::Instant::now();
+        let handles: Vec<_> = (0..THREADS)
+            .map(|_| {
+                let senders = Arc::clone(&senders);
+                let single = single.clone();
+                let batch = batch.clone();
+                let barrier = Arc::clone(&barrier);
+                std::thread::spawn(move || {
+                    let mut spent = Duration::ZERO;
+                    let mut sends = 0u64;
+                    for _ in 0..ROUNDS {
+                        barrier.wait();
+                        let s = std::time::Instant::now();
+                        for tx in senders.iter() {
+                            for _ in 0..3 {
+                                tx.send(game::Outbound::Packet(single.clone())).unwrap();
+                            }
+                            tx.send(game::Outbound::Batch(batch.clone())).unwrap();
+                            sends += 4;
+                        }
+                        spent += s.elapsed();
+                        std::thread::sleep(Duration::from_millis(20));
+                    }
+                    (spent, sends)
+                })
+            })
+            .collect();
+        let (mut spent, mut sends) = (Duration::ZERO, 0u64);
+        for h in handles {
+            let (s, n) = h.join().unwrap();
+            spent += s;
+            sends += n;
+        }
+        drop(senders);
+        rt.block_on(async {
+            for t in tasks {
+                t.await.unwrap().unwrap();
+            }
+        });
+        let wall = t0.elapsed();
+        let cpu = cpu_ticks() - cpu0;
+        let expected_wire = (THREADS * VIEWERS * ROUNDS) as u64 * (3 * (24 + 1) + 4 * (20 + 1));
+        println!(
+            "FANOUT sends={sends} ns/send={:.1} cpu_ticks={cpu} (process, 100/s) wall={wall:?} wire={} expected={expected_wire}",
+            spent.as_nanos() as f64 / sends as f64,
+            wire.load(Ordering::Relaxed),
+        );
+        assert_eq!(wire.load(Ordering::Relaxed), expected_wire);
+    }
+}
+
 pub mod game;

@@ -184,7 +184,10 @@ impl Gravity {
             return Vec::new();
         }
         let mut removed = Vec::new();
-        let mut world = RegionFluidWorld::new(source, held, tracking);
+        // Every converted block used to re-encode and compress its whole chunk column and fan
+        // one packet out through the tracking map; batching does both once per chunk after the
+        // loop. The blocks themselves are written immediately, so later checks read them.
+        let mut world = RegionFluidWorld::new(source, held, tracking).with_batched_updates();
         let air = ferrite_data::blocks::default_state("air").expect("vanilla air");
         // Checks due in a chunk outside the simulation distance stay queued, in order, until a
         // player comes close.
@@ -229,6 +232,7 @@ impl Gravity {
             ));
             removed.push(pos);
         }
+        world.flush_updates();
         for entry in frozen.into_iter().rev() {
             self.due.push_front(entry);
         }
@@ -261,7 +265,7 @@ mod tests {
         let mut gravity = Gravity::default();
         gravity.schedule([0, 70, 0]);
         let held = HashMap::from([(ChunkPos(0, 0), 1)]);
-        let tracking = std::sync::Arc::new(std::sync::Mutex::new(HashMap::new()));
+        let tracking = std::sync::Arc::default();
         let mut entities = EntityStore::default();
         let far = crate::game::chunk_level::TickingChunks::around(&held, &[(40, 40)]);
         for _ in 0..10 {
@@ -276,6 +280,49 @@ mod tests {
         let near = crate::game::chunk_level::TickingChunks::around(&held, &[(0, 0)]);
         let removed = gravity.tick(&source, &held, &tracking, &mut entities, &near);
         assert_eq!(removed, vec![[0, 70, 0]], "it falls once a player is close");
+    }
+
+    /// Converted blocks are written at once and the viewers of the chunk get them as one batch
+    /// (a single chunk re-encode instead of one per block).
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn converted_gravity_blocks_reach_viewers_as_one_batch() {
+        use ferrite_net::game::{Outbound, OutboundSender};
+        let source = AnvilChunkSource::new_memory();
+        while source.get(0, 0, 0).is_none() {
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+        let air = u32::from(state("air"));
+        let sand = u32::from(state("sand"));
+        let mut gravity = Gravity::default();
+        for x in 0..3 {
+            source.set_block(x, 70, 0, sand).unwrap();
+            source.set_block(x, 69, 0, air).unwrap();
+            gravity.schedule([x, 70, 0]);
+        }
+        let held = HashMap::from([(ChunkPos(0, 0), 1)]);
+        let (tx, mut rx) = OutboundSender::channel(1 << 20);
+        let viewers: super::super::fx::FxSet<(i32, i32)> = [(0, 0)].into_iter().collect();
+        let tracking: super::super::region::Tracking = std::sync::Arc::new(std::sync::Mutex::new(
+            HashMap::from([(
+                uuid::Uuid::from_u128(1),
+                (source.world_id(), std::sync::Arc::new(viewers), tx),
+            )])
+            .into(),
+        ));
+        let mut entities = EntityStore::default();
+        let near = crate::game::chunk_level::TickingChunks::around(&held, &[(0, 0)]);
+        gravity.tick(&source, &held, &tracking, &mut entities, &near);
+        let removed = gravity.tick(&source, &held, &tracking, &mut entities, &near);
+        assert_eq!(removed.len(), 3, "all three blocks became falling entities");
+        for x in 0..3 {
+            assert_eq!(source.block(x, 70, 0), Some(air));
+        }
+        assert_eq!(entities.len(), 3);
+        let Some(Outbound::Batch(packets)) = rx.try_recv() else {
+            panic!("the viewer gets the three updates as one batch");
+        };
+        assert_eq!(packets.len(), 3);
+        assert!(rx.try_recv().is_none(), "one message per viewer");
     }
 
     #[test]
@@ -415,7 +462,7 @@ mod tests {
         let mut gravity = Gravity::default();
         gravity.schedule([0, 70, 0]);
         let held = HashMap::from([(ChunkPos(0, 0), 1)]);
-        let tracking = std::sync::Arc::new(std::sync::Mutex::new(HashMap::new()));
+        let tracking = std::sync::Arc::default();
         let mut entities = EntityStore::default();
         assert!(
             gravity

@@ -387,6 +387,42 @@ mod tests {
     use super::*;
 
     #[test]
+    fn breeding_foods_are_exactly_the_26_3_item_tags() {
+        let items = ferrite_data::registries::entries("minecraft:item").expect("item registry");
+        for (kind, tag) in [
+            (MobKind::Cow, "cow_food"),
+            (MobKind::Mooshroom, "cow_food"),
+            (MobKind::Sheep, "sheep_food"),
+            (MobKind::Goat, "goat_food"),
+            (MobKind::Pig, "pig_food"),
+            (MobKind::Chicken, "chicken_food"),
+            (MobKind::Fox, "fox_food"),
+            (MobKind::Rabbit, "rabbit_food"),
+            (MobKind::Frog, "frog_food"),
+            (MobKind::Turtle, "turtle_food"),
+            (MobKind::Bee, "bee_food"),
+            (MobKind::Hoglin, "hoglin_food"),
+            (MobKind::Strider, "strider_food"),
+            (MobKind::Axolotl, "axolotl_food"),
+            (MobKind::Camel, "camel_food"),
+            (MobKind::Sniffer, "sniffer_food"),
+            (MobKind::Armadillo, "armadillo_food"),
+            (MobKind::Panda, "panda_food"),
+            (MobKind::Ocelot, "ocelot_food"),
+            (MobKind::Wolf, "wolf_food"),
+            (MobKind::Cat, "cat_food"),
+        ] {
+            for item in items.iter().copied() {
+                assert_eq!(
+                    is_food(kind, item),
+                    ferrite_data::tags::contains("item", tag, item),
+                    "{kind:?} / {tag}: {item}"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn some_landed_eggs_hatch_baby_chickens() {
         let mut rng = Rng::new(11);
         let mut store = EntityStore::default();
@@ -587,5 +623,29 @@ mod tests {
             store.data(cow).unwrap().metadata.get(BABY_INDEX),
             Some(&MetaValue::Boolean(false))
         );
+    }
+}
+
+/// The egg `gameplay/chicken_lay` gives a chicken of `variant` (0 cold, 1 temperate, 2 warm;
+/// unset is temperate): cold lays a blue egg, warm a brown egg.
+pub const fn egg_for_variant(variant: Option<u8>) -> &'static str {
+    match variant {
+        Some(0) => "minecraft:blue_egg",
+        Some(2) => "minecraft:brown_egg",
+        _ => "minecraft:egg",
+    }
+}
+
+#[cfg(test)]
+mod chicken_lay_tests {
+    use super::egg_for_variant;
+
+    /// Vanilla `gameplay/chicken_lay`: temperate `egg`, warm `brown_egg`, cold `blue_egg`.
+    #[test]
+    fn a_chicken_lays_the_egg_of_its_variant() {
+        assert_eq!(egg_for_variant(Some(0)), "minecraft:blue_egg");
+        assert_eq!(egg_for_variant(Some(1)), "minecraft:egg");
+        assert_eq!(egg_for_variant(Some(2)), "minecraft:brown_egg");
+        assert_eq!(egg_for_variant(None), "minecraft:egg");
     }
 }

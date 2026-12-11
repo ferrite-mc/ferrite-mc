@@ -401,6 +401,18 @@ fn write_string(out: &mut Vec<u8>, s: &str) -> Result<()> {
     out[len_pos + 1] = be[1];
     Ok(())
 }
+/// Appends a length-prefixed modified-UTF-8 string, exactly as a compound key or `TAG_String`
+/// payload is written by [`write_named`].
+pub fn write_string_into(out: &mut Vec<u8>, s: &str) -> Result<()> {
+    write_string(out, s)
+}
+/// Appends the payload of `tag` (no id, no name) as [`write_named`] would at nesting `depth`
+/// (a compound's direct children are at `depth + 1`; the root value is at depth 0).
+pub fn write_tag_into(out: &mut Vec<u8>, tag: &Tag, depth: usize) -> Result<()> {
+    write_tag(out, tag, depth)
+}
+/// Largest encoded size [`write_named`] accepts.
+pub const MAX_ENCODED_BYTES: usize = MAX_BYTES;
 fn write_len(out: &mut Vec<u8>, n: usize) -> Result<()> {
     let n = i32::try_from(n).map_err(|_| Error::Invalid("array too long"))?;
     out.extend_from_slice(&n.to_be_bytes());
@@ -975,57 +987,155 @@ impl<'a> ZeroCopyReader<'a> {
         let _ = self.take(len)?;
         Ok(())
     }
+    /// Bytes of a scalar tag's payload (`0` for every other id).
+    #[inline]
+    const fn scalar_size(id: u8) -> usize {
+        match id {
+            1 => 1,
+            2 => 2,
+            3 | 5 => 4,
+            4 | 6 => 8,
+            _ => 0,
+        }
+    }
+    /// Accounts for `n` tags against the tag limit, exactly as `n` calls of `skip_tag` would.
+    #[inline]
+    fn count_tags(&mut self, n: usize) -> Result<()> {
+        self.remaining_tags = self
+            .remaining_tags
+            .checked_sub(n)
+            .ok_or(Error::Invalid("tag limit"))?;
+        Ok(())
+    }
+    /// Skips a payload that is a length prefix followed by `len` elements of `elem` bytes.
+    #[inline]
+    fn skip_array(&mut self, elem: usize) -> Result<()> {
+        let len = usize::try_from(self.i32()?).map_err(|_| Error::Invalid("neg len"))?;
+        self.take(len.checked_mul(elem).ok_or(Error::Invalid("overflow"))?)?;
+        Ok(())
+    }
     fn skip_tag(&mut self, id: u8, depth: usize) -> Result<()> {
         if depth > MAX_DEPTH {
             return Err(Error::Invalid("max depth"));
         }
-        self.remaining_tags = self
-            .remaining_tags
-            .checked_sub(1)
-            .ok_or(Error::Invalid("tag limit"))?;
-        match id {
-            1 => {
-                self.take(1)?;
+        self.count_tags(1)?;
+        self.skip_payload(id, depth)
+    }
+    /// Skips `len` list elements of type `elem_id` whose list tag is at `depth`.
+    fn skip_list_body(&mut self, elem_id: u8, len: usize, depth: usize) -> Result<()> {
+        if len == 0 {
+            return Ok(());
+        }
+        // Elements are tags at `depth + 1`; every one counts against the limit.
+        if depth + 1 > MAX_DEPTH {
+            return Err(Error::Invalid("max depth"));
+        }
+        match elem_id {
+            1..=6 => {
+                // Fixed-size elements: one jump over the whole list.
+                self.count_tags(len)?;
+                let size = Self::scalar_size(elem_id);
+                self.take(len.checked_mul(size).ok_or(Error::Invalid("overflow"))?)?;
             }
-            2 => {
-                self.take(2)?;
-            }
-            3 | 5 => {
-                self.take(4)?;
-            }
-            4 | 6 => {
-                self.take(8)?;
-            }
-            7 => {
-                let len = usize::try_from(self.i32()?).map_err(|_| Error::Invalid("neg len"))?;
-                self.take(len)?;
+            7 | 11 | 12 => {
+                self.count_tags(len)?;
+                let elem = match elem_id {
+                    7 => 1,
+                    11 => 4,
+                    _ => 8,
+                };
+                for _ in 0..len {
+                    self.skip_array(elem)?;
+                }
             }
             8 => {
-                self.skip_str()?;
+                self.count_tags(len)?;
+                for _ in 0..len {
+                    self.skip_str()?;
+                }
             }
-            9 => {
-                let elem_id = self.u8()?;
-                let len = usize::try_from(self.i32()?).map_err(|_| Error::Invalid("neg len"))?;
+            9 | 10 => {
                 for _ in 0..len {
                     self.skip_tag(elem_id, depth + 1)?;
                 }
             }
-            10 => loop {
-                let cid = self.u8()?;
-                if cid == 0 {
-                    break;
+            _ => return Err(Error::Invalid("unknown tag id")),
+        }
+        Ok(())
+    }
+    /// The payload part of [`Self::skip_tag`] once the tag has been counted.
+    fn skip_payload(&mut self, id: u8, depth: usize) -> Result<()> {
+        match id {
+            1..=6 => {
+                self.take(Self::scalar_size(id))?;
+            }
+            7 => self.skip_array(1)?,
+            8 => self.skip_str()?,
+            9 => {
+                let elem_id = self.u8()?;
+                let len = usize::try_from(self.i32()?).map_err(|_| Error::Invalid("neg len"))?;
+                self.skip_list_body(elem_id, len, depth)?;
+            }
+            10 => {
+                // Hot loop over a compound's children with the cursor and tag budget in locals.
+                let eof = || Error::Invalid("unexpected EOF");
+                let bytes = self.bytes;
+                let mut pos = self.pos;
+                let mut remaining = self.remaining_tags;
+                loop {
+                    let cid = *bytes.get(pos).ok_or_else(eof)?;
+                    pos += 1;
+                    if cid == 0 {
+                        break;
+                    }
+                    let name = bytes.get(pos..pos + 2).ok_or_else(eof)?;
+                    pos += 2 + usize::from(u16::from_be_bytes([name[0], name[1]]));
+                    if pos > bytes.len() {
+                        return Err(eof());
+                    }
+                    if depth + 1 > MAX_DEPTH {
+                        return Err(Error::Invalid("max depth"));
+                    }
+                    remaining = remaining
+                        .checked_sub(1)
+                        .ok_or(Error::Invalid("tag limit"))?;
+                    let skip = match cid {
+                        1..=6 => Self::scalar_size(cid),
+                        8 => {
+                            let h = bytes.get(pos..pos + 2).ok_or_else(eof)?;
+                            2 + usize::from(u16::from_be_bytes([h[0], h[1]]))
+                        }
+                        7 | 11 | 12 => {
+                            let h = bytes.get(pos..pos + 4).ok_or_else(eof)?;
+                            let len = i32::from_be_bytes([h[0], h[1], h[2], h[3]]);
+                            let len =
+                                usize::try_from(len).map_err(|_| Error::Invalid("neg len"))?;
+                            let elem = match cid {
+                                7 => 1,
+                                11 => 4,
+                                _ => 8,
+                            };
+                            4 + len.checked_mul(elem).ok_or(Error::Invalid("overflow"))?
+                        }
+                        _ => {
+                            self.pos = pos;
+                            self.remaining_tags = remaining;
+                            self.skip_payload(cid, depth + 1)?;
+                            pos = self.pos;
+                            remaining = self.remaining_tags;
+                            continue;
+                        }
+                    };
+                    pos = pos.checked_add(skip).ok_or(Error::Invalid("overflow"))?;
+                    if pos > bytes.len() {
+                        return Err(eof());
+                    }
                 }
-                self.skip_str()?;
-                self.skip_tag(cid, depth + 1)?;
-            },
-            11 => {
-                let len = usize::try_from(self.i32()?).map_err(|_| Error::Invalid("neg len"))?;
-                self.take(len.checked_mul(4).ok_or(Error::Invalid("overflow"))?)?;
+                self.pos = pos;
+                self.remaining_tags = remaining;
             }
-            12 => {
-                let len = usize::try_from(self.i32()?).map_err(|_| Error::Invalid("neg len"))?;
-                self.take(len.checked_mul(8).ok_or(Error::Invalid("overflow"))?)?;
-            }
+            11 => self.skip_array(4)?,
+            12 => self.skip_array(8)?,
             _ => return Err(Error::Invalid("unknown tag id")),
         }
         Ok(())
@@ -1050,9 +1160,7 @@ impl<'a> ZeroCopyReader<'a> {
                 let elem_id = self.u8()?;
                 let len = usize::try_from(self.i32()?).map_err(|_| Error::Invalid("neg len"))?;
                 let start = self.pos;
-                for _ in 0..len {
-                    self.skip_tag(elem_id, depth + 1)?;
-                }
+                self.skip_list_body(elem_id, len, depth)?;
                 TagRef::List {
                     elem_id,
                     len,
@@ -1096,4 +1204,212 @@ pub fn read_named_ref(bytes: &[u8]) -> Result<(std::borrow::Cow<'_, str>, TagRef
         return Err(Error::Invalid("trailing data"));
     }
     Ok((name, tag))
+}
+
+#[cfg(test)]
+mod skip_tests {
+    use super::*;
+
+    impl ZeroCopyReader<'_> {
+        fn skip_tag_reference(&mut self, id: u8, depth: usize) -> Result<()> {
+            if depth > MAX_DEPTH {
+                return Err(Error::Invalid("max depth"));
+            }
+            self.remaining_tags = self
+                .remaining_tags
+                .checked_sub(1)
+                .ok_or(Error::Invalid("tag limit"))?;
+            match id {
+                1 => {
+                    self.take(1)?;
+                }
+                2 => {
+                    self.take(2)?;
+                }
+                3 | 5 => {
+                    self.take(4)?;
+                }
+                4 | 6 => {
+                    self.take(8)?;
+                }
+                7 => {
+                    let len =
+                        usize::try_from(self.i32()?).map_err(|_| Error::Invalid("neg len"))?;
+                    self.take(len)?;
+                }
+                8 => {
+                    self.skip_str()?;
+                }
+                9 => {
+                    let elem_id = self.u8()?;
+                    let len =
+                        usize::try_from(self.i32()?).map_err(|_| Error::Invalid("neg len"))?;
+                    for _ in 0..len {
+                        self.skip_tag_reference(elem_id, depth + 1)?;
+                    }
+                }
+                10 => loop {
+                    let cid = self.u8()?;
+                    if cid == 0 {
+                        break;
+                    }
+                    self.skip_str()?;
+                    self.skip_tag_reference(cid, depth + 1)?;
+                },
+                11 => {
+                    let len =
+                        usize::try_from(self.i32()?).map_err(|_| Error::Invalid("neg len"))?;
+                    self.take(len.checked_mul(4).ok_or(Error::Invalid("overflow"))?)?;
+                }
+                12 => {
+                    let len =
+                        usize::try_from(self.i32()?).map_err(|_| Error::Invalid("neg len"))?;
+                    self.take(len.checked_mul(8).ok_or(Error::Invalid("overflow"))?)?;
+                }
+                _ => return Err(Error::Invalid("unknown tag id")),
+            }
+            Ok(())
+        }
+    }
+
+    struct Rng(u64);
+    impl Rng {
+        fn below(&mut self, n: u32) -> u32 {
+            self.0 = self
+                .0
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            ((self.0 >> 33) as u32) % n
+        }
+    }
+
+    fn random_list(rng: &mut Rng, depth: u32) -> List {
+        let n = rng.below(6) as usize;
+        match rng.below(13) {
+            0 => List::End,
+            1 => List::Byte(vec![1; n]),
+            2 => List::Short(vec![2; n]),
+            3 => List::Int(vec![3; n]),
+            4 => List::Long(vec![4; n]),
+            5 => List::Float(vec![5.0; n]),
+            6 => List::Double(vec![6.0; n]),
+            7 => List::ByteArray((0..n).map(|i| vec![1; i]).collect()),
+            8 => List::String((0..n).map(|i| "s".repeat(i)).collect()),
+            9 if depth < 4 => List::List((0..n).map(|_| random_list(rng, depth + 1)).collect()),
+            10 if depth < 4 => List::Compound(
+                (0..n)
+                    .map(|_| match random_tag(rng, depth + 1) {
+                        Tag::Compound(c) => c,
+                        _ => Compound::new(),
+                    })
+                    .collect(),
+            ),
+            11 => List::IntArray((0..n).map(|i| vec![7; i]).collect()),
+            _ => List::LongArray((0..n).map(|i| vec![8; i]).collect()),
+        }
+    }
+
+    fn random_tag(rng: &mut Rng, depth: u32) -> Tag {
+        match rng.below(12) {
+            0 => Tag::Byte(1),
+            1 => Tag::Short(2),
+            2 => Tag::Int(3),
+            3 => Tag::Long(4),
+            4 => Tag::Float(5.0),
+            5 => Tag::Double(6.0),
+            6 => Tag::ByteArray(vec![1; rng.below(9) as usize]),
+            7 => Tag::String("ab".repeat(rng.below(4) as usize)),
+            8 => Tag::IntArray(vec![2; rng.below(9) as usize]),
+            9 => Tag::LongArray(vec![3; rng.below(9) as usize]),
+            10 if depth < 4 => Tag::List(random_list(rng, depth + 1)),
+            _ if depth < 4 => {
+                let mut c = Compound::new();
+                for i in 0..rng.below(6) {
+                    c.insert(format!("k{i}"), random_tag(rng, depth + 1));
+                }
+                Tag::Compound(c)
+            }
+            _ => Tag::Byte(0),
+        }
+    }
+
+    fn outcome(bytes: &[u8], reference: bool, id: u8, tags: usize) -> (bool, usize, usize) {
+        let mut r = ZeroCopyReader {
+            bytes,
+            pos: 0,
+            remaining_tags: tags,
+        };
+        let ok = if reference {
+            r.skip_tag_reference(id, 0)
+        } else {
+            r.skip_tag(id, 0)
+        }
+        .is_ok();
+        // Position and tag budget only matter when the skip succeeded.
+        if ok {
+            (true, r.pos, r.remaining_tags)
+        } else {
+            (false, 0, 0)
+        }
+    }
+
+    // Differential: the jump-based skipper accepts/rejects exactly what the per-element one did,
+    // ends at the same offset and spends the same tag budget, on valid and corrupted payloads
+    // and with tight tag limits.
+    #[test]
+    fn skip_tag_matches_the_per_element_skipper() {
+        let mut rng = Rng(42);
+        let mut checked = 0;
+        for _ in 0..3000 {
+            let tag = random_tag(&mut rng, 0);
+            let id = tag.id();
+            let mut bytes = Vec::new();
+            write_tag(&mut bytes, &tag, 0).unwrap();
+            for variant in 0..6 {
+                let mut b = bytes.clone();
+                match variant {
+                    1 if !b.is_empty() => {
+                        let at = rng.below(b.len() as u32) as usize;
+                        b[at] = rng.below(256) as u8;
+                    }
+                    2 if !b.is_empty() => {
+                        let at = rng.below(b.len() as u32) as usize;
+                        b[at] ^= 0x80;
+                    }
+                    3 => b.truncate(rng.below(b.len() as u32 + 1) as usize),
+                    _ => {}
+                }
+                for tags in [MAX_TAGS, 3, 7, 20] {
+                    assert_eq!(
+                        outcome(&b, false, id, tags),
+                        outcome(&b, true, id, tags),
+                        "tag {tag:?} variant {variant} tags {tags}"
+                    );
+                    checked += 1;
+                }
+            }
+        }
+        assert!(checked > 10_000);
+    }
+
+    #[test]
+    fn skip_tag_still_enforces_the_tag_limit_for_a_jumped_list() {
+        // A list of 5 bytes: element count must be charged against the tag budget.
+        let mut bytes = vec![1u8];
+        bytes.extend_from_slice(&5i32.to_be_bytes());
+        bytes.extend_from_slice(&[0; 5]);
+        let mut r = ZeroCopyReader {
+            bytes: &bytes,
+            pos: 0,
+            remaining_tags: 5,
+        };
+        assert!(r.skip_tag(9, 0).is_err());
+        let mut r = ZeroCopyReader {
+            bytes: &bytes,
+            pos: 0,
+            remaining_tags: 6,
+        };
+        assert!(r.skip_tag(9, 0).is_ok());
+        assert_eq!((r.pos, r.remaining_tags), (bytes.len(), 0));
+    }
 }

@@ -14,6 +14,8 @@ const PACKET_EXEC_COMMAND: i32 = 2;
 const PACKET_AUTH_RESPONSE: i32 = 2;
 const PACKET_AUTH: i32 = 3;
 const MAX_RCON_PACKET_LEN: usize = 16 * 1024;
+/// Largest body vanilla puts in one RCON response packet.
+const MAX_RESPONSE_BODY: usize = 4096;
 const MAX_RCON_CONNECTIONS: usize = 16;
 const RCON_IDLE_TIMEOUT: Duration = Duration::from_secs(60);
 const RCON_AUTH_FAIL_BACKOFF: Duration = Duration::from_millis(250);
@@ -95,6 +97,25 @@ async fn write_packet(
     stream.write_all(&buf).await
 }
 
+/// Splits a reply into bodies of at most [`MAX_RESPONSE_BODY`] bytes without cutting a UTF-8
+/// character (vanilla `RconClient.sendCmdResponse` sends long replies as several packets). An
+/// empty reply is still one empty packet.
+pub(crate) fn split_response(reply: &str) -> Vec<&str> {
+    let mut parts = Vec::new();
+    let mut rest = reply;
+    while rest.len() > MAX_RESPONSE_BODY {
+        let mut at = MAX_RESPONSE_BODY;
+        while !rest.is_char_boundary(at) {
+            at -= 1;
+        }
+        let (head, tail) = rest.split_at(at);
+        parts.push(head);
+        rest = tail;
+    }
+    parts.push(rest);
+    parts
+}
+
 fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
     if a.len() != b.len() {
         return false;
@@ -139,11 +160,31 @@ async fn handle_client(
                 let reply = tokio::task::spawn_blocking(move || h(body))
                     .await
                     .unwrap_or_else(|e| format!("RCON handler error: {e}"));
-                write_packet(&mut stream, req_id, PACKET_RESPONSE_VALUE, &reply).await?;
+                for part in split_response(&reply) {
+                    write_packet(&mut stream, req_id, PACKET_RESPONSE_VALUE, part).await?;
+                }
             }
             _ => {
                 write_packet(&mut stream, req_id, PACKET_RESPONSE_VALUE, "").await?;
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn long_replies_split_at_4096_bytes_on_char_boundaries() {
+        assert_eq!(split_response(""), vec![""]);
+        assert_eq!(split_response("short"), vec!["short"]);
+        let exact = "a".repeat(MAX_RESPONSE_BODY);
+        assert_eq!(split_response(&exact), vec![exact.as_str()]);
+        let long = format!("{}{}", "a".repeat(MAX_RESPONSE_BODY - 1), "\u{ac00}bc");
+        let parts = split_response(&long);
+        assert_eq!(parts.len(), 2);
+        assert!(parts.iter().all(|part| part.len() <= MAX_RESPONSE_BODY));
+        assert_eq!(parts.concat(), long);
     }
 }

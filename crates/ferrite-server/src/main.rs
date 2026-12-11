@@ -505,7 +505,7 @@ fn load_config_in(root: &std::path::Path) -> anyhow::Result<(Config, bool)> {
     }
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 struct GuiDefaults {
     address: String,
     storage: StorageMode,
@@ -522,7 +522,7 @@ struct GuiDefaults {
 }
 
 /// Read UI defaults from `ferrite.toml` without creating or logging the file.
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 fn configured_gui_defaults() -> GuiDefaults {
     let config = std::fs::read_to_string("ferrite.toml")
         .ok()
@@ -767,6 +767,18 @@ fn main() -> anyhow::Result<()> {
         println!("{CLI_HELP}");
         return Ok(());
     }
+    // A desktop session gets the same launcher as Windows; servers and CI without a display
+    // keep the headless path, and `--headless` always forces it.
+    let has_display =
+        std::env::var_os("DISPLAY").is_some() || std::env::var_os("WAYLAND_DISPLAY").is_some();
+    if !launch.headless && has_display {
+        if let Err(error) = tauri_gui::run() {
+            tauri_gui::fatal_error(&format!(
+                "Ferrite Server GUI를 시작하지 못했습니다.\n\n{error:#}"
+            ));
+        }
+        return Ok(());
+    }
     init_tracing(launch.lang);
     let runtime_threads = match launch.threads {
         Some(n) => (n > 0).then_some(n),
@@ -851,12 +863,19 @@ async fn run_server(
         return Ok(());
     }
     let (config, _created) = load_config()?;
-    let (rcon_tx, mut rcon_rx) = tokio::sync::mpsc::unbounded_channel::<String>();
+    let (rcon_tx, mut rcon_rx) =
+        tokio::sync::mpsc::unbounded_channel::<(String, std::sync::mpsc::Sender<String>)>();
     let _rcon = match (&config.rcon_bind, config.rcon_password.is_empty()) {
         (Some(bind), false) => {
             let handler: rcon::RconCommandHandler = Arc::new(move |command: String| {
-                let _ = rcon_tx.send(command);
-                "Command sent to the server console".to_owned()
+                // The game loop runs the command as the console and answers with its feedback.
+                let (reply_tx, reply_rx) = std::sync::mpsc::channel();
+                if rcon_tx.send((command, reply_tx)).is_err() {
+                    return String::new();
+                }
+                reply_rx
+                    .recv_timeout(std::time::Duration::from_secs(30))
+                    .unwrap_or_default()
             });
             match rcon::spawn_rcon_server(
                 rcon::RconConfig {
@@ -940,6 +959,9 @@ async fn run_server(
     let mut interpreted_plugins = Vec::new();
     // The jar each interpreted plugin came from, so the watcher below can reload it.
     let mut interpreted_jars: Vec<(std::path::PathBuf, String)> = Vec::new();
+    // The jar each auto-converted native library came from, so the watcher can unload the
+    // plugin when its jar is removed and rebuild it when the jar changes.
+    let mut native_jars: Vec<NativeJar> = Vec::new();
     // Every jar present at startup, so the watcher only converts jars dropped in later.
     let startup_jars = plugin_jars(&config.plugins.dir);
     if config.plugins.auto_convert_native {
@@ -952,6 +974,11 @@ async fn run_server(
                         native = %lib.display(),
                         "auto-converted jar to zero-JNI C-ABI v2 native plugin"
                     );
+                    native_jars.push(NativeJar {
+                        jar: path.clone(),
+                        lib,
+                        mtime: jar_mtime(path),
+                    });
                 }
                 Ok(ferrite_plugin_convert::AutoBuildOutcome::FallbackToJvm(reason)) => {
                     // An eligible jar whose library could not be compiled (no `rustc`)
@@ -980,7 +1007,14 @@ async fn run_server(
             }
         }
     }
-    let mut running_host = plugin_host::RunningHost::start(&config.plugins, host_server);
+    // Jars already running as native or interpreted plugins must not load in the JVM too.
+    let converted_jars: Vec<std::path::PathBuf> = native_jars
+        .iter()
+        .map(|native| native.jar.clone())
+        .chain(interpreted_jars.iter().map(|(jar, _)| jar.clone()))
+        .collect();
+    let mut running_host =
+        plugin_host::RunningHost::start_skipping(&config.plugins, host_server, converted_jars);
     let dynamic_hooks: Option<Arc<plugin_host::DynamicPluginHooks>> = if config
         .plugins
         .dynamic_plugins
@@ -1031,9 +1065,8 @@ async fn run_server(
             "operator UUIDs in offline mode must be offline-mode UUIDs; player names are not authenticated"
         );
     }
-    let listener = tokio::net::TcpListener::bind(&config.bind_address)
-        .await
-        .context("binding server listener")?;
+    let listener =
+        ferrite_net::bind_listener(&config.bind_address).context("binding server listener")?;
     let metrics_task = match config.metrics_bind.as_deref() {
         Some(addr) => {
             let metrics = tokio::net::TcpListener::bind(addr)
@@ -1353,6 +1386,7 @@ async fn run_server(
         let auto_convert = config.plugins.auto_convert_native;
         let mut seen: std::collections::HashSet<std::path::PathBuf> =
             startup_jars.into_iter().collect();
+        let mut natives = native_jars;
         tokio::spawn(async move {
             let mut interval = tokio::time::interval(std::time::Duration::from_secs(2));
             interval.tick().await;
@@ -1365,8 +1399,12 @@ async fn run_server(
                     auto_convert,
                     &mut seen,
                     &mut jars,
+                    &mut natives,
                 )
                 .await;
+                sync_native_jars(&mut natives, &native_dir, auto_convert).await;
+                // A jar that was removed and later dropped in again is a new plugin to adopt.
+                seen.retain(|path| path.exists());
                 reload_interpreted_jars(&dynamic, &mut jars);
                 let summary = dynamic.auto_reload_if_changed();
                 if !summary.loaded.is_empty()
@@ -1448,10 +1486,15 @@ async fn run_server(
                 Ok(false) => {},
                 Err(error) => tracing::warn!(%error, "console command failed"),
             },
-            Some(command) = rcon_rx.recv() => match world.console_command(command).await {
-                Ok(true) => break None,
-                Ok(false) => {},
-                Err(error) => tracing::warn!(%error, "rcon command failed"),
+            Some((command, reply)) = rcon_rx.recv() => match world.console_command_output(command).await {
+                Ok((stop, text)) => {
+                    let _ = reply.send(text);
+                    if stop { break None; }
+                },
+                Err(error) => {
+                    tracing::warn!(%error, "rcon command failed");
+                    let _ = reply.send(error);
+                },
             },
             _ = async {
                 loop {
@@ -1561,6 +1604,13 @@ fn plugin_jars(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
     jars
 }
 
+/// A plugin jar whose auto-converted native library is loaded, with the jar's last-seen mtime.
+struct NativeJar {
+    jar: std::path::PathBuf,
+    lib: std::path::PathBuf,
+    mtime: Option<std::time::SystemTime>,
+}
+
 /// What the auto-convert pipeline did with one plugin jar.
 enum ConvertedJar {
     /// Compiled and ready to load as a C-ABI native plugin.
@@ -1619,6 +1669,7 @@ async fn adopt_new_plugin_jars(
     auto_convert: bool,
     seen: &mut std::collections::HashSet<std::path::PathBuf>,
     interpreted: &mut Vec<(std::path::PathBuf, String, Option<std::time::SystemTime>)>,
+    natives: &mut Vec<NativeJar>,
 ) {
     for path in plugin_jars(plugins_dir) {
         if !seen.insert(path.clone()) {
@@ -1634,12 +1685,20 @@ async fn adopt_new_plugin_jars(
         .unwrap_or(ConvertedJar::Jvm);
         match converted {
             ConvertedJar::Native(lib) => match dynamic.load_native_library(&lib) {
-                Ok(meta) => tracing::info!(
-                    jar = %path.display(),
-                    plugin = %meta.name,
-                    version = %meta.version,
-                    "plugin jar hot-loaded as a native plugin"
-                ),
+                Ok(meta) => {
+                    tracing::info!(
+                        jar = %path.display(),
+                        plugin = %meta.name,
+                        version = %meta.version,
+                        "plugin jar hot-loaded as a native plugin"
+                    );
+                    natives.retain(|known| known.jar != path);
+                    natives.push(NativeJar {
+                        jar: path.clone(),
+                        lib,
+                        mtime,
+                    });
+                }
                 Err(error) => tracing::warn!(
                     jar = %path.display(),
                     %error,
@@ -1655,6 +1714,7 @@ async fn adopt_new_plugin_jars(
                             plugin = %plugin.name,
                             "plugin jar hot-loaded in the interpreter"
                         );
+                        interpreted.retain(|(jar, _, _)| *jar != path);
                         interpreted.push((path, plugin.name, mtime));
                     }
                     Err(error) => tracing::warn!(
@@ -1670,6 +1730,61 @@ async fn adopt_new_plugin_jars(
                 "plugin jar needs the JVM host; a restart loads it there"
             ),
         }
+    }
+}
+
+/// Keeps auto-converted native plugins in step with their jars. The native watcher only sees
+/// the `.so` files, so a removed jar would otherwise leave its plugin loaded and a replaced jar
+/// would keep running the old build. Removing the library makes that watcher unload the
+/// plugin; rebuilding it makes the watcher reload the plugin.
+async fn sync_native_jars(
+    natives: &mut Vec<NativeJar>,
+    native_dir: &std::path::Path,
+    auto_convert: bool,
+) {
+    let mut index = 0;
+    while index < natives.len() {
+        let now = jar_mtime(&natives[index].jar);
+        if now == natives[index].mtime {
+            index += 1;
+            continue;
+        }
+        if now.is_none() {
+            let removed = natives.swap_remove(index);
+            match std::fs::remove_file(&removed.lib) {
+                Ok(()) => tracing::info!(
+                    jar = %removed.jar.display(),
+                    "plugin jar removed; unloading its native plugin"
+                ),
+                Err(error) => tracing::warn!(
+                    jar = %removed.jar.display(),
+                    %error,
+                    "plugin jar removed but its native library could not be deleted"
+                ),
+            }
+            continue;
+        }
+        natives[index].mtime = now;
+        let jar = natives[index].jar.clone();
+        let dir = native_dir.to_path_buf();
+        let converted =
+            tokio::task::spawn_blocking(move || convert_plugin_jar(&jar, &dir, auto_convert))
+                .await
+                .unwrap_or(ConvertedJar::Jvm);
+        match converted {
+            ConvertedJar::Native(lib) => {
+                tracing::info!(
+                    jar = %natives[index].jar.display(),
+                    "plugin jar changed; rebuilt its native plugin"
+                );
+                natives[index].lib = lib;
+            }
+            _ => tracing::warn!(
+                jar = %natives[index].jar.display(),
+                "plugin jar changed but could not be rebuilt as a native plugin"
+            ),
+        }
+        index += 1;
     }
 }
 
@@ -1749,6 +1864,49 @@ mod tests {
             .map(|path| path.file_name().unwrap().to_string_lossy().into_owned())
             .collect();
         assert_eq!(names, ["Alpha.JAR", "beta.jar"]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Regression: removing a plugin jar left its auto-converted native plugin loaded, because
+    /// the native watcher only looks at the `.so`. The library must go with the jar.
+    #[tokio::test]
+    async fn removing_a_converted_jar_deletes_its_native_library() {
+        let dir = std::env::temp_dir().join(format!(
+            "ferrite-native-jars-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let kept_jar = dir.join("kept.jar");
+        let kept_lib = dir.join("libkept.so");
+        let gone_jar = dir.join("gone.jar");
+        let gone_lib = dir.join("libgone.so");
+        std::fs::write(&kept_jar, b"jar").unwrap();
+        std::fs::write(&kept_lib, b"lib").unwrap();
+        std::fs::write(&gone_lib, b"lib").unwrap();
+        let mut natives = vec![
+            NativeJar {
+                mtime: jar_mtime(&kept_jar),
+                jar: kept_jar,
+                lib: kept_lib.clone(),
+            },
+            NativeJar {
+                // The jar was present when it was loaded and has been deleted since.
+                mtime: Some(std::time::SystemTime::UNIX_EPOCH),
+                jar: gone_jar,
+                lib: gone_lib.clone(),
+            },
+        ];
+        sync_native_jars(&mut natives, &dir, true).await;
+        assert!(kept_lib.exists(), "an unchanged jar keeps its library");
+        assert!(
+            !gone_lib.exists(),
+            "a removed jar takes its library with it"
+        );
+        assert_eq!(natives.len(), 1);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -2142,5 +2300,5 @@ mod tests {
     }
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 mod tauri_gui;

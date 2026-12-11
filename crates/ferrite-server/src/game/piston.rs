@@ -953,7 +953,7 @@ mod tests {
 
     #[tokio::test]
     async fn region_refuses_a_push_into_an_unowned_loaded_chunk() {
-        use std::sync::{Arc, Mutex};
+        use std::sync::Arc;
         let source = super::super::anvil::AnvilChunkSource::new_memory();
         for x in [0, 1] {
             loop {
@@ -970,7 +970,7 @@ mod tests {
         source.set_block(14, 70, 0, u32::from(piston)).unwrap();
         source.set_block(15, 70, 0, u32::from(stone)).unwrap();
         let held = HashMap::from([(ferrite_region::ChunkPos(0, 0), 1)]);
-        let tracking = Arc::new(Mutex::new(HashMap::new()));
+        let tracking = Arc::default();
         let world = super::super::fluid::RegionFluidWorld::new(&source, &held, &tracking);
         assert!(operation(&world, [14, 70, 0], Direction::East, true).is_none());
         assert_eq!(source.block(14, 70, 0), Some(u32::from(piston)));
@@ -1412,7 +1412,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_sticky_side_branch_into_an_unowned_chunk_rejects_the_plan() {
-        use std::sync::{Arc, Mutex};
+        use std::sync::Arc;
         let source = super::super::anvil::AnvilChunkSource::new_memory();
         loop {
             if let Some(result) = source.get(0, 0, 0) {
@@ -1430,14 +1430,14 @@ mod tests {
         source.set_block(14, 70, 15, u32::from(stone)).unwrap();
         source.set_block(15, 70, 15, u32::from(stone)).unwrap();
         let held = HashMap::from([(ferrite_region::ChunkPos(0, 0), 1)]);
-        let tracking = Arc::new(Mutex::new(HashMap::new()));
+        let tracking = Arc::default();
         let world = super::super::fluid::RegionFluidWorld::new(&source, &held, &tracking);
         assert!(operation(&world, [13, 70, 14], Direction::East, true).is_none());
     }
 
     #[tokio::test]
     async fn a_sticky_retraction_across_an_unowned_chunk_retracts_without_a_pull() {
-        use std::sync::{Arc, Mutex};
+        use std::sync::Arc;
         let source = super::super::anvil::AnvilChunkSource::new_memory();
         loop {
             if let Some(result) = source.get(0, 0, 0) {
@@ -1453,7 +1453,7 @@ mod tests {
         source.set_block(14, 70, 0, u32::from(sticky)).unwrap();
         source.set_block(15, 70, 0, u32::from(head)).unwrap();
         let held = HashMap::from([(ferrite_region::ChunkPos(0, 0), 1)]);
-        let tracking = Arc::new(Mutex::new(HashMap::new()));
+        let tracking = Arc::default();
         let world = super::super::fluid::RegionFluidWorld::new(&source, &held, &tracking);
         let operation = operation(&world, [14, 70, 0], Direction::East, false).unwrap();
         assert!(operation.moves.is_empty());

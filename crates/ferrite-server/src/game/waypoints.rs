@@ -52,6 +52,28 @@ struct Source {
     chunk: [i32; 2],
     style: Cow<'static, str>,
     color: Option<u32>,
+    /// The part of a track/update packet that depends only on this source, already encoded:
+    /// the `has_uuid` flag, the uuid, the icon style and the icon color. Every receiver's packet
+    /// for this source reuses it, so a pair only encodes its position data.
+    header: Vec<u8>,
+    /// Dense index of this source in every receiver's `sent` vector; assigned per sync.
+    slot: usize,
+}
+
+/// Encodes what `TrackedWaypoint` writes between its operation and its position data.
+fn source_header(uuid: Uuid, style: &str, color: Option<u32>) -> Vec<u8> {
+    let mut header = Vec::with_capacity(16 + 1 + 1 + style.len() + 1 + 3 + 1);
+    true.encode(&mut header);
+    uuid.encode(&mut header);
+    style.to_owned().encode(&mut header);
+    match color {
+        Some(rgb) => {
+            true.encode(&mut header);
+            header.extend_from_slice(&rgb.to_be_bytes()[1..]);
+        }
+        None => false.encode(&mut header),
+    }
+    header
 }
 
 impl Source {
@@ -72,6 +94,7 @@ impl Source {
             pos[1].floor() as i32,
             pos[2].floor() as i32,
         ];
+        let header = source_header(uuid, &style, color);
         Self {
             uuid,
             pos,
@@ -81,12 +104,19 @@ impl Source {
             chunk: [block[0] >> 4, block[2] >> 4],
             style,
             color,
+            header,
+            slot: 0,
         }
     }
 }
 
 pub struct Locator {
-    sent: [FxMap<Uuid, FxMap<Uuid, Sent>>; LOCATOR_SHARDS],
+    /// Per receiver, what it was last told about each source, indexed by the source's slot.
+    sent: [FxMap<Uuid, Vec<Option<Sent>>>; LOCATOR_SHARDS],
+    /// Stable dense slot per source uuid, reused after the source goes away.
+    slots: FxMap<Uuid, usize>,
+    free_slots: Vec<usize>,
+    next_slot: usize,
     /// `(waypoint_transmit_range, waypoint_receive_range)` per player; a player missing here has
     /// no limit.
     pub ranges: HashMap<Uuid, (f64, f64)>,
@@ -96,7 +126,7 @@ pub struct Locator {
     sources_buf: Vec<Source>,
     receivers_buf: [Vec<ReceiverInfo>; LOCATOR_SHARDS],
     active_sources: FxSet<Uuid>,
-    dead_sources_buf: Vec<Uuid>,
+    dead_sources_buf: Vec<(Uuid, usize)>,
 }
 
 /// Players the locator bar hides: wearing a carved pumpkin or a mob head, sneaking (vanilla's
@@ -267,6 +297,43 @@ fn frame_with(packet: &TrackedWaypoint) -> Arc<[u8]> {
     })
 }
 
+/// A track (`0`) or update (`2`) packet for a source whose header was encoded by
+/// [`source_header`]. Byte-for-byte the same as [`frame_with`] on the equivalent
+/// `TrackedWaypoint`, without building one: no style `String` and no field-by-field encode per
+/// receiver.
+fn frame_tracked(operation: i32, header: &[u8], data: &WaypointData) -> Arc<[u8]> {
+    thread_local! {
+        static SCRATCH: std::cell::RefCell<Vec<u8>> = const { std::cell::RefCell::new(Vec::new()) };
+    }
+    SCRATCH.with(|cell| {
+        let mut out = cell.borrow_mut();
+        out.clear();
+        VarInt(TrackedWaypoint::ID).encode(&mut out);
+        VarInt(operation).encode(&mut out);
+        out.extend_from_slice(header);
+        match data {
+            WaypointData::Empty => VarInt(0).encode(&mut out),
+            WaypointData::Position(p) => {
+                VarInt(1).encode(&mut out);
+                for v in p {
+                    VarInt(*v).encode(&mut out);
+                }
+            }
+            WaypointData::Chunk(c) => {
+                VarInt(2).encode(&mut out);
+                for v in c {
+                    VarInt(*v).encode(&mut out);
+                }
+            }
+            WaypointData::Azimuth(angle) => {
+                VarInt(3).encode(&mut out);
+                angle.encode(&mut out);
+            }
+        }
+        Arc::from(out.as_slice())
+    })
+}
+
 /// Receivers are sharded by UUID. Each shard owns its `sent` map, so the O(players²) pair loop
 /// takes no locks; below 512 players the shards sync in parallel, above that the packet burst
 /// dominates and the shards run on the locator thread.
@@ -299,6 +366,9 @@ impl Default for Locator {
     fn default() -> Self {
         Self {
             sent: std::array::from_fn(|_| FxMap::default()),
+            slots: FxMap::default(),
+            free_slots: Vec::new(),
+            next_slot: 0,
             ranges: HashMap::new(),
             disabled: false,
             sources_buf: Vec::new(),
@@ -350,8 +420,10 @@ impl Locator {
                 present.insert(s.uuid);
             }
             for &prev_sid in &self.active_sources {
-                if !present.contains(&prev_sid) {
-                    self.dead_sources_buf.push(prev_sid);
+                if !present.contains(&prev_sid)
+                    && let Some(&slot) = self.slots.get(&prev_sid)
+                {
+                    self.dead_sources_buf.push((prev_sid, slot));
                 }
             }
             self.active_sources = present;
@@ -360,6 +432,22 @@ impl Locator {
             for s in &self.sources_buf {
                 self.active_sources.insert(s.uuid);
             }
+        }
+
+        // Give every source a dense slot. Slots of sources that just went away are freed only
+        // after the shards ran, so a slot is never reused within the sync that clears it.
+        for source in &mut self.sources_buf {
+            source.slot = match self.slots.get(&source.uuid) {
+                Some(&slot) => slot,
+                None => {
+                    let slot = self.free_slots.pop().unwrap_or_else(|| {
+                        self.next_slot += 1;
+                        self.next_slot - 1
+                    });
+                    self.slots.insert(source.uuid, slot);
+                    slot
+                }
+            };
         }
 
         for buf in &mut self.receivers_buf {
@@ -385,7 +473,8 @@ impl Locator {
         }
 
         let sources: &[Source] = &self.sources_buf;
-        let dead_sources: &[Uuid] = &self.dead_sources_buf;
+        let dead_sources: &[(Uuid, usize)] = &self.dead_sources_buf;
+        let slot_count = self.next_slot;
         let mut out = Vec::new();
         for (shard_index, shard) in self.sent.iter_mut().enumerate() {
             sync_shard(
@@ -394,8 +483,13 @@ impl Locator {
                 online,
                 sources,
                 dead_sources,
+                slot_count,
                 &mut out,
             );
+        }
+        for &(uuid, slot) in &self.dead_sources_buf {
+            self.slots.remove(&uuid);
+            self.free_slots.push(slot);
         }
         out
     }
@@ -427,24 +521,28 @@ fn desired_info(receiver: &ReceiverInfo, source: &Source, range: f64) -> Option<
 }
 
 fn sync_shard(
-    shard: &mut FxMap<Uuid, FxMap<Uuid, Sent>>,
+    shard: &mut FxMap<Uuid, Vec<Option<Sent>>>,
     receivers: &[ReceiverInfo],
     online: &HashMap<Uuid, OnlinePlayer>,
     sources: &[Source],
-    dead_sources: &[Uuid],
+    dead_sources: &[(Uuid, usize)],
+    slot_count: usize,
     out: &mut Vec<(Uuid, Arc<[u8]>)>,
 ) {
-    // Drop offline receivers in O(receivers), not O(players^2).
-    if shard.len() > receivers.len() {
-        shard.retain(|rid, _| online.contains_key(rid));
-    }
+    // Drop offline receivers in O(receivers), not O(players^2). Always: a receiver that left
+    // and a new one that joined in the same shard leave the sizes equal, and a stale vector
+    // would be read against slots that now belong to other sources.
+    shard.retain(|rid, _| online.contains_key(rid));
 
     for receiver in receivers {
         let rid = receiver.uuid;
         let rec_map = shard.entry(rid).or_default();
+        if rec_map.len() < slot_count {
+            rec_map.resize_with(slot_count, || None);
+        }
 
-        for &dead_sid in dead_sources {
-            if rec_map.remove(&dead_sid).is_some() {
+        for &(dead_sid, dead_slot) in dead_sources {
+            if rec_map[dead_slot].take().is_some() {
                 out.push((
                     rid,
                     frame_with(&TrackedWaypoint {
@@ -471,7 +569,7 @@ fn sync_shard(
                     .min(receiver.receive_range)
             };
             let Some(data) = desired_info(receiver, source, range) else {
-                if rec_map.remove(&source.uuid).is_some() {
+                if rec_map[source.slot].take().is_some() {
                     out.push((
                         rid,
                         frame_with(&TrackedWaypoint {
@@ -486,7 +584,7 @@ fn sync_shard(
                 continue;
             };
 
-            let op = match rec_map.get(&source.uuid) {
+            let op = match rec_map[source.slot].as_ref() {
                 None => 0,
                 Some(old)
                     if old.data == data
@@ -520,24 +618,12 @@ fn sync_shard(
                     }
                 },
             };
-            out.push((
-                rid,
-                frame_with(&TrackedWaypoint {
-                    operation: VarInt(op),
-                    uuid: source.uuid,
-                    style: source.style.as_ref().to_owned(),
-                    color: source.color,
-                    data: data.clone(),
-                }),
-            ));
-            rec_map.insert(
-                source.uuid,
-                Sent {
-                    data,
-                    style: source.style.clone(),
-                    color: source.color,
-                },
-            );
+            out.push((rid, frame_tracked(op, &source.header, &data)));
+            rec_map[source.slot] = Some(Sent {
+                data,
+                style: source.style.clone(),
+                color: source.color,
+            });
         }
     }
 }
@@ -558,6 +644,75 @@ mod tests {
             pitch: 0.0,
             dimension,
             view: 10,
+        }
+    }
+
+    /// Microbenchmark of the O(players²) pair loop at the 800-bot scale:
+    /// `CARGO_PROFILE_TEST_OPT_LEVEL=3 cargo test -p ferrite-server --lib bench_locator_sync
+    /// -- --ignored --nocapture`.
+    #[test]
+    #[ignore = "benchmark; run explicitly with --ignored --nocapture"]
+    fn bench_locator_sync_800_players() {
+        let mut state = 0x9E37_79B9_7F4A_7C15_u64;
+        let mut next = move || {
+            state = state
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            (state >> 33) as f64 / f64::from(1_u32 << 31)
+        };
+        let mut online = HashMap::new();
+        for i in 0..800_u128 {
+            let pos = [next() * 80.0, 64.0, next() * 80.0];
+            online.insert(Uuid::from_u128(i + 1), player(pos, Dimension::Overworld));
+        }
+        let mut locator = Locator::default();
+        let styles = BTreeMap::new();
+        let spectators = Default::default();
+        let first = locator.sync(&online, &styles, &spectators, &[]);
+        let mut packets = first.len();
+        let rounds = 40;
+        let start = std::time::Instant::now();
+        for _ in 0..rounds {
+            for player in online.values_mut() {
+                player.pos[0] += next() - 0.5;
+                player.pos[2] += next() - 0.5;
+            }
+            packets += locator.sync(&online, &styles, &spectators, &[]).len();
+        }
+        let per = start.elapsed().as_secs_f64() * 1000.0 / f64::from(rounds);
+        println!("locator sync, 800 players: {per:.3} ms per sync, {packets} packets total");
+    }
+
+    /// The pre-encoded fast path must produce exactly the bytes the generic encoder does.
+    #[test]
+    fn tracked_frames_match_the_generic_encoder_byte_for_byte() {
+        let uuid = Uuid::from_u128(0xAB_CDEF);
+        let datas = [
+            WaypointData::Empty,
+            WaypointData::Position([1, -64, 300_000]),
+            WaypointData::Chunk([-5, 70_000]),
+            WaypointData::Azimuth(-1.25),
+        ];
+        let icons = [
+            ("minecraft:default", None),
+            ("minecraft:default", Some(0x00FF_8800)),
+            ("ferrite:custom_long_style_name", Some(0x0000_0001)),
+        ];
+        for (style, color) in icons {
+            let header = source_header(uuid, style, color);
+            for data in &datas {
+                for operation in [0, 2] {
+                    let generic = frame_with(&TrackedWaypoint {
+                        operation: VarInt(operation),
+                        uuid,
+                        style: style.to_owned(),
+                        color,
+                        data: data.clone(),
+                    });
+                    let fast = frame_tracked(operation, &header, data);
+                    assert_eq!(fast[..], generic[..], "{style} {color:?} {data:?}");
+                }
+            }
         }
     }
 
@@ -869,6 +1024,77 @@ mod tests {
         assert_eq!(update_interval(511), 2);
         assert_eq!(update_interval(512), 1);
         assert_eq!(update_interval(2_000), 1);
+    }
+
+    /// A source's slot is recycled by the next newcomer; receivers must get the removal for the
+    /// old source and a fresh track for the new one, and a receiver that left and came back
+    /// (possibly while another one took its place in the shard) must be told everything again.
+    #[test]
+    fn recycled_source_slots_and_rejoining_receivers_are_resent_correctly() {
+        let (a, b, c, d) = (
+            Uuid::from_u128(1),
+            Uuid::from_u128(2),
+            Uuid::from_u128(3),
+            Uuid::from_u128(4),
+        );
+        let at = |x: f64| player([x, 64.0, 0.0], Dimension::Overworld);
+        let mut online = HashMap::new();
+        online.insert(a, at(0.0));
+        online.insert(b, at(10.0));
+        online.insert(c, at(20.0));
+        let mut locator = Locator::default();
+        let styles = BTreeMap::new();
+        let none = Default::default();
+        assert_eq!(locator.sync(&online, &styles, &none, &[]).len(), 6);
+
+        // `c` leaves and `d` joins in the same sync: d reuses c's slot only after this sync.
+        online.remove(&c);
+        online.insert(d, at(30.0));
+        let swap = locator.sync(&online, &styles, &none, &[]);
+        let summary = |packets: &[(Uuid, Arc<[u8]>)], receiver: Uuid| {
+            let mut ops: Vec<(i32, Uuid)> = packets
+                .iter()
+                .filter(|(r, _)| *r == receiver)
+                .map(|(_, p)| {
+                    let w = decode(p);
+                    (w.operation.0, w.uuid)
+                })
+                .collect();
+            ops.sort();
+            ops
+        };
+        // a and b: remove c, track d. d: track a, b (nothing to remove).
+        assert_eq!(summary(&swap, a), vec![(0, d), (1, c)]);
+        assert_eq!(summary(&swap, b), vec![(0, d), (1, c)]);
+        assert_eq!(summary(&swap, d), vec![(0, a), (0, b)]);
+        assert!(locator.sync(&online, &styles, &none, &[]).is_empty());
+
+        // Another newcomer takes the next free slot while nothing else changes.
+        let e = Uuid::from_u128(5);
+        online.insert(e, at(40.0));
+        let join = locator.sync(&online, &styles, &none, &[]);
+        assert_eq!(summary(&join, a), vec![(0, e)]);
+        assert_eq!(summary(&join, e).len(), 3);
+
+        // `a` leaves, a same-shard stranger `s` joins in the same sync, then `a` returns.
+        online.remove(&a);
+        let stranger = (100_u128..)
+            .map(Uuid::from_u128)
+            .find(|u| shard_of(*u) == shard_of(a))
+            .unwrap();
+        online.insert(stranger, at(5.0));
+        let swap = locator.sync(&online, &styles, &none, &[]);
+        assert!(
+            swap.iter()
+                .any(|(r, p)| { *r == b && decode(p).operation.0 == 1 && decode(p).uuid == a })
+        );
+        assert_eq!(summary(&swap, stranger).len(), 3);
+        online.insert(a, at(0.0));
+        let back = locator.sync(&online, &styles, &none, &[]);
+        let told: Vec<Uuid> = summary(&back, a).into_iter().map(|(_, u)| u).collect();
+        assert_eq!(summary(&back, a).len(), 4, "{told:?}");
+        assert!(summary(&back, a).iter().all(|(op, _)| *op == 0));
+        assert!(locator.sync(&online, &styles, &none, &[]).is_empty());
     }
 
     #[test]

@@ -54,10 +54,10 @@ ferrite-inventory = { path = "../ferrite-inventory" }
 ferrite-recipe = { path = "../ferrite-recipe" }
 ferrite-loot = { path = "../ferrite-loot" }
 
-[target.'cfg(windows)'.dependencies]
+[target.'cfg(any(windows, target_os = "linux"))'.dependencies]
 tauri = { version = "2", features = [] }
 
-[target.'cfg(windows)'.build-dependencies]
+[target.'cfg(any(windows, target_os = "linux"))'.build-dependencies]
 tauri-build = { version = "2", features = [] }
 
 [dev-dependencies]

@@ -13,6 +13,7 @@ use std::time::Duration;
 use anyhow::Context;
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, State};
+use tokio::io::AsyncBufReadExt;
 use tokio::sync::oneshot;
 use tracing_subscriber::fmt::MakeWriter;
 
@@ -28,6 +29,8 @@ enum Action {
 enum UiMessage {
     Log(String),
     ServerStarted,
+    /// The server task returned an error before or while running; carries the mapped message.
+    ServerFailed(ferrite_server::gui_errors::StartFailure),
     ServerStopped,
 }
 
@@ -341,6 +344,111 @@ fn plugin_convert(file: String) -> Result<(), String> {
     ferrite_server::gui_plugins::start_conversion(&file)
 }
 
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ToolOutput {
+    tool: String,
+    line: String,
+}
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ToolFinished {
+    tool: String,
+    code: Option<i32>,
+    success: bool,
+}
+
+/// Runs one of the command-line tools bundled next to the launcher and streams its output to
+/// the UI, so fetch/convert/plugin-convert no longer need a separate terminal.
+#[tauri::command]
+async fn run_tool(app: AppHandle, tool: String, args: Vec<String>) -> Result<(), String> {
+    let name = match tool.as_str() {
+        "fetch" => "ferrite-fetch",
+        "convert" => "ferrite-convert",
+        "plugin-convert" => "ferrite-plugin-convert",
+        other => return Err(format!("알 수 없는 도구입니다: {other}")),
+    };
+    let exe = std::env::current_exe()
+        .map_err(|error| format!("실행 경로를 찾을 수 없습니다: {error}"))?;
+    let dir = exe
+        .parent()
+        .ok_or_else(|| "실행 폴더를 찾을 수 없습니다.".to_owned())?;
+    let path = dir.join(format!("{name}{}", std::env::consts::EXE_SUFFIX));
+    if !path.is_file() {
+        return Err(format!(
+            "{name} 이(가) 실행기 옆에 없습니다: {}",
+            path.display()
+        ));
+    }
+    let mut command = tokio::process::Command::new(&path);
+    command
+        .args(&args)
+        .current_dir(dir)
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped());
+    // CREATE_NO_WINDOW: a GUI launcher must not flash a console for every tool run.
+    #[cfg(windows)]
+    command.creation_flags(0x0800_0000);
+    let mut child = command
+        .spawn()
+        .map_err(|error| format!("{name} 실행 실패: {error}"))?;
+    let mut readers = Vec::new();
+    if let Some(stdout) = child.stdout.take() {
+        let app = app.clone();
+        let tool = tool.clone();
+        readers.push(tokio::spawn(async move {
+            let mut lines = tokio::io::BufReader::new(stdout).lines();
+            while let Ok(Some(line)) = lines.next_line().await {
+                let _ = app.emit(
+                    "tool-output",
+                    ToolOutput {
+                        tool: tool.clone(),
+                        line,
+                    },
+                );
+            }
+        }));
+    }
+    if let Some(stderr) = child.stderr.take() {
+        let app = app.clone();
+        let tool = tool.clone();
+        readers.push(tokio::spawn(async move {
+            let mut lines = tokio::io::BufReader::new(stderr).lines();
+            while let Ok(Some(line)) = lines.next_line().await {
+                let _ = app.emit(
+                    "tool-output",
+                    ToolOutput {
+                        tool: tool.clone(),
+                        line,
+                    },
+                );
+            }
+        }));
+    }
+    let status = child
+        .wait()
+        .await
+        .map_err(|error| format!("{name} 종료 대기 실패: {error}"))?;
+    for reader in readers {
+        let _ = reader.await;
+    }
+    let _ = app.emit(
+        "tool-finished",
+        ToolFinished {
+            tool,
+            code: status.code(),
+            success: status.success(),
+        },
+    );
+    Ok(())
+}
+
+#[tauri::command]
+fn item_catalog() -> Vec<ferrite_server::gui_items::ItemEntry> {
+    ferrite_server::gui_items::catalog()
+}
+
 #[tauri::command]
 fn players_snapshot() -> Vec<ferrite_server::metrics::LivePlayer> {
     ferrite_server::metrics::players()
@@ -546,6 +654,7 @@ fn server_manager(actions: Receiver<Action>, messages: Sender<UiMessage>) {
                 let (started_tx, started_rx) = oneshot::channel();
                 let cancelled = Arc::new(AtomicBool::new(false));
                 let startup_cancelled = Arc::clone(&cancelled);
+                let failure_tx = messages.clone();
                 let server_thread = thread::Builder::new()
                     .name("ferrite-server-runtime".into())
                     .spawn(move || {
@@ -566,13 +675,19 @@ fn server_manager(actions: Receiver<Action>, messages: Sender<UiMessage>) {
                         match result {
                             Ok(Ok(())) => {}
                             Ok(Err(error)) => {
-                                tracing::error!(
-                                    error = %format!("{error:#}"),
-                                    "server stopped with an error"
-                                );
+                                let chain = format!("{error:#}");
+                                tracing::error!(error = %chain, "server stopped with an error");
+                                let _ = failure_tx.send(UiMessage::ServerFailed(
+                                    ferrite_server::gui_errors::classify_start_error(&chain),
+                                ));
                             }
                             Err(error) => {
                                 tracing::error!(%error, "could not create the server runtime");
+                                let _ = failure_tx.send(UiMessage::ServerFailed(
+                                    ferrite_server::gui_errors::classify_start_error(&format!(
+                                        "could not create the server runtime: {error}"
+                                    )),
+                                ));
                             }
                         }
                     });
@@ -669,6 +784,9 @@ fn forward_messages(app: AppHandle, messages: Receiver<UiMessage>) {
             UiMessage::ServerStarted => {
                 let _ = app.emit("server-started", ());
             }
+            UiMessage::ServerFailed(failure) => {
+                let _ = app.emit("server-error", failure);
+            }
             UiMessage::ServerStopped => {
                 let state = app.state::<GuiState>();
                 state.active.store(false, Ordering::SeqCst);
@@ -726,6 +844,8 @@ pub(super) fn run() -> anyhow::Result<()> {
             plugin_config_read,
             plugin_config_write,
             plugin_convert,
+            run_tool,
+            item_catalog,
             players_snapshot,
             read_config_values,
             save_config_values,
@@ -751,6 +871,13 @@ pub(super) fn run() -> anyhow::Result<()> {
         .map_err(|error| anyhow::anyhow!("running the Ferrite window: {error}"))
 }
 
+#[cfg(not(windows))]
+fn confirm_shutdown() -> bool {
+    // GTK has no blocking native prompt here; the window close button is the confirmation.
+    true
+}
+
+#[cfg(windows)]
 fn confirm_shutdown() -> bool {
     let title: Vec<u16> = "Ferrite 서버 종료\0".encode_utf16().collect();
     let body: Vec<u16> = "서버를 저장하고 종료할까요?\n\n저장이 끝날 때까지 창이 열려 있습니다.\0"
@@ -767,6 +894,12 @@ fn confirm_shutdown() -> bool {
     }
 }
 
+#[cfg(not(windows))]
+pub(super) fn fatal_error(message: &str) {
+    eprintln!("{message}");
+}
+
+#[cfg(windows)]
 pub(super) fn fatal_error(message: &str) {
     let title: Vec<u16> = "Ferrite Server\0".encode_utf16().collect();
     let body: Vec<u16> = format!("{message}\0").encode_utf16().collect();
@@ -780,6 +913,7 @@ pub(super) fn fatal_error(message: &str) {
     }
 }
 
+#[cfg(windows)]
 #[link(name = "user32")]
 unsafe extern "system" {
     fn MessageBoxW(

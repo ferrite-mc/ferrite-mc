@@ -69,6 +69,12 @@
       const conversionText = conversion
         ? `<span class="plugin-convert ${esc(conversion.state)}" title="${esc(conversion.detail)}">${esc(conversion.state === 'built' ? 'Rust 변환 완료' : conversion.state === 'failed' ? '변환 실패' : conversion.state === 'fallback' ? 'JVM 유지' : '변환 중…')}</span>`
         : '';
+      const conversionDetail = conversion && ['queued', 'running'].includes(conversion.state)
+        ? `<div class="plugin-progress"><i style="width:${Math.max(5, Math.min(100, Number(conversion.progress) || 5))}%"></i></div>
+           <small class="plugin-progress-text">${esc(conversion.detail || '변환 준비 중')}</small>`
+        : conversion && conversion.detail
+          ? `<small class="plugin-progress-text ${esc(conversion.state)}">${esc(conversion.detail)}</small>`
+          : '';
       return `<article class="plugin-card glass" data-file="${esc(plugin.file)}">
         <div class="plugin-card-head">
           <span class="plugin-avatar" style="--hue:${Number(plugin.hue) || 210}">${plugin.image ? `<img src="${esc(plugin.image)}" alt="">` : esc(plugin.icon)}</span>
@@ -79,6 +85,7 @@
           <span class="plugin-runtime ${plugin.runtime}">${plugin.runtime === 'native' ? 'RUST' : 'JVM'}</span>
         </div>
         <p class="plugin-desc">${esc(plugin.description || '설명이 없는 플러그인입니다.')}</p>
+        ${conversionDetail}
         <div class="plugin-card-foot">
           <span class="plugin-state ${esc(plugin.status)}" title="${esc(plugin.error || '')}">${running ? '●' : '○'} ${statusLabel[plugin.status] || plugin.status}</span>
           ${conversionText}
@@ -101,6 +108,22 @@
     } catch (error) {
       toast(typeof error === 'string' ? error : error?.message ?? String(error));
     }
+  }
+
+  // Conversions run on a worker thread; poll the snapshot so the card shows the live stage and
+  // any build error instead of looking like nothing happened.
+  let pluginPoll = null;
+  function pollConversions() {
+    clearInterval(pluginPoll);
+    pluginPoll = setInterval(async () => {
+      await refreshPlugins();
+      const active = pluginState.plugins.some((plugin) =>
+        ['queued', 'running'].includes(plugin.conversion?.state));
+      if (!active) {
+        clearInterval(pluginPoll);
+        pluginPoll = null;
+      }
+    }, 900);
   }
 
   async function openPluginConfig(name) {
@@ -126,8 +149,8 @@
       if (convert) {
         try {
           await invoke('plugin_convert', { file: convert.dataset.convert });
-          toast('Rust 변환을 시작했습니다. 완료되면 카드에 표시됩니다.');
-          setTimeout(refreshPlugins, 900);
+          toast('Rust 변환을 시작했습니다. 카드에서 진행 상황을 볼 수 있습니다.');
+          setTimeout(() => { refreshPlugins(); pollConversions(); }, 250);
         } catch (error) {
           toast(typeof error === 'string' ? error : error?.message ?? String(error));
         }
@@ -162,7 +185,7 @@
         try { await invoke('plugin_convert', { file: plugin.file }); } catch (_) {}
       }
       toast(`${jars.length}개 JVM 플러그인의 Rust 변환을 시작했습니다.`);
-      setTimeout(refreshPlugins, 1200);
+      setTimeout(() => { refreshPlugins(); pollConversions(); }, 250);
     });
   }
 
@@ -292,6 +315,7 @@
         <span class="lock-badge" id="invSlotLabel">슬롯 선택</span>
         <input id="invItemInput" class="field-input" type="text" placeholder="minecraft:diamond_sword" spellcheck="false">
         <input id="invCountInput" class="field-input num" type="number" min="0" max="64" value="1">
+        <button id="invPickButton" class="ghost-pill" type="button">아이템 선택</button>
         <button id="invApplyButton" class="send-pill" type="button">슬롯 변경</button>
       </div>`;
     detail.querySelectorAll('[data-pcmd]').forEach((button) => {
@@ -303,6 +327,7 @@
       $('#invItemInput').value = item?.item || '';
       $('#invCountInput').value = String(item?.count || 1);
     }
+    $('#invPickButton')?.addEventListener('click', openItemPicker);
     detail.querySelectorAll('[data-slot]').forEach((button) => {
       button.addEventListener('click', () => {
         selectedSlot = Number(button.dataset.slot);
@@ -344,6 +369,97 @@
     });
   }
 
+  // ---- Item picker ---------------------------------------------------------------------
+  let itemCatalog = null;
+  let itemCategory = '전체';
+  const ITEM_TABS = ['전체', '무기', '도구', '방어구', '음식', '블록', '재료'];
+
+  const itemHue = (id) => {
+    let hash = 0;
+    for (const ch of id) hash = (hash * 31 + ch.charCodeAt(0)) >>> 0;
+    return hash % 360;
+  };
+
+  function renderItemTabs() {
+    const tabs = $('#itemTabs');
+    if (!tabs) return;
+    tabs.innerHTML = ITEM_TABS.map((tab) =>
+      `<button type="button" class="picker-tab ${tab === itemCategory ? 'active' : ''}" data-cat="${tab}">${tab}</button>`).join('');
+  }
+
+  function renderItemGrid() {
+    const grid = $('#itemGrid');
+    if (!grid || !itemCatalog) return;
+    const query = ($('#itemSearch')?.value || '').trim().toLowerCase();
+    const list = itemCatalog.filter((item) =>
+      (itemCategory === '전체' || item.category === itemCategory)
+      && (!query || item.id.toLowerCase().includes(query)));
+    const shown = list.slice(0, 400);
+    grid.innerHTML = shown.length
+      ? shown.map((item) =>
+        `<button type="button" class="picker-item" data-item="${esc(item.id)}" title="${esc(item.id)} · ${esc(item.category)}">
+           <i style="--hue:${itemHue(item.id)}"></i><span>${esc(item.id.replace('minecraft:', ''))}</span>
+         </button>`).join('')
+      : '<div class="stage-empty">검색 결과가 없습니다.</div>';
+    const hint = $('#itemPickerHint');
+    if (hint) {
+      hint.textContent = `${list.length}개${list.length > shown.length ? ' · 앞 400개만 표시' : ''} · 고르면 인벤토리 입력칸에 들어갑니다.`;
+    }
+  }
+
+  async function openItemPicker() {
+    const modal = $('#itemPicker');
+    if (!modal) return;
+    modal.hidden = false;
+    itemCategory = '전체';
+    if ($('#itemSearch')) $('#itemSearch').value = '';
+    renderItemTabs();
+    if (itemCatalog) {
+      renderItemGrid();
+      $('#itemSearch')?.focus();
+      return;
+    }
+    $('#itemGrid').innerHTML = '<div class="stage-empty">아이템 목록을 불러오는 중…</div>';
+    try {
+      itemCatalog = await invoke('item_catalog') || [];
+    } catch (error) {
+      itemCatalog = [];
+      toast(typeof error === 'string' ? error : error?.message ?? String(error));
+    }
+    if (!itemCatalog.length) {
+      $('#itemGrid').innerHTML = '<div class="stage-empty">바닐라 데이터(vanilla/26.3/generated)를 찾을 수 없습니다.</div>';
+      return;
+    }
+    renderItemGrid();
+    $('#itemSearch')?.focus();
+  }
+
+  function bindItemPicker() {
+    const modal = $('#itemPicker');
+    if (!modal) return;
+    $('#itemPickerClose')?.addEventListener('click', () => { modal.hidden = true; });
+    modal.addEventListener('click', (event) => { if (event.target === modal) modal.hidden = true; });
+    $('#itemTabs')?.addEventListener('click', (event) => {
+      const tab = event.target.closest('[data-cat]');
+      if (!tab) return;
+      itemCategory = tab.dataset.cat;
+      renderItemTabs();
+      renderItemGrid();
+    });
+    $('#itemSearch')?.addEventListener('input', renderItemGrid);
+    $('#itemGrid')?.addEventListener('click', (event) => {
+      const item = event.target.closest('[data-item]');
+      if (!item) return;
+      const input = $('#invItemInput');
+      if (input) input.value = item.dataset.item;
+      modal.hidden = true;
+      toast(`${item.dataset.item} 선택됨`);
+    });
+    document.addEventListener('keydown', (event) => {
+      if (event.key === 'Escape' && !modal.hidden) modal.hidden = true;
+    });
+  }
+
   // ---- Dashboard bridge ----------------------------------------------------------------
   let lastDashboard = null;
   let lastPhase = null;
@@ -371,6 +487,74 @@
     }, 1000);
   }
 
+  // ---- Bundled tools (fetch / convert / plugin-convert) --------------------------------
+  let toolRunning = false;
+  let toolLines = [];
+  const TOOL_BUTTONS = ['#toolFetchButton', '#toolFetchForceButton', '#toolConvertButton', '#toolPluginConvertButton'];
+
+  function setToolButtons(disabled) {
+    TOOL_BUTTONS.forEach((selector) => {
+      const button = $(selector);
+      if (button) button.disabled = disabled;
+    });
+  }
+
+  function appendToolLine(line) {
+    const output = $('#toolOutput');
+    if (!output) return;
+    toolLines.push(String(line ?? ''));
+    if (toolLines.length > 500) toolLines = toolLines.slice(-500);
+    output.textContent = toolLines.join('\n');
+    output.scrollTop = output.scrollHeight;
+  }
+
+  async function runTool(tool, args, label) {
+    if (toolRunning) { toast('다른 도구가 실행 중입니다.'); return; }
+    toolRunning = true;
+    setToolButtons(true);
+    appendToolLine(`$ ${label}`);
+    try {
+      await invoke('run_tool', { tool, args });
+    } catch (error) {
+      appendToolLine(`오류: ${typeof error === 'string' ? error : error?.message ?? String(error)}`);
+    } finally {
+      toolRunning = false;
+      setToolButtons(false);
+    }
+  }
+
+  function bindTools() {
+    $('#toolFetchButton')?.addEventListener('click', () => runTool('fetch', ['--root', '.'], 'ferrite-fetch --root .'));
+    $('#toolFetchForceButton')?.addEventListener('click', () => runTool('fetch', ['--root', '.', '--force'], 'ferrite-fetch --root . --force'));
+    $('#toolConvertButton')?.addEventListener('click', () => {
+      const direction = $('#toolConvertDirection')?.value || 'anvil-to-fworld';
+      const compression = $('#toolConvertCompression')?.value || 'zstd';
+      const input = ($('#toolConvertInput')?.value || '').trim();
+      const output = ($('#toolConvertOutput')?.value || '').trim();
+      if (!input || !output) { toast('입력/출력 경로를 입력하세요.'); return; }
+      runTool('convert', [direction, input, output, '--compression', compression], `ferrite-convert ${direction} ${input} ${output}`);
+    });
+    $('#toolPluginConvertButton')?.addEventListener('click', () => runTool('plugin-convert', ['scan-dir', 'plugins', '--out', 'plugins/native'], 'ferrite-plugin-convert scan-dir plugins --out plugins/native'));
+    $('#toolClearButton')?.addEventListener('click', () => {
+      toolLines = [];
+      const output = $('#toolOutput');
+      if (output) output.textContent = '도구를 실행하면 진행 로그가 여기에 표시됩니다.';
+    });
+    listen('tool-output', (event) => appendToolLine(event.payload?.line ?? ''));
+    listen('tool-finished', (event) => {
+      const payload = event.payload || {};
+      appendToolLine(payload.success ? `완료 (exit ${payload.code ?? 0})` : `실패 (exit ${payload.code ?? '?'})`);
+      if (!payload.success) {
+        const tail = toolLines.join('\n');
+        if (/java/i.test(tail) && /(not found|no such file|cannot find|not recognized|찾을 수 없)/i.test(tail)) {
+          appendToolLine('힌트: Java 25 이상을 설치하고 PATH 또는 JAVA_HOME에 등록하세요.');
+        }
+      }
+      toolRunning = false;
+      setToolButtons(false);
+    });
+  }
+
   function onView(view) {
     activeView = view;
     if (view === 'plugins') refreshPlugins();
@@ -394,6 +578,8 @@
   bindPlugins();
   bindWorld();
   bindPlayers();
+  bindItemPicker();
+  bindTools();
   bindSettings();
   refreshPlugins();
   renderPlayers();

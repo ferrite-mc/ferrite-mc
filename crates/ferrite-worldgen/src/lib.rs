@@ -13,4 +13,5 @@ pub mod material;
 pub mod noise;
 pub mod ore_vein;
 pub mod random;
+pub mod stage;
 pub mod vanilla_loader;

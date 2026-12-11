@@ -47,6 +47,9 @@ pub struct Conversion {
     pub state: String,
     pub detail: String,
     pub output: Option<String>,
+    /// Coarse completion percentage (0, 5, 20, 100) so the card can show a progress bar.
+    #[serde(default)]
+    pub progress: u8,
 }
 
 #[derive(Debug, Clone, Default, Serialize)]
@@ -60,6 +63,17 @@ pub struct PluginSnapshot {
 }
 
 static CONVERSIONS: OnceLock<Mutex<HashMap<String, Conversion>>> = OnceLock::new();
+
+/// Coarse completion percentage for a conversion state, so the card can draw a progress bar.
+/// Terminal states (`built`, `fallback`, `failed`) are always complete.
+pub fn conversion_progress(state: &str) -> u8 {
+    match state {
+        "queued" => 5,
+        "running" => 20,
+        "built" | "fallback" | "failed" => 100,
+        _ => 0,
+    }
+}
 
 fn conversions() -> &'static Mutex<HashMap<String, Conversion>> {
     CONVERSIONS.get_or_init(|| Mutex::new(HashMap::new()))
@@ -325,7 +339,10 @@ pub fn snapshot() -> PluginSnapshot {
 fn plugin_file(file: &str) -> Result<PathBuf, String> {
     let (dir, _, _) = plugin_settings(Path::new("."));
     let path = PathBuf::from(file);
-    let path = if path.is_absolute() {
+    // The catalog hands the UI `plugins/foo.jar` (a path relative to the server root), so
+    // joining `plugins` again produced `plugins/plugins/foo.jar` and every hot-swap and
+    // conversion failed with "file not found". Use an existing relative path as-is.
+    let path = if path.is_absolute() || path.exists() {
         path
     } else {
         dir.join(path)
@@ -461,6 +478,7 @@ pub fn start_conversion(file: &str) -> Result<(), String> {
                 state: "queued".into(),
                 detail: "변환 대기 중".into(),
                 output: None,
+                progress: conversion_progress("queued"),
             },
         );
     }
@@ -474,6 +492,7 @@ pub fn start_conversion(file: &str) -> Result<(), String> {
         {
             state.state = "running".into();
             state.detail = "바이트코드를 분석하고 Rust 네이티브 플러그인을 빌드하는 중".into();
+            state.progress = conversion_progress("running");
         }
         let result = ferrite_plugin_convert::auto_build_native_plugin(&jar, &out_dir);
         if let Ok(mut map) = conversions().lock()
@@ -484,17 +503,35 @@ pub fn start_conversion(file: &str) -> Result<(), String> {
                     state.state = "built".into();
                     state.detail = "Rust 네이티브 플러그인 생성 완료".into();
                     state.output = Some(path.display().to_string());
+                    state.progress = conversion_progress(&state.state);
                 }
                 Ok(ferrite_plugin_convert::AutoBuildOutcome::FallbackToJvm(reason)) => {
                     state.state = "fallback".into();
                     state.detail = format!("JVM 호스트로 폴백: {reason}");
+                    state.progress = conversion_progress(&state.state);
                 }
                 Err(error) => {
                     state.state = "failed".into();
                     state.detail = format!("변환 실패: {error}");
+                    state.progress = conversion_progress(&state.state);
                 }
             }
         }
     });
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn conversion_progress_is_monotonic_and_terminal_states_are_complete() {
+        let stages = ["queued", "running", "built"].map(conversion_progress);
+        assert!(stages.windows(2).all(|pair| pair[0] < pair[1]));
+        for terminal in ["built", "fallback", "failed"] {
+            assert_eq!(conversion_progress(terminal), 100);
+        }
+        assert_eq!(conversion_progress("unknown-state"), 0);
+    }
 }

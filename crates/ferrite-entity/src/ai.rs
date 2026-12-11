@@ -676,7 +676,7 @@ pub enum MobEvent {
         instance: crate::effect::MobEffectInstance,
     },
     /// An adult chicken laid an egg at `at`.
-    LayEgg { at: Vec3 },
+    LayEgg { at: Vec3, variant: Option<u8> },
     /// A tamed parrot touched its owner: `LandOnOwnersShoulderGoal` asks to sit on a shoulder.
     ParrotShoulder { key: EntityKey, owner: Uuid },
     /// A tamed cat leaves `cat_morning_gift` loot for `owner` after they slept.
@@ -1507,11 +1507,15 @@ pub fn tick_full_with_scratch(
                 events.push(MobEvent::DrownedConvert { key });
             }
         }
+        if is_water_animal(kind) {
+            tick_water_animal_air(store, key, in_water);
+        }
         if kind.is_animal() {
             crate::breed::tick_age(store, key);
             // Vanilla `Chicken.aiStep`: an adult lays an egg every 6000 to 11999 ticks.
             if kind == MobKind::Chicken {
                 let mut lay = false;
+                let mut egg_variant = None;
                 if let Some(state) = mob::state_mut(store, key)
                     && state.age >= 0
                     && !state.is_chicken_jockey
@@ -1521,10 +1525,14 @@ pub fn tick_full_with_scratch(
                         state.egg_time =
                             mob::CHICKEN_EGG_MIN + rng.next_int(mob::CHICKEN_EGG_SPAN) as u32;
                         lay = true;
+                        egg_variant = state.variant;
                     }
                 }
                 if lay && let Some(at) = store.pos(key) {
-                    events.push(MobEvent::LayEgg { at });
+                    events.push(MobEvent::LayEgg {
+                        at,
+                        variant: egg_variant,
+                    });
                 }
             }
             // Vanilla `Animal.aiStep`: hearts every half second while in love (event 18).
@@ -4209,16 +4217,7 @@ pub fn tick_full_with_scratch(
                 }
                 MobKind::Cod | MobKind::Salmon | MobKind::TropicalFish | MobKind::Tadpole => {
                     // Vanilla `AbstractFish` / `Tadpole`: aquatic schooling swim; hops when out of water.
-                    let in_water = blocks
-                        .block_state(
-                            start.x.floor() as i32,
-                            start.y.floor() as i32,
-                            start.z.floor() as i32,
-                        )
-                        .is_some_and(|s| {
-                            ferrite_data::blocks::state(s)
-                                .is_some_and(|(n, _)| n == "minecraft:water")
-                        });
+                    let in_water = fish_in_water(blocks, start);
                     // Vanilla `AbstractFish.aiStep`: only flop when stranded on solid ground out
                     // of water — applying upward velocity while airborne launched fish into the sky.
                     if !in_water
@@ -6440,6 +6439,58 @@ fn ahead_is_water_safe(blocks: &impl BlockGetter, pos: Vec3, yaw: f32) -> bool {
         }
     }
     true
+}
+
+/// Vanilla `WaterAnimal` air supply when it is not full: 300 ticks.
+const WATER_ANIMAL_MAX_AIR: i32 = 300;
+
+/// Mobs that extend vanilla `WaterAnimal` (squids and the `AbstractFish` family). Dolphins,
+/// axolotls and turtles have their own air rules.
+fn is_water_animal(kind: MobKind) -> bool {
+    matches!(
+        kind,
+        MobKind::Squid
+            | MobKind::GlowSquid
+            | MobKind::Cod
+            | MobKind::Salmon
+            | MobKind::Pufferfish
+            | MobKind::TropicalFish
+            | MobKind::Tadpole
+    )
+}
+
+/// Vanilla `WaterAnimal.handleAirSupply`: out of water the air runs down one per tick, and at
+/// -20 it resets to 0 and the animal takes 2 drowning damage, so a stranded fish or squid dies
+/// instead of living on land. In water the supply refills to 300.
+fn tick_water_animal_air(store: &mut EntityStore, key: EntityKey, in_water: bool) {
+    let Some(state) = mob::state_mut(store, key) else {
+        return;
+    };
+    if in_water {
+        state.air = WATER_ANIMAL_MAX_AIR;
+        return;
+    }
+    // The shared `air` field starts at the dolphin's 4800.
+    state.air = state.air.min(WATER_ANIMAL_MAX_AIR) - 1;
+    if state.air <= -20 {
+        state.air = 0;
+        mob::hurt(store, key, 2.0, None);
+    }
+}
+
+/// Whether a fish at `start` is in water. Matches on the block's fluid rather than its name, so
+/// kelp, seagrass and bubble columns (water-filled blocks with other names) count as water.
+/// Reading only `minecraft:water` made a fish resting in seagrass look stranded, so it flopped
+/// out of the water.
+fn fish_in_water(blocks: &impl BlockGetter, start: Vec3) -> bool {
+    crate::turtle::is_water_block(
+        blocks,
+        [
+            start.x.floor() as i32,
+            start.y.floor() as i32,
+            start.z.floor() as i32,
+        ],
+    )
 }
 
 fn pick_fish_swim_yaw(blocks: &impl BlockGetter, start: Vec3, rng: &mut Rng) -> Option<f32> {
@@ -12775,6 +12826,51 @@ mod tests {
             "hoglin must emit SpecialMelee upward fling"
         );
         store.remove(hoglin);
+    }
+
+    #[test]
+    fn stranded_water_animals_suffocate_and_water_refills_their_air() {
+        let mut rng = Rng::new(5);
+        let mut store = EntityStore::new(5);
+        let cod = store.insert(new_mob(MobKind::Cod, Vec3::new(0.5, 64.0, 0.5), &mut rng));
+        let full = mob::state(&store, cod).unwrap().health;
+        // 300 ticks of air, then 20 more before the first hit.
+        for _ in 0..319 {
+            tick_water_animal_air(&mut store, cod, false);
+        }
+        assert_eq!(mob::state(&store, cod).unwrap().health, full, "not yet");
+        tick_water_animal_air(&mut store, cod, false);
+        assert!(
+            mob::state(&store, cod).unwrap().health < full,
+            "the 320th dry tick drowns it for 2 damage"
+        );
+        // Back in water the supply refills, so the next dry spell starts from 300 again.
+        tick_water_animal_air(&mut store, cod, true);
+        assert_eq!(mob::state(&store, cod).unwrap().air, WATER_ANIMAL_MAX_AIR);
+        // A mob that is not a water animal never takes this damage.
+        assert!(!is_water_animal(MobKind::Dolphin));
+        assert!(!is_water_animal(MobKind::Zombie));
+        assert!(is_water_animal(MobKind::Squid) && is_water_animal(MobKind::Salmon));
+    }
+
+    #[test]
+    fn a_fish_in_water_filled_plants_is_not_stranded() {
+        struct One(&'static str);
+        impl BlockGetter for One {
+            fn block_state(&self, _x: i32, _y: i32, _z: i32) -> Option<u16> {
+                ferrite_data::blocks::default_state(self.0)
+            }
+        }
+        let at = Vec3::new(0.5, 50.5, 0.5);
+        assert!(fish_in_water(&One("water"), at));
+        for plant in ["seagrass", "tall_seagrass", "kelp", "bubble_column"] {
+            assert!(
+                fish_in_water(&One(plant), at),
+                "a fish in {plant} is still in water"
+            );
+        }
+        assert!(!fish_in_water(&One("air"), at));
+        assert!(!fish_in_water(&One("stone"), at));
     }
 
     #[test]

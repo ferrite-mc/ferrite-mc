@@ -2148,6 +2148,107 @@ mod tests {
         );
     }
 
+    /// What every observer was told in one tick: the entity ids it was shown and told to drop.
+    fn tracking_deltas(
+        receivers: &mut [ferrite_net::game::OutboundReceiver],
+    ) -> Vec<(Vec<i32>, Vec<i32>)> {
+        use ferrite_protocol::Decode;
+        receivers
+            .iter_mut()
+            .map(|receiver| {
+                let (mut added, mut removed) = (Vec::new(), Vec::new());
+                while let Some(message) = receiver.try_recv() {
+                    let Some(bytes) = message.raw_bytes() else {
+                        continue;
+                    };
+                    if bytes.first().copied() == Some(AddEntity::ID as u8) {
+                        added.push(AddEntity::decode(&mut &bytes[1..]).unwrap().id.0);
+                    } else if bytes.first().copied() == Some(RemoveEntities::ID as u8) {
+                        let packet = RemoveEntities::decode(&mut &bytes[1..]).unwrap();
+                        removed.extend(packet.ids.iter().map(|id| id.0));
+                    }
+                }
+                added.sort_unstable();
+                removed.sort_unstable();
+                (added, removed)
+            })
+            .collect()
+    }
+
+    /// A crowd large enough to use the chunked, multi-threaded observer pass must tell every
+    /// observer exactly what the 48-block distance rule says, spawn once and drop once.
+    #[test]
+    fn a_crowded_parallel_pass_spawns_and_removes_exactly_the_players_in_range() {
+        const PLAYERS: usize = 260;
+        let mut g = GlobalRegion::default();
+        let mut receivers = Vec::new();
+        let ids: Vec<Uuid> = (1..=PLAYERS as u128).map(Uuid::from_u128).collect();
+        for (i, id) in ids.iter().enumerate() {
+            let (sender, receiver) = OutboundSender::channel(1 << 24);
+            let mut player = GlobalPlayer::new(
+                *id,
+                1000 + i as i32,
+                format!("P{i}"),
+                vec![],
+                sender,
+                false,
+                1,
+                0,
+            );
+            // A 20-wide grid, 9 blocks apart: every observer sees a few dozen neighbours.
+            player.pos = [(i % 20) as f64 * 9.0, 64.0, (i / 20) as f64 * 9.0];
+            g.join(player);
+            receivers.push(receiver);
+        }
+        let positions = |g: &GlobalRegion| -> Vec<[f64; 3]> {
+            ids.iter().map(|id| g.players[id].pos).collect()
+        };
+        let in_range = |positions: &[[f64; 3]], a: usize, b: usize| {
+            let d: f64 = (0..3)
+                .map(|k| (positions[a][k] - positions[b][k]).powi(2))
+                .sum();
+            a != b && d <= 48.0 * 48.0
+        };
+        let entity = |i: usize| 1000 + i as i32;
+        // The join packets are not tracking traffic.
+        tracking_deltas(&mut receivers);
+
+        g.tick();
+        let before = positions(&g);
+        for (observer, (added, removed)) in tracking_deltas(&mut receivers).iter().enumerate() {
+            let expected: Vec<i32> = (0..PLAYERS)
+                .filter(|&t| in_range(&before, observer, t))
+                .map(entity)
+                .collect();
+            assert_eq!(added, &expected, "observer {observer} first pass");
+            assert!(removed.is_empty());
+        }
+
+        // Every third player jumps 100 blocks away, every fifth one steps a little.
+        for (i, id) in ids.iter().enumerate() {
+            let player = g.players.get_mut(id).unwrap();
+            if i % 3 == 0 {
+                player.pos[0] += 100.0;
+            } else if i % 5 == 0 {
+                player.pos[2] += 1.5;
+            }
+        }
+        g.tick();
+        let after = positions(&g);
+        for (observer, (added, removed)) in tracking_deltas(&mut receivers).iter().enumerate() {
+            let expect_added: Vec<i32> = (0..PLAYERS)
+                .filter(|&t| in_range(&after, observer, t) && !in_range(&before, observer, t))
+                .map(entity)
+                .collect();
+            let expect_removed: Vec<i32> = (0..PLAYERS)
+                .filter(|&t| !in_range(&after, observer, t) && in_range(&before, observer, t))
+                .map(entity)
+                .collect();
+            assert_eq!(added, &expect_added, "observer {observer} second pass");
+            assert_eq!(removed, &expect_removed, "observer {observer} second pass");
+        }
+    }
+
     #[test]
     fn an_unchanged_pose_does_not_resend_movement() {
         let mut g = GlobalRegion::default();

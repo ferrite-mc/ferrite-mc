@@ -4,7 +4,8 @@ use ferrite_command::gamerule::GameRules;
 use ferrite_nbt::{List, Tag, binary};
 use ferrite_world::{
     BlobCompression, BlockStateRegistry, Chunk, FworldColdStore, LightData, LightSection,
-    RegionCompression, RegionFile, RuntimeRegistry, chunk_from_nbt_bytes, encode_chunk_packet_into,
+    RegionCompression, RegionFile, RuntimeRegistry, chunk_and_light_from_nbt_bytes,
+    encode_chunk_packet_into,
 };
 use std::path::Path;
 
@@ -52,46 +53,13 @@ pub(super) fn column_from_nbt_bytes(
     dimension: Dimension,
     registry: &RuntimeRegistry,
 ) -> anyhow::Result<(Chunk, LightData)> {
-    let chunk = chunk_from_nbt_bytes(
+    let (chunk, light) = chunk_and_light_from_nbt_bytes(
         bytes,
         dimension.min_y(),
         dimension.height() as u32,
+        dimension.light_sections(),
         registry,
     )?;
-    let sections = dimension.light_sections();
-    let min_section = dimension.min_y().div_euclid(16);
-    let mut light = LightData {
-        sky: vec![LightSection::Unknown; sections],
-        block: vec![LightSection::Unknown; sections],
-    };
-    if let Ok((_, binary::TagRef::Compound(root))) = binary::read_named_ref(bytes)
-        && let Some(secs @ binary::TagRef::List { elem_id: 10, .. }) = root.get("sections")
-        && let Some(iter) = secs.list_iter()
-    {
-        for item in iter {
-            let binary::TagRef::Compound(section) = item else {
-                continue;
-            };
-            let Some(binary::TagRef::Byte(y)) = section.get("Y") else {
-                continue;
-            };
-            let idx = i32::from(y) - min_section + 1;
-            if !(0..light.sky.len() as i32).contains(&idx) {
-                continue;
-            }
-            for (name, target) in [
-                ("SkyLight", &mut light.sky),
-                ("BlockLight", &mut light.block),
-            ] {
-                if let Some(binary::TagRef::ByteArray(light_bytes)) = section.get(name) {
-                    let arr: &[u8; 2048] = light_bytes
-                        .try_into()
-                        .map_err(|_| anyhow::anyhow!("invalid {name} length"))?;
-                    target[idx as usize] = LightSection::Data(Arc::new(*arr));
-                }
-            }
-        }
-    }
     Ok((chunk, light))
 }
 
@@ -575,6 +543,17 @@ impl AnvilChunkSource {
     /// The world directory this source reads and writes, when it is backed by disk.
     pub fn path(&self) -> Option<&std::path::Path> {
         self.path.as_deref()
+    }
+    /// Where a `.fworld` world keeps what the blob does not hold (entity sidecars, `level.dat`
+    /// time/weather/difficulty): `<stem>-data` next to the blob (`world.fworld` ->
+    /// `world-data/`), so it never collides with an Anvil `world/` tree. `None` for other
+    /// storage.
+    pub fn fworld_sidecar(&self) -> Option<PathBuf> {
+        let store = self.fworld.as_ref()?;
+        let stem = store.blob_path.file_stem()?.to_os_string();
+        let mut name = stem;
+        name.push("-data");
+        Some(store.blob_path.with_file_name(name))
     }
     /// The first free block above the generated surface, when vanilla generation is enabled.
     pub fn spawn_height(&self, x: i32, z: i32) -> Option<i32> {
@@ -3266,22 +3245,18 @@ fn serialize_column_nbt(
     dimension: Dimension,
     registry: &RuntimeRegistry,
 ) -> anyhow::Result<Vec<u8>> {
-    let mut tag = ferrite_world::chunk_to_nbt(chunk, registry)?;
-    if let Tag::Compound(root) = &mut tag {
-        root.insert("xPos".into(), Tag::Int(x));
-        root.insert("zPos".into(), Tag::Int(z));
-        if let Some(Tag::List(List::Compound(entities))) = root.get_mut("block_entities") {
-            for entity in entities {
-                for (key, chunk_coord) in [("x", x), ("z", z)] {
-                    if let Some(Tag::Int(value)) = entity.get_mut(key) {
-                        *value = chunk_coord * 16 + value.rem_euclid(16);
-                    }
-                }
-            }
-        }
-    }
-    apply_light(&mut tag, light, dimension)?;
-    Ok(binary::write_named("", &tag)?)
+    // Streams the chunk straight to NBT bytes (no `Tag` tree, no clone of the stale source
+    // light that the fresh light replaces); byte-identical to the tree path it replaced.
+    let mut bytes = Vec::new();
+    ferrite_world::chunk_to_nbt_bytes(
+        chunk,
+        registry,
+        (x, z),
+        light,
+        dimension.min_y().div_euclid(16) - 1,
+        &mut bytes,
+    )?;
+    Ok(bytes)
 }
 /// Encode the complete `level_chunk_with_light` body (packet id + payload) and its pre-compressed
 /// [`SharedFrame`] once so every recipient can share both the raw (`frame.raw`) and compressed wire bytes.
@@ -3511,57 +3486,6 @@ pub fn read_spawn(world: &Path) -> anyhow::Result<[i32; 3]> {
     };
     anyhow::ensure!(pos.len() == 3, "invalid spawn position");
     Ok([pos[0], pos[1], pos[2]])
-}
-
-fn apply_light(tag: &mut Tag, light: &LightData, dimension: Dimension) -> anyhow::Result<()> {
-    let Tag::Compound(root) = tag else {
-        anyhow::bail!("invalid chunk root")
-    };
-    let Some(Tag::List(List::Compound(sections))) = root.get_mut("sections") else {
-        anyhow::bail!("missing sections")
-    };
-    let mut y_to_idx = [usize::MAX; 256];
-    for (i, s) in sections.iter().enumerate() {
-        if let Some(Tag::Byte(y)) = s.get("Y") {
-            y_to_idx[*y as u8 as usize] = i;
-        }
-    }
-    let base_sec = dimension.min_y().div_euclid(16) - 1;
-    for (name, values) in [("SkyLight", &light.sky), ("BlockLight", &light.block)] {
-        for (idx, value) in values.iter().enumerate() {
-            let data = match value {
-                LightSection::Unknown => continue,
-                LightSection::Empty => vec![0i8; 2048],
-                LightSection::Data(bytes) => {
-                    let mut v = Vec::with_capacity(2048);
-                    // SAFETY: `[u8; 2048]` and `[i8; 2048]` have identical layout and validity.
-                    unsafe {
-                        std::ptr::copy_nonoverlapping(
-                            bytes.as_ptr().cast::<i8>(),
-                            v.as_mut_ptr(),
-                            2048,
-                        );
-                        v.set_len(2048);
-                    }
-                    v
-                }
-            };
-            let y = i8::try_from(idx as i32 + base_sec)?;
-            let slot = &mut y_to_idx[y as u8 as usize];
-            let section_index = if *slot != usize::MAX {
-                *slot
-            } else {
-                let mut section = ferrite_nbt::Compound::new();
-                section.insert("Y".into(), Tag::Byte(y));
-                sections.push(section);
-                let new_idx = sections.len() - 1;
-                *slot = new_idx;
-                new_idx
-            };
-            sections[section_index].insert(name.into(), Tag::ByteArray(data));
-        }
-    }
-    Ok(())
 }
 
 pub(super) fn flat_chunk(
@@ -4050,6 +3974,47 @@ mod tests {
         assert!(second.chunk_saved(0, 0));
         let _ = ready(&second, 0, 0, 0).await;
         assert_eq!(second.block(3, 70, 5), Some(STONE));
+    }
+
+    /// Regression: a `.fworld` source reported no world directory, so entities, world time,
+    /// weather and difficulty were never saved and a restart wiped every mob and item. The
+    /// sidecar folder sits next to the blob, and other storage has none.
+    #[tokio::test]
+    async fn fworld_source_names_a_sidecar_folder_next_to_the_blob() {
+        let dir = tempfile::tempdir().unwrap();
+        let registry = Arc::new(
+            RuntimeRegistry::load(
+                std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                    .join("../../vanilla/26.3/generated"),
+            )
+            .unwrap(),
+        );
+        let fworld = AnvilChunkSource::with_fworld(
+            dir.path().join("world.fworld"),
+            registry,
+            None,
+            Dimension::Overworld,
+            ferrite_world::BlobCompression::Lz4,
+            [0, 65, 0],
+        )
+        .unwrap();
+        let sidecar = fworld.fworld_sidecar().expect("fworld has a sidecar");
+        assert_eq!(sidecar, dir.path().join("world-data"));
+        // Entities and the clock round-trip through it.
+        let record = super::super::entity_save::load(&sidecar, (0, 0));
+        assert!(record.is_empty());
+        let clock = WorldClock {
+            game_time: 4242,
+            day_time: 100,
+            raining: false,
+            thundering: false,
+            rain_time: 0,
+            thunder_time: 0,
+            clear_weather_time: 0,
+        };
+        write_clock(&sidecar, &clock).unwrap();
+        assert_eq!(read_clock(&sidecar).unwrap().game_time, 4242);
+        assert!(AnvilChunkSource::new_memory().fworld_sidecar().is_none());
     }
 
     #[tokio::test]

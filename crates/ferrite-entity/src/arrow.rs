@@ -256,7 +256,7 @@ pub enum Kind {
 }
 
 impl Kind {
-    fn entity_name(self) -> &'static str {
+    pub fn entity_name(self) -> &'static str {
         match self {
             Self::Arrow => "arrow",
             Self::Snowball => "snowball",
@@ -672,6 +672,27 @@ pub struct BlockImpact {
     pub speed: f64,
 }
 
+/// A player hitting a flying fireball (`Fireball.hurtServer`): it flies along the player's look
+/// direction and the player becomes its owner. Only the ghast and blaze fireballs can be
+/// deflected; wither skulls and dragon fireballs are not pickable. Returns whether it applied.
+pub fn deflect(store: &mut EntityStore, key: EntityKey, look: Vec3, owner: Uuid) -> bool {
+    let Some(data) = store.data(key) else {
+        return false;
+    };
+    let (Some(mut state), Some(kind)) = (data.arrow, kind_of(data)) else {
+        return false;
+    };
+    if !matches!(kind, Kind::Fireball | Kind::SmallFireball) {
+        return false;
+    }
+    state.owner = Some(owner);
+    if let Some(data) = store.data_mut(key) {
+        data.arrow = Some(state);
+    }
+    store.set_vel(key, look);
+    true
+}
+
 fn is_mob_uuid(store: &EntityStore, uuid: Uuid) -> bool {
     store.keys().iter().any(|&key| {
         store
@@ -951,6 +972,30 @@ pub fn tick_arrows_with_parts_blocks_and_anger(
             } else {
                 mob::hurt(store, target, damage, None)
             };
+            if hurt.is_some_and(|h| !matches!(h, mob::Hurt::Immune)) {
+                // `DamageSource.getEntity` is the shooter and `getDirectEntity` the projectile;
+                // `entities/creeper` reads the shooter's type (`#minecraft:skeletons`).
+                let projectile = store.data(key).and_then(kind_of);
+                let attacker = arrow.owner.map(|owner| {
+                    mob::kind_of_uuid(store, owner).map_or("player", |kind| {
+                        let name = kind.name();
+                        name.strip_prefix("minecraft:").unwrap_or(name)
+                    })
+                });
+                mob::record_damage(
+                    store,
+                    target,
+                    mob::LastDamage {
+                        damage_type: if projectile == Some(Kind::Trident) {
+                            "minecraft:trident"
+                        } else {
+                            "minecraft:arrow"
+                        },
+                        attacker,
+                        direct: projectile.map(Kind::entity_name),
+                    },
+                );
+            }
             if store.data(key).and_then(kind_of) == Some(Kind::SpectralArrow) {
                 mob::add_effect(
                     store,
@@ -1347,6 +1392,39 @@ mod tests {
                 .get(crate::effect::Effect::Glowing)
                 .is_some()
         );
+    }
+
+    /// Vanilla `Arrow.onHitEntity` hurts with the `arrow` damage type, `getEntity` the shooter and
+    /// `getDirectEntity` the arrow; `entities/creeper` reads the shooter's type.
+    #[test]
+    fn a_mob_hit_by_a_skeleton_arrow_records_the_shooter_and_the_arrow() {
+        let world = TestWorld::flat(64);
+        let mut store = EntityStore::default();
+        let mut rng = Rng::new(2);
+        let creeper = store.insert(new_mob(
+            MobKind::Creeper,
+            Vec3::new(0.5, 64.0, 3.5),
+            &mut rng,
+        ));
+        let skeleton = store.insert(new_mob(
+            MobKind::Skeleton,
+            Vec3::new(0.5, 64.0, -9.0),
+            &mut rng,
+        ));
+        let owner = store.data(skeleton).unwrap().uuid;
+        spawn_arrow_from(
+            &mut store,
+            Vec3::new(0.5, 64.5, 0.5),
+            Vec3::new(0.0, 0.0, 1.5),
+            owner,
+        );
+        for _ in 0..6 {
+            tick_arrows(&mut store, &world, &[]);
+        }
+        let damage = mob::state(&store, creeper).unwrap().last_damage.unwrap();
+        assert_eq!(damage.damage_type, "minecraft:arrow");
+        assert_eq!(damage.attacker, Some("skeleton"));
+        assert_eq!(damage.direct, Some("arrow"));
     }
 
     #[test]

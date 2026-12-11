@@ -8,8 +8,6 @@
 //! Data in: compiled density trees, the chunk origin and the dimension's min y; data out: one
 //! `f32` per block and function.
 
-use std::collections::HashMap;
-
 use crate::density::{BinaryOp, DensityFunction, EvalCache, FunctionContext, MappedOp, NoiseMap};
 
 /// The three functions of one `ore_vein` rule.
@@ -31,7 +29,15 @@ const VOLUME_TOP: i32 = 64;
 /// The interpolation buffers of one chunk, keyed by the address of the `interpolated` node's input.
 #[derive(Default)]
 pub struct VeinGrids {
-    grids: HashMap<usize, Vec<f32>>,
+    /// A handful of entries (one per `interpolated` node of the vein trees): a linear scan beats
+    /// hashing the key for every block.
+    grids: Vec<(usize, Vec<f32>)>,
+}
+
+impl VeinGrids {
+    fn grid_index(&self, key: usize) -> Option<usize> {
+        self.grids.iter().position(|(k, _)| *k == key)
+    }
 }
 
 fn lerp(a: f32, p0: f32, p1: f32) -> f32 {
@@ -136,11 +142,17 @@ pub fn sample_block(
                 return input.compute_cached(FunctionContext::new(x, y, z), ctx.noises, ctx.cache)
                     as f32;
             }
-            let grid = grids.grids.entry(key).or_insert_with(|| {
-                build_grid(
-                    input, ctx.noises, ctx.cache, ctx.base_x, ctx.base_z, ctx.min_y,
-                )
-            });
+            let at = match grids.grid_index(key) {
+                Some(at) => at,
+                None => {
+                    let grid = build_grid(
+                        input, ctx.noises, ctx.cache, ctx.base_x, ctx.base_z, ctx.min_y,
+                    );
+                    grids.grids.push((key, grid));
+                    grids.grids.len() - 1
+                }
+            };
+            let grid = &grids.grids[at].1;
             grid[(y - ctx.min_y) as usize * 256
                 + (z - ctx.base_z) as usize * 16
                 + (x - ctx.base_x) as usize]
@@ -206,6 +218,200 @@ pub fn sample_block(
             }
         }
         leaf => leaf.compute_cached(FunctionContext::new(x, y, z), ctx.noises, ctx.cache) as f32,
+    }
+}
+
+/// `true` when the value of `df` depends on the block height only (no x/z noise anywhere).
+fn is_pure_y(df: &DensityFunction) -> bool {
+    match df {
+        DensityFunction::Constant(_) => true,
+        DensityFunction::Gradient { axis, .. } => *axis == crate::density::Axis::Y,
+        DensityFunction::Mapped { input, .. }
+        | DensityFunction::Clamp { input, .. }
+        | DensityFunction::Wrapper(input)
+        | DensityFunction::Cached { input, .. } => is_pure_y(input),
+        DensityFunction::Binary { arg1, arg2, .. } => is_pure_y(arg1) && is_pure_y(arg2),
+        _ => false,
+    }
+}
+
+/// The heights at which a vein tree can leave its fallback value. Ore vein densities start with a
+/// `range_choice` on `y`; outside that range the whole tree is the constant `fallback`, so the
+/// per-block tree walk is replaced by one table lookup. Heights are tested with the same `f32`
+/// comparison [`sample_block`] makes, so the lookup is exact.
+pub struct YGate {
+    min_y: i32,
+    pass: Vec<bool>,
+    fallback: f32,
+}
+
+impl YGate {
+    /// Builds the gate of `df` for the heights `min_y..=max_y`; `None` when the tree has no
+    /// `y`-only top level range choice.
+    pub fn build(
+        df: &DensityFunction,
+        ctx: &mut VeinContext<'_>,
+        min_y: i32,
+        max_y: i32,
+    ) -> Option<Self> {
+        let DensityFunction::RangeChoice {
+            input,
+            min_inclusive,
+            max_exclusive,
+            when_out_of_range,
+            ..
+        } = df
+        else {
+            return None;
+        };
+        let DensityFunction::Constant(fallback) = when_out_of_range.as_ref() else {
+            return None;
+        };
+        if !is_pure_y(input) {
+            return None;
+        }
+        let mut grids = VeinGrids::default();
+        let (x, z) = (ctx.base_x, ctx.base_z);
+        let pass = (min_y..=max_y)
+            .map(|y| {
+                let v = sample_block(&mut grids, ctx, input, x, y, z);
+                v >= *min_inclusive as f32 && v < *max_exclusive as f32
+            })
+            .collect();
+        Some(Self {
+            min_y,
+            pass,
+            fallback: *fallback as f32,
+        })
+    }
+
+    /// `Some(value)` when the tree evaluates to `value` at height `y` without any noise.
+    #[inline]
+    pub fn constant_at(&self, y: i32) -> Option<f32> {
+        let at = usize::try_from(y.wrapping_sub(self.min_y)).ok()?;
+        match self.pass.get(at) {
+            Some(false) => Some(self.fallback),
+            _ => None,
+        }
+    }
+
+    /// `true` when `y` is inside the table and the top level range choice picks its inner tree.
+    #[inline]
+    fn passes(&self, y: i32) -> bool {
+        usize::try_from(y.wrapping_sub(self.min_y))
+            .ok()
+            .and_then(|at| self.pass.get(at))
+            .copied()
+            .unwrap_or(false)
+    }
+}
+
+/// Peels the transparent wrappers [`sample_block`] looks through.
+fn peel(mut df: &DensityFunction) -> &DensityFunction {
+    while let DensityFunction::Wrapper(inner) | DensityFunction::Cached { input: inner, .. } = df {
+        df = inner;
+    }
+    df
+}
+
+/// The vanilla vein shape `range_choice(y) { range_choice(mask) { .. } else c }` with
+/// `mask = range_choice(toggle in [lo, hi)) { m } else ..`: whenever the interpolated `toggle`
+/// lies in `[lo, hi)` the mask is the constant `m`, which the outer range rejects, so the density
+/// is `value`. Checking the toggle replaces a walk over about ten tree nodes per block.
+pub struct ToggleReject<'a> {
+    node: &'a DensityFunction,
+    lo: f32,
+    hi: f32,
+    value: f32,
+}
+
+impl<'a> ToggleReject<'a> {
+    fn find(df: &'a DensityFunction) -> Option<Self> {
+        let DensityFunction::RangeChoice { when_in_range, .. } = df else {
+            return None;
+        };
+        let DensityFunction::RangeChoice {
+            input: mask,
+            min_inclusive: mask_min,
+            max_exclusive: mask_max,
+            when_out_of_range: rejected,
+            ..
+        } = when_in_range.as_ref()
+        else {
+            return None;
+        };
+        let DensityFunction::Constant(value) = rejected.as_ref() else {
+            return None;
+        };
+        let DensityFunction::RangeChoice {
+            input: toggle,
+            min_inclusive: lo,
+            max_exclusive: hi,
+            when_in_range: mask_inside,
+            ..
+        } = peel(mask)
+        else {
+            return None;
+        };
+        let DensityFunction::Constant(inside) = mask_inside.as_ref() else {
+            return None;
+        };
+        let inside = *inside as f32;
+        if inside >= *mask_min as f32 && inside < *mask_max as f32 {
+            return None;
+        }
+        let node = peel(toggle);
+        if !matches!(node, DensityFunction::Interpolated(_)) {
+            return None;
+        }
+        Some(Self {
+            node,
+            lo: *lo as f32,
+            hi: *hi as f32,
+            value: *value as f32,
+        })
+    }
+}
+
+/// Everything that lets a vein density skip its tree walk.
+pub struct VeinFast<'a> {
+    pub y: YGate,
+    toggle: Option<ToggleReject<'a>>,
+}
+
+impl<'a> VeinFast<'a> {
+    pub fn build(
+        df: &'a DensityFunction,
+        ctx: &mut VeinContext<'_>,
+        min_y: i32,
+        max_y: i32,
+    ) -> Option<Self> {
+        let y = YGate::build(df, ctx, min_y, max_y)?;
+        Some(Self {
+            y,
+            toggle: ToggleReject::find(df),
+        })
+    }
+
+    /// The density at `(x, y, z)` when it is decided without walking the tree.
+    #[inline]
+    pub fn quick(
+        &self,
+        grids: &mut VeinGrids,
+        ctx: &mut VeinContext<'_>,
+        x: i32,
+        y: i32,
+        z: i32,
+    ) -> Option<f32> {
+        if let Some(v) = self.y.constant_at(y) {
+            return Some(v);
+        }
+        let toggle = self.toggle.as_ref()?;
+        if !self.y.passes(y) {
+            return None;
+        }
+        let t = sample_block(grids, ctx, toggle.node, x, y, z);
+        (t >= toggle.lo && t < toggle.hi).then_some(toggle.value)
     }
 }
 
@@ -276,5 +482,210 @@ mod tests {
         for (x, y, z) in [(32, -64, -16), (47, 63, -1), (40, 0, -9)] {
             assert_eq!(sample_block(&mut grids, &mut ctx, &tree, x, y, z), 0.5);
         }
+    }
+
+    fn copper_like_tree() -> DensityFunction {
+        // range_choice(y in [0, 50)) -> range_choice(noise-free x/z-free inner) else -1
+        let y = || {
+            Box::new(DensityFunction::Gradient {
+                axis: crate::density::Axis::Y,
+                from_coordinate: -4064,
+                to_coordinate: 4062,
+                from_value: -4064.0,
+                to_value: 4062.0,
+            })
+        };
+        DensityFunction::RangeChoice {
+            input: y(),
+            min_inclusive: 0.0,
+            max_exclusive: 50.0,
+            when_in_range: Box::new(DensityFunction::Constant(0.7)),
+            when_out_of_range: Box::new(DensityFunction::Constant(-1.0)),
+        }
+    }
+
+    #[test]
+    fn y_gate_matches_the_full_tree_walk_at_every_height() {
+        let tree = copper_like_tree();
+        let noises = NoiseMap::new();
+        let mut cache = EvalCache::new(0);
+        let mut ctx = VeinContext {
+            noises: &noises,
+            cache: &mut cache,
+            base_x: 32,
+            base_z: -16,
+            min_y: -64,
+        };
+        let gate = YGate::build(&tree, &mut ctx, -64, 319).expect("y-only range choice");
+        let mut constant = 0;
+        for y in -80..340 {
+            let full = sample_block(&mut VeinGrids::default(), &mut ctx, &tree, 40, y, -9);
+            match gate.constant_at(y) {
+                Some(v) => {
+                    constant += 1;
+                    assert_eq!(v, full, "gated value at y={y}");
+                }
+                None => assert!((0..50).contains(&y) || !(-64..320).contains(&y), "y={y}"),
+            }
+        }
+        assert_eq!(constant, 384 - 50);
+    }
+
+    #[test]
+    fn y_gate_refuses_trees_that_read_horizontal_noise() {
+        let noises = NoiseMap::new();
+        let mut cache = EvalCache::new(0);
+        let mut ctx = VeinContext {
+            noises: &noises,
+            cache: &mut cache,
+            base_x: 0,
+            base_z: 0,
+            min_y: -64,
+        };
+        let x_input = DensityFunction::RangeChoice {
+            input: Box::new(DensityFunction::Gradient {
+                axis: crate::density::Axis::X,
+                from_coordinate: 0,
+                to_coordinate: 10,
+                from_value: 0.0,
+                to_value: 10.0,
+            }),
+            min_inclusive: 0.0,
+            max_exclusive: 5.0,
+            when_in_range: Box::new(DensityFunction::Constant(1.0)),
+            when_out_of_range: Box::new(DensityFunction::Constant(-1.0)),
+        };
+        assert!(YGate::build(&x_input, &mut ctx, -64, 63).is_none());
+        assert!(YGate::build(&DensityFunction::Constant(1.0), &mut ctx, -64, 63).is_none());
+    }
+
+    #[test]
+    fn grids_are_built_once_per_interpolated_node() {
+        let a = DensityFunction::Interpolated(Box::new(DensityFunction::Constant(0.25)));
+        let b = DensityFunction::Interpolated(Box::new(DensityFunction::Constant(0.75)));
+        let noises = NoiseMap::new();
+        let mut cache = EvalCache::new(0);
+        let mut ctx = VeinContext {
+            noises: &noises,
+            cache: &mut cache,
+            base_x: 0,
+            base_z: 0,
+            min_y: -64,
+        };
+        let mut grids = VeinGrids::default();
+        for _ in 0..3 {
+            assert_eq!(sample_block(&mut grids, &mut ctx, &a, 1, 2, 3), 0.25);
+            assert_eq!(sample_block(&mut grids, &mut ctx, &b, 4, 5, 6), 0.75);
+        }
+        assert_eq!(grids.grids.len(), 2);
+    }
+
+    /// `range_choice(y) { range_choice(mask) { 0.7 } else -1 } else -1` with
+    /// `mask = range_choice(toggle in [-0.4, 0.4)) { -1 } else 0.5` and `toggle` an interpolated
+    /// gradient along x, the exact shape of the vanilla copper and iron densities.
+    fn vein_like_tree() -> DensityFunction {
+        let y = || {
+            Box::new(DensityFunction::Gradient {
+                axis: crate::density::Axis::Y,
+                from_coordinate: -4064,
+                to_coordinate: 4062,
+                from_value: -4064.0,
+                to_value: 4062.0,
+            })
+        };
+        let toggle = DensityFunction::Cached {
+            id: 0,
+            is_2d: false,
+            input: Box::new(DensityFunction::Interpolated(Box::new(
+                DensityFunction::Gradient {
+                    axis: crate::density::Axis::X,
+                    from_coordinate: 0,
+                    to_coordinate: 32,
+                    from_value: -1.0,
+                    to_value: 1.0,
+                },
+            ))),
+        };
+        let mask = DensityFunction::Cached {
+            id: 1,
+            is_2d: false,
+            input: Box::new(DensityFunction::RangeChoice {
+                input: Box::new(toggle),
+                min_inclusive: -0.4,
+                max_exclusive: 0.4,
+                when_in_range: Box::new(DensityFunction::Constant(-1.0)),
+                when_out_of_range: Box::new(DensityFunction::Constant(0.5)),
+            }),
+        };
+        DensityFunction::RangeChoice {
+            input: y(),
+            min_inclusive: 0.0,
+            max_exclusive: 50.0,
+            when_in_range: Box::new(DensityFunction::RangeChoice {
+                input: Box::new(mask),
+                min_inclusive: 0.0,
+                max_exclusive: 1_000_000.0,
+                when_in_range: Box::new(DensityFunction::Constant(0.7)),
+                when_out_of_range: Box::new(DensityFunction::Constant(-1.0)),
+            }),
+            when_out_of_range: Box::new(DensityFunction::Constant(-1.0)),
+        }
+    }
+
+    #[test]
+    fn quick_density_matches_the_full_tree_for_every_block() {
+        let tree = vein_like_tree();
+        let noises = NoiseMap::new();
+        let mut cache = EvalCache::new(2);
+        let mut ctx = VeinContext {
+            noises: &noises,
+            cache: &mut cache,
+            base_x: 0,
+            base_z: 0,
+            min_y: -64,
+        };
+        let fast = VeinFast::build(&tree, &mut ctx, -64, 319).expect("vein shape");
+        assert!(fast.toggle.is_some(), "the toggle shortcut applies");
+        let (mut grids_fast, mut grids_full) = (VeinGrids::default(), VeinGrids::default());
+        let (mut quick, mut walked) = (0, 0);
+        for y in -64..320 {
+            for z in 0..16 {
+                for x in 0..16 {
+                    let full = sample_block(&mut grids_full, &mut ctx, &tree, x, y, z);
+                    match fast.quick(&mut grids_fast, &mut ctx, x, y, z) {
+                        Some(v) => {
+                            quick += 1;
+                            assert_eq!(v, full, "({x}, {y}, {z})");
+                        }
+                        None => {
+                            walked += 1;
+                            // Only a positive density can need the full evaluation.
+                            assert!(
+                                (0..50).contains(&y) && full == 0.7,
+                                "({x}, {y}, {z}) {full}"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+        assert!(quick > walked, "most blocks are decided by the shortcuts");
+        assert!(
+            walked > 0,
+            "veins with a toggle outside the band still evaluate"
+        );
+    }
+
+    #[test]
+    fn the_toggle_shortcut_needs_the_vanilla_shape() {
+        // An inner mask value the outer range accepts would make `value` wrong: no shortcut.
+        let mut tree = vein_like_tree();
+        if let DensityFunction::RangeChoice { when_in_range, .. } = &mut tree
+            && let DensityFunction::RangeChoice { min_inclusive, .. } = when_in_range.as_mut()
+        {
+            *min_inclusive = -2.0;
+        }
+        assert!(ToggleReject::find(&tree).is_none());
+        assert!(ToggleReject::find(&DensityFunction::Constant(1.0)).is_none());
     }
 }

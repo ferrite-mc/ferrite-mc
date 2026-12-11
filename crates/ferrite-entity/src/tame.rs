@@ -147,43 +147,20 @@ impl Used {
     }
 }
 
-/// Meat, which tamed wolves eat (`#minecraft:wolf_food`).
+/// What tamed wolves eat and breed with (`#minecraft:wolf_food`: `#meat`, the raw and cooked
+/// fish, pufferfish, tropical fish and rabbit stew in 26.3).
 pub fn is_wolf_food(item: &str) -> bool {
-    matches!(
-        item.strip_prefix("minecraft:").unwrap_or(item),
-        "beef"
-            | "cooked_beef"
-            | "porkchop"
-            | "cooked_porkchop"
-            | "chicken"
-            | "cooked_chicken"
-            | "mutton"
-            | "cooked_mutton"
-            | "rabbit"
-            | "cooked_rabbit"
-            | "rotten_flesh"
-    )
+    ferrite_data::tags::contains("item", "wolf_food", item)
 }
 
 /// Raw fish, which tames cats and which tamed cats breed with (`#minecraft:cat_food`).
 pub fn is_cat_food(item: &str) -> bool {
-    matches!(
-        item.strip_prefix("minecraft:").unwrap_or(item),
-        "cod" | "salmon"
-    )
+    ferrite_data::tags::contains("item", "cat_food", item)
 }
 
 /// Seeds, which tame parrots (`#minecraft:parrot_food`).
 pub fn is_parrot_food(item: &str) -> bool {
-    matches!(
-        item.strip_prefix("minecraft:").unwrap_or(item),
-        "wheat_seeds"
-            | "melon_seeds"
-            | "pumpkin_seeds"
-            | "beetroot_seeds"
-            | "torchflower_seeds"
-            | "pitcher_pod"
-    )
+    ferrite_data::tags::contains("item", "parrot_food", item)
 }
 
 /// Vanilla `Wolf.mobInteract` / `Cat.mobInteract` / `Parrot.mobInteract`, taming and sitting only.
@@ -344,6 +321,30 @@ pub fn defend_target(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_taming_foods_are_exactly_the_26_3_item_tags() {
+        // Regression: `is_wolf_food` listed only the meats, so a wolf refused the fish and
+        // rabbit stew that `#minecraft:wolf_food` allows.
+        let items = ferrite_data::registries::entries("minecraft:item").expect("item registry");
+        for (tag, food) in [
+            ("wolf_food", super::is_wolf_food as fn(&str) -> bool),
+            ("cat_food", super::is_cat_food),
+            ("parrot_food", super::is_parrot_food),
+        ] {
+            let members = ferrite_data::tags::get("item", tag).expect("tag").len();
+            let mut seen = 0;
+            for item in items.iter().copied() {
+                let expected = ferrite_data::tags::contains("item", tag, item);
+                assert_eq!(food(item), expected, "{tag}: {item}");
+                seen += usize::from(expected);
+            }
+            assert_eq!(seen, members, "{tag}");
+        }
+        assert!(super::is_wolf_food("minecraft:cooked_salmon"));
+        assert!(super::is_wolf_food("rabbit_stew"));
+        assert!(!super::is_wolf_food("minecraft:bone"));
+    }
+
     use super::*;
 
     fn wolf(store: &mut EntityStore, rng: &mut Rng) -> EntityKey {

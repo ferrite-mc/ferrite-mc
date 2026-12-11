@@ -51,6 +51,8 @@ pub trait LightBlockView {
         base_y: i32,
         out: &mut [LightProperties; 4096],
     ) {
+        // Implementations must write every entry: `out` is the engine's own table slot and may
+        // still hold the section's previous contents.
         let bx = chunk_x * 16;
         let bz = chunk_z * 16;
         for ly in 0..16usize {
@@ -160,6 +162,31 @@ impl NibbleArray {
         }
     }
 }
+/// Whether any entry of a section's properties emits light, and whether any differs from
+/// [`LightProperties::AIR`]. `AIR` is all-zero bytes, so "any non-air" is one OR over the section's
+/// 57,344 bytes (a vectorized word reduction) and the emission scan only runs for sections that
+/// are not pure air.
+fn scan_properties(buf: &[LightProperties; 4096]) -> (bool, bool) {
+    const _: () = assert!(std::mem::size_of::<LightProperties>() == 14);
+    // SAFETY: `LightProperties` is `repr(C)` with no padding (`u8, u8, [u16; 6]` = 14 bytes), so
+    // its bytes are all initialized and `[LightProperties; 4096]` is exactly 4096 * 14 bytes.
+    let bytes = unsafe {
+        std::slice::from_raw_parts(
+            buf.as_ptr().cast::<u8>(),
+            4096 * std::mem::size_of::<LightProperties>(),
+        )
+    };
+    let (words, rest) = bytes.as_chunks::<8>();
+    debug_assert!(rest.is_empty());
+    let any = words
+        .iter()
+        .fold(0u64, |acc, w| acc | u64::from_ne_bytes(*w));
+    if any == 0 {
+        return (false, false);
+    }
+    (buf.iter().any(|p| p.emission != 0), true)
+}
+
 struct Section {
     sky: NibbleArray,
     block: NibbleArray,
@@ -190,8 +217,16 @@ pub struct LightEngine {
     pending: HashSet<(i32, i32)>,
     queue: VecDeque<u64>,
     removal: VecDeque<(u64, u8)>,
-    section_buf: Box<[LightProperties; 4096]>,
+    /// Plain working copies of the light sections written by the running operation, so a write is
+    /// one byte update instead of an `Arc::make_mut` refcount check. `slots[kind][section]` is the
+    /// offset of the section's 2048 bytes in `work`, or `NO_SLOT`; `finish_work` folds the slots
+    /// back into `sections` (compacting uniform ones) and clears them.
+    work: Vec<u8>,
+    work_used: usize,
+    slots: [Vec<u32>; 2],
+    touched: Vec<(u32, u8)>,
 }
+const NO_SLOT: u32 = u32::MAX;
 impl LightEngine {
     /// `min_section..=max_section` is the buildable range; the engine also
     /// stores an extra light section above and below it.
@@ -242,8 +277,58 @@ impl LightEngine {
             // [PATCH NOTE] Pre-size BFS queues to avoid reallocation spikes on initial chunk relight.
             queue: VecDeque::with_capacity(4096),
             removal: VecDeque::with_capacity(1024),
-            section_buf: Box::new([LightProperties::AIR; 4096]),
+            work: Vec::new(),
+            work_used: 0,
+            slots: [Vec::new(), Vec::new()],
+            touched: Vec::new(),
         }
+        .with_slot_tables()
+    }
+    fn with_slot_tables(mut self) -> Self {
+        let count = self.sections.len();
+        self.slots = [vec![NO_SLOT; count], vec![NO_SLOT; count]];
+        self
+    }
+    /// Drops every working copy without folding it back (the sections are about to be reassigned).
+    fn discard_work(&mut self) {
+        for &(section, kind) in &self.touched {
+            self.slots[usize::from(kind)][section as usize] = NO_SLOT;
+        }
+        self.touched.clear();
+        self.work_used = 0;
+    }
+    /// Folds every working copy back into its section, compacting uniform ones, and clears the
+    /// slots. Replaces the full-array `compact` scan: only written sections can become uniform.
+    fn finish_work(&mut self) {
+        for &(section, kind) in &self.touched {
+            let section = section as usize;
+            let slot = self.slots[usize::from(kind)][section] as usize;
+            self.slots[usize::from(kind)][section] = NO_SLOT;
+            let bytes: &[u8; 2048] = (&self.work[slot..slot + 2048]).try_into().unwrap();
+            let target = if kind == 0 {
+                &mut self.sections[section].sky
+            } else {
+                &mut self.sections[section].block
+            };
+            let first = bytes[0];
+            if (first == 0 || first == 255) && is_uniform_2048(bytes, first) {
+                *target = if first == 0 {
+                    NibbleArray::Zero
+                } else {
+                    NibbleArray::Full
+                };
+                continue;
+            }
+            if let NibbleArray::Data(arc) = target
+                && let Some(unique) = Arc::get_mut(arc)
+            {
+                unique.copy_from_slice(bytes);
+            } else {
+                *target = NibbleArray::Data(Arc::new(*bytes));
+            }
+        }
+        self.touched.clear();
+        self.work_used = 0;
     }
     /// Moves the engine to another centre chunk, discarding all block, light,
     /// queue and pending-edge state. The engine must be relit (or given a
@@ -258,6 +343,7 @@ impl LightEngine {
             .checked_sub(1)
             .and_then(|z| z.checked_mul(16))
             .expect("chunk z out of range");
+        self.discard_work();
         for section in &mut self.sections {
             section.sky = NibbleArray::Null;
             section.block = NibbleArray::Null;
@@ -287,8 +373,14 @@ impl LightEngine {
             Some((x as usize, y as usize, z as usize))
         }
     }
+    /// Section-major block index: 4096 contiguous entries per 16x16x16 section, sections ordered
+    /// `(y / 16) * 9 + (z / 16) * 3 + x / 16` like the light sections.
+    #[inline(always)]
     fn index(x: usize, y: usize, z: usize) -> usize {
-        y * PLANE + z * WIDTH + x
+        (((y >> 4) * 9 + (z >> 4) * 3 + (x >> 4)) << 12)
+            | ((y & 15) << 8)
+            | ((z & 15) << 4)
+            | (x & 15)
     }
     #[inline]
     fn pack(x: usize, y: usize, z: usize, mask: u8) -> u64 {
@@ -304,26 +396,74 @@ impl LightEngine {
         let mask = ((item >> 28) & 63) as u8;
         (x, y, z, mask)
     }
-    #[inline]
+    #[inline(always)]
     fn level_at(&self, kind: LightKind, x: usize, y: usize, z: usize) -> u8 {
         let section = (y / 16 + 1) * 9 + (z / 16) * 3 + x / 16;
         let offset = (y % 16) * 256 + (z % 16) * 16 + x % 16;
-        match kind {
-            LightKind::Sky => &self.sections[section].sky,
-            LightKind::Block => &self.sections[section].block,
-        }
-        .get(offset)
-        .unwrap_or(0)
+        self.level_in(kind as usize, section, offset)
     }
-    #[inline]
+    #[inline(always)]
     fn set_at(&mut self, kind: LightKind, x: usize, y: usize, z: usize, value: u8) {
         let section = (y / 16 + 1) * 9 + (z / 16) * 3 + x / 16;
         let offset = (y % 16) * 256 + (z % 16) * 16 + x % 16;
-        match kind {
-            LightKind::Sky => &mut self.sections[section].sky,
-            LightKind::Block => &mut self.sections[section].block,
+        self.set_in(kind as usize, section, offset, value);
+    }
+    /// Light at `offset` of light section `section` (`kind` 0 = sky, 1 = block).
+    #[inline(always)]
+    fn level_in(&self, k: usize, section: usize, offset: usize) -> u8 {
+        let slot = self.slots[k][section];
+        if slot != NO_SLOT {
+            return (self.work[slot as usize + offset / 2] >> ((offset & 1) * 4)) & 15;
         }
-        .set(offset, value);
+        let array = if k == 0 {
+            &self.sections[section].sky
+        } else {
+            &self.sections[section].block
+        };
+        array.get(offset).unwrap_or(0)
+    }
+    #[inline(always)]
+    fn set_in(&mut self, k: usize, section: usize, offset: usize, value: u8) {
+        let mut slot = self.slots[k][section];
+        if slot == NO_SLOT {
+            let source = if k == 0 {
+                &self.sections[section].sky
+            } else {
+                &self.sections[section].block
+            };
+            let old = source.get(offset).expect("cannot write unloaded section");
+            if old == value {
+                return;
+            }
+            slot = self.open_slot(k, section);
+        }
+        let byte = &mut self.work[slot as usize + offset / 2];
+        let shift = (offset & 1) * 4;
+        *byte = (*byte & !(15 << shift)) | (value << shift);
+    }
+    #[cold]
+    #[inline(never)]
+    fn open_slot(&mut self, k: usize, section: usize) -> u32 {
+        let slot = self.work_used;
+        if self.work.len() < slot + 2048 {
+            self.work.resize(slot + 2048, 0);
+        }
+        let source = if k == 0 {
+            &self.sections[section].sky
+        } else {
+            &self.sections[section].block
+        };
+        let dst = &mut self.work[slot..slot + 2048];
+        match source {
+            NibbleArray::Null => unreachable!("cannot write unloaded section"),
+            NibbleArray::Zero => dst.fill(0),
+            NibbleArray::Full => dst.fill(255),
+            NibbleArray::Data(data) => dst.copy_from_slice(&data[..]),
+        }
+        self.work_used += 2048;
+        self.slots[k][section] = slot as u32;
+        self.touched.push((section as u32, k as u8));
+        slot as u32
     }
     pub fn get(&self, kind: LightKind, x: i32, y: i32, z: i32) -> Option<u8> {
         let x = i64::from(x) - i64::from(self.origin_x);
@@ -380,6 +520,7 @@ impl LightEngine {
         std::mem::take(&mut self.pending)
     }
     fn reset(&mut self, world: &impl LightBlockView) {
+        self.discard_work();
         self.pending.clear();
         self.queue.clear();
         self.removal.clear();
@@ -388,13 +529,10 @@ impl LightEngine {
         let num_sections = self.height / 16;
         let base_cx = self.origin_x / 16;
         let base_cz = self.origin_z / 16;
-        let buf = &mut *self.section_buf;
         for cz_i in 0..3 {
             let cz = base_cz + cz_i as i32;
-            let z_off = cz_i * 16;
             for cx_i in 0..3 {
                 let cx = base_cx + cx_i as i32;
-                let x_off = cx_i * 16;
                 let chunk_slot = cz_i * 3 + cx_i;
                 let loaded = world.is_chunk_loaded(cx, cz);
                 self.loaded[chunk_slot] = loaded;
@@ -418,26 +556,16 @@ impl LightEngine {
                     let sec_base_y = sy * 16;
                     if !loaded {
                         if self.section_state[sec_idx] != SECTION_OPAQUE {
-                            for ly in 0..16 {
-                                let y_off = (sec_base_y + ly) * PLANE + z_off * WIDTH + x_off;
-                                for lz in 0..16 {
-                                    self.blocks[y_off + lz * WIDTH..y_off + lz * WIDTH + 16]
-                                        .fill(LightProperties::OPAQUE);
-                                }
-                            }
+                            self.blocks[sec_idx * 4096..(sec_idx + 1) * 4096]
+                                .fill(LightProperties::OPAQUE);
                             self.section_state[sec_idx] = SECTION_OPAQUE;
                         }
                         continue;
                     }
                     if world.section_is_empty(cx, cz, sy) {
                         if self.section_state[sec_idx] != SECTION_AIR {
-                            for ly in 0..16 {
-                                let y_off = (sec_base_y + ly) * PLANE + z_off * WIDTH + x_off;
-                                for lz in 0..16 {
-                                    self.blocks[y_off + lz * WIDTH..y_off + lz * WIDTH + 16]
-                                        .fill(LightProperties::AIR);
-                                }
-                            }
+                            self.blocks[sec_idx * 4096..(sec_idx + 1) * 4096]
+                                .fill(LightProperties::AIR);
                             self.section_state[sec_idx] = SECTION_AIR;
                         }
                         continue;
@@ -446,37 +574,20 @@ impl LightEngine {
                         self.highest_non_air_sy =
                             Some(self.highest_non_air_sy.map_or(sy, |prev| prev.max(sy)));
                         if self.section_state[sec_idx] != SECTION_OPAQUE {
-                            for ly in 0..16 {
-                                let y_off = (sec_base_y + ly) * PLANE + z_off * WIDTH + x_off;
-                                for lz in 0..16 {
-                                    self.blocks[y_off + lz * WIDTH..y_off + lz * WIDTH + 16]
-                                        .fill(LightProperties::OPAQUE);
-                                }
-                            }
+                            self.blocks[sec_idx * 4096..(sec_idx + 1) * 4096]
+                                .fill(LightProperties::OPAQUE);
                             self.section_state[sec_idx] = SECTION_OPAQUE;
                         }
                         continue;
                     }
                     self.section_state[sec_idx] = SECTION_MIXED;
+                    // The table is section-major, so the view fills the section in place.
+                    let buf: &mut [LightProperties; 4096] = (&mut self.blocks
+                        [sec_idx * 4096..(sec_idx + 1) * 4096])
+                        .try_into()
+                        .unwrap();
                     world.fill_section_properties(cx, cz, sy, self.min_y + sec_base_y as i32, buf);
-                    let mut has_emission = false;
-                    let mut has_non_air = false;
-                    for ly in 0..16 {
-                        let y_off = (sec_base_y + ly) * PLANE + z_off * WIDTH + x_off;
-                        for lz in 0..16 {
-                            let src = &buf[ly * 256 + lz * 16..ly * 256 + lz * 16 + 16];
-                            let dst = &mut self.blocks[y_off + lz * WIDTH..y_off + lz * WIDTH + 16];
-                            dst.copy_from_slice(src);
-                            for p in src {
-                                if p.emission > 0 {
-                                    has_emission = true;
-                                }
-                                if *p != LightProperties::AIR {
-                                    has_non_air = true;
-                                }
-                            }
-                        }
-                    }
+                    let (has_emission, has_non_air) = scan_properties(buf);
                     self.section_has_emission[sec_idx] = has_emission;
                     if has_non_air {
                         self.highest_non_air_sy =
@@ -502,7 +613,7 @@ impl LightEngine {
                     let sec_base_y = sy * 16;
                     for ly in 0..16 {
                         for lz in 0..16 {
-                            let row = (sec_base_y + ly) * PLANE + (z_off + lz) * WIDTH + x_off;
+                            let row = (sy * 9 + chunk_slot) * 4096 + ly * 256 + lz * 16;
                             for lx in 0..16 {
                                 let i = row + lx;
                                 let emission = self.blocks[i].emission.min(15);
@@ -531,7 +642,7 @@ impl LightEngine {
         if self.sky_enabled {
             self.relight_sky();
         }
-        self.compact();
+        self.finish_work();
     }
     fn relight_sky(&mut self) {
         self.queue.clear();
@@ -708,6 +819,9 @@ impl LightEngine {
             return;
         }
         let total = self.height * PLANE;
+        let air_top = self
+            .highest_non_air_sy
+            .map_or(0, |sy| ((sy + 1) * 16).min(self.height));
         if self.sky_sources.len() != total {
             self.sky_sources.resize(total, 0);
         } else {
@@ -722,9 +836,14 @@ impl LightEngine {
                 let x_off = cx_i * 16;
                 for z in z_off..z_off + 16 {
                     for x in x_off..x_off + 16 {
+                        // Everything from `air_top` up is air in every loaded chunk (`reset`
+                        // records the highest non-air section), so the source there is plain 15.
+                        for y in air_top..self.height {
+                            self.sky_sources[Self::index(x, y, z)] = 15;
+                        }
                         let mut value = 15u8;
                         let mut above = LightProperties::AIR;
-                        for y in (0..self.height).rev() {
+                        for y in (0..air_top).rev() {
                             let i = Self::index(x, y, z);
                             let p = self.blocks[i];
                             if properties::occludes(above.faces[2], p.faces[3], 2) {
@@ -748,6 +867,8 @@ impl LightEngine {
         self.sky_sources_dirty = false;
     }
     fn propagate(&mut self, kind: LightKind) {
+        // Index deltas to the neighbour in each `DIRECTIONS` order: -x, +x, -y, +y, -z, +z.
+        const DELTA: [isize; 6] = [-1, 1, -256, 256, -16, 16];
         while let Some(item) = self.queue.pop_front() {
             let (x, y, z, mask) = Self::unpack_item(item);
             let level = self.level_at(kind, x, y, z);
@@ -756,6 +877,30 @@ impl LightEngine {
             }
             let i = Self::index(x, y, z);
             let from = self.blocks[i];
+            // A cell with every neighbour in its own section needs no bounds, loaded-chunk or
+            // pending-edge handling.
+            let interior = (x & 15).wrapping_sub(1) < 14
+                && (y & 15).wrapping_sub(1) < 14
+                && (z & 15).wrapping_sub(1) < 14;
+            if interior {
+                let section = (i >> 12) + 9;
+                for (direction, &delta) in DELTA.iter().enumerate() {
+                    if mask & (1 << direction) == 0 {
+                        continue;
+                    }
+                    let n = i.wrapping_add_signed(delta);
+                    let (ux, uy, uz) = match direction {
+                        0 => (x - 1, y, z),
+                        1 => (x + 1, y, z),
+                        2 => (x, y - 1, z),
+                        3 => (x, y + 1, z),
+                        4 => (x, y, z - 1),
+                        _ => (x, y, z + 1),
+                    };
+                    self.relax(kind, level, &from, direction, (ux, uy, uz), n, section);
+                }
+                continue;
+            }
             for (direction, &(dx, dy, dz)) in DIRECTIONS.iter().enumerate() {
                 if mask & (1 << direction) == 0 {
                     continue;
@@ -785,27 +930,59 @@ impl LightEngine {
                     continue;
                 }
                 let n = Self::index(ux, uy, uz);
-                let target = self.blocks[n];
-                let value = level.saturating_sub(target.opacity.max(1));
-                if value <= self.level_at(kind, ux, uy, uz) {
-                    continue;
-                }
-                if properties::occludes(
-                    if from.emission > 0 {
-                        0
-                    } else {
-                        from.faces[direction]
-                    },
-                    target.faces[OPPOSITE[direction]],
+                self.relax(
+                    kind,
+                    level,
+                    &from,
                     direction,
-                ) {
-                    continue;
-                }
-                self.set_at(kind, ux, uy, uz, value);
-                self.queue
-                    .push_back(Self::pack(ux, uy, uz, 63u8 & !(1 << OPPOSITE[direction])));
+                    (ux, uy, uz),
+                    n,
+                    (n >> 12) + 9,
+                );
             }
         }
+    }
+    /// Spreads `level` from a cell with properties `from` into the in-range, loaded neighbour at
+    /// block index `n` (light section `section`) in `direction`.
+    #[allow(clippy::too_many_arguments)]
+    #[inline(always)]
+    fn relax(
+        &mut self,
+        kind: LightKind,
+        level: u8,
+        from: &LightProperties,
+        direction: usize,
+        (ux, uy, uz): (usize, usize, usize),
+        n: usize,
+        section: usize,
+    ) {
+        // `value <= level - 1` always (opacity is at least 1), so a neighbour already at
+        // `level - 1` or brighter can never improve; skip it before touching the blocks.
+        let k = kind as usize;
+        let offset = n & 4095;
+        let neighbour_level = self.level_in(k, section, offset);
+        if neighbour_level >= level - 1 {
+            return;
+        }
+        let target = &self.blocks[n];
+        let value = level.saturating_sub(target.opacity.max(1));
+        if value <= neighbour_level {
+            return;
+        }
+        if properties::occludes(
+            if from.emission > 0 {
+                0
+            } else {
+                from.faces[direction]
+            },
+            target.faces[OPPOSITE[direction]],
+            direction,
+        ) {
+            return;
+        }
+        self.set_in(k, section, offset, value);
+        self.queue
+            .push_back(Self::pack(ux, uy, uz, 63u8 & !(1 << OPPOSITE[direction])));
     }
     fn remove_and_relight(&mut self, kind: LightKind) {
         while let Some((item, old)) = self.removal.pop_front() {
@@ -911,6 +1088,12 @@ impl LightEngine {
                     });
                 }
                 let old_source = std::mem::replace(&mut self.sky_sources[i], value);
+                if value == 0 && old_source == 0 && i != index {
+                    // Direct sky is dark here and was dark before, so it is dark (and was) for
+                    // the whole column below: a zero source never regrows downwards, and the
+                    // table holds zeros under the first zero. Nothing below changes.
+                    break;
+                }
                 let old_level = self.level_at(LightKind::Sky, lx, py, lz);
                 if (old_source > value && old_level <= old_source) || i == index {
                     self.set_at(LightKind::Sky, lx, py, lz, 0);
@@ -924,7 +1107,7 @@ impl LightEngine {
             }
             self.remove_and_relight(LightKind::Sky);
         }
-        self.compact();
+        self.finish_work();
     }
     /// Recheck after section occupancy or neighbor availability changes.
     pub fn section_changed(&mut self, world: &impl LightBlockView) {
@@ -932,12 +1115,6 @@ impl LightEngine {
     }
     pub fn check_edges(&mut self, world: &impl LightBlockView) {
         self.relight(world);
-    }
-    fn compact(&mut self) {
-        for section in &mut self.sections {
-            section.sky.compact();
-            section.block.compact();
-        }
     }
 }
 
@@ -1023,5 +1200,71 @@ mod tests {
                 assert_eq!(LightEngine::unpack_item(packed), (x, y, z, mask));
             }
         }
+    }
+
+    #[test]
+    fn block_index_is_a_section_major_bijection() {
+        let engine = LightEngine::new(0, 0, 0, 1, false);
+        let mut seen = vec![false; engine.height * PLANE];
+        for y in 0..engine.height {
+            for z in 0..WIDTH {
+                for x in 0..WIDTH {
+                    let i = LightEngine::index(x, y, z);
+                    assert!(
+                        !std::mem::replace(&mut seen[i], true),
+                        "duplicate {x},{y},{z}"
+                    );
+                    // Same section numbering as the light sections (minus the guard section).
+                    assert_eq!(i >> 12, (y / 16) * 9 + (z / 16) * 3 + x / 16);
+                    assert_eq!(i & 4095, (y % 16) * 256 + (z % 16) * 16 + x % 16);
+                }
+            }
+        }
+        assert!(seen.iter().all(|&s| s));
+    }
+
+    struct TorchWorld {
+        torch: u16,
+        lit: bool,
+    }
+    impl LightBlockView for TorchWorld {
+        fn state(&self, x: i32, y: i32, z: i32) -> u16 {
+            if self.lit && (x, y, z) == (8, 70, 8) {
+                self.torch
+            } else {
+                0
+            }
+        }
+    }
+
+    /// Working buffers are an implementation detail: after every operation they are folded back
+    /// and released, uniform results are compacted, and a section array already handed out
+    /// (the pool clones `Arc`s into snapshots) is never mutated in place.
+    #[test]
+    fn working_buffers_fold_back_compact_and_keep_published_arrays_immutable() {
+        let torch = ferrite_data::blocks::default_state("torch").unwrap();
+        let mut world = TorchWorld { torch, lit: true };
+        let mut engine = LightEngine::new(0, 0, 0, 5, true);
+        engine.relight(&world);
+        assert!(engine.touched.is_empty() && engine.work_used == 0);
+        assert!(engine.slots.iter().flatten().all(|&s| s == NO_SLOT));
+        let published = engine.section(LightKind::Block, 0, 4, 0).unwrap().clone();
+        let NibbleArray::Data(published_bytes) = &published else {
+            panic!("a torch lights its section: {published:?}");
+        };
+        let before = **published_bytes;
+        world.lit = false;
+        engine.block_changed(&world, 8, 70, 8);
+        assert!(engine.touched.is_empty() && engine.work_used == 0);
+        assert_eq!(**published_bytes, before, "published array was mutated");
+        assert_eq!(
+            engine.section(LightKind::Block, 0, 4, 0),
+            Some(&NibbleArray::Zero),
+            "an all-dark section must compact back to Zero"
+        );
+        assert_eq!(engine.get(LightKind::Block, 8, 70, 8), Some(0));
+        // A no-op write opens no working buffer.
+        engine.set_at(LightKind::Block, 1, 1, 1, 0);
+        assert!(engine.touched.is_empty());
     }
 }

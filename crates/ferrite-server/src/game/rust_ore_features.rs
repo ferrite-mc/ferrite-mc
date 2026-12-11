@@ -2865,7 +2865,10 @@ impl Features {
         frozen: Option<&WorldgenHeights>,
         overlay: &mut FxMap<[i32; 3], u16>,
     ) -> Vec<([i32; 3], super::decorate::DecoratedBlockEntity)> {
-        let mut scratch = Scratch::default();
+        let mut scratch = Scratch {
+            tile: Some(Tile::new(chunk, min_y, depth)),
+            ..Scratch::default()
+        };
         // Pre-collect the union of biomes present in the 3×3 neighborhood so biome-restricted
         // entries that cannot match anywhere nearby are skipped in O(1) without RNG/heightmap work.
         let mut nearby_biomes: Option<HashSet<String>> = None;
@@ -2897,16 +2900,29 @@ impl Features {
         if active_entries.is_empty() {
             return Vec::new();
         }
+        // Earlier steps' cross-chunk writes live in `overlay`; `block_at` reads only the tile, so
+        // copy them in once per step.
+        if let Some(tile) = scratch.tile.as_ref() {
+            for (&pos, &state) in overlay.iter() {
+                tile.set(pos[0], pos[1], pos[2], state);
+            }
+        }
         if self.step == VEGETAL_DECORATION_STEP {
+            // Every origin starts from the same pre-step state: copies of the chunk's blocks and
+            // one shared overlay. The overlay is not cloned per origin (42k entries) any more —
+            // reads go through the dense tile, filled from the overlay once here, and each
+            // origin's cross-chunk writes go to `local` so no origin can observe another's work.
             let base_blocks = blocks.to_vec();
-            let base_overlay = overlay.clone();
             let mut merged_blocks = base_blocks.clone();
-            let mut merged_overlay = base_overlay.clone();
+            let mut merged_overlay: FxMap<[i32; 3], u16> = FxMap::default();
+            scratch.layering = true;
+            scratch.local = Some(FxMap::default());
             scratch.track_writes = true;
             for (ox, oz) in replay_order(chunk) {
-                let mut origin_blocks = base_blocks.clone();
-                let mut origin_overlay = base_overlay.clone();
                 scratch.writes.clear();
+                if let Some(local) = scratch.local.as_mut() {
+                    local.clear();
+                }
                 for &entry in &active_entries {
                     if entry.local_only && (ox, oz) != chunk {
                         continue;
@@ -2919,27 +2935,40 @@ impl Features {
                         origin: (ox, oz),
                         min_y,
                         depth,
-                        blocks: &mut origin_blocks,
+                        blocks: &mut *blocks,
                         host,
                         frozen,
                         scratch: &mut scratch,
                         climates: &self.climates,
-                        overlay: &mut origin_overlay,
+                        overlay,
                     };
                     world.run(entry, &mut random, 0, [ox * 16, min_y, oz * 16]);
                 }
                 for &idx in &scratch.writes {
-                    merged_blocks[idx] = origin_blocks[idx];
+                    merged_blocks[idx] = blocks[idx];
+                    blocks[idx] = base_blocks[idx];
                 }
-                for (pos, st) in origin_overlay {
-                    if base_overlay.get(&pos) != Some(&st) {
-                        merged_overlay.insert(pos, st);
+                if let Some(tile) = scratch.tile.as_ref() {
+                    // Final value of every layered cell, then put the cells back.
+                    for &(at, _, pos) in &scratch.undo {
+                        merged_overlay.insert(pos, tile.blocks[at].get());
+                    }
+                    for &(at, previous, _) in scratch.undo.iter().rev() {
+                        tile.blocks[at].set(previous);
+                    }
+                    scratch.undo.clear();
+                }
+                if let Some(local) = scratch.local.as_mut() {
+                    for (pos, state) in local.drain() {
+                        merged_overlay.insert(pos, state);
                     }
                 }
             }
             scratch.track_writes = false;
+            scratch.layering = false;
+            scratch.local = None;
             blocks.copy_from_slice(&merged_blocks);
-            *overlay = merged_overlay;
+            overlay.extend(merged_overlay);
         } else {
             scratch.track_writes = false;
             for (ox, oz) in replay_order(chunk) {
@@ -2981,6 +3010,56 @@ fn replay_order(chunk: (i32, i32)) -> impl Iterator<Item = (i32, i32)> {
         .flat_map(move |ox| (chunk.1 - 1..=chunk.1 + 1).map(move |oz| (ox, oz)))
 }
 
+/// "Not cached" marker for [`Tile`]; `u16::MAX` is not a block state (see `blocks::state`).
+const TILE_EMPTY: u16 = u16::MAX;
+
+/// Dense 3×3-chunk cache of the blocks a feature step reads and writes.
+///
+/// Features read the neighbours' terrain for every candidate block of every vein, and the
+/// cross-chunk writes they make there must be visible to later reads. Keeping that state in the
+/// `FxMap` overlay meant one hash probe (plus a rehash every few thousand writes) per block; a
+/// dense tile turns those into one array load and keeps the whole working set in one allocation.
+/// Cells are filled lazily from the host on the first read, so the tile starts empty and costs
+/// nothing for chunks whose features stay inside their own chunk.
+struct Tile {
+    x0: i32,
+    z0: i32,
+    min_y: i32,
+    depth: i32,
+    blocks: Vec<std::cell::Cell<u16>>,
+}
+
+impl Tile {
+    fn new(chunk: (i32, i32), min_y: i32, depth: i32) -> Self {
+        Self {
+            x0: (chunk.0 - 1) * 16,
+            z0: (chunk.1 - 1) * 16,
+            min_y,
+            depth,
+            blocks: vec![const { std::cell::Cell::new(TILE_EMPTY) }; 48 * 48 * depth as usize],
+        }
+    }
+
+    #[inline]
+    fn index(&self, x: i32, y: i32, z: i32) -> Option<usize> {
+        let lx = x - self.x0;
+        let lz = z - self.z0;
+        let ly = y - self.min_y;
+        if (0..48).contains(&lx) && (0..48).contains(&lz) && (0..self.depth).contains(&ly) {
+            Some((ly as usize * 48 + lz as usize) * 48 + lx as usize)
+        } else {
+            None
+        }
+    }
+
+    #[inline]
+    fn set(&self, x: i32, y: i32, z: i32, state: u16) {
+        if let Some(index) = self.index(x, y, z) {
+            self.blocks[index].set(state);
+        }
+    }
+}
+
 #[derive(Default)]
 struct Scratch {
     tested: Vec<u64>,
@@ -2994,6 +3073,19 @@ struct Scratch {
     geode_noise: Option<Arc<ferrite_worldgen::noise::NormalNoise>>,
     /// Block entities emitted by features placed inside this chunk (e.g. dungeon spawners/chests).
     block_entities: Vec<([i32; 3], super::decorate::DecoratedBlockEntity)>,
+    /// Dense cache of the 3×3 chunks around the target, shared by every origin replay of the
+    /// step (see [`Tile`]).
+    tile: Option<Tile>,
+    /// While the vegetation step runs, each origin's cross-chunk writes land here instead of the
+    /// shared overlay, so one origin cannot see another's placement (the per-origin overlay
+    /// clones this replaces). Cleared between origins.
+    local: Option<FxMap<[i32; 3], u16>>,
+    /// Tile cells written by the running origin while `layering`: `(cell, previous, position)`,
+    /// in write order. Undone at the end of the origin so the next one starts from the step's
+    /// state without a second dense array or a per-read hash probe.
+    undo: Vec<(usize, u16, [i32; 3])>,
+    /// `true` while writes go to `local` / the tile's undo layer.
+    layering: bool,
 }
 
 struct World<'a> {
@@ -3537,17 +3629,37 @@ impl World<'_> {
         }
     }
 
-    /// The block at a position: the chunk being written, else the cross-step neighbor overlay,
-    /// else its neighbours' raw terrain.
+    /// The block at a position: the chunk being written, else this origin's layered writes, else
+    /// the dense tile, else the cross-step neighbour overlay, else its neighbours' raw terrain.
     fn block_at(&self, x: i32, y: i32, z: i32) -> Option<u16> {
-        match self.index(x, y, z) {
-            Some(i) => Some(self.blocks[i]),
-            None => self
-                .overlay
-                .get(&[x, y, z])
-                .copied()
-                .or_else(|| self.host.block(x, y, z)),
+        if let Some(i) = self.index(x, y, z) {
+            return Some(self.blocks[i]);
         }
+        if let Some(tile) = self.scratch.tile.as_ref()
+            && let Some(at) = tile.index(x, y, z)
+        {
+            // The tile already holds the overlay (copied in at the start of the step), every
+            // write since, and this origin's layered writes, so an empty cell can only be raw
+            // neighbour terrain: no hash probe on this path.
+            let value = tile.blocks[at].get();
+            if value != TILE_EMPTY {
+                return Some(value);
+            }
+            let state = self.host.block(x, y, z);
+            if let Some(state) = state {
+                tile.blocks[at].set(state);
+            }
+            return state;
+        }
+        if let Some(local) = &self.scratch.local
+            && let Some(state) = local.get(&[x, y, z])
+        {
+            return Some(*state);
+        }
+        if let Some(state) = self.overlay.get(&[x, y, z]).copied() {
+            return Some(state);
+        }
+        self.host.block(x, y, z)
     }
 
     /// Writes a block into this chunk if inside bounds, or records it into the cross-step
@@ -3561,7 +3673,32 @@ impl World<'_> {
                 }
             }
         } else if y >= self.min_y && y < self.min_y + self.depth {
-            self.overlay.insert([x, y, z], state);
+            if self.scratch.layering {
+                let scratch = &mut *self.scratch;
+                match scratch
+                    .tile
+                    .as_ref()
+                    .and_then(|t| t.index(x, y, z).map(|i| (t, i)))
+                {
+                    Some((tile, at)) => {
+                        // Layer the write in the tile itself; `undo` restores the cell when the
+                        // origin ends (see `apply_with_overlay`).
+                        scratch.undo.push((at, tile.blocks[at].get(), [x, y, z]));
+                        tile.blocks[at].set(state);
+                    }
+                    None => {
+                        scratch
+                            .local
+                            .get_or_insert_with(FxMap::default)
+                            .insert([x, y, z], state);
+                    }
+                }
+            } else {
+                self.overlay.insert([x, y, z], state);
+                if let Some(tile) = self.scratch.tile.as_ref() {
+                    tile.set(x, y, z, state);
+                }
+            }
         }
     }
 

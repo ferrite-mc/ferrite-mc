@@ -45,6 +45,7 @@ fn main() {
             pos: *pos,
             view_distance: 10,
             chunks: &loaded,
+            chunks_epoch: 0,
         })
         .collect();
 
