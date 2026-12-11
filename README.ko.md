@@ -12,12 +12,13 @@
 </p>
 
 <p>
+  <a href="#핵심-결과">핵심 결과</a> ·
+  <a href="#빠른-시작-및-배포">빠른 시작</a> ·
   <a href="#핵심-특징">핵심 특징</a> ·
   <a href="#성능">성능</a> ·
   <a href="#윈도우-앱">윈도우 앱</a> ·
   <a href="#아키텍처">아키텍처</a> ·
   <a href="#바닐라-패리티">바닐라 패리티</a> ·
-  <a href="#빠른-시작-및-배포">빠른 시작</a> ·
   <a href="#워크스페이스-28개-크레이트">크레이트</a> ·
   <a href="docs/README.md">문서</a> ·
   <a href="README.md">English</a>
@@ -27,17 +28,94 @@
 
 > [!NOTE]
 > **Ferrite**는 순수 Rust로 처음부터 작성한 비공식 **Minecraft Java 26.3 (프로토콜 777)** 서버입니다.
-> 월드를 독립된 리전으로 나누어 Folia 방식으로 병렬 틱하면서, 공식 26.3 서버 jar에서 추출한 데이터
-> 리포트를 기반으로 바닐라 동작을 그대로 재현합니다.
+> 월드를 독립된 리전으로 나누어 Folia 방식으로 병렬 틱합니다.
+> 바닐라 동작은 공식 26.3 서버 jar에서 추출한 데이터로 그대로 재현합니다.
 
-<div align="center">
+## 핵심 결과
 
-| 800봇 · view 10 | 1,000봇 · view 2 | 월드젠 (12스레드) | 청크 팬아웃 |
-| :---: | :---: | :---: | :---: |
-| **`19.72 ms`** 평균 · **`36.25 ms`** p99 | **`7.49 ms`** 평균 · **`20.81 ms`** p99 · **`1,444.8 MiB`** 피크 RSS | **`133.4`** ch/s · 1T **`26.1`** | **`195.2×`** SharedFrame |
-| `12.61 ms` @ 800·v6 · **`12.22k/s`** SLP | 네더 **`244.0`** · 엔드 **`1,669`** | 구조물 **`52/52`** · 명령어 **`94/94`** | `69.34 → 0.36 ms` 팬아웃 |
+2026-12-11, 공유 12-vCPU Xeon 8358 측정. 월드젠을 제외하면 낮을수록 좋습니다.
 
-</div>
+| 지표 | v1.2.4 | v1.2.3 대비 |
+|---|---:|---:|
+| 800봇 · view 10, 평균 틱 | **19.72 ms** | −37% (31.38 ms) |
+| 800봇 · view 10, p99 틱 | **36.25 ms** | −37% (57.20 ms) |
+| 1,000봇 · view 2, 평균 / p99 틱 | **7.49 / 20.81 ms** | −26% / −27% |
+| 월드젠, 오버월드, 12스레드 | **133.4 chunks/s** | +27% (104.7) |
+| 100봇 접속 p50 | **3.72 ms** | +2% (노이즈) |
+| 100봇 피크 RSS | **135.9 MiB** | +1% |
+| 청크 팬아웃, 200명 | **195.2×** 빠름 (`69.34 → 0.36 ms`) | SharedFrame 대 소켓별 zlib |
+
+목표였던 월드젠 1,000 chunks/s는 **달성하지 못했습니다**. 400봇 Superflat 평균은 +9% 움직였고 공유 호스트의 노이즈 범위입니다.
+전체 매트릭스와 원시 로그: [v1.2.4 리포트](docs/perf/v1.2.4/README.md).
+
+---
+
+## 빠른 시작 및 배포
+
+```sh
+source tools/env.sh                          # Linux / Git Bash  (PowerShell: . .\tools\env.ps1)
+cargo run -p ferrite-fetch                   # 26.3 바닐라 데이터 로컬 추출 (최초 1회)
+cargo run --release -p ferrite-server -- --headless --storage fworld --lighting-pool
+```
+
+최초 실행 시 `eula.txt`를 생성하고 종료합니다. [Minecraft EULA](https://aka.ms/MinecraftEULA)를
+확인한 뒤 `eula=true`로 설정하고 다시 실행하세요.
+
+**요구 사항:** Rust stable(Edition 2024), Java 25 JDK(최초 1회 `ferrite-fetch`로 바닐라 26.3 데이터를 로컬 `vanilla/`에 추출), WebView2(Windows GUI 전용, `--headless` 및 Linux 불필요).
+
+**Docker:** 포함된 [`Dockerfile`](Dockerfile)은 `ferrite-server`와 `ferrite-convert`를 경량 `debian:bookworm-slim`
+이미지로 빌드하며 `:25565`(게임), `:25575`(RCON), `:9100`(Prometheus `/metrics`) 포트를 노출합니다.
+Linux 서버용 보안 강화 유닛 파일은 [`deploy/ferrite.service`](deploy/ferrite.service)에 있습니다.
+
+```sh
+docker build -t ferrite-mc .
+docker run -d --name ferrite \
+  -p 25565:25565 -p 25575:25575 -p 9100:9100 \
+  -v ferrite-data:/data \
+  ferrite-mc
+```
+
+<details>
+<summary><b>검증, PGO 빌드, Windows 소스 실행</b></summary>
+
+<br>
+
+```sh
+# 검증 및 PGO 릴리스 빌드
+cargo test --workspace --release
+cargo clippy --workspace --all-targets -- -D warnings
+cargo fmt --all --check
+bash tools/pgo-release.sh                    # Windows: pwsh -File tools/pgo-release.ps1
+```
+
+```powershell
+# Windows 소스 빌드 실행 (GUI는 WebView2 필요, --headless로 콘솔 전용 실행)
+cargo run --release -p ferrite-server
+cargo run --release -p ferrite-server -- --headless --storage fworld --lighting-pool
+```
+
+</details>
+
+<details>
+<summary><b>주요 <code>ferrite.toml</code> 설정 항목</b> — 전체 가이드는 <a href="docs/CONFIG.md">docs/CONFIG.md</a></summary>
+
+<br>
+
+[`ferrite.toml.example`](ferrite.toml.example)을 실행 디렉터리의 `ferrite.toml`로 복사해 사용하세요(모든 키 생략 가능):
+
+| 키 | 기본값 | 설명 |
+|---|---|---|
+| `bind-address` | `"0.0.0.0:25565"` | 게임 서버 바인드 주소 |
+| `online-mode` / `enforce-secure-profile` | `true` / `true` | Mojang 정품 인증 및 서명 채팅 강제 |
+| `storage` / `compression` | `"fworld"` / `"auto"` | `"fworld"`(zstd/LZ4 + xxh32) 또는 `"anvil"`(`.mca`) |
+| `generator` | `"rust"` | `"rust"`(순수 Rust 26.3 월드젠) 또는 `"superflat"` |
+| `threads` / `lighting-pool` | `0` / `false` | 워커 스레드(`0` = 자동) 및 병렬 라이팅 풀 |
+| `forwarding` | `"none"` | `"none"`, `"velocity"`, `"bungee"` 프록시 포워딩 |
+| `network.send-queue-bytes` | `2097152` | 연결당 송신 큐 한도(고시야 부하 시 `16–32 MiB` 권장) |
+| `network.writer-offload-bytes` | `4096` | 임계치 이상 배치의 압축·암호화 워커 오프로드 |
+| `plugins.enabled` / `plugins.auto-convert-native` | `false` / `false` | 임베디드 JVM 호스트 및 `.jar` → Rust C-ABI v2 자동 변환 |
+
+</details>
 
 ---
 
@@ -55,14 +133,39 @@
 
 ## 성능
 
-**v1.2.4, 2026-12-11, 공유 12-vCPU Xeon 8358.** 800봇 view 10: 평균 **19.72 ms**, p99 **36.25 ms**
-(2회 샘플 19.72–20.65 / 36.25–41.24, v1.2.3은 31.38 / 57.20). 800 view 6: **12.61 / 27.50 ms**.
-월드젠: 12스레드 **133.4 chunks/s**(v1.2.3: 104.7), 지형 해시 동일. 전체 로그와 13개 시나리오:
-[v1.2.4 리포트](docs/perf/v1.2.4/README.md).
+모든 차트: v1.2.3은 회색, v1.2.4는 파랑, 같은 공유 호스트. 원본 데이터는 [`docs/perf/v1.2.4/metrics.json`](docs/perf/v1.2.4/metrics.json)에 있습니다.
+
+### 시나리오별 틱 시간
 
 <p align="center">
-  <img src="docs/perf/v1.2.4/latency-tail.png" alt="Ferrite v1.2.4 13개 시나리오의 평균·p99·p99.9 틱 시간" width="100%">
+  <img src="docs/perf/v1.2.4/latency-tail.png" alt="13개 시나리오의 평균·p99 틱 시간, v1.2.3 대 v1.2.4: 800봇 view 10이 31.4 ms에서 19.7 ms로" width="100%">
 </p>
+
+*13개 중 12개 시나리오의 틱 시간이, 13개 모두의 p99가 줄었습니다. 400봇 Superflat 평균(+9%)은 노이즈 범위입니다.*
+
+### 릴리스 추이
+
+<p align="center">
+  <img src="docs/perf/v1.2.4/bench-version-delta.png" alt="800봇 view 10, 1,000봇 view 2, 100봇 슈퍼플랫의 13개 릴리스 평균 틱 시간 추이" width="100%">
+</p>
+
+*800봇 view 10은 같은 호스트에서 13개 릴리스 중 가장 빠릅니다.*
+
+### 시간이 쓰이는 곳
+
+<p align="center">
+  <img src="docs/perf/v1.2.4/bench-stages.png" alt="800봇 view 10의 리전 틱당 단계별 시간, v1.2.3 대 v1.2.4" width="100%">
+</p>
+
+*리전 틱당 절감분은 대부분 엔티티 추적, 엔티티 틱, 유체, 중력/레드스톤 단계에서 나왔고, 플레이어 단계는 5% 느려졌습니다.*
+
+### 월드젠
+
+<p align="center">
+  <img src="docs/perf/v1.2.4/bench-worldgen.png" alt="오버월드 월드젠 스레드 스케일링과 차원별 초당 청크, v1.2.3 대 v1.2.4" width="100%">
+</p>
+
+*오버월드 처리량은 12스레드에서 27% 늘었고(1스레드 대비 5.11×), 엔드는 이번 측정에서 1.2.3보다 13% 느리며, 1,000 chunks/s 목표는 달성하지 못했습니다.*
 
 ### Paper · Folia · Pumpkin · Vanilla와 비교
 
@@ -75,10 +178,13 @@
 | Vanilla 26.3 | 182 ms | 2,095 MiB |
 
 Ferrite는 Paper보다 **162×**, Folia보다 **920×** 빠르게 접속하고, 메모리는 **19.0× / 18.6×** 적게
-씁니다. Ferrite 열은 2026-12-11 1.2.4 측정, 나머지는 2026-12-01 외부 하니스 스냅샷입니다.
+씁니다. Ferrite 행은 2026-12-11 1.2.4 측정, 나머지 넷은 2026-12-01 외부 하니스 스냅샷입니다.
 [방법과 원본 표](docs/perf/2026-12-01/README.md).
 
-### 릴리스 매트릭스
+<details>
+<summary><b>릴리스 매트릭스 전체</b> — 13개 봇 시나리오</summary>
+
+<br>
 
 | 시나리오 | 평균 | p99 | 피크 RSS |
 |---|---:|---:|---:|
@@ -96,22 +202,12 @@ Ferrite는 Paper보다 **162×**, Folia보다 **920×** 빠르게 접속하고, 
 | 400봇 · Superflat | 1.98 ms | 10.05 ms | 306 MiB |
 | 100봇 · Superflat | 0.53 ms | 0.85 ms | 136 MiB |
 
-<p align="center">
-  <img src="docs/perf/v1.2.4/bench-version-delta.png" alt="같은 공유 호스트에서 측정한 12개 릴리스의 틱 시간 추이" width="49%">
-  <img src="docs/perf/v1.2.4/bench-worldgen.png" alt="월드젠 스레드 스케일링과 차원별 처리량" width="49%">
-</p>
+</details>
 
-1.2.3 대비 13개 중 12개 시나리오의 평균이 개선됐고 13개 모두 p99가 낮습니다(800 view 10 평균
--37%). 예외는 400봇 Superflat 평균 `1.81 → 1.98 ms`(+9%, 50 ms 초과 틱 1회)로, 공유 호스트의
-노이즈 범위이며 p99는 4% 낮습니다. 피크 RSS는 1,000 view 2(1,445 vs 1,132 MiB)와 800 view 6
-(1,401 vs 1,182 MiB)에서 높아졌습니다. 호스트 부하는 `4.4–9.9`(1.2.3: `4.5–17.5`)였고 대부분
-단일 런이라 동일 부하 A/B가 아닙니다.
+<details>
+<summary><b>마이크로벤치마크와 월드젠 참고</b></summary>
 
-<p align="center">
-  <img src="docs/perf/v1.2.4/bench-stages.png" alt="v1.2.3과 v1.2.4의 리전 틱 단계별 분해" width="100%">
-</p>
-
-### 마이크로벤치마크
+<br>
 
 | 작업 | 기준 | v1.2.4 |
 |---|---:|---:|
@@ -128,27 +224,45 @@ cps입니다. 목표였던 1,000 cps는 **달성하지 못했습니다**: 출력
 1.86× / 1.49× / 1.41×, zstd 증분 flush 1.78 ms·콜드 로드 0.15 ms). 월드젠 기준값은 1.2.1,
 프리젠은 1.2.2 캐시 경로, SLP는 1.2.0 값입니다.
 
+</details>
+
+<details>
+<summary><b>측정 참고 및 주의 사항</b></summary>
+
+<br>
+
+- 800봇 view 10은 2회 측정했습니다: 평균 19.72–20.65 ms, p99 36.25–41.24 ms(최선 샘플 표시). 지형 해시는 동일합니다.
+- 1.2.3 대비 13개 중 12개 시나리오의 평균이 개선됐고 13개 모두 p99가 낮습니다(800 view 10 평균 -37%). 예외는 400봇 Superflat 평균 `1.81 → 1.98 ms`(+9%, 50 ms 초과 틱 1회)로, 공유 호스트의 노이즈 범위이며 p99는 4% 낮습니다.
+- 피크 RSS는 1,000 view 2(1,445 vs 1,132 MiB)와 800 view 6(1,401 vs 1,182 MiB)에서 높아졌습니다.
+- 호스트 부하는 `4.4–9.9`(1.2.3: `4.5–17.5`)였고 대부분 단일 런이라 동일 부하 A/B가 아닙니다.
+- 13개 시나리오 전체의 접속 및 RSS/CPU 차트는 [v1.2.4 리포트](docs/perf/v1.2.4/README.md)에 있습니다.
+
+</details>
+
 ### 이전 벤치마크
 
 [1.2.3 리포트](docs/perf/v1.2.3/README.md)가 이전 전체 매트릭스이고, [1.2.2](docs/perf/v1.2.2/README.md), [1.2.1](docs/perf/v1.2.1/README.md)과
 [1.2.0](docs/perf/v1.2.0/README.md)이 이전 마이크로벤치마크의 기준입니다. 1.1.3·1.1.4는
 [`docs/perf/`](docs/perf/README.md)에 보관되어 있습니다.
 
+---
+
 ## 윈도우 앱
 
 Windows에서는 `ferrite-server.exe`에 네이티브 **Tauri 2 데스크톱 창**(`1080×720` 프레임리스 셸)이
 내장됩니다. 웹뷰는 11개 IPC 명령으로 Rust와 통신하고, 게임 루프는 별도 스레드와 독립 Tokio
-런타임에서 실행되므로 화면 리페인트나 콘솔 종료가 틱을 막지 않습니다. 1.1.3부터는 콘솔이
-스테이지 안에서 스크롤되어 로그가 쌓여도 명령어 독이 화면 밖으로 밀리지 않고, 웹뷰를
-리로드해도 실행 중인 서버 단계와 가동 시간을 복원합니다. 대시보드 차트는 높이만 바뀌는
-리사이즈에도 backing store를 맞추고, 벤치 앱은 테마·언어를 저장하고, 부분 업로드를 중복 없이
-재시도하며, Alt+F4에서 자식 프로세스를 정리합니다.
+런타임에서 실행되므로 화면 리페인트나 콘솔 종료가 틱을 막지 않습니다.
 
 <p align="center">
   <img src="docs/assets/ui/ui-console-dark.png" alt="Ferrite 윈도우 앱 콘솔: 실시간 로그, 텔레메트리 칩, 필터, 명령어 독" width="100%">
 </p>
 
 <sub>화면은 실제 [`crates/ferrite-server/ui`](crates/ferrite-server/ui) 프론트엔드를 헤드리스 브라우저에서 데모 데이터로 렌더링한 이미지입니다.</sub>
+
+<details>
+<summary><b>화면별 주요 기능</b> — 콘솔, 플러그인, 플레이어, 프리젠, 대시보드, 설정, 편집기, 다국어</summary>
+
+<br>
 
 | 화면 | 주요 기능 |
 |---|---|
@@ -160,6 +274,13 @@ Windows에서는 `ferrite-server.exe`에 네이티브 **Tauri 2 데스크톱 창
 | **충돌 없는 설정** | `.fworld`/Anvil 스토리지, 압축, 워커 스레드, `--lighting-pool`, `--gpu-accel`, 네트워크 파이프라인 설정을 벤토 그리드로 제공. 실행 중 위험 항목은 잠금 처리되며 저장 시 검증 후 `ferrite.toml.bak` 백업 유지. **스냅샷 백업**으로 `backups/`에 즉시 저장(최소 6개 보관). |
 | **고급 편집기** | `ferrite.toml` 원문 편집(`Ctrl+S` 저장, `Tab` 공백 2칸). 실제 Rust `Config` 파서로 사전 검증 후 교체. |
 | **다국어 및 셸** | UI와 서버 로그 모두 **5개 언어**(한국어·영어·일본어·중국어·스페인어) 실시간 전환(`set_log_language`), 다크/라이트 글래스 테마, 최초 실행 EULA 안내, 30초 워치독이 포함된 안전 종료. |
+
+1.1.3부터는 콘솔이 스테이지 안에서 스크롤되어 로그가 쌓여도 명령어 독이 화면 밖으로 밀리지 않고,
+웹뷰를 리로드해도 실행 중인 서버 단계와 가동 시간을 복원합니다. 대시보드 차트는 높이만 바뀌는
+리사이즈에도 backing store를 맞추고, 벤치 앱은 테마·언어를 저장하고, 부분 업로드를 중복 없이
+재시도하며, Alt+F4에서 자식 프로세스를 정리합니다.
+
+</details>
 
 <details>
 <summary><b>추가 스크린샷 및 단축키</b> — 대시보드, 설정, TOML 편집기, 라이트 테마</summary>
@@ -200,12 +321,6 @@ Windows에서는 `ferrite-server.exe`에 네이티브 **Tauri 2 데스크톱 창
 
 </details>
 
-```powershell
-# Windows 소스 빌드 실행 (GUI는 WebView2 필요, --headless로 콘솔 전용 실행)
-cargo run --release -p ferrite-server
-cargo run --release -p ferrite-server -- --headless --storage fworld --lighting-pool
-```
-
 ---
 
 ## 아키텍처
@@ -226,7 +341,10 @@ flowchart LR
   R --> O["관측성<br/>/tps · /mspt · /profile · :9100 /metrics"]
 ```
 
-### 핵심 서브시스템
+<details>
+<summary><b>핵심 서브시스템</b> — 리전, 스토리지, 네트워크, 라이팅, 관측성</summary>
+
+<br>
 
 | 서브시스템 | 설계 특징 |
 |---|---|
@@ -236,21 +354,30 @@ flowchart LR
 | **라이팅 및 월드젠** | `--lighting-pool`은 워커 로컬 엔진으로 결정적 전체 높이 라이팅을 수행합니다. 순수 Rust 월드젠은 `Noise`/`ShiftedNoise`/`ShiftA`/`ShiftB`/`Spline`을 AVX2/SIMD 배치로 처리하고 `5×5` 셀 코너의 2D `Cached` 노드를 프리워밍합니다. |
 | **관측성** | 내장 `/tps`, `/mspt`, `/profile`(대화형 HTML 플레임그래프 내보내기), `:25575` RCON, `:9100` Prometheus `/metrics` 엔드포인트를 제공합니다. |
 
-### 이중 플러그인 생태계
+</details>
+
+<details>
+<summary><b>이중 플러그인 생태계</b> — 임베디드 JVM 호스트 또는 네이티브 Rust C-ABI v2</summary>
+
+<br>
 
 | 방식 | 크레이트 | 동작 방식 | 적합한 용도 |
 |---|---|---|---|
 | **임베디드 JVM 호스트** | `ferrite-plugin-host`, `ferrite-jvm` | 수정 없는 Paper/Spigot/Folia `.jar` 플러그인을 프로세스 내 JVM에서 실행. 핵심 Bukkit/Paper API 10개 클래스의 비-NMS 메서드 **100%** 커버. | 대형·서드파티 `.jar` 플러그인 |
 | **네이티브 Rust C-ABI v2** | `ferrite-plugin-convert`, `ferrite-dynamic-plugins` | `.jar` 바이트코드를 의존성 없는 Rust `cdylib`로 트랜스파일(C-ABI v1/v2 훅 19종). 핫로드 및 대형 플러그인 JVM 자동 폴백(`auto-convert-native`) 지원. | JVM 오버헤드 없는 고성능 확장 |
 
+</details>
+
 ---
 
 ## 바닐라 패리티
 
-### 월드젠 오라클 검증 (시드 `777`, 바닐라 26.3)
+월드젠은 공식 26.3 서버 오라클(시드 `777`, [월드젠 핸드오프](docs/handoff/2026-12-01-worldgen-complete.md))과 블록·바이옴 단위로 대조 검증하며, 구조물은 **52 / 52** 일치합니다.
 
-공식 26.3 서버 오라클과 블록·바이옴 단위로 대조한 결과입니다
-([월드젠 핸드오프](docs/handoff/2026-12-01-worldgen-complete.md)):
+<details>
+<summary><b>월드젠 오라클 검증 표</b></summary>
+
+<br>
 
 | 영역 | 바닐라 26.3 대조 대상 | 일치율 |
 |---|---|---:|
@@ -263,7 +390,12 @@ flowchart LR
 
 <sub>바닐라 자체도 청크 로드 순서에 따라 데코레이션 순서가 달라지므로 저장된 오라클은 진단 지표로 활용합니다.</sub>
 
-### 게임플레이 및 프로토콜 777 커버리지
+</details>
+
+<details>
+<summary><b>게임플레이 및 프로토콜 777 커버리지</b> — 몹 90/90, 엔티티 161/161, 명령어 94/94</summary>
+
+<br>
 
 | 도메인 | 구현 범위 |
 |---|---|
@@ -272,74 +404,16 @@ flowchart LR
 | **월드 메커니즘** | 블록 엔티티 **49/49**, 인챈트 **43/43**, 상태 효과 **40/40**, 레드스톤, 피스톤, 호퍼, 양조, 신호기, 금고(Vault), 유체, 불, 중력, `SculkPatch` 깊은 어둠 확산, 네더·엔드 차원 포탈. |
 | **전리품·조합·명령어** | 데이터 기반 26.3 전리품 테이블(확장 `location_check`, `set_item`, `set_fireworks`, `set_custom_model_data`, `set_random_dyes`), 전체 조합/대장장이/석재 절단/화로/양조, 명령어 루트 **94/94** 및 게임 규칙([`COMMANDS-STATUS.md`](docs/COMMANDS-STATUS.md)). |
 
----
-
-## 빠른 시작 및 배포
-
-### 요구 사항
-
-- **Rust stable** (Edition 2024)
-- **Java 25 JDK** (최초 1회 `ferrite-fetch`로 바닐라 26.3 데이터 로컬 추출용)
-- **WebView2** (Windows GUI 전용, `--headless` 및 Linux 불필요)
-
-### 소스에서 실행
-
-```sh
-source tools/env.sh                          # Linux / Git Bash  (PowerShell: . .\tools\env.ps1)
-cargo run -p ferrite-fetch                   # 26.3 바닐라 데이터 로컬 추출 (최초 1회)
-cargo run --release -p ferrite-server -- --headless --storage fworld --lighting-pool
-```
-
-최초 실행 시 `eula.txt`를 생성하고 종료합니다. [Minecraft EULA](https://aka.ms/MinecraftEULA)를
-확인한 뒤 `eula=true`로 설정하고 다시 실행하세요.
-
-```sh
-# 검증 및 PGO 릴리스 빌드
-cargo test --workspace --release
-cargo clippy --workspace --all-targets -- -D warnings
-cargo fmt --all --check
-bash tools/pgo-release.sh                    # Windows: pwsh -File tools/pgo-release.ps1
-```
-
-### Docker 및 `systemd`
-
-포함된 [`Dockerfile`](Dockerfile)은 `ferrite-server`와 `ferrite-convert`를 경량 `debian:bookworm-slim`
-이미지로 빌드하며 `:25565`(게임), `:25575`(RCON), `:9100`(Prometheus `/metrics`) 포트를 노출합니다.
-
-```sh
-docker build -t ferrite-mc .
-docker run -d --name ferrite \
-  -p 25565:25565 -p 25575:25575 -p 9100:9100 \
-  -v ferrite-data:/data \
-  ferrite-mc
-```
-
-Linux 서버용 보안 강화 유닛 파일은 [`deploy/ferrite.service`](deploy/ferrite.service)에 제공됩니다.
-
-<details>
-<summary><b>주요 <code>ferrite.toml</code> 설정 항목</b> — 전체 가이드는 <a href="docs/CONFIG.md">docs/CONFIG.md</a></summary>
-
-<br>
-
-[`ferrite.toml.example`](ferrite.toml.example)을 실행 디렉터리의 `ferrite.toml`로 복사해 사용하세요(모든 키 생략 가능):
-
-| 키 | 기본값 | 설명 |
-|---|---|---|
-| `bind-address` | `"0.0.0.0:25565"` | 게임 서버 바인드 주소 |
-| `online-mode` / `enforce-secure-profile` | `true` / `true` | Mojang 정품 인증 및 서명 채팅 강제 |
-| `storage` / `compression` | `"fworld"` / `"auto"` | `"fworld"`(zstd/LZ4 + xxh32) 또는 `"anvil"`(`.mca`) |
-| `generator` | `"rust"` | `"rust"`(순수 Rust 26.3 월드젠) 또는 `"superflat"` |
-| `threads` / `lighting-pool` | `0` / `false` | 워커 스레드(`0` = 자동) 및 병렬 라이팅 풀 |
-| `forwarding` | `"none"` | `"none"`, `"velocity"`, `"bungee"` 프록시 포워딩 |
-| `network.send-queue-bytes` | `2097152` | 연결당 송신 큐 한도(고시야 부하 시 `16–32 MiB` 권장) |
-| `network.writer-offload-bytes` | `4096` | 임계치 이상 배치의 압축·암호화 워커 오프로드 |
-| `plugins.enabled` / `plugins.auto-convert-native` | `false` / `false` | 임베디드 JVM 호스트 및 `.jar` → Rust C-ABI v2 자동 변환 |
-
 </details>
 
 ---
 
 ## 워크스페이스 (28개 크레이트)
+
+<details>
+<summary><b>계층별 크레이트 맵</b></summary>
+
+<br>
 
 | 계층 | 크레이트 | 역할 |
 |---|---|---|
@@ -351,6 +425,8 @@ Linux 서버용 보안 강화 유닛 파일은 [`deploy/ferrite.service`](deploy
 | **플러그인** | `ferrite-plugin-host`, `ferrite-jvm`, `ferrite-dynamic-plugins`, `ferrite-plugin-convert`, `ferrite-plugin-meta` | 임베디드 JVM Paper/Spigot 호스트, JNI 브리지, C-ABI v2 네이티브 로더, `.jar` 바이트코드 변환기, 메타데이터 |
 | **서버 바이너리** | `ferrite-server` | CLI 및 Windows Tauri 2 데스크톱 앱, 월드 루프 배선, RCON, Prometheus `/metrics`, `ferrite-convert` |
 
+</details>
+
 ---
 
 ## 현재 상태 및 문서
@@ -359,6 +435,11 @@ Linux 서버용 보안 강화 유닛 파일은 [`deploy/ferrite.service`](deploy
 |---|---|
 | ✅ **자동 검증 완료** | 프로토콜 26.3/777, 암호화, 서명 채팅, Velocity/Bungee, 리전 멀티스레딩, `.fworld`/Anvil IO, 병렬 라이팅, 전 차원 순수 Rust 월드젠(구조물 52/52), 몹 90/90, 엔티티 161/161, 블록 엔티티 49/49, 인챈트 43/43, 상태 효과 40/40, 레드스톤/피스톤/호퍼/양조/신호기, 네더·엔드 보스전, 명령어 루트 94/94, 비-NMS Paper/Bukkit API 커버리지, Ubuntu/Windows PGO 릴리스. |
 | ⛔ **수동 확인 대기** | 실제 Minecraft 26.3 클라이언트 화면/UI 검증([`docs/manual-checklist.md`](docs/manual-checklist.md)) 및 물리 Windows 데스크톱 Tauri 2 창 확인. |
+
+<details>
+<summary><b>문서 및 벤치마크 아카이브 색인</b></summary>
+
+<br>
 
 | 문서 | 내용 |
 |---|---|
@@ -379,6 +460,8 @@ Linux 서버용 보안 강화 유닛 파일은 [`deploy/ferrite.service`](deploy
 | [`docs/perf/v1.0.6/README.md`](docs/perf/v1.0.6/README.md) · [`v1.0.6-extreme`](docs/perf/v1.0.6-extreme/README.md) | `v1.0.6` 벤치마크 및 극한 부하 아카이브. |
 | [`docs/perf/2026-12-07/README.md`](docs/perf/2026-12-07/README.md) | 로케이터 바 샤딩 A/B (400/800봇, 교차 실행, 원시 로그) |
 | [`docs/BACKLOG.md`](docs/BACKLOG.md) | 미완료 과제 및 마일스톤 기록 |
+
+</details>
 
 ---
 

@@ -12,12 +12,13 @@
 </p>
 
 <p>
+  <a href="#key-results">Key results</a> ·
+  <a href="#quick-start--deployment">Quick Start</a> ·
   <a href="#highlights">Highlights</a> ·
   <a href="#performance">Performance</a> ·
   <a href="#the-windows-app">Windows App</a> ·
   <a href="#architecture">Architecture</a> ·
   <a href="#vanilla-parity">Vanilla Parity</a> ·
-  <a href="#quick-start--deployment">Quick Start</a> ·
   <a href="#workspace-28-crates">Crates</a> ·
   <a href="docs/README.md">Docs</a> ·
   <a href="README.ko.md">한국어</a>
@@ -26,18 +27,95 @@
 </div>
 
 > [!NOTE]
-> **Ferrite** is an unofficial **Minecraft Java 26.3 (protocol 777)** server written from scratch in
-> Rust. It partitions the world into independent regions that tick in parallel (Folia-style), while
-> reproducing vanilla behavior directly from data extracted out of the official 26.3 server jar.
+> **Ferrite** is an unofficial **Minecraft Java 26.3 (protocol 777)** server written from scratch in Rust.
+> It splits the world into independent regions that tick in parallel (Folia-style).
+> Vanilla behavior is reproduced from data extracted out of the official 26.3 server jar.
 
-<div align="center">
+## Key results
 
-| 800 bots · view 10 | 1,000 bots · view 2 | Worldgen (12 threads) | Chunk fan-out |
-| :---: | :---: | :---: | :---: |
-| **`19.72 ms`** avg · **`36.25 ms`** p99 | **`7.49 ms`** avg · **`20.81 ms`** p99 · **`1,444.8 MiB`** peak RSS | **`133.4`** ch/s · **`26.1`** at 1T | **`195.2×`** SharedFrame |
-| `12.61 ms` @ 800·v6 · **`12.22k/s`** SLP | **`244.0`** Nether · **`1,669`** End | **`52/52`** structures · **`94/94`** commands | `69.34 → 0.36 ms` fan-out |
+Measured on 2026-12-11 on a shared 12-vCPU Xeon 8358. Lower is better except for worldgen.
 
-</div>
+| Metric | v1.2.4 | vs v1.2.3 |
+|---|---:|---:|
+| 800 bots · view 10, average tick | **19.72 ms** | −37% (31.38 ms) |
+| 800 bots · view 10, p99 tick | **36.25 ms** | −37% (57.20 ms) |
+| 1,000 bots · view 2, average / p99 tick | **7.49 / 20.81 ms** | −26% / −27% |
+| Worldgen, overworld, 12 threads | **133.4 chunks/s** | +27% (104.7) |
+| 100-bot join p50 | **3.72 ms** | +2% (noise) |
+| 100-bot peak RSS | **135.9 MiB** | +1% |
+| Chunk fan-out, 200 players | **195.2×** faster (`69.34 → 0.36 ms`) | SharedFrame vs per-socket zlib |
+
+The 1,000 chunks/s worldgen goal was **not** reached. The 400-bot superflat average moved +9%, which is within noise on the shared host.
+Full matrix and raw logs: [v1.2.4 report](docs/perf/v1.2.4/README.md).
+
+---
+
+## Quick Start & Deployment
+
+```sh
+source tools/env.sh                          # Linux / Git Bash  (PowerShell: . .\tools\env.ps1)
+cargo run -p ferrite-fetch                   # extract 26.3 data locally (first run only)
+cargo run --release -p ferrite-server -- --headless --storage fworld --lighting-pool
+```
+
+On first run, Ferrite creates `eula.txt` and exits. Read the
+[Minecraft EULA](https://aka.ms/MinecraftEULA), set `eula=true`, and start again.
+
+**Prerequisites:** Rust stable (Edition 2024); Java 25 JDK (one-time local extraction of vanilla 26.3 data into `vanilla/` via `ferrite-fetch`); WebView2 (Windows GUI only, not required for `--headless` or Linux).
+
+**Docker:** the bundled [`Dockerfile`](Dockerfile) builds both `ferrite-server` and `ferrite-convert` into a
+minimal `debian:bookworm-slim` runtime exposing `:25565` (Minecraft), `:25575` (RCON), and `:9100`
+(Prometheus `/metrics`). For bare-metal Linux, a hardened unit file is in [`deploy/ferrite.service`](deploy/ferrite.service).
+
+```sh
+docker build -t ferrite-mc .
+docker run -d --name ferrite \
+  -p 25565:25565 -p 25575:25575 -p 9100:9100 \
+  -v ferrite-data:/data \
+  ferrite-mc
+```
+
+<details>
+<summary><b>Verification, PGO build and Windows from source</b></summary>
+
+<br>
+
+```sh
+# Verification & PGO release build
+cargo test --workspace --release
+cargo clippy --workspace --all-targets -- -D warnings
+cargo fmt --all --check
+bash tools/pgo-release.sh                    # Windows: pwsh -File tools/pgo-release.ps1
+```
+
+```powershell
+# From source on Windows (requires WebView2 for GUI; add --headless for plain console)
+cargo run --release -p ferrite-server
+cargo run --release -p ferrite-server -- --headless --storage fworld --lighting-pool
+```
+
+</details>
+
+<details>
+<summary><b>Key <code>ferrite.toml</code> options</b> — full reference in <a href="docs/CONFIG.md">docs/CONFIG.md</a></summary>
+
+<br>
+
+Copy [`ferrite.toml.example`](ferrite.toml.example) to `ferrite.toml` in your working directory (every key is optional):
+
+| Key | Default | Description |
+|---|---|---|
+| `bind-address` | `"0.0.0.0:25565"` | Game listen address |
+| `online-mode` / `enforce-secure-profile` | `true` / `true` | Mojang authentication and signed chat enforcement |
+| `storage` / `compression` | `"fworld"` / `"auto"` | `"fworld"` (zstd/LZ4 + xxh32) or `"anvil"` (`.mca`) |
+| `generator` | `"rust"` | `"rust"` (pure-Rust 26.3 worldgen) or `"superflat"` |
+| `threads` / `lighting-pool` | `0` / `false` | Worker threads (`0` = auto) and parallel lighting pool |
+| `forwarding` | `"none"` | `"none"`, `"velocity"`, or `"bungee"` proxy forwarding |
+| `network.send-queue-bytes` | `2097152` | Per-connection send queue budget (`16–32 MiB` for high-view stress) |
+| `network.writer-offload-bytes` | `4096` | Offload compression/encryption for batches ≥ threshold |
+| `plugins.enabled` / `plugins.auto-convert-native` | `false` / `false` | Embedded JVM host and automatic `.jar` → Rust C-ABI v2 transpilation |
+
+</details>
 
 ---
 
@@ -55,14 +133,39 @@
 
 ## Performance
 
-**v1.2.4, 2026-12-11, shared 12-vCPU Xeon 8358.** 800 bots view 10: **19.72 ms** average,
-**36.25 ms** p99 (two samples 19.72–20.65 / 36.25–41.24; v1.2.3 was 31.38 / 57.20). 800 view 6:
-**12.61 / 27.50 ms**. Worldgen: **133.4 chunks/s** on 12 threads (v1.2.3: 104.7), terrain hash
-unchanged. Full logs and all 13 scenarios: [v1.2.4 report](docs/perf/v1.2.4/README.md).
+All charts: v1.2.3 in gray, v1.2.4 in blue, same shared host. Source data is in [`docs/perf/v1.2.4/metrics.json`](docs/perf/v1.2.4/metrics.json).
+
+### Tick time per scenario
 
 <p align="center">
-  <img src="docs/perf/v1.2.4/latency-tail.png" alt="Ferrite v1.2.4 average, p99 and p99.9 tick time for all 13 scenarios" width="100%">
+  <img src="docs/perf/v1.2.4/latency-tail.png" alt="Average and p99 tick time for all 13 scenarios, v1.2.3 vs v1.2.4: 800 bots at view 10 went from 31.4 to 19.7 ms" width="100%">
 </p>
+
+*Tick time fell in 12 of 13 scenarios and p99 fell in all 13; the 400-bot superflat average (+9%) is within noise.*
+
+### Release trend
+
+<p align="center">
+  <img src="docs/perf/v1.2.4/bench-version-delta.png" alt="Average tick time across 13 releases for 800 bots at view 10, 1,000 bots at view 2 and 100 bots on superflat" width="100%">
+</p>
+
+*800 bots at view 10 is now at its fastest of all 13 releases, on the same host.*
+
+### Where the time goes
+
+<p align="center">
+  <img src="docs/perf/v1.2.4/bench-stages.png" alt="Per-region-tick stage time for 800 bots at view 10, v1.2.3 vs v1.2.4" width="100%">
+</p>
+
+*Entity tracking, entity ticking, fluids and gravity/redstone account for most of the saving per region tick; the players stage is 5% slower.*
+
+### Worldgen
+
+<p align="center">
+  <img src="docs/perf/v1.2.4/bench-worldgen.png" alt="Overworld worldgen thread scaling and per-dimension chunks per second, v1.2.3 vs v1.2.4" width="100%">
+</p>
+
+*Overworld throughput is up 27% at 12 threads (5.11× over one thread); the End is 13% slower than 1.2.3 in this run, and the 1,000 chunks/s goal was not reached.*
 
 ### Compared with Paper, Folia, Pumpkin and Vanilla
 
@@ -75,10 +178,13 @@ unchanged. Full logs and all 13 scenarios: [v1.2.4 report](docs/perf/v1.2.4/READ
 | Vanilla 26.3 | 182 ms | 2,095 MiB |
 
 Ferrite joins **162× faster than Paper and 920× faster than Folia**, with **19.0× / 18.6× less
-memory**. The Ferrite column is the 2026-12-11 1.2.4 run; the other four are the published
+memory**. The Ferrite row is the 2026-12-11 1.2.4 run; the other four are the published
 2026-12-01 external-harness snapshot. [Method and original table](docs/perf/2026-12-01/README.md).
 
-### Release matrix
+<details>
+<summary><b>Full release matrix</b> — all 13 bot scenarios</summary>
+
+<br>
 
 | Scenario | Average | p99 | Peak RSS |
 |---|---:|---:|---:|
@@ -96,22 +202,12 @@ memory**. The Ferrite column is the 2026-12-11 1.2.4 run; the other four are the
 | 400 bots · Superflat | 1.98 ms | 10.05 ms | 306 MiB |
 | 100 bots · Superflat | 0.53 ms | 0.85 ms | 136 MiB |
 
-<p align="center">
-  <img src="docs/perf/v1.2.4/bench-version-delta.png" alt="Tick time across twelve releases on the same shared host" width="49%">
-  <img src="docs/perf/v1.2.4/bench-worldgen.png" alt="Worldgen thread scaling and per-dimension throughput" width="49%">
-</p>
+</details>
 
-Twelve of 13 scenarios improved against 1.2.3 and all 13 have a lower p99 (800/view 10 average
--37%). The exception is the 400-bot superflat average, `1.81 → 1.98 ms` (+9%, one tick over
-50 ms), which is within noise on the shared host; its p99 is 4% lower. Peak RSS is higher at
-1,000/view 2 (1,445 vs 1,132 MiB) and 800/view 6 (1,401 vs 1,182 MiB). The host load was
-`4.4–9.9` (1.2.3: `4.5–17.5`), most rows are single runs, and this is not a matched-load A/B.
+<details>
+<summary><b>Microbenchmarks and worldgen notes</b></summary>
 
-<p align="center">
-  <img src="docs/perf/v1.2.4/bench-stages.png" alt="Per-region-tick stage breakdown for v1.2.3 and v1.2.4" width="100%">
-</p>
-
-### Microbenchmarks
+<br>
 
 | Workload | Baseline | v1.2.4 |
 |---|---:|---:|
@@ -129,27 +225,45 @@ CPU per chunk. Pre-generation, zstd storage and SLP were not re-measured in 1.2.
 flush 1.78 ms with a 0.15 ms cold load). Worldgen baselines are 1.2.1 except the pregen cached
 path and the 1.2.0 SLP rerun.
 
+</details>
+
+<details>
+<summary><b>Run notes and caveats</b></summary>
+
+<br>
+
+- 800 bots view 10 was run twice: 19.72–20.65 ms average and 36.25–41.24 ms p99 (best sample shown). The terrain hash is unchanged.
+- Twelve of 13 scenarios improved against 1.2.3 and all 13 have a lower p99 (800/view 10 average −37%). The exception is the 400-bot superflat average, `1.81 → 1.98 ms` (+9%, one tick over 50 ms), which is within noise on the shared host; its p99 is 4% lower.
+- Peak RSS is higher at 1,000/view 2 (1,445 vs 1,132 MiB) and 800/view 6 (1,401 vs 1,182 MiB).
+- The host load was `4.4–9.9` (1.2.3: `4.5–17.5`), most rows are single runs, and this is not a matched-load A/B.
+- Join and RSS/CPU charts for all 13 scenarios are in the [v1.2.4 report](docs/perf/v1.2.4/README.md).
+
+</details>
+
 ### Previous benchmarks
 
 The [1.2.3 report](docs/perf/v1.2.3/README.md) is the previous full matrix; [1.2.2](docs/perf/v1.2.2/README.md), [1.2.1](docs/perf/v1.2.1/README.md)
 and [1.2.0](docs/perf/v1.2.0/README.md) remain the reference for the earlier microbenchmarks.
 1.1.3 and 1.1.4 are archived under [`docs/perf/`](docs/perf/README.md).
 
+---
+
 ## The Windows App
 
 Ferrite compiles a native **Tauri 2 desktop window** (`1080×720` frameless shell) directly into
-`ferrite-server.exe` on Windows. The UI communicates with Rust over 11 IPC commands while the game
-loop runs on its own thread and Tokio runtime, so UI repaints or closing the console never stall a
-tick. Since 1.1.3 the console scrolls inside the stage instead of pushing the command dock below
-the fold, a webview reload recovers the live server phase and uptime, the dashboard chart backing
-stores follow height-only resizes, and the benchmark app persists its theme and language, retries
-partial uploads without duplicating records, and reaps its child process on Alt+F4.
+`ferrite-server.exe` on Windows. The UI talks to Rust over 11 IPC commands while the game loop runs
+on its own thread and Tokio runtime, so UI repaints or closing the console never stall a tick.
 
 <p align="center">
   <img src="docs/assets/ui/ui-console-dark.png" alt="Ferrite Windows app console: live logs, telemetry chips, filters and a command dock" width="100%">
 </p>
 
 <sub>Screenshots are rendered from the actual [`crates/ferrite-server/ui`](crates/ferrite-server/ui) frontend with demo data in a headless browser.</sub>
+
+<details>
+<summary><b>Surfaces and capabilities</b> — Console, Plugins, Players, Pregen, Dashboard, Settings, Editor, Localization</summary>
+
+<br>
 
 | Surface | Capabilities |
 |---|---|
@@ -161,6 +275,13 @@ partial uploads without duplicating records, and reaps its child process on Alt+
 | **Race-Free Settings** | Bento grid for `.fworld`/Anvil storage, compression, worker threads, `--lighting-pool`, `--gpu-accel`, network pipeline knobs, and one-click **Snapshot backup** into `backups/` (retains ≥6). Runtime-unsafe controls lock while running; saves validate and keep `ferrite.toml.bak`. |
 | **Advanced Editor** | Raw `ferrite.toml` editor (`Ctrl+S` to save, `Tab` = 2 spaces) validated against the real Rust `Config` parser before replacing the file. |
 | **Localization & Shell** | Live switching across **5 languages** (Korean, English, Japanese, Chinese, Spanish) for UI and server logs (`set_log_language`), persisted dark/light glass themes, first-run EULA helper, and graceful shutdown with a 30 s watchdog. |
+
+Since 1.1.3 the console scrolls inside the stage instead of pushing the command dock below
+the fold, a webview reload recovers the live server phase and uptime, the dashboard chart backing
+stores follow height-only resizes, and the benchmark app persists its theme and language, retries
+partial uploads without duplicating records, and reaps its child process on Alt+F4.
+
+</details>
 
 <details>
 <summary><b>More screenshots & keyboard shortcuts</b> — Dashboard, Settings, TOML Editor, Light Theme</summary>
@@ -201,12 +322,6 @@ partial uploads without duplicating records, and reaps its child process on Alt+
 
 </details>
 
-```powershell
-# From source on Windows (requires WebView2 for GUI; add --headless for plain console)
-cargo run --release -p ferrite-server
-cargo run --release -p ferrite-server -- --headless --storage fworld --lighting-pool
-```
-
 ---
 
 ## Architecture
@@ -227,7 +342,10 @@ flowchart LR
   R --> O["Observability<br/>/tps · /mspt · /profile · :9100 /metrics"]
 ```
 
-### Core Subsystems
+<details>
+<summary><b>Core subsystems</b> — regions, storage, networking, lighting, observability</summary>
+
+<br>
 
 | Subsystem | Design highlights |
 |---|---|
@@ -237,21 +355,30 @@ flowchart LR
 | **Lighting & worldgen** | `--lighting-pool` executes deterministic full-height lighting across worker-local engines. Pure-Rust worldgen batches `Noise`/`ShiftedNoise`/`ShiftA`/`ShiftB`/`Spline` onto AVX2/SIMD lanes and pre-warms 2D `Cached` density nodes across `5×5` cell corners. |
 | **Observability** | Built-in `/tps`, `/mspt`, `/profile` (with interactive HTML flamegraph export), RCON on `:25575`, and a Prometheus `/metrics` endpoint on `:9100`. |
 
-### Dual-Path Plugin Ecosystem
+</details>
+
+<details>
+<summary><b>Dual-path plugin ecosystem</b> — embedded JVM host or native Rust C-ABI v2</summary>
+
+<br>
 
 | Mode | Crate | How it works | Best for |
 |---|---|---|---|
 | **Embedded JVM Host** | `ferrite-plugin-host`, `ferrite-jvm` | Runs unmodified Paper/Spigot/Folia `.jar` plugins in-process with **100%** coverage of non-NMS methods across the 10 core Bukkit/Paper API classes. | Complex or third-party `.jar` plugins |
 | **Native Rust C-ABI v2** | `ferrite-plugin-convert`, `ferrite-dynamic-plugins` | Transpiles `.jar` bytecode into dependency-free Rust `cdylib`s (19 C-ABI v1/v2 hooks); supports hot-loading and automatic fallback to JVM for large plugins (`auto-convert-native`). | Zero-JVM overhead & hot-path extensions |
 
+</details>
+
 ---
 
 ## Vanilla Parity
 
-### Worldgen Oracle Verification (Seed `777`, Vanilla 26.3)
+Worldgen is verified block-by-block and biome-by-biome against an official 26.3 server oracle (seed `777`, [worldgen handoff](docs/handoff/2026-12-01-worldgen-complete.md)); structures match **52 / 52**.
 
-Verified block-by-block and biome-by-biome against an official 26.3 server oracle
-([worldgen handoff](docs/handoff/2026-12-01-worldgen-complete.md)):
+<details>
+<summary><b>Worldgen oracle verification table</b></summary>
+
+<br>
 
 | Area | Verified against vanilla 26.3 | Match |
 |---|---|---:|
@@ -264,7 +391,12 @@ Verified block-by-block and biome-by-biome against an official 26.3 server oracl
 
 <sub>A stored oracle is a diagnostic reference rather than a strict byte equality bound across fresh vanilla runs, because vanilla decoration order varies across chunk load sequences.</sub>
 
-### Gameplay & Protocol 777 Matrix
+</details>
+
+<details>
+<summary><b>Gameplay & Protocol 777 matrix</b> — 90/90 mobs, 161/161 entities, 94/94 commands</summary>
+
+<br>
 
 | Domain | Coverage |
 |---|---|
@@ -273,76 +405,16 @@ Verified block-by-block and biome-by-biome against an official 26.3 server oracl
 | **World Mechanics** | **49/49** block entities, **43/43** enchantments, **40/40** status effects, redstone, pistons, hoppers, brewing, beacons, vaults, fluids, fire, gravity, `SculkPatch` deep-dark spread, and cross-dimension Nether/End portals. |
 | **Loot, Recipes & Commands** | Data-driven 26.3 loot tables (extended `location_check`, `set_item`, `set_fireworks`, `set_custom_model_data`, `set_random_dyes`), full crafting/smithing/stonecutting/smelting/brewing, and **94/94** command roots + gamerules ([`COMMANDS-STATUS.md`](docs/COMMANDS-STATUS.md)). |
 
----
-
-## Quick Start & Deployment
-
-### Prerequisites
-
-- **Rust stable** (Edition 2024)
-- **Java 25 JDK** (one-time local extraction of vanilla 26.3 data into `vanilla/` via `ferrite-fetch`)
-- **WebView2** (Windows GUI only; not required for `--headless` or Linux)
-
-### Run from source
-
-```sh
-source tools/env.sh                          # Linux / Git Bash  (PowerShell: . .\tools\env.ps1)
-cargo run -p ferrite-fetch                   # extract 26.3 data locally (first run only)
-cargo run --release -p ferrite-server -- --headless --storage fworld --lighting-pool
-```
-
-On first run, Ferrite creates `eula.txt` and exits. Read the
-[Minecraft EULA](https://aka.ms/MinecraftEULA), set `eula=true`, and start again.
-
-```sh
-# Verification & PGO release build
-cargo test --workspace --release
-cargo clippy --workspace --all-targets -- -D warnings
-cargo fmt --all --check
-bash tools/pgo-release.sh                    # Windows: pwsh -File tools/pgo-release.ps1
-```
-
-### Docker & `systemd`
-
-The bundled [`Dockerfile`](Dockerfile) builds both `ferrite-server` and `ferrite-convert` into a
-minimal `debian:bookworm-slim` runtime exposing `:25565` (Minecraft), `:25575` (RCON), and `:9100`
-(Prometheus `/metrics`):
-
-```sh
-docker build -t ferrite-mc .
-docker run -d --name ferrite \
-  -p 25565:25565 -p 25575:25575 -p 9100:9100 \
-  -v ferrite-data:/data \
-  ferrite-mc
-```
-
-For bare-metal Linux servers, a hardened unit file is provided in
-[`deploy/ferrite.service`](deploy/ferrite.service).
-
-<details>
-<summary><b>Key <code>ferrite.toml</code> options</b> — full reference in <a href="docs/CONFIG.md">docs/CONFIG.md</a></summary>
-
-<br>
-
-Copy [`ferrite.toml.example`](ferrite.toml.example) to `ferrite.toml` in your working directory (every key is optional):
-
-| Key | Default | Description |
-|---|---|---|
-| `bind-address` | `"0.0.0.0:25565"` | Game listen address |
-| `online-mode` / `enforce-secure-profile` | `true` / `true` | Mojang authentication and signed chat enforcement |
-| `storage` / `compression` | `"fworld"` / `"auto"` | `"fworld"` (zstd/LZ4 + xxh32) or `"anvil"` (`.mca`) |
-| `generator` | `"rust"` | `"rust"` (pure-Rust 26.3 worldgen) or `"superflat"` |
-| `threads` / `lighting-pool` | `0` / `false` | Worker threads (`0` = auto) and parallel lighting pool |
-| `forwarding` | `"none"` | `"none"`, `"velocity"`, or `"bungee"` proxy forwarding |
-| `network.send-queue-bytes` | `2097152` | Per-connection send queue budget (`16–32 MiB` for high-view stress) |
-| `network.writer-offload-bytes` | `4096` | Offload compression/encryption for batches ≥ threshold |
-| `plugins.enabled` / `plugins.auto-convert-native` | `false` / `false` | Embedded JVM host and automatic `.jar` → Rust C-ABI v2 transpilation |
-
 </details>
 
 ---
 
 ## Workspace (28 Crates)
+
+<details>
+<summary><b>Crate map by layer</b></summary>
+
+<br>
 
 | Layer | Crates | Responsibility |
 |---|---|---|
@@ -354,6 +426,8 @@ Copy [`ferrite.toml.example`](ferrite.toml.example) to `ferrite.toml` in your wo
 | **Plugins** | `ferrite-plugin-host`, `ferrite-jvm`, `ferrite-dynamic-plugins`, `ferrite-plugin-convert`, `ferrite-plugin-meta` | Embedded JVM Paper/Spigot host, JNI bridge, C-ABI v2 native loader, `.jar` bytecode transpiler, plugin metadata |
 | **Server Binary** | `ferrite-server` | CLI & Windows Tauri 2 desktop app, world loop wiring, RCON, Prometheus `/metrics`, `ferrite-convert` |
 
+</details>
+
 ---
 
 ## Status & Documentation
@@ -362,6 +436,11 @@ Copy [`ferrite.toml.example`](ferrite.toml.example) to `ferrite.toml` in your wo
 |---|---|
 | ✅ **Verified (Automated)** | Protocol 26.3/777, encryption, signed chat, Velocity/Bungee, region multithreading, `.fworld`/Anvil IO, parallel lighting, all-dimension pure-Rust worldgen (52/52 structures), 90/90 mobs, 161/161 entities, 49/49 block entities, 43/43 enchantments, 40/40 status effects, redstone/pistons/hoppers/brewing/beacons, Nether & End boss fights, 94/94 command roots, non-NMS Paper/Bukkit API coverage, Ubuntu/Windows PGO releases. |
 | ⛔ **Manual Checks Pending** | Live Minecraft 26.3 client visual/UI verification ([`docs/manual-checklist.md`](docs/manual-checklist.md)) and Windows Tauri 2 window check on a physical desktop. |
+
+<details>
+<summary><b>Documentation and benchmark archive index</b></summary>
+
+<br>
 
 | Document | Topic |
 |---|---|
@@ -382,6 +461,8 @@ Copy [`ferrite.toml.example`](ferrite.toml.example) to `ferrite.toml` in your wo
 | [`docs/perf/v1.0.6/README.md`](docs/perf/v1.0.6/README.md) · [`v1.0.6-extreme`](docs/perf/v1.0.6-extreme/README.md) | `v1.0.6` benchmark and extreme-load archive. |
 | [`docs/perf/2026-12-07/README.md`](docs/perf/2026-12-07/README.md) | Locator-bar sharding A/B (400/800 bots, paired runs, raw logs) |
 | [`docs/BACKLOG.md`](docs/BACKLOG.md) | Open work and milestone history |
+
+</details>
 
 ---
 

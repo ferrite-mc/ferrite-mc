@@ -1,15 +1,27 @@
 #!/usr/bin/env python3
-"""Render the v1.2.4 benchmark charts from docs/perf/v1.2.4/metrics.json.
+"""Render the v1.2.4 benchmark charts from docs/perf/*/metrics.json.
 
-Eight charts: the 13-scenario latency tail, the 1.2.1 -> 1.2.3 delta, the
-release progression, the per-stage breakdown, peak RSS/CPU, join latency,
-worldgen scaling/dimensions, and the storage/SLP/pregen/fan-out micro panel.
+Design rules (one takeaway per chart, in its title):
+  * v1.2.3 is a neutral gray baseline, v1.2.4 is the single accent colour.
+  * every bar carries its value; no gridlines, no log scales, no dual axes.
+  * opaque white background so the PNGs read on GitHub light and dark themes.
+  * fonts are >= 13 pt on an 11 in wide canvas (about 14 px at README width).
+
+Charts (file names are unchanged so every existing link keeps working):
+  latency-tail.png        avg and p99 tick time per scenario, 1.2.3 vs 1.2.4
+  delta-v123.png          the same comparison as percent change only
+  bench-version-delta.png tick-time trend across releases (3 scenarios)
+  bench-stages.png        per-region-tick stage breakdown, 800 bots view 10
+  bench-worldgen.png      overworld thread scaling and per-dimension cps
+  bench-join.png          join p50 / p99 per scenario
+  bench-resources.png     peak RSS and process CPU per scenario
 """
 import json
-import re
+import textwrap
 from pathlib import Path
 
 import matplotlib
+
 matplotlib.use("Agg")
 import matplotlib.patches as mpatches
 import matplotlib.pyplot as plt
@@ -17,372 +29,419 @@ import numpy as np
 
 ROOT = Path(__file__).resolve().parent.parent
 OUT = ROOT / "docs" / "perf" / "v1.2.4"
-BG, CARD, BORDER, GRID = "#ffffff", "#f8fafc", "#e2e8f0", "#f1f5f9"
-INK, SLATE, MUTED, FAINT = "#0f172a", "#334155", "#64748b", "#94a3b8"
-ACCENT, ACCENT_SOFT = "#e11d48", "#ffe4e6"
-EMERALD, EMERALD_SOFT, INDIGO, AMBER = "#059669", "#d1fae5", "#4f46e5", "#d97706"
-DPI = 220
+PERF = ROOT / "docs" / "perf"
+
+BG = "#ffffff"
+INK, MUTED, RULE = "#111827", "#4b5563", "#d1d5db"
+OLD, NEW, WORSE = "#7b8596", "#1d4ed8", "#c2410c"  # baseline gray, accent blue, regression
+DPI = 200
+W = 11.0  # figure width in inches
+F_BASE, F_TITLE, F_SUB, F_PANEL = 13, 19, 14, 15
 
 plt.rcParams.update({
-    "font.family": "DejaVu Sans", "font.size": 8.5, "text.color": INK,
-    "axes.labelcolor": MUTED, "xtick.color": MUTED, "ytick.color": MUTED,
-    "figure.facecolor": BG, "axes.facecolor": "none", "savefig.facecolor": BG,
+    "font.family": "DejaVu Sans", "font.size": F_BASE, "text.color": INK,
+    "axes.labelcolor": MUTED, "xtick.color": MUTED, "ytick.color": INK,
+    "figure.facecolor": BG, "axes.facecolor": BG, "savefig.facecolor": BG,
+    "axes.unicode_minus": True,
 })
 
-SHORT = {
-    "v124-sf100": "100 · superflat",
-    "v124-sf400": "400 · superflat",
-    "v124-fix100": "100 · fixture v2",
-    "v124-fix400v2": "400 · fixture v2",
-    "v124-fix400v6": "400 · fixture v6",
-    "v124-fix800v6": "800 · fixture v6",
-    "v124-fix400v10": "400 · fixture v10",
-    "v124-fix800v10": "800 · fixture v10",
-    "v124-fix200v16": "200 · fixture v16",
-    "v124-fix1000v2": "1,000 · fixture v2",
-    "v124-storm": "400 · 1 ms join storm",
-    "v124-still": "800 · still v6",
-    "v124-forceload": "400 · forceload ×10 v6",
+LABELS = {
+    "sf100": "100 · superflat",
+    "sf400": "400 · superflat",
+    "fix100": "100 · view 2",
+    "fix400v2": "400 · view 2",
+    "fix400v6": "400 · view 6",
+    "fix800v6": "800 · view 6",
+    "fix400v10": "400 · view 10",
+    "fix800v10": "800 · view 10",
+    "fix200v16": "200 · view 16",
+    "fix1000v2": "1,000 · view 2",
+    "storm": "400 · join storm",
+    "still": "800 · standing still",
+    "forceload": "400 · forceload",
 }
+HERO = "fix800v10"
 
 
-def style_ax(ax, grid_axis="y"):
-    for side in ("top", "right"):
-        ax.spines[side].set_visible(False)
-    for side in ("left", "bottom"):
-        ax.spines[side].set_color(BORDER)
-        ax.spines[side].set_linewidth(0.9)
-    ax.tick_params(which="both", length=0, labelsize=7.5, colors=MUTED, pad=5)
-    if grid_axis:
-        ax.grid(axis=grid_axis, color=GRID, linewidth=0.9, zorder=0)
-        ax.set_axisbelow(True)
+def key_of(sid):
+    return sid.split("-", 1)[1]
 
 
-def header(fig, kicker, title, sub):
-    fig.text(0.015, 0.965, kicker, fontsize=7.2, fontweight="bold", color=ACCENT)
-    fig.text(0.015, 0.905, title, fontsize=15.5, fontweight="bold", color=INK)
-    fig.text(0.015, 0.858, sub, fontsize=8.0, color=MUTED)
+def load(version):
+    return json.loads((PERF / version / "metrics.json").read_text())
 
 
-def footer(fig, text):
-    fig.text(0.015, 0.012, text, fontsize=6.5, color=FAINT)
+def by_key(m):
+    return {key_of(r["id"]): r for r in m["scenarios"]}
+
+
+def pct(old, new):
+    return (new - old) / old * 100.0
+
+
+def fmt_pct(p):
+    return f"{p:+.0f}%".replace("-", "−")
+
+
+def fmt_num(v, digits):
+    return f"{v:,.{digits}f}"
+
+
+def header(fig, height, title, sub, legend=True):
+    """Title + subtitle in inches from the top edge; returns the top margin fraction."""
+    fig.text(0.02, 1 - 0.20 / height, title, fontsize=F_TITLE, fontweight="bold",
+             va="top", ha="left", color=INK)
+    sub = "\n".join(textwrap.wrap(sub, 92))
+    fig.text(0.02, 1 - 0.68 / height, sub, fontsize=F_SUB, va="top", ha="left", color=MUTED)
+    if legend:
+        fig.legend(handles=[mpatches.Patch(color=OLD, label="v1.2.3"),
+                            mpatches.Patch(color=NEW, label="v1.2.4")],
+                   loc="upper left", bbox_to_anchor=(0.012, 1 - 1.06 / height), ncol=2,
+                   frameon=False, fontsize=F_BASE, handlelength=1.2, columnspacing=1.4)
+    return 1 - 1.55 / height
+
+
+def footer(fig, height, text):
+    fig.text(0.02, 0.15 / height, "\n".join(textwrap.wrap(text, 118)), fontsize=11,
+             color=MUTED, va="bottom", ha="left", linespacing=1.35)
 
 
 def save(fig, name):
-    fig.savefig(OUT / name, dpi=DPI, bbox_inches="tight", pad_inches=0.25)
+    fig.savefig(OUT / name, dpi=DPI, pad_inches=0.0)
     plt.close(fig)
     print("wrote", (OUT / name).relative_to(ROOT))
 
 
-def draw_latency_tail(m):
-    rows = sorted(m["scenarios"], key=lambda r: r["avgMspt"])
-    fig, ax = plt.subplots(figsize=(12.4, 5.8))
-    fig.subplots_adjust(top=0.79, bottom=0.20, left=0.23, right=0.96)
-    header(fig, "FULL MATRIX  ·  v1.2.4",
-           "Average, p99 and p99.9 tick time for all 13 scenarios",
-           "Log scale. Higher is worse; the 50 ms / 20 TPS budget is marked.")
-    y = list(range(len(rows)))
-    for i, r in enumerate(rows):
-        ax.plot([r["avgMspt"], r["p99_9Mspt"]], [i, i], color=BORDER, linewidth=1.4, zorder=1)
-    ax.scatter([r["avgMspt"] for r in rows], y, s=34, color=ACCENT, label="Avg", zorder=4)
-    ax.scatter([r["p99Mspt"] for r in rows], y, s=34, color=SLATE, marker="s", label="p99", zorder=4)
-    ax.scatter([r["p99_9Mspt"] for r in rows], y, s=34, color=AMBER, marker="^", label="p99.9", zorder=4)
-    for i, r in enumerate(rows):
-        ax.text(r["p99_9Mspt"] * 1.10, i, f"{r['p99_9Mspt']:.1f}", va="center", fontsize=6.6, color=MUTED)
-    ax.axvline(50, color=AMBER, linestyle="--", linewidth=1.0, zorder=2)
-    ax.text(51.5, len(rows) - 0.55, "50 ms budget", fontsize=6.6, color=AMBER, fontweight="bold")
-    ax.set_xscale("log")
-    ax.set_xlim(0.4, 140)
-    ax.set_yticks(y)
-    ax.set_yticklabels([SHORT[r["id"]] for r in rows], fontsize=7.4, fontweight="bold", color=SLATE)
-    ax.set_xlabel("Milliseconds per tick (log scale)")
-    ax.legend(frameon=False, loc="upper center", bbox_to_anchor=(0.5, -0.12), fontsize=7.2, ncol=3)
-    style_ax(ax, "x")
-    footer(fig, "Ferrite v1.2.4 · docs/perf/v1.2.4/metrics.json")
-    save(fig, "latency-tail.png")
+def clean(ax, keep_left=False):
+    for side in ("top", "right", "bottom"):
+        ax.spines[side].set_visible(False)
+    ax.spines["left"].set_visible(keep_left)
+    if keep_left:
+        ax.spines["left"].set_color(RULE)
+    ax.tick_params(axis="both", length=0)
+    ax.set_xticks([])
 
 
-def draw_delta(m):
-    rows = m["scenarios"]
-    fig, ax = plt.subplots(figsize=(12.4, 5.6))
-    fig.subplots_adjust(top=0.79, bottom=0.14, left=0.24, right=0.96)
-    header(fig, "v1.2.4 vs v1.2.3  ·  ALL 13 SCENARIOS",
-           "Percent change in average and p99 tick time",
-           "Higher is worse. Shared-host runs, not a matched-load A/B; small deltas are host drift.")
-    y = list(range(len(rows)))
-    h = 0.34
-    avg = [r["deltaVs123"]["avgMspt"] for r in rows]
-    p99 = [r["deltaVs123"]["p99Mspt"] for r in rows]
-    ax.barh([i - h / 2 for i in y], avg, height=h, color=[EMERALD if v <= 0 else ACCENT for v in avg], zorder=3)
-    ax.barh([i + h / 2 for i in y], p99, height=h, color=["#6ee7b7" if v <= 0 else "#fda4af" for v in p99], zorder=3)
-    lim = max(max(abs(v) for v in avg), max(abs(v) for v in p99)) * 1.22
-    for i, (a, p) in enumerate(zip(avg, p99)):
-        ax.text(a + (1.0 if a >= 0 else -1.0), i - h / 2, f"{a:+.1f}%", va="center",
-                ha="left" if a >= 0 else "right", fontsize=6.5, color=INK)
-        ax.text(p + (1.0 if p >= 0 else -1.0), i + h / 2, f"{p:+.1f}%", va="center",
-                ha="left" if p >= 0 else "right", fontsize=6.5, color=MUTED)
-    ax.axvline(0, color=SLATE, linewidth=0.9, zorder=2)
+def paired_panel(ax, keys, old, new, title, digits, unit="", show_labels=True, xpad=1.5):
+    """Horizontal grouped bars (old gray above, new blue below) with values and % change."""
+    y = np.arange(len(keys))
+    h = 0.36
+    ov = [old[k] for k in keys]
+    nv = [new[k] for k in keys]
+    ax.barh(y - h / 2 - 0.01, ov, height=h, color=OLD, zorder=3)
+    ax.barh(y + h / 2 + 0.01, nv, height=h, color=NEW, zorder=3)
+    top = max(ov + nv)
+    for i, k in enumerate(keys):
+        ax.text(ov[i] + top * 0.012, i - h / 2, fmt_num(ov[i], digits), va="center",
+                ha="left", fontsize=F_BASE, color=MUTED)
+        p = pct(ov[i], nv[i])
+        ax.text(nv[i] + top * 0.012, i + h / 2, fmt_num(nv[i], digits), va="center",
+                ha="left", fontsize=F_BASE, color=INK, fontweight="bold")
+        ax.text(top * (xpad - 0.04), i, fmt_pct(p), va="center", ha="right", fontsize=F_BASE,
+                fontweight="bold", color=WORSE if p >= 3 else INK)
+    ax.set_xlim(0, top * xpad)
+    ax.set_ylim(len(keys) - 0.45, -0.55)
     ax.set_yticks(y)
-    ax.set_yticklabels([SHORT[r["id"]] for r in rows], fontsize=7.4, fontweight="bold", color=SLATE)
-    ax.set_xlim(-lim, lim)
-    ax.set_xlabel("Change vs v1.2.3 (%)")
-    ax.legend(handles=[
-        mpatches.Patch(color=ACCENT, label="Avg, slower"),
-        mpatches.Patch(color="#fda4af", label="p99, slower"),
-        mpatches.Patch(color=EMERALD, label="Avg, faster"),
-        mpatches.Patch(color="#6ee7b7", label="p99, faster"),
-    ], frameon=False, loc="upper right", fontsize=6.8, ncol=2)
-    style_ax(ax, "x")
-    footer(fig, "Ferrite v1.2.4 · docs/perf/v1.2.4/metrics.json · deltaVs123")
+    ax.set_title(title + (f" ({unit})" if unit else ""), loc="left", fontsize=F_PANEL,
+                 fontweight="bold", color=INK, pad=10)
+    clean(ax)
+
+
+def scenario_labels(ax, keys):
+    ax.set_yticks(range(len(keys)))
+    ax.set_yticklabels([LABELS[k] for k in keys], fontsize=F_BASE)
+    for t, k in zip(ax.get_yticklabels(), keys):
+        if k == HERO:
+            t.set_fontweight("bold")
+
+
+def two_panel(name, title, sub, specs, footnote, xpads=(1.5, 1.5)):
+    new_m, old_m = load("v1.2.4"), load("v1.2.3")
+    n, o = by_key(new_m), by_key(old_m)
+    keys = [key_of(r["id"]) for r in sorted(new_m["scenarios"], key=lambda r: -r["avgMspt"])]
+    height = 1.55 + 0.56 * len(keys) + 1.1
+    fig, axes = plt.subplots(1, 2, figsize=(W, height), sharey=True)
+    top = header(fig, height, title, sub)
+    fig.subplots_adjust(top=top - 0.035, bottom=1.0 / height, left=0.205, right=0.985, wspace=0.10)
+    for ax, (field, label, digits, unit), xp in zip(axes, specs, xpads):
+        paired_panel(ax, keys, {k: o[k][field] for k in keys}, {k: n[k][field] for k in keys},
+                     label, digits, unit, xpad=xp)
+    scenario_labels(axes[0], keys)
+    footer(fig, height, footnote)
+    save(fig, name)
+
+
+def draw_latency_tail():
+    new_m, old_m = load("v1.2.4"), load("v1.2.3")
+    n, o = by_key(new_m), by_key(old_m)
+    a, b = o[HERO], n[HERO]
+    two_panel(
+        "latency-tail.png",
+        f"800 bots, view 10: tick time {a['avgMspt']:.1f} → {b['avgMspt']:.1f} ms "
+        f"({fmt_pct(pct(a['avgMspt'], b['avgMspt']))})",
+        "12 of 13 scenarios got faster on average and all 13 have a lower p99. "
+        "Rows are bots · view distance; lower is better.",
+        [("avgMspt", "Average tick time", 1, "ms"), ("p99Mspt", "p99 tick time", 1, "ms")],
+        "Shared 12-vCPU host, mostly single runs, not a matched-load A/B. "
+        "400 superflat average +9% is within noise (its p99 is −4%). "
+        "Source: docs/perf/v1.2.{3,4}/metrics.json",
+    )
+
+
+def draw_join():
+    new_m, old_m = load("v1.2.4"), load("v1.2.3")
+    b, a = by_key(new_m)[HERO], by_key(old_m)[HERO]
+    two_panel(
+        "bench-join.png",
+        f"Join time, 800 bots at view 10: p50 {a['joinP50']:.1f} → {b['joinP50']:.1f} ms, "
+        f"p99 {a['joinP99']:.0f} → {b['joinP99']:.0f} ms",
+        "Bot connect to first position; bigger crowds join in a longer queue. Lower is better.",
+        [("joinP50", "Join p50", 1, "ms"), ("joinP99", "Join p99", 0, "ms")],
+        "Single runs on a shared host; join p99 moves a lot between runs. "
+        "Source: docs/perf/v1.2.{3,4}/metrics.json",
+        xpads=(1.5, 1.5),
+    )
+
+
+def draw_resources():
+    new_m, old_m = load("v1.2.4"), load("v1.2.3")
+    b, a = by_key(new_m)[HERO], by_key(old_m)[HERO]
+    two_panel(
+        "bench-resources.png",
+        f"800 bots at view 10 peak at {b['rssPeakMb']:,.0f} MiB, "
+        f"{fmt_pct(pct(a['rssPeakMb'], b['rssPeakMb']))} vs 1.2.3",
+        "Bot clients run in the same process, so RSS and CPU include them. Lower is better.",
+        [("rssPeakMb", "Peak RSS", 0, "MiB"), ("cpuPct", "Process CPU", 0, "% of one core")],
+        "RSS is higher at 1,000/view 2 and 800/view 6. Orange marks changes of +3% or more. "
+        "Source: docs/perf/v1.2.{3,4}/metrics.json",
+        xpads=(1.72, 1.5),
+    )
+
+
+def draw_delta():
+    new_m = load("v1.2.4")
+    rows = sorted(new_m["scenarios"], key=lambda r: -r["avgMspt"])
+    keys = [key_of(r["id"]) for r in rows]
+    height = 1.55 + 0.46 * len(keys) + 1.1
+    fig, axes = plt.subplots(1, 2, figsize=(W, height), sharey=True)
+    top = header(fig, height, "Tick time fell in 12 of 13 scenarios, p99 in all 13",
+                 "Percent change from v1.2.3 to v1.2.4. Left of zero is faster.", legend=False)
+    fig.legend(handles=[mpatches.Patch(color=NEW, label="faster"),
+                        mpatches.Patch(color=WORSE, label="slower")],
+               loc="upper left", bbox_to_anchor=(0.012, 1 - 1.06 / height), ncol=2,
+               frameon=False, fontsize=F_BASE, handlelength=1.2, columnspacing=1.4)
+    fig.subplots_adjust(top=top - 0.035, bottom=1.0 / height, left=0.205, right=0.985, wspace=0.10)
+    y = np.arange(len(keys))
+    for ax, (field, label) in zip(axes, [("avgMspt", "Average tick time"), ("p99Mspt", "p99 tick time")]):
+        vals = [r["deltaVs123"][field] for r in rows]
+        ax.barh(y, vals, height=0.62, color=[WORSE if v > 0 else NEW for v in vals], zorder=3)
+        lim = 75
+        for i, v in enumerate(vals):
+            ax.text(v + (1.5 if v > 0 else -1.5), i, fmt_pct(v), va="center",
+                    ha="left" if v > 0 else "right", fontsize=F_BASE, fontweight="bold",
+                    color=WORSE if v > 0 else INK)
+        ax.axvline(0, color=INK, linewidth=1.2, zorder=4)
+        ax.set_xlim(-lim, 25)
+        ax.set_ylim(len(keys) - 0.45, -0.55)
+        ax.set_title(label, loc="left", fontsize=F_PANEL, fontweight="bold", pad=10)
+        clean(ax)
+    scenario_labels(axes[0], keys)
+    footer(fig, height, "Shared host, mostly single runs; small moves are host drift. "
+                        "Source: docs/perf/v1.2.4/metrics.json (deltaVs123)")
     save(fig, "delta-v123.png")
 
 
-def draw_progression(m):
-    by = {r["id"]: r for r in m["scenarios"]}
-    versions = ["v0.5.0", "v1.0.0", "v1.0.5", "v1.0.6", "v1.0.9", "v1.1.1",
-                "v1.1.2", "v1.1.4", "v1.2.0", "v1.2.1", "v1.2.3", "v1.2.4"]
-    series = {
-        "800 · view 10 (ms)": [58.50, 51.84, 47.62, 46.43, 32.30, 32.389, 32.963,
-                               31.244, 30.250, 29.218, by["v124-fix800v10"]["avgMspt"], by["v124-fix800v10"]["avgMspt"]],
-        "1,000 · view 2 (ms)": [9.48, 10.63, 8.67, 8.71, 9.04, 9.818, 9.655,
-                                9.376, 8.896, 9.318, by["v124-fix1000v2"]["avgMspt"], by["v124-fix1000v2"]["avgMspt"]],
-        "100 · superflat (ms)": [0.69, 0.66, 0.63, 0.51, 0.602, 0.550, 0.586,
-                                 0.603, 0.618, 0.620, by["v124-sf100"]["avgMspt"], by["v124-sf100"]["avgMspt"]],
-    }
-    fig, ax = plt.subplots(figsize=(12.4, 4.2))
-    fig.subplots_adjust(top=0.77, bottom=0.18, left=0.08, right=0.98)
-    header(fig, "RELEASE PROGRESSION  ·  v0.5.0 → v1.2.4", "Twelve releases on the same shared host",
-           "Each point is the published median; 1.2.4 is today's run.")
-    x = list(range(len(versions)))
-    colors = [ACCENT, INDIGO, EMERALD]
-    for (label, vals), color in zip(series.items(), colors):
-        ax.plot(x, vals, marker="o", markersize=4.8, linewidth=2.0, color=color, label=label, zorder=3)
-        ax.annotate(f"{vals[-1]:.3f}".rstrip("0").rstrip("."), (x[-1], vals[-1]),
-                    textcoords="offset points", xytext=(7, 5), fontsize=7.0, fontweight="bold", color=color)
-    ax.set_xticks(x)
-    ax.set_xticklabels(versions, fontsize=7.4)
-    ax.set_ylabel("MSPT (ms)")
-    ax.set_title("Tick time across releases (lower is better)", loc="left", fontsize=9.2,
-                 fontweight="bold", color=INK, pad=10)
-    ax.legend(frameon=False, loc="upper right", fontsize=7.4)
-    style_ax(ax)
-    footer(fig, "Ferrite v1.2.4 · docs/perf/v1.2.4/metrics.json · earlier medians from the archived reports")
+# Releases without a per-scenario metrics.json (v0.5.0 - v1.0.9): published medians from the
+# archived reports, carried over from the previous version of this script.
+ARCHIVED = {
+    "v0.5.0": {"fix800v10": 58.50, "fix1000v2": 9.48, "sf100": 0.69},
+    "v1.0.0": {"fix800v10": 51.84, "fix1000v2": 10.63, "sf100": 0.66},
+    "v1.0.5": {"fix800v10": 47.62, "fix1000v2": 8.67, "sf100": 0.63},
+    "v1.0.6": {"fix800v10": 46.43, "fix1000v2": 8.71, "sf100": 0.51},
+    "v1.0.9": {"fix800v10": 32.30, "fix1000v2": 9.04, "sf100": 0.602},
+}
+MEASURED = ["v1.1.1", "v1.1.2", "v1.1.4", "v1.2.0", "v1.2.1", "v1.2.2", "v1.2.3", "v1.2.4"]
+ALIASES = {"fix1000v2": ("fix1000v2", "fix1000"), "fix800v10": ("fix800v10",), "sf100": ("sf100",)}
+
+
+def lookup(version, key):
+    for r in load(version)["scenarios"]:
+        rid = r["id"].split("-", 1)[1] if "-" in r["id"] else r["id"]
+        if rid in ALIASES[key]:
+            return r["avgMspt"]
+    raise KeyError((version, key))
+
+
+def draw_trend():
+    versions = list(ARCHIVED) + MEASURED
+    panels = [
+        ("fix800v10", "800 bots, view 10", 0),
+        ("fix1000v2", "1,000 bots, view 2", 0),
+        ("sf100", "100 bots, superflat", 0),
+    ]
+    series = {}
+    for key, _, _ in panels:
+        series[key] = [ARCHIVED[v][key] if v in ARCHIVED else lookup(v, key) for v in versions]
+    height = 1.55 + 3 * 2.35 + 0.9
+    fig, axes = plt.subplots(3, 1, figsize=(W, height), sharex=True)
+    s = series["fix800v10"]
+    top = header(fig, height,
+                 f"Tick time keeps falling: 800 bots at view 10 went {s[0]:.1f} → {s[-1]:.1f} ms",
+                 "Average tick time per release on the same shared host, v0.5.0 to v1.2.4. Lower is better.",
+                 legend=False)
+    fig.subplots_adjust(top=top - 0.02, bottom=1.0 / height, left=0.075, right=0.985, hspace=0.62)
+    x = np.arange(len(versions))
+    for ax, (key, name, _) in zip(axes, panels):
+        v = series[key]
+        ax.plot(x, v, color=NEW, linewidth=3, marker="o", markersize=7, zorder=3)
+        ax.plot(x[-1], v[-1], marker="o", markersize=11, color=NEW, zorder=4)
+        dig = 3 if v[-1] < 1 else (2 if v[-1] < 10 else 1)
+        ax.set_title(f"{name}: {v[0]:.{dig}f} → {v[-1]:.{dig}f} ms ({fmt_pct(pct(v[0], v[-1]))})",
+                     loc="left", fontsize=F_PANEL, fontweight="bold", pad=10)
+        marks = {0: (0, 10, "left"), len(v) - 1: (0, 11, "center")}
+        if len(v) >= 2:
+            marks[len(v) - 2] = (0, 11, "center")  # v1.2.3, the release 1.2.4 is compared against
+        for i, (dx, dy, ha) in marks.items():
+            ax.annotate(f"{v[i]:.{dig}f}", (x[i], v[i]), textcoords="offset points",
+                        xytext=(dx, dy), ha=ha, fontsize=F_BASE,
+                        fontweight="bold" if i == len(v) - 1 else "normal",
+                        color=INK if i == len(v) - 1 else MUTED)
+        ax.set_ylim(0, max(v) * 1.28)
+        ax.set_xlim(-0.5, len(v) - 0.5)
+        ax.set_yticks([])
+        for side in ("top", "right", "left"):
+            ax.spines[side].set_visible(False)
+        ax.spines["bottom"].set_color(RULE)
+        ax.tick_params(axis="x", length=0, labelsize=F_BASE, pad=6)
+    axes[-1].set_xticks(x)
+    axes[-1].set_xticklabels(versions, fontsize=12, rotation=0)
+    footer(fig, height, "v1.1.1 onward from each release's metrics.json; v0.5.0 to v1.0.9 are the "
+                        "published medians from the archived reports.")
     save(fig, "bench-version-delta.png")
 
 
-def draw_stages(m):
-    prev = json.loads((ROOT / "docs" / "perf" / "v1.2.3" / "metrics.json").read_text())
-    old = next(r for r in prev["scenarios"] if r["id"] == "v123-fix800v10")
-    new = next(r for r in m["scenarios"] if r["id"] == "v124-fix800v10")
-    old_by = {s["scope"]: s for s in old["stages"]}
-    new_by = {s["scope"]: s for s in new["stages"]}
-    scopes = [s["scope"] for s in new["stages"] if s["scope"] in old_by][:9]
-    old_ms = [old_by[s]["totalMs"] / old_by[s]["calls"] for s in scopes]
-    new_ms = [new_by[s]["totalMs"] / new_by[s]["calls"] for s in scopes]
+def draw_stages():
+    old_m, new_m = load("v1.2.3"), load("v1.2.4")
+    old = next(r for r in old_m["scenarios"] if r["id"] == "v123-fix800v10")
+    new = next(r for r in new_m["scenarios"] if r["id"] == "v124-fix800v10")
+    ob = {s["scope"]: s for s in old["stages"]}
+    nb = {s["scope"]: s for s in new["stages"]}
+    scopes = [s["scope"] for s in new["stages"] if s["scope"] in ob][:9]
+    ov = [ob[s]["totalMs"] / ob[s]["calls"] for s in scopes]
+    nv = [nb[s]["totalMs"] / nb[s]["calls"] for s in scopes]
+    order = sorted(range(len(scopes)), key=lambda i: -ov[i])
+    scopes = [scopes[i] for i in order]
+    ov = [ov[i] for i in order]
+    nv = [nv[i] for i in order]
+    to, tn = sum(ov), sum(nv)
 
-    fig, ax = plt.subplots(figsize=(12.4, 5.4))
-    fig.subplots_adjust(top=0.79, bottom=0.16, left=0.30, right=0.96)
-    header(fig, "800 BOTS · FIXTURE VIEW 10  ·  PER-REGION-TICK",
-           "Where the tick time goes, normalised per region tick",
-           "Self time per region tick. The same 13-scope profiler tree in both releases.")
+    height = 1.55 + 0.62 * len(scopes) + 1.1
+    fig, ax = plt.subplots(figsize=(W, height))
+    top = header(fig, height,
+                 f"Per region tick, 800 bots at view 10: stage time {to:.1f} → {tn:.1f} ms "
+                 f"({fmt_pct(pct(to, tn))})",
+                 "Self time per region tick for the nine stages present in both releases. "
+                 "Lower is better.")
+    fig.subplots_adjust(top=top - 0.03, bottom=1.0 / height, left=0.335, right=0.985)
     y = np.arange(len(scopes))
     h = 0.36
-    ax.barh(y - h / 2, old_ms, height=h, color=FAINT, label="v1.2.3", zorder=3)
-    ax.barh(y + h / 2, new_ms, height=h, color=ACCENT, label="v1.2.4", zorder=3)
-    for i, (a, b) in enumerate(zip(old_ms, new_ms)):
-        ax.text(max(a, b) + 0.15, i, f"{b:.2f} ms", va="center", fontsize=6.6, color=MUTED)
+    ax.barh(y - h / 2 - 0.01, ov, height=h, color=OLD, zorder=3)
+    ax.barh(y + h / 2 + 0.01, nv, height=h, color=NEW, zorder=3)
+    peak = max(ov)
+    for i in range(len(scopes)):
+        ax.text(ov[i] + peak * 0.012, i - h / 2, f"{ov[i]:.2f}", va="center", fontsize=F_BASE, color=MUTED)
+        ax.text(nv[i] + peak * 0.012, i + h / 2, f"{nv[i]:.2f}", va="center", fontsize=F_BASE,
+                fontweight="bold")
+        p = pct(ov[i], nv[i])
+        ax.text(peak * 1.5, i, fmt_pct(p), va="center", ha="right", fontsize=F_BASE,
+                fontweight="bold", color=WORSE if p >= 3 else INK)
+    ax.set_xlim(0, peak * 1.5)
+    ax.set_ylim(len(scopes) - 0.45, -0.55)
     ax.set_yticks(y)
-    ax.set_yticklabels(scopes, fontsize=7.2, fontweight="bold", color=SLATE)
-    ax.invert_yaxis()
-    ax.set_xlabel("Milliseconds per region tick")
-    ax.legend(frameon=False, loc="lower right", fontsize=7.2)
-    style_ax(ax, "x")
-    footer(fig, "Ferrite v1.2.4 · docs/perf/v1.2.4/metrics.json · stages[] (totalMs / calls)")
+    ax.set_yticklabels(scopes, fontsize=12.5)
+    ax.set_title("Milliseconds per region tick", loc="left", fontsize=F_PANEL, fontweight="bold", pad=10)
+    clean(ax)
+    footer(fig, height, "Stage names are profiler scopes. Source: docs/perf/v1.2.{3,4}/metrics.json "
+                        "(stages: totalMs / calls)")
     save(fig, "bench-stages.png")
 
 
-def draw_resources(m):
-    rows = sorted(m["scenarios"], key=lambda r: r["avgMspt"])
-    labels = [SHORT[r["id"]] for r in rows]
-    y = np.arange(len(rows))
-    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(12.4, 5.4), sharey=True)
-    fig.subplots_adjust(top=0.79, bottom=0.14, left=0.22, right=0.97, wspace=0.08)
-    header(fig, "RESOURCE COST  ·  ALL 13 SCENARIOS",
-           "Peak RSS and process CPU by scenario",
-           "Bot clients run in the same process, so both figures include them.")
-    ax1.barh(y, [r["rssPeakMb"] for r in rows], color=INDIGO, height=0.62, zorder=3)
-    for i, r in enumerate(rows):
-        ax1.text(r["rssPeakMb"] + 18, i, f"{r['rssPeakMb']:,.0f}", va="center", fontsize=6.5, color=MUTED)
-    ax1.set_yticks(y)
-    ax1.set_yticklabels(labels, fontsize=7.2, fontweight="bold", color=SLATE)
-    ax1.set_xlabel("Peak RSS (MiB)")
-    ax1.set_xlim(0, max(r["rssPeakMb"] for r in rows) * 1.18)
-    ax2.barh(y, [r["cpuPct"] for r in rows], color=EMERALD, height=0.62, zorder=3)
-    for i, r in enumerate(rows):
-        ax2.text(r["cpuPct"] + 12, i, f"{r['cpuPct']:,.0f}%", va="center", fontsize=6.5, color=MUTED)
-    ax2.set_xlabel("Process CPU (% of one core)")
-    ax2.set_xlim(0, max(r["cpuPct"] for r in rows) * 1.18)
-    style_ax(ax1, "x")
-    style_ax(ax2, "x")
-    footer(fig, "Ferrite v1.2.4 · docs/perf/v1.2.4/metrics.json · rssPeakMb / cpuPct")
-    save(fig, "bench-resources.png")
+def draw_worldgen():
+    new_m, old_m = load("v1.2.4"), load("v1.2.3")
+    ns, os_ = new_m["worldgen"]["scaling"], old_m["worldgen"]["scaling"]
+    nd = {d["dimension"]: d["12"]["cps"] for d in new_m["worldgen"]["dimensions"]}
+    od = {d["dimension"]: d["12"]["cps"] for d in old_m["worldgen"]["dimensions"]}
+    n12, o12 = ns[-1]["cps"], os_[-1]["cps"]
+    height = 1.55 + 4.3 + 2.6 + 0.9
+    fig = plt.figure(figsize=(W, height))
+    top = header(fig, height,
+                 f"Overworld worldgen, 12 threads: {o12:.1f} → {n12:.1f} chunks/s "
+                 f"({fmt_pct(pct(o12, n12))})",
+                 "Pure-Rust generator, seed 12345, output unchanged. The 1,000 chunks/s goal was not reached.")
+    gs = fig.add_gridspec(2, 1, height_ratios=[4.3, 2.6], top=top - 0.03,
+                          bottom=1.05 / height, left=0.14, right=0.985, hspace=0.34)
+    ax = fig.add_subplot(gs[0])
+    tx = [r["threads"] for r in ns]
+    ax.plot(tx, [r["cps"] for r in os_], color=OLD, linewidth=3, marker="o", markersize=7, zorder=3)
+    ax.plot(tx, [r["cps"] for r in ns], color=NEW, linewidth=3, marker="o", markersize=7, zorder=4)
+    for series, color, dy in ((os_, MUTED, -22), (ns, INK, 11)):
+        for r in (series[0], series[3], series[-1]):
+            ax.annotate(f"{r['cps']:.1f}", (r["threads"], r["cps"]), textcoords="offset points",
+                        xytext=(0, dy), ha="center", fontsize=F_BASE, color=color,
+                        fontweight="bold" if series is ns else "normal")
+    peak = max(ns, key=lambda r: r["cps"])
+    ax.annotate(f"peak {peak['cps']:.1f} at {peak['threads']} threads",
+                (peak["threads"], peak["cps"]), textcoords="offset points", xytext=(-8, 16),
+                ha="right", fontsize=F_BASE, color=NEW)
+    ax.set_ylim(0, max(r["cps"] for r in ns) * 1.22)
+    ax.set_xlim(0.5, 12.6)
+    ax.set_xticks(tx)
+    ax.set_xlabel("Overworld worker threads", fontsize=F_BASE, labelpad=6)
+    ax.set_yticks([])
+    for side in ("top", "right", "left"):
+        ax.spines[side].set_visible(False)
+    ax.spines["bottom"].set_color(RULE)
+    ax.tick_params(axis="x", length=0, labelsize=F_BASE)
+    ax.set_title(f"Chunks per second by thread count ({ns[0]['cps']:.1f} at 1 thread, "
+                 f"{n12 / ns[0]['cps']:.2f}× at 12)", loc="left", fontsize=F_PANEL,
+                 fontweight="bold", pad=10)
 
-
-def draw_join(m):
-    rows = sorted(m["scenarios"], key=lambda r: r["joinP99"])
-    fig, ax = plt.subplots(figsize=(12.4, 5.4))
-    fig.subplots_adjust(top=0.79, bottom=0.14, left=0.24, right=0.96)
-    header(fig, "JOIN LATENCY  ·  ALL 13 SCENARIOS",
-           "Bot join time p50 and p99",
-           "Connect to first position, log scale. The 1 ms storm is the worst case by design.")
-    y = np.arange(len(rows))
+    ax2 = fig.add_subplot(gs[1])
+    dims = ["Overworld", "Nether", "End"]
+    y = np.arange(len(dims))
     h = 0.36
-    ax.barh(y - h / 2, [r["joinP50"] for r in rows], height=h, color=INDIGO, label="p50", zorder=3)
-    ax.barh(y + h / 2, [r["joinP99"] for r in rows], height=h, color=AMBER, label="p99", zorder=3)
-    for i, r in enumerate(rows):
-        ax.text(r["joinP99"] * 1.08, i + h / 2, f"{r['joinP99']:,.0f} ms", va="center", fontsize=6.4, color=MUTED)
-    ax.set_xscale("log")
-    ax.set_xlim(1, max(r["joinP99"] for r in rows) * 2.2)
-    ax.set_yticks(y)
-    ax.set_yticklabels([SHORT[r["id"]] for r in rows], fontsize=7.2, fontweight="bold", color=SLATE)
-    ax.set_xlabel("Join time (ms, log scale)")
-    ax.legend(frameon=False, loc="lower right", fontsize=7.2)
-    style_ax(ax, "x")
-    footer(fig, "Ferrite v1.2.4 · docs/perf/v1.2.4/metrics.json · joinP50 / joinP99")
-    save(fig, "bench-join.png")
-
-
-def draw_worldgen(m):
-    wg = m["worldgen"]
-    scaling = wg["scaling"]
-    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(12.4, 4.6), gridspec_kw={"width_ratios": [1.55, 1]})
-    fig.subplots_adjust(top=0.76, bottom=0.16, left=0.07, right=0.97, wspace=0.22)
-    header(fig, "WORLDGEN  ·  PURE RUST  ·  SEED 12345",
-           "Thread scaling and per-dimension throughput",
-           "Full RustGenerator::generate (terrain, structures, decoration); no lighting or serialization.")
-    x = [r["threads"] for r in scaling]
-    cps = [r["cps"] for r in scaling]
-    ax1.plot(x, cps, marker="o", markersize=4.6, linewidth=2.0, color=ACCENT, zorder=3)
-    ax1.fill_between(x, [r["min"] for r in scaling], [r["max"] for r in scaling],
-                     color=ACCENT_SOFT, zorder=1, label="min–max")
-    for r in (scaling[0], scaling[-1]):
-        ax1.annotate(f"{r['cps']:.1f} cps", (r["threads"], r["cps"]),
-                     textcoords="offset points", xytext=(6, 8), fontsize=7.0,
-                     fontweight="bold", color=ACCENT)
-    ax1.set_xlabel("Overworld worker threads")
-    ax1.set_ylabel("Chunks per second")
-    ax1.set_xticks(x)
-    ax1.set_title("256 chunks × 5 reps, median", loc="left", fontsize=9.0,
-                  fontweight="bold", color=INK, pad=8)
-    ax1.legend(frameon=False, loc="upper left", fontsize=7.0)
-    style_ax(ax1)
-
-    dims = wg["dimensions"]
-    names = [d["dimension"] for d in dims]
-    vals = [d["12"]["cps"] for d in dims]
-    colors = [ACCENT, AMBER, INDIGO]
-    bars = ax2.bar(names, vals, color=colors, width=0.58, zorder=3)
-    for bar, value in zip(bars, vals):
-        ax2.text(bar.get_x() + bar.get_width() / 2, value * 1.03, f"{value:,.0f}",
-                 ha="center", va="bottom", fontsize=7.2, fontweight="bold", color=SLATE)
-    ax2.set_ylabel("Chunks per second")
-    ax2.set_title("12 threads by dimension", loc="left", fontsize=9.0,
-                  fontweight="bold", color=INK, pad=8)
-    ax2.set_ylim(0, max(vals) * 1.16)
-    style_ax(ax2)
-    footer(fig, "Ferrite v1.2.4 · docs/perf/v1.2.4/worldgen-124-full.csv")
+    ov = [od[d] for d in dims]
+    nv = [nd[d] for d in dims]
+    ax2.barh(y - h / 2 - 0.01, ov, height=h, color=OLD, zorder=3)
+    ax2.barh(y + h / 2 + 0.01, nv, height=h, color=NEW, zorder=3)
+    mx = max(ov + nv)
+    for i in range(len(dims)):
+        ax2.text(ov[i] + mx * 0.012, i - h / 2, fmt_num(ov[i], 1), va="center", fontsize=F_BASE, color=MUTED)
+        ax2.text(nv[i] + mx * 0.012, i + h / 2, fmt_num(nv[i], 1), va="center", fontsize=F_BASE,
+                 fontweight="bold")
+        p = pct(ov[i], nv[i])
+        ax2.text(mx * 1.5, i, fmt_pct(p), va="center", ha="right", fontsize=F_BASE,
+             fontweight="bold", color=WORSE if p <= -3 else INK)
+    ax2.set_xlim(0, mx * 1.5)
+    ax2.set_ylim(len(dims) - 0.45, -0.55)
+    ax2.set_yticks(y)
+    ax2.set_yticklabels(dims, fontsize=F_BASE)
+    ax2.set_title("Chunks per second by dimension at 12 threads (linear scale)",
+                  loc="left", fontsize=F_PANEL, fontweight="bold", pad=10)
+    clean(ax2)
+    footer(fig, height, "Single runs; the End is 13% slower than 1.2.3 here. "
+                        "Source: docs/perf/v1.2.{3,4}/metrics.json (worldgen)")
     save(fig, "bench-worldgen.png")
 
 
-def draw_micro(m):
-    st = m["storage"]
-    fw = st["fworld"]
-    pregen = {}
-    text = (OUT / "pregen-122-full.txt").read_text()
-    for chunks in (512, 1024, 2048):
-        section = text.split(f"=== pregen {chunks} ===")[1]
-        old = re.search(r"old: \d+ chunks in [\d.]+s = ([\d.]+) chunks/s", section)
-        new = re.search(r"new: \d+ chunks in [\d.]+s = ([\d.]+) chunks/s", section)
-        pregen[chunks] = (float(old.group(1)), float(new.group(1)))
-
-    fig, axes = plt.subplots(2, 2, figsize=(12.4, 7.0))
-    fig.subplots_adjust(top=0.78, bottom=0.10, left=0.08, right=0.97, hspace=0.58, wspace=0.24)
-    header(fig, "MICROBENCHMARKS  ·  v1.2.4",
-           "Storage, status listener, pre-generation and fan-out",
-           "Separate runs from the bot matrix; each panel is a single measurement on the same host.")
-
-    ax = axes[0][0]
-    modes = [("Anvil zlib", st["anvilSerialZlibMs"], FAINT),
-             ("fworld zstd", fw["zstd"]["fullMs"], ACCENT),
-             ("fworld lz4", fw["lz4"]["fullMs"], INDIGO),
-             ("fworld zlib", fw["zlib"]["fullMs"], EMERALD),
-             ("fworld gzip", fw["gzip"]["fullMs"], AMBER),
-             ("fworld none", fw["none"]["fullMs"], MUTED)]
-    ax.bar([x[0] for x in modes], [x[1] for x in modes], color=[x[2] for x in modes], width=0.62, zorder=3)
-    for i, (_, value, _) in enumerate(modes):
-        ax.text(i, value + 1.2, f"{value:.1f}", ha="center", fontsize=6.8, color=SLATE)
-    ax.set_ylabel("Full save (ms)")
-    ax.set_title("64-chunk full save by storage mode", loc="left", fontsize=9.0,
-                 fontweight="bold", color=INK, pad=8)
-    ax.tick_params(axis="x", labelsize=6.8)
-    ax.set_ylim(0, max(x[1] for x in modes) * 1.16)
-    style_ax(ax)
-
-    ax = axes[0][1]
-    slp = m["slp"]
-    names = ["sequential", "pipelined"]
-    vals = [slp["sequential"]["rps"], slp["pipelined"]["rps"]]
-    bars = ax.bar(names, vals, color=[INDIGO, ACCENT], width=0.5, zorder=3)
-    for bar, value in zip(bars, vals):
-        ax.text(bar.get_x() + bar.get_width() / 2, value * 1.02, f"{value:,.0f}/s",
-                ha="center", va="bottom", fontsize=7.2, fontweight="bold", color=SLATE)
-    ax.set_ylabel("Status pings per second")
-    ax.set_title("Server-list ping throughput (2,000 pings)", loc="left", fontsize=9.0,
-                 fontweight="bold", color=INK, pad=8)
-    ax.set_ylim(0, max(vals) * 1.18)
-    style_ax(ax)
-
-    ax = axes[1][0]
-    x = np.arange(len(pregen))
-    w = 0.36
-    ax.bar(x - w / 2, [pregen[c][0] for c in pregen], width=w, color=FAINT, label="old path", zorder=3)
-    ax.bar(x + w / 2, [pregen[c][1] for c in pregen], width=w, color=EMERALD, label="direct save", zorder=3)
-    for i, c in enumerate(pregen):
-        ax.text(i + w / 2, pregen[c][1] + 2.5, f"{pregen[c][1]:.0f}", ha="center", fontsize=6.8, color=SLATE)
-    ax.set_xticks(x)
-    ax.set_xticklabels([f"{c:,} chunks" for c in pregen], fontsize=7.0)
-    ax.set_ylabel("Chunks per second")
-    ax.set_title("Pre-generation: cached path (gray) vs direct save (green)", loc="left",
-                 fontsize=9.0, fontweight="bold", color=INK, pad=8)
-    ax.set_ylim(0, max(v for pair in pregen.values() for v in pair) * 1.18)
-    style_ax(ax)
-
-    ax = axes[1][1]
-    fan = m["hotpath"]["fanout"]
-    vals = [fan["zlibMs"], fan["sharedMs"]]
-    bars = ax.bar(["per-socket zlib", "SharedFrame"], vals, color=[FAINT, ACCENT], width=0.5, zorder=3)
-    ax.set_yscale("log")
-    for bar, value in zip(bars, vals):
-        ax.text(bar.get_x() + bar.get_width() / 2, value * 1.15, f"{value:.2f} ms",
-                ha="center", va="bottom", fontsize=7.2, fontweight="bold", color=SLATE)
-    ax.set_ylabel("Encode time (ms, log)")
-    ax.set_title(f"200-player chunk fan-out · {fan['speedup']:.1f}×", loc="left", fontsize=9.0,
-                 fontweight="bold", color=INK, pad=8)
-    ax.set_ylim(min(vals) * 0.5, max(vals) * 3.0)
-    style_ax(ax)
-    footer(fig, "Ferrite v1.2.4 · docs/perf/v1.2.4/{flush-122.log, slp-122.log, pregen-122-full.txt}")
-    save(fig, "bench-micro.png")
-
-
 def main():
-    m = json.loads((OUT / "metrics.json").read_text())
-    draw_latency_tail(m)
-    draw_delta(m)
-    draw_progression(m)
-    draw_stages(m)
-    draw_resources(m)
-    draw_join(m)
-    draw_worldgen(m)
+    draw_latency_tail()
+    draw_delta()
+    draw_trend()
+    draw_stages()
+    draw_worldgen()
+    draw_join()
+    draw_resources()
 
 
 if __name__ == "__main__":
