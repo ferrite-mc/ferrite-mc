@@ -136,7 +136,9 @@ jobs:
           Copy-Item -Force target/pgo-release/ferrite-server-pgo.exe target/release/ferrite-server.exe
 
       - name: Build ferrite-server (non-PGO fallback)
-        if: github.event_name == 'workflow_dispatch' && github.event.inputs.enable_pgo == 'false'
+        # Unix PGO is opt-in, so every Unix run that did not request it (tag pushes included)
+        # builds the plain release binary here. Windows keeps its PGO step above.
+        if: matrix.kind == 'unix' && !(github.event_name == 'workflow_dispatch' && github.event.inputs.enable_pgo == 'true')
         env:
           RUSTUP_TOOLCHAIN: ${{ matrix.toolchain }}
         run: cargo build --release -p ferrite-server --bin ferrite-server
