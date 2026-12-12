@@ -258,7 +258,8 @@ fn lie_in_bed(player: &mut Player, head: [i32; 3], foot: [i32; 3]) {
     // insomnia (`PhantomSpawner`).
     player.survival.ticks_since_rest = 0;
     super::recipe_unlock::push_event(player.uuid, super::recipe_unlock::Event::SleptInBed);
-    player.spawn = Some(foot);
+    player.spawn = Some((player.dimension, foot));
+    player.spawn_forced = false;
 }
 
 /// The two halves of the bed whose block state is `state` at `pos`, as `(head, foot)`.

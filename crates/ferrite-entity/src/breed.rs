@@ -360,7 +360,7 @@ pub fn approach(
 
 /// A thrown egg that lands may hatch (vanilla `ThrownEgg.onHit`): one time in eight, a baby
 /// chicken, and one time in 32 of those four of them. Returns how many chicks appeared.
-pub fn hatch_egg(store: &mut EntityStore, pos: Vec3, rng: &mut Rng) -> usize {
+pub fn hatch_egg(store: &mut EntityStore, pos: Vec3, variant: Option<u8>, rng: &mut Rng) -> usize {
     if rng.next_int(8) != 0 {
         return 0;
     }
@@ -369,6 +369,7 @@ pub fn hatch_egg(store: &mut EntityStore, pos: Vec3, rng: &mut Rng) -> usize {
         let mut chick = mob::new_mob(MobKind::Chicken, pos, rng);
         if let Some(state) = chick.data.mob.as_mut() {
             state.age = BABY_AGE;
+            state.variant = variant;
             // `ThrownEgg` creates the chick without `finalizeSpawn`, so it keeps the default
             // sound variant rather than the random one `new_mob` rolled.
             state.sound_variant = None;
@@ -428,7 +429,7 @@ mod tests {
         let mut store = EntityStore::default();
         let mut chicks = 0;
         for _ in 0..400 {
-            chicks += hatch_egg(&mut store, Vec3::new(0.5, 64.0, 0.5), &mut rng);
+            chicks += hatch_egg(&mut store, Vec3::new(0.5, 64.0, 0.5), None, &mut rng);
         }
         // About 1/8 of 400 eggs hatch.
         assert!((20..120).contains(&chicks), "{chicks}");

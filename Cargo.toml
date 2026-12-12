@@ -4,7 +4,7 @@ members = ["crates/*"]
 exclude = ["crates/target"]
 
 [workspace.package]
-version = "1.2.5"
+version = "1.2.6"
 edition = "2024"
 license = "GPL-3.0-or-later"
 
@@ -34,6 +34,13 @@ crossbeam = "0.8"
 lto = "fat"
 codegen-units = 1
 panic = "unwind"
+
+# Fast rebuilds of an optimized server for local testing; never ship or benchmark it.
+[profile.release-dev]
+inherits = "release"
+lto = false
+codegen-units = 256
+incremental = true
 
 [profile.dev.package."*"]
 opt-level = 2

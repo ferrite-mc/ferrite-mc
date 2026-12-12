@@ -485,6 +485,8 @@ fn template(key: &str) -> Option<&'static str> {
         "commands.scoreboard.players.reset.specific.single" => "Reset %s for %s",
         "commands.scoreboard.players.set.success.multiple" => "Set %s for %s entities to %s",
         "commands.scoreboard.players.set.success.single" => "Set %s for %s to %s",
+        "commands.damage.invulnerable" => "Target is invulnerable to the given damage type",
+        "commands.damage.success" => "Applied %s damage to %s",
         "commands.tag.add.success.multiple" => "Added tag '%s' to %s entities",
         "commands.tag.add.success.single" => "Added tag '%s' to %s",
         "commands.tag.list.multiple.empty" => "There are no tags on the %s entities",

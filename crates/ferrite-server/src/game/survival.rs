@@ -304,6 +304,8 @@ pub struct Survival {
     pub invulnerable: i32,
     /// `airSupply`; starts full and drops below zero underwater.
     pub air: i32,
+    /// Set by the caller each tick from the player's effects.
+    pub underwater_air: UnderwaterAir,
     /// `remainingFireTicks` (`Entity.setRemainingFireTicks`).
     pub fire_ticks: i32,
     /// `ticksFrozen` (`Entity.getTicksFrozen`, 0..=140 in powder snow).
@@ -386,6 +388,15 @@ pub struct Survival {
     pub broken_hearts: Vec<[i32; 3]>,
 }
 
+/// What the player's effects do to the air supply while the eyes are underwater.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum UnderwaterAir {
+    #[default]
+    Drain,
+    Hold,
+    Refill,
+}
+
 /// `LivingEntity.useItem` progress for a food stack in an `Inventory` slot.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Eating {
@@ -405,6 +416,7 @@ impl Default for Survival {
             food: FoodData::default(),
             invulnerable: 0,
             air: MAX_AIR,
+            underwater_air: UnderwaterAir::Drain,
             fire_ticks: 0,
             freeze_ticks: 0,
             sent_entity_flags: 0,
@@ -682,13 +694,15 @@ impl Survival {
 
         // `Player.tick` water breathing: `decreaseAirSupply` one per tick, at -20 reset and
         // take 2 drowning damage; otherwise refill by 4 per tick.
-        if eye_in_water {
+        if eye_in_water && self.underwater_air == UnderwaterAir::Drain {
             self.air -= 1;
             if self.air <= -20 {
                 self.air = 0;
                 queue_damage(&mut queue, DamageKind::Drown, 2.0);
             }
-        } else if self.air < MAX_AIR {
+        } else if self.air < MAX_AIR
+            && (!eye_in_water || self.underwater_air == UnderwaterAir::Refill)
+        {
             self.air = (self.air + 4).min(MAX_AIR);
         }
 
@@ -858,6 +872,23 @@ impl SurvivalRules {
 mod tests {
     use super::*;
 
+    #[test]
+    fn underwater_air_follows_the_effects() {
+        let tick =
+            |s: &mut Survival| s.environment_tick([0.0; 3], true, true, false, false, 0, false);
+        let mut s = Survival {
+            air: 100,
+            ..Default::default()
+        };
+        tick(&mut s);
+        assert_eq!(s.air, 99);
+        s.underwater_air = UnderwaterAir::Hold;
+        tick(&mut s);
+        assert_eq!(s.air, 99, "held, neither drained nor refilled");
+        s.underwater_air = UnderwaterAir::Refill;
+        tick(&mut s);
+        assert_eq!(s.air, 103);
+    }
     #[test]
     fn spawn_and_movement_rules_follow_the_gamerules() {
         let mut rules = GameRules::default();

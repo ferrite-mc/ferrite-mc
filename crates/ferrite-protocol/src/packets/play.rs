@@ -530,6 +530,9 @@ pub enum MetaValue {
     ArmadilloState(i32),
     /// Vanilla `ZOMBIE_NAUTILUS_VARIANT` registry id (`minecraft:zombie_nautilus_variant`).
     ZombieNautilusVariant(i32),
+    /// Vanilla `PAINTING_VARIANT` registry id (`minecraft:painting_variant`); sent as a holder,
+    /// so the wire value is one higher.
+    PaintingVariant(i32),
     /// Vanilla `COPPER_GOLEM_STATE`: `0=idle, ...`.
     CopperGolemState(i32),
     /// Vanilla `WEATHERING_COPPER_STATE`: `0=unaffected, 1=exposed, 2=weathered, 3=oxidized`.
@@ -581,6 +584,7 @@ impl MetaValue {
             Self::ChickenVariant(_) => 30,
             Self::ChickenSoundVariant(_) => 31,
             Self::ZombieNautilusVariant(_) => 32,
+            Self::PaintingVariant(_) => 34,
             Self::SnifferState(_) => 35,
             Self::ArmadilloState(_) => 36,
             Self::CopperGolemState(_) => 37,
@@ -659,6 +663,7 @@ impl Encode for MetaEntry {
             | MetaValue::CopperGolemState(id)
             | MetaValue::WeatheringCopperState(id)
             | MetaValue::HumanoidArm(id) => VarInt(*id).encode(out),
+            MetaValue::PaintingVariant(id) => VarInt(*id + 1).encode(out),
             MetaValue::Particle { id, argb } => {
                 VarInt(*id).encode(out);
                 if let Some(argb) = argb {
@@ -751,6 +756,15 @@ impl MetaEntry {
             30 => MetaValue::ChickenVariant(VarInt::decode(buf)?.0),
             31 => MetaValue::ChickenSoundVariant(VarInt::decode(buf)?.0),
             32 => MetaValue::ZombieNautilusVariant(VarInt::decode(buf)?.0),
+            34 => {
+                let holder = VarInt::decode(buf)?.0;
+                if holder <= 0 {
+                    return Err(DecodeError::Invalid(
+                        "inline painting variants are not supported",
+                    ));
+                }
+                MetaValue::PaintingVariant(holder - 1)
+            }
             35 => MetaValue::SnifferState(VarInt::decode(buf)?.0),
             36 => MetaValue::ArmadilloState(VarInt::decode(buf)?.0),
             37 => MetaValue::CopperGolemState(VarInt::decode(buf)?.0),
@@ -2762,6 +2776,10 @@ mod interaction_tests {
                 MetaEntry {
                     index: 19,
                     value: MetaValue::PigVariant(2),
+                },
+                MetaEntry {
+                    index: 9,
+                    value: MetaValue::PaintingVariant(0),
                 },
                 MetaEntry {
                     index: 20,

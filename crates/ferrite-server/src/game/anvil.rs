@@ -555,6 +555,23 @@ impl AnvilChunkSource {
         name.push("-data");
         Some(store.blob_path.with_file_name(name))
     }
+    /// The world directory for the `data/minecraft` files and `level.dat`: the Anvil world, or
+    /// the sidecar of a `.fworld` world. The nether and end blobs (`world.end.fworld`) share
+    /// the overworld's sidecar, as their entities already do.
+    fn data_root(&self) -> Option<PathBuf> {
+        if let Some(path) = &self.path {
+            return Some(path.clone());
+        }
+        let sidecar = self.fworld_sidecar()?;
+        if self.dimension == Dimension::Overworld {
+            return Some(sidecar);
+        }
+        let name = sidecar.file_name()?.to_str()?;
+        let shared = name
+            .replace(".end-data", "-data")
+            .replace(".nether-data", "-data");
+        Some(sidecar.with_file_name(shared))
+    }
     /// The first free block above the generated surface, when vanilla generation is enabled.
     pub fn spawn_height(&self, x: i32, z: i32) -> Option<i32> {
         self.terrain
@@ -633,8 +650,7 @@ impl AnvilChunkSource {
     }
     /// The 26.3 world data file that stores the live game rule values.
     pub(super) fn game_rules_path(&self) -> Option<PathBuf> {
-        self.path
-            .as_ref()
+        self.data_root()
             .map(|path| path.join("data/minecraft/game_rules.dat"))
     }
 
@@ -648,7 +664,7 @@ impl AnvilChunkSource {
         {
             return Some(rules);
         }
-        let bytes = std::fs::read(self.path.as_ref()?.join("level.dat")).ok()?;
+        let bytes = std::fs::read(self.data_root()?.join("level.dat")).ok()?;
         let (_, tag) = binary::read_compressed(&bytes, binary::Compression::Gzip).ok()?;
         GameRules::from_level_dat(&tag)
     }
@@ -674,9 +690,9 @@ impl AnvilChunkSource {
     /// A dimension's source owns its own storage root, so its tickets live beside its other
     /// `data/minecraft` files.
     fn tickets_path(&self) -> Option<PathBuf> {
-        self.path.as_ref().map(|path| {
+        self.data_root().map(|path| {
             self.dimension
-                .storage_root(path)
+                .storage_root(&path)
                 .join("data/minecraft/chunk_tickets.dat")
         })
     }
@@ -756,9 +772,9 @@ impl AnvilChunkSource {
     }
 
     fn fight_path(&self) -> Option<PathBuf> {
-        self.path.as_ref().map(|path| {
+        self.data_root().map(|path| {
             self.dimension
-                .storage_root(path)
+                .storage_root(&path)
                 .join("data/minecraft/ender_dragon_fight.dat")
         })
     }
@@ -800,7 +816,7 @@ impl AnvilChunkSource {
     }
 
     fn data_version(&self) -> Option<i32> {
-        let bytes = std::fs::read(self.path.as_ref()?.join("level.dat")).ok()?;
+        let bytes = std::fs::read(self.data_root()?.join("level.dat")).ok()?;
         let (_, Tag::Compound(root)) =
             binary::read_compressed(&bytes, binary::Compression::Gzip).ok()?
         else {
@@ -3974,6 +3990,46 @@ mod tests {
         assert!(second.chunk_saved(0, 0));
         let _ = ready(&second, 0, 0, 0).await;
         assert_eq!(second.block(3, 70, 5), Some(STONE));
+    }
+
+    /// Regression: the dragon fight was never saved on `.fworld` worlds, so every restart in the
+    /// end spawned one more dragon.
+    #[tokio::test]
+    async fn fworld_end_keeps_its_dragon_fight() {
+        let dir = tempfile::tempdir().unwrap();
+        let registry = Arc::new(
+            RuntimeRegistry::load(
+                std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                    .join("../../vanilla/26.3/generated"),
+            )
+            .unwrap(),
+        );
+        let end = AnvilChunkSource::with_fworld(
+            dir.path().join("world.end.fworld"),
+            registry,
+            None,
+            Dimension::End,
+            ferrite_world::BlobCompression::Lz4,
+            [0, 65, 0],
+        )
+        .unwrap();
+        let saved = super::super::end_fight::Saved {
+            started: true,
+            killed: false,
+            dragon_alive: true,
+            gateways: 0,
+            crystals: vec![0, 1],
+            respawn_stage: None,
+            respawn_ticks: 0,
+            exit_portal_level: Some(63),
+        };
+        end.save_fight(&saved).unwrap();
+        assert!(
+            dir.path()
+                .join("world-data/DIM1/data/minecraft/ender_dragon_fight.dat")
+                .exists()
+        );
+        assert_eq!(end.load_fight(), Some(saved));
     }
 
     /// Regression: a `.fworld` source reported no world directory, so entities, world time,

@@ -287,10 +287,14 @@ pub const SPIKE_RADIUS: f64 = 42.0;
 
 /// The column of spike number `index`: ten evenly spaced around the world origin.
 pub fn spike_column(index: u8) -> [i32; 2] {
-    let angle = 2.0 * std::f64::consts::PI * f64::from(index) / f64::from(SPIKE_COUNT);
+    // `EndSpikeFeature.SpikeCacheLoader`: floored, like the terrain generator. Rounding missed
+    // the bedrock top of most spikes, so they got no crystal.
+    let angle = 2.0
+        * (-std::f64::consts::PI
+            + std::f64::consts::PI / f64::from(SPIKE_COUNT) * f64::from(index));
     [
-        (SPIKE_RADIUS * angle.cos()).round() as i32,
-        (SPIKE_RADIUS * angle.sin()).round() as i32,
+        (SPIKE_RADIUS * angle.cos()).floor() as i32,
+        (SPIKE_RADIUS * angle.sin()).floor() as i32,
     ]
 }
 
@@ -386,6 +390,17 @@ pub fn podium_floor(block: impl Fn(i32) -> Option<u32>) -> Option<i32> {
         }
     }
     Some(63)
+}
+
+/// The top of a spike column: its bedrock block. A guarded spike has the iron-bar cage's lid
+/// three blocks higher, so the highest solid block is not the crystal's pedestal.
+pub fn spike_top(block: impl Fn(i32) -> Option<u32>) -> Option<i32> {
+    let highest = podium_floor(&block)?;
+    let bedrock = ferrite_data::blocks::default_state("minecraft:bedrock").map(u32::from);
+    (highest - 3..=highest)
+        .rev()
+        .find(|&y| block(y) == bedrock)
+        .or(Some(highest))
 }
 
 /// Squared distance of a block from the podium centre, as `Vec3i.closerThan` measures it.
@@ -555,6 +570,108 @@ pub fn egg_position(origin: [i32; 3]) -> [i32; 3] {
 
 pub fn dragon_egg() -> Option<u16> {
     default_state(DRAGON_EGG)
+}
+
+/// How many chunks a gateway looks for land, each way from the ideal exit point.
+const GATEWAY_WALK: i32 = 16;
+
+/// Vanilla `findExitPortalXZPosTentative`: back up while there is land, then go forward to the
+/// first land. Steps are chunks along the gateway's direction, 0 being the ideal exit.
+fn gateway_exit_step(mut empty: impl FnMut(i32) -> bool) -> i32 {
+    let mut step = 0;
+    while step > -GATEWAY_WALK && !empty(step) {
+        step -= 1;
+    }
+    for _ in 0..GATEWAY_WALK {
+        if !empty(step) {
+            break;
+        }
+        step += 1;
+    }
+    step
+}
+
+/// Where a gateway whose ideal exit is `exit` puts a player, building a small island when the
+/// line has no land at all. `None` while the chunks are still loading; ask again next tick.
+pub fn gateway_destination(
+    source: &std::sync::Arc<super::anvil::AnvilChunkSource>,
+    exit: [f64; 2],
+    biome: i32,
+) -> Option<[f64; 3]> {
+    let length = exit[0].hypot(exit[1]);
+    let point = |step: i32| {
+        let scale = (length + 16.0 * f64::from(step)) / length;
+        [
+            (exit[0] * scale).floor() as i32,
+            (exit[1] * scale).floor() as i32,
+        ]
+    };
+    let chunk = |[x, z]: [i32; 2]| (x.div_euclid(16), z.div_euclid(16));
+    let mut loaded = true;
+    for step in -GATEWAY_WALK..=GATEWAY_WALK {
+        let (x, z) = chunk(point(step));
+        loaded &= source.prefetch(x, z, biome);
+    }
+    if !loaded {
+        return None;
+    }
+    let step = gateway_exit_step(|step| {
+        let (x, z) = chunk(point(step));
+        source
+            .with_loaded_chunk(x, z, |chunk| {
+                chunk.sections().iter().all(|s| s.block_count() == 0)
+            })
+            .unwrap_or(true)
+    });
+    let target = point(step);
+    let (chunk_x, chunk_z) = chunk(target);
+    for dx in -1..=1 {
+        for dz in -1..=1 {
+            loaded &= source.prefetch(chunk_x + dx, chunk_z + dz, biome);
+        }
+    }
+    if !loaded {
+        return None;
+    }
+    // Vanilla `findValidSpawnInChunk`: the end stone with headroom nearest the world origin.
+    let end_stone = default_state(END_STONE).map(u32::from)?;
+    let mut spawn: Option<([i32; 2], i64)> = None;
+    for x in chunk_x * 16..chunk_x * 16 + 16 {
+        for z in chunk_z * 16..chunk_z * 16 + 16 {
+            for y in 30..=128 {
+                if source.block(x, y, z) != Some(end_stone)
+                    || source.block(x, y + 1, z) != Some(0)
+                    || source.block(x, y + 2, z) != Some(0)
+                {
+                    continue;
+                }
+                let distance = [x, y, z].into_iter().map(|v| i64::from(v).pow(2)).sum();
+                if spawn.is_none_or(|(_, nearest)| distance < nearest) {
+                    spawn = Some(([x, z], distance));
+                }
+            }
+        }
+    }
+    if let Some((column, _)) = spawn
+        && let Some(landing) = gateway_landing(column, |x, y, z| source.block(x, y, z))
+    {
+        return Some(landing);
+    }
+    let [x, z] = target;
+    for (down, radius) in [(0_i32, 4_i32), (1, 3), (2, 1)] {
+        for dx in -radius..=radius {
+            for dz in -radius..=radius {
+                if dx * dx + dz * dz <= radius * radius + 1
+                    && source
+                        .set_block(x + dx, 75 - down, z + dz, end_stone)
+                        .is_err()
+                {
+                    return None;
+                }
+            }
+        }
+    }
+    Some([f64::from(x) + 0.5, 76.0, f64::from(z) + 0.5])
 }
 
 /// How far around the ideal gateway exit to look for the outer island. Vanilla 26.3
@@ -878,18 +995,49 @@ mod tests {
     #[test]
     fn ten_spikes_ring_the_island_at_forty_two_blocks() {
         let columns: Vec<_> = (0..SPIKE_COUNT).map(spike_column).collect();
-        assert_eq!(columns[0], [42, 0]);
-        assert_eq!(columns[5], [-42, 0]);
-        for c in &columns {
-            let r = f64::from(c[0]).hypot(f64::from(c[1]));
-            assert!((r - SPIKE_RADIUS).abs() < 1.0, "{c:?}");
-        }
+        // The columns of vanilla `EndSpikeFeature`.
+        assert_eq!(
+            columns,
+            [
+                [42, 0],
+                [33, 24],
+                [12, 39],
+                [-13, 39],
+                [-34, 24],
+                [-42, -1],
+                [-34, -25],
+                [-13, -40],
+                [12, -40],
+                [33, -25],
+            ]
+        );
         assert_eq!(podium_floor(|y| Some(u32::from(y <= 60))), Some(60));
         assert_eq!(
             podium_floor(|_| None),
             None,
             "an unloaded chunk has no floor yet"
         );
+    }
+
+    #[test]
+    fn a_caged_spike_top_is_the_bedrock_under_the_lid() {
+        let state = |name| u32::from(ferrite_data::blocks::default_state(name).unwrap());
+        let bedrock = state("minecraft:bedrock");
+        let bars = state("minecraft:iron_bars");
+        let caged = |y: i32| {
+            Some(match y {
+                82 => bars,
+                79 => bedrock,
+                ..79 => 1,
+                _ => 0,
+            })
+        };
+        assert_eq!(spike_top(caged), Some(79));
+        assert_eq!(
+            spike_top(|y| Some(if y == 76 { bedrock } else { 0 })),
+            Some(76)
+        );
+        assert_eq!(spike_top(|_| None), None);
     }
 
     #[test]
@@ -1433,5 +1581,35 @@ mod respawn_tests {
             gateway_block_id(),
             ferrite_data::registries::id("minecraft:block", "minecraft:end_gateway")
         );
+    }
+
+    #[test]
+    fn a_gateway_walks_to_land() {
+        // Void at the ideal exit: go outward to the first land.
+        assert_eq!(gateway_exit_step(|step| step < 3), 3);
+        // Land at the ideal exit: stop at the near edge of that stretch.
+        assert_eq!(gateway_exit_step(|step| step < -2), -2);
+        assert_eq!(gateway_exit_step(|_| true), GATEWAY_WALK);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_gateway_over_open_void_builds_an_island() {
+        let source = super::super::anvil::AnvilChunkSource::new_memory_dimension(
+            None,
+            super::super::Dimension::End,
+        );
+        let landing = tokio::time::timeout(std::time::Duration::from_secs(30), async {
+            loop {
+                if let Some(landing) = gateway_destination(&source, [1024.0, 0.0], 0) {
+                    break landing;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .expect("the destination");
+        let [x, y, z] = landing.map(|v| v.floor() as i32);
+        assert_ne!(source.block(x, y - 1, z), Some(0), "something to stand on");
+        assert_eq!(source.block(x, y, z), Some(0));
     }
 }

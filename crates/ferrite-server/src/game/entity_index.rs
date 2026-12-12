@@ -179,6 +179,22 @@ impl EntityIndex {
             .and_then(|entry| entry.entity.as_ref())
     }
 
+    /// Adds or removes a tag on the published snapshot, so the next command sees it at once.
+    /// Returns whether anything changed.
+    pub fn set_tag(&mut self, uuid: Uuid, name: &str, add: bool) -> bool {
+        let Some(entry) = self.published.get_mut(&uuid) else {
+            return false;
+        };
+        let Some(entity) = entry.entity.as_mut() else {
+            return false;
+        };
+        if add {
+            entity.tags.insert(name.to_owned())
+        } else {
+            entity.tags.remove(name)
+        }
+    }
+
     pub fn equipment_of(&self, uuid: Uuid) -> Option<&ferrite_entity::Equipment> {
         self.published
             .get(&uuid)

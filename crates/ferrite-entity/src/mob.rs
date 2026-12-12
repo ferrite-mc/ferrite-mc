@@ -1880,7 +1880,18 @@ pub fn sync_state_metadata(data: &mut EntityData) {
     use ferrite_protocol::packets::play::MetaValue;
     data.metadata.set_custom_name(data.custom_name.as_deref());
     let Some(state) = data.mob else {
-        if let Some(arrow) = data.arrow {
+        // Every projectile carries `ArrowState`, but only arrows and tridents have the flag byte:
+        // on thrown items index 8 is the item stack, and a byte there disconnects the client.
+        if let Some(arrow) = data.arrow
+            && matches!(
+                crate::arrow::kind_of(data),
+                Some(
+                    crate::arrow::Kind::Arrow
+                        | crate::arrow::Kind::SpectralArrow
+                        | crate::arrow::Kind::Trident
+                )
+            )
+        {
             data.metadata.set(
                 crate::metadata::arrow::FLAGS,
                 MetaValue::Byte(if arrow.critical {
@@ -4277,5 +4288,41 @@ mod tests {
             z_before - state(&store, zombie).unwrap().health < 10.0,
             "zombie natural +2 armor should reduce incoming damage"
         );
+    }
+}
+
+#[cfg(test)]
+mod projectile_metadata_tests {
+    use super::*;
+    use crate::arrow::Kind;
+    use ferrite_protocol::packets::play::MetaValue;
+
+    #[test]
+    fn syncing_a_thrown_item_keeps_the_item_at_index_eight() {
+        for kind in [
+            Kind::Snowball,
+            Kind::Egg,
+            Kind::EnderPearl,
+            Kind::SplashPotion,
+        ] {
+            let name = match kind {
+                Kind::Snowball => "minecraft:snowball",
+                Kind::Egg => "minecraft:egg",
+                Kind::EnderPearl => "minecraft:ender_pearl",
+                _ => "minecraft:splash_potion",
+            };
+            let mut data =
+                crate::arrow::new_arrow(Vec3::ZERO, Vec3::ZERO, 2.0, None, &mut Rng::new(1)).data;
+            data.kind = ferrite_data::entity_props::by_name(name).unwrap().id;
+            crate::arrow::define_projectile_metadata(&mut data.metadata, kind, false);
+            sync_state_metadata(&mut data);
+            assert!(
+                matches!(
+                    data.metadata.get(crate::metadata::thrown::ITEM),
+                    Some(MetaValue::ItemStack(_))
+                ),
+                "{name}"
+            );
+        }
     }
 }

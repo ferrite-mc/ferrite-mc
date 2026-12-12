@@ -643,6 +643,18 @@ mod tests {
     }
 
     #[test]
+    fn player_commands_honour_every_selector_option() {
+        use super::super::commands::resolve_players;
+        let (state, alice, _) = state();
+        let players = |text: &str| resolve_players(&state, &target(text), None, [0.0; 3]);
+        assert_eq!(players("@a").unwrap(), vec![alice]);
+        // These used to fall through to every online player.
+        assert!(players("@e[type=zombie]").is_err());
+        assert!(players("@a[tag=nobody_has_it]").is_err());
+        assert!(players("@a[distance=100000..]").is_err());
+    }
+
+    #[test]
     fn type_distance_limit_and_sort() {
         let (state, _, zombie) = state();
         let selected = resolve_selection(

@@ -31,6 +31,40 @@ pub enum NetworkError {
     #[error(transparent)]
     Nbt(#[from] binary::Error),
 }
+/// `minecraft:end_portal` as (block state, block entity type). The client draws the portal
+/// through its block entity, which nothing stores for portals the server placed or generated.
+fn end_portal_ids() -> Option<(u32, u32)> {
+    static IDS: OnceLock<Option<(u32, u32)>> = OnceLock::new();
+    *IDS.get_or_init(|| {
+        let state = ferrite_data::blocks::default_state("minecraft:end_portal")?;
+        let kind =
+            ferrite_data::registries::id("minecraft:block_entity_type", "minecraft:end_portal")?;
+        Some((u32::from(state), u32::try_from(kind).ok()?))
+    })
+}
+
+/// Portal blocks without a stored block entity, as (packed xz, y).
+fn bare_end_portals(chunk: &Chunk, state: u32) -> Vec<(u8, u8, i32)> {
+    let mut bare = Vec::new();
+    for (section, base) in chunk.sections().iter().zip((chunk.min_y()..).step_by(16)) {
+        let blocks = section.blocks();
+        if !blocks.has_count(state) {
+            continue;
+        }
+        for index in 0..4096 {
+            if blocks.get(index) != Some(state) {
+                continue;
+            }
+            let (x, z) = ((index & 15) as u8, ((index >> 4) & 15) as u8);
+            let y = base + (index >> 8) as i32;
+            if !chunk.block_entities.contains_key(&(x, y, z)) {
+                bare.push((x, z, y));
+            }
+        }
+    }
+    bare
+}
+
 fn encode_varint_buf(buf: &mut [u8; 5], mut value: u32) -> usize {
     let mut i = 0;
     loop {
@@ -113,7 +147,9 @@ pub fn encode_chunk_packet_into(
         out.copy_within(sections_start..old_end, sections_start + extra);
         out[len_pos..len_pos + len_bytes].copy_from_slice(&len_buf[..len_bytes]);
     }
-    put_varint(out, chunk.block_entities.len() as u32);
+    let portal = end_portal_ids();
+    let bare = portal.map_or_else(Vec::new, |(state, _)| bare_end_portals(chunk, state));
+    put_varint(out, (chunk.block_entities.len() + bare.len()) as u32);
     for (&(x, y, z), entity) in &chunk.block_entities {
         if x >= 16 || z >= 16 {
             return Err(NetworkError::EntityY);
@@ -126,6 +162,18 @@ pub fn encode_chunk_packet_into(
         );
         put_varint(out, entity.type_id);
         binary::write_network_compound_into_skipping(out, &entity.data, &["x", "y", "z"])?;
+    }
+    if let Some((_, kind)) = portal {
+        for (x, z, y) in bare {
+            out.push((x << 4) | z);
+            out.extend_from_slice(
+                &i16::try_from(y)
+                    .map_err(|_| NetworkError::EntityY)?
+                    .to_be_bytes(),
+            );
+            put_varint(out, kind);
+            binary::write_network_compound_into_skipping(out, &Default::default(), &[])?;
+        }
     }
     write_mask(out, &light.sky, false);
     write_mask(out, &light.block, false);
@@ -188,5 +236,39 @@ fn write_arrays(out: &mut Vec<u8>, sections: &[LightSection]) {
             put_varint(out, 2048);
             out.extend_from_slice(&data[..]);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::chunk::{BlockFlags, BlockInfo};
+
+    struct Solid;
+    impl BlockInfo for Solid {
+        fn flags(&self, state: u32) -> BlockFlags {
+            BlockFlags {
+                air: state == 0,
+                ..BlockFlags::default()
+            }
+        }
+    }
+
+    #[test]
+    fn end_portals_are_sent_with_a_block_entity() {
+        let (state, kind) = end_portal_ids().expect("vanilla ids");
+        let mut chunk = Chunk::new(0, 32, 0, 0, 15, 6).unwrap();
+        let light = LightData {
+            sky: vec![LightSection::Empty; 4],
+            block: vec![LightSection::Empty; 4],
+        };
+        chunk.set_block(3, 20, 5, state, &Solid).unwrap();
+        assert_eq!(bare_end_portals(&chunk, state), vec![(3, 5, 20)]);
+
+        // The entry follows the section data: count 1, xz, y, type.
+        let mut entry = vec![1, (3 << 4) | 5, 0, 20];
+        put_varint(&mut entry, kind);
+        let packet = encode_chunk_packet(0, 0, &chunk, &light).unwrap();
+        assert!(packet.windows(entry.len()).any(|window| window == entry));
     }
 }

@@ -713,26 +713,53 @@ async fn four_crystals_respawn_the_dragon_through_the_full_sequence() {
     let respawn = Respawn::decode(&mut packet.as_slice()).unwrap();
     assert_eq!(respawn.dimension, "minecraft:the_end");
     stages.mark("end respawn packet");
-    bot.until(PositionSync::ID).await;
-    stages.mark("end position sync");
-    // The fight is owned by the region holding the origin; stand there so it ticks.
-    world
-        .console_command("/execute in minecraft:the_end run tp Respawner 0.5 65 0.5".into())
-        .await
-        .unwrap();
-    bot.until(PositionSync::ID).await;
-    // Wait for the origin region's first tick and its dragon bar before killing it.
-    let body = tokio::time::timeout(std::time::Duration::from_secs(30), bot.until(BossBar::ID))
-        .await
-        .expect("the initial dragon bar");
+    // The fight is owned by the region holding the origin; stand there so it ticks. The bar is
+    // sent once and can overtake either position sync, so watch for it the whole way.
+    let mut added = false;
+    let mut syncs = 0;
+    tokio::time::timeout(std::time::Duration::from_secs(60), async {
+        while !(added && syncs == 2) {
+            let (id, body) = bot.next_play().await;
+            if id == BossBar::ID {
+                added |= matches!(
+                    BossBar::decode(&mut body.as_slice()).unwrap().action,
+                    BossBarAction::Add { .. }
+                );
+            } else if id == PositionSync::ID && syncs < 2 {
+                syncs += 1;
+                if syncs == 1 {
+                    world
+                        .console_command(
+                            "/execute in minecraft:the_end run tp Respawner 0.5 65 0.5".into(),
+                        )
+                        .await
+                        .unwrap();
+                }
+            }
+        }
+    })
+    .await
+    .expect("the initial dragon bar");
     stages.mark("initial dragon bar");
-    assert!(matches!(
-        BossBar::decode(&mut body.as_slice()).unwrap().action,
-        BossBarAction::Add { .. }
-    ));
     let end = world.dimensions().source(super::Dimension::End);
     let portal =
         u32::from(ferrite_data::blocks::default_state("minecraft:end_portal").expect("end portal"));
+    // The inactive podium's rim marks the level the exit portal has to open at.
+    let bedrock =
+        u32::from(ferrite_data::blocks::default_state("minecraft:bedrock").expect("bedrock"));
+    let podium = tokio::time::timeout(std::time::Duration::from_secs(30), async {
+        loop {
+            if let Some(y) = (0..=255)
+                .rev()
+                .find(|&y| end.block(3, y, 0) == Some(bedrock))
+            {
+                break y;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("the inactive podium");
     let mut level = None;
     let mut last_kill = None;
     tokio::time::timeout(std::time::Duration::from_secs(180), async {
@@ -745,11 +772,10 @@ async fn four_crystals_respawn_the_dragon_through_the_full_sequence() {
             // command snapshot, so the first kill may select nothing. Keep asking; a kill that
             // matches nothing is harmless, and the fresh snapshot also fixes its routing.
             if last_kill.is_none_or(|last: std::time::Instant| last.elapsed().as_secs() >= 1) {
+                // No `execute in`: a console `/kill` used to be routed to the overworld and
+                // reported success without touching an end mob.
                 world
-                    .console_command(
-                        "/execute in minecraft:the_end run kill @e[type=minecraft:ender_dragon]"
-                            .into(),
-                    )
+                    .console_command("/kill @e[type=minecraft:ender_dragon]".into())
                     .await
                     .unwrap();
                 last_kill = Some(std::time::Instant::now());
@@ -761,6 +787,11 @@ async fn four_crystals_respawn_the_dragon_through_the_full_sequence() {
     .expect("the exit portal appears");
     stages.mark("dragon dead, exit portal");
     let level = level.unwrap();
+    // It used to be measured again at the kill and landed on top of the podium's column.
+    assert_eq!(
+        level, podium,
+        "the exit portal opens inside the existing podium"
+    );
     for [x, y, z] in super::end_fight::respawn_crystal_cells(level) {
         world
             .console_command(format!(
@@ -5401,6 +5432,21 @@ async fn survival_eating_uses_food_component_after_use_duration() {
         pitch: 0.0,
     })
     .await;
+    // Regeneration, resistance, fire resistance and absorption from its consume effects.
+    let mut effects = Vec::new();
+    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        while effects.len() < 4 {
+            let body = bot
+                .until(ferrite_protocol::packets::play::UpdateMobEffect::ID)
+                .await;
+            let update =
+                ferrite_protocol::packets::play::UpdateMobEffect::decode(&mut body.as_slice())
+                    .unwrap();
+            effects.push(update.effect.0);
+        }
+    })
+    .await
+    .expect("golden apple effects");
     // The stack is consumed after `minecraft:consumable`'s 1.6 s; the item update goes first.
     let body = tokio::time::timeout(
         std::time::Duration::from_secs(5),

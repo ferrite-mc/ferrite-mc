@@ -44,7 +44,7 @@ try {
     Write-Host "[1/4] Building instrumented training binary (examples/bots)..."
     $env:RUSTFLAGS = "-Cprofile-generate=$dataDir"
     $env:CARGO_TARGET_DIR = $genDir
-    cargo build --release -p ferrite-server --example bots
+    cargo build --release -p ferrite-server --example bots --example worldgen_1t
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
     Write-Host "[2/4] Collecting PGO profile with $TrainBots walking bots (${WalkSecs}s)..."
@@ -54,11 +54,19 @@ try {
     $env:BOTS_WALK_SECS = "$WalkSecs"
     $botsExe = Join-Path $genDir "release\examples\bots.exe"
     $trainLog = Join-Path $out "train.log"
+    # Windows PowerShell turns a redirected stderr line into a terminating error under "Stop".
+    $ErrorActionPreference = "Continue"
     & $botsExe $TrainBots *> $trainLog
+    $ErrorActionPreference = "Stop"
     if ($LASTEXITCODE -ne 0) {
         Get-Content $trainLog -Tail 40
         exit $LASTEXITCODE
     }
+    # The bots run on superflat, which never generates terrain: without this pass the
+    # world generator has all-zero counters and is optimized as cold code.
+    $worldgenExe = Join-Path $genDir "release\examples\worldgen_1t.exe"
+    & $worldgenExe 256 2 4
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
     Write-Host "[3/4] Merging LLVM profile data..."
     & $profdata merge -o $merged $dataDir

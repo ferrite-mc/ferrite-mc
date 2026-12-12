@@ -81,6 +81,8 @@ pub enum Action {
     /// dispenser; `direction` is the facing step that [`shoot_velocity`] turns into a velocity.
     Throw {
         kind: ferrite_entity::arrow::Kind,
+        /// The chicken variant of a brown or blue egg.
+        egg_variant: Option<u8>,
         pos: [f64; 3],
         direction: [f64; 3],
     },
@@ -531,12 +533,13 @@ pub fn dispense(source: &AnvilChunkSource, pos: [i32; 3], kind: Kind, peaceful: 
                 f64::from(offset[2]) * 1.1,
             ],
         },
-        "egg" | "snowball" => Action::Throw {
-            kind: if name == "egg" {
-                ferrite_entity::arrow::Kind::Egg
-            } else {
+        "egg" | "brown_egg" | "blue_egg" | "snowball" => Action::Throw {
+            kind: if name == "snowball" {
                 ferrite_entity::arrow::Kind::Snowball
+            } else {
+                ferrite_entity::arrow::Kind::Egg
             },
+            egg_variant: ferrite_entity::arrow::egg_variant_of(&format!("minecraft:{name}")),
             pos: projectile_position(pos, offset),
             direction: [
                 f64::from(offset[0]),
@@ -1486,6 +1489,7 @@ mod tests {
                 kind,
                 pos,
                 direction,
+                ..
             } = action
             else {
                 panic!("{item} must be a Throw, got {action:?}");

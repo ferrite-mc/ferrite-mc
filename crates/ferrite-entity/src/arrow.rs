@@ -7,12 +7,14 @@
 //! applies because players are not in the entity store.
 
 use crate::id::EntityKey;
+use crate::metadata::thrown;
 use crate::mob;
 use crate::physics::{self, BlockGetter};
 use crate::rng::Rng;
 use crate::store::{EntityData, EntityRecord, EntityStore, Flags};
 use crate::{allocate_id, random_uuid};
 use ferrite_math::{AABB, Vec3};
+use ferrite_protocol::packets::play::{ItemStack, MetaValue};
 use std::sync::OnceLock;
 use uuid::Uuid;
 
@@ -79,8 +81,7 @@ pub fn spectral_arrow_type() -> u16 {
 /// Defines 26.3 per-type metadata for a projectile [`Kind`] (replacing any previous projectile
 /// definitions on `metadata`).
 pub fn define_projectile_metadata(metadata: &mut crate::Metadata, kind: Kind, critical: bool) {
-    use crate::metadata::{arrow as meta, thrown, wither_skull};
-    use ferrite_protocol::packets::play::{ItemStack, MetaValue};
+    use crate::metadata::{arrow as meta, wither_skull};
 
     *metadata = crate::Metadata::default();
     match kind {
@@ -282,7 +283,7 @@ impl Kind {
     pub fn thrown_from_name(name: &str) -> Option<Self> {
         match name.strip_prefix("minecraft:").unwrap_or(name) {
             "snowball" => Some(Self::Snowball),
-            "egg" => Some(Self::Egg),
+            "egg" | "brown_egg" | "blue_egg" => Some(Self::Egg),
             "ender_pearl" => Some(Self::EnderPearl),
             "fireball" => Some(Self::Fireball),
             "small_fireball" => Some(Self::SmallFireball),
@@ -307,6 +308,45 @@ impl Kind {
             .expect("vanilla has the projectile entity types")
             .id
     }
+}
+
+/// The egg item of each chicken variant that is not temperate (0 cold, 2 warm).
+const VARIANT_EGGS: [(u8, &str); 2] = [(0, "minecraft:blue_egg"), (2, "minecraft:brown_egg")];
+
+/// The chicken variant an egg item hatches; `None` for the plain temperate egg.
+pub fn egg_variant_of(item: &str) -> Option<u8> {
+    VARIANT_EGGS
+        .iter()
+        .find(|(_, egg)| *egg == item)
+        .map(|(variant, _)| *variant)
+}
+
+/// Gives a thrown egg the look (and so the hatch variant) of a brown or blue egg.
+pub fn set_egg_variant(record: &mut EntityRecord, variant: Option<u8>) {
+    let Some((_, egg)) = VARIANT_EGGS.iter().find(|(id, _)| Some(*id) == variant) else {
+        return;
+    };
+    if let Some(id) = ferrite_item::item_id(egg) {
+        let stack = ItemStack {
+            count: 1,
+            item_id: i32::from(id),
+        };
+        record
+            .data
+            .metadata
+            .set(thrown::ITEM, MetaValue::ItemStack(stack));
+    }
+}
+
+/// The variant of a thrown egg, read back from the item it shows.
+fn thrown_egg_variant(data: &EntityData) -> Option<u8> {
+    let Some(MetaValue::ItemStack(stack)) = data.metadata.get(thrown::ITEM) else {
+        return None;
+    };
+    VARIANT_EGGS
+        .iter()
+        .find(|(_, egg)| ferrite_item::item_id(egg).map(i32::from) == Some(stack.item_id))
+        .map(|(variant, _)| *variant)
 }
 
 /// Which projectile `data` is, when its type is one of ours.
@@ -418,6 +458,8 @@ pub struct Landing {
     pub hit: HitTarget,
     /// The block cell the projectile collided with, when the hit was a block.
     pub block: Option<[i32; 3]>,
+    /// The chicken variant of a brown or blue egg.
+    pub egg_variant: Option<u8>,
 }
 
 /// Advances every snowball, egg and ender pearl one tick and reports where each one landed.
@@ -543,7 +585,11 @@ pub fn tick_thrown(
                     landings: &mut Vec<Landing>,
                     hit: HitTarget,
                     block: Option<[i32; 3]>| {
+            let egg_variant = (kind == Kind::Egg)
+                .then(|| store.data(key).and_then(thrown_egg_variant))
+                .flatten();
             landings.push(Landing {
+                egg_variant,
                 kind,
                 uuid: data_uuid,
                 owner: state.owner,
@@ -1338,6 +1384,27 @@ mod tests {
             (landed[0].kind, landed[0].uuid),
             (Kind::LingeringPotion, uuid)
         );
+    }
+
+    #[test]
+    fn a_brown_egg_shows_itself_and_reports_its_variant_where_it_lands() {
+        let world = TestWorld::flat(64);
+        let mut store = EntityStore::default();
+        assert_eq!(
+            Kind::thrown_from_name("minecraft:brown_egg"),
+            Some(Kind::Egg)
+        );
+        let mut record = new_thrown(
+            Kind::Egg,
+            Vec3::new(0.5, 66.0, 0.5),
+            Vec3::new(0.0, -8.0, 0.0),
+            None,
+        );
+        set_egg_variant(&mut record, egg_variant_of("minecraft:brown_egg"));
+        store.insert(record);
+        let landed = tick_thrown(&mut store, &world, &[]);
+        assert_eq!(landed.len(), 1);
+        assert_eq!(landed[0].egg_variant, Some(2));
     }
 
     #[test]

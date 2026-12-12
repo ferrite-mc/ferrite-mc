@@ -48,6 +48,9 @@ pub struct TreeContext {
 /// A structure start: its registry id and inclusive bounds `[minX, minY, minZ, maxX, maxY, maxZ]`.
 pub type StructureStart = (String, [i32; 6]);
 
+/// Search radius, in blocks, of `/locate structure` and eyes of ender.
+pub(super) const STRUCTURE_SEARCH_BLOCKS: i32 = 6_400;
+
 pub trait ChunkGenerator: Send + Sync {
     /// Generates the full column at chunk coordinates `(x, z)` for `dimension`.
     fn generate(&self, dimension: super::Dimension, x: i32, z: i32) -> anyhow::Result<Generated>;
@@ -93,7 +96,8 @@ pub trait ChunkGenerator: Send + Sync {
         None
     }
 
-    /// The nearest structure of `target` (`id` or `#tag`) around block `(x, z)`.
+    /// The nearest structure of `target` (`id` or `#tag`) around block `(x, z)`, within
+    /// `radius` blocks.
     fn locate_structure(
         &self,
         _dimension: super::Dimension,

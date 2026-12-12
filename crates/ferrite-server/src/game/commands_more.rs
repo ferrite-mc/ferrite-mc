@@ -24,6 +24,10 @@ use super::commands_extras::PlayerPacket;
 pub struct MoreState {
     /// Ids of the test instances that failed in the last `/test run`, for `/test runfailed`.
     pub failed_tests: Vec<String>,
+    /// The spawn `/setworldspawn` chose, to be written to `level.dat`.
+    pub moved_spawn: Option<[i32; 3]>,
+    /// `/tag` names of players who are offline, restored when they join.
+    pub player_tags: BTreeMap<uuid::Uuid, std::collections::BTreeSet<String>>,
     /// `/random` sequences: id -> generator state.
     pub sequences: BTreeMap<String, u64>,
     /// `/setidletimeout`: minutes before an idle player is kicked; 0 disables it.

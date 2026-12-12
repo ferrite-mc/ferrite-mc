@@ -254,6 +254,11 @@ pub enum Command {
     SetMode(i32),
     SetPermission(u8),
     /// `Player.Spigot#respawn`: respawn the player if they are dead.
+    /// `/spawnpoint` changes the player's respawn position.
+    SetRespawn {
+        dimension: super::Dimension,
+        pos: [i32; 3],
+    },
     Respawn,
     /// A client-only experience update a plugin asked for.
     PluginVisualExperience {
@@ -381,7 +386,7 @@ pub enum Command {
         target_name: String,
         item: Option<u16>,
         max_count: Option<i32>,
-        feedback: Option<OutboundSender>,
+        feedback: Option<super::CommandReply>,
     },
     Give {
         target: Uuid,
@@ -390,7 +395,7 @@ pub enum Command {
         count: i32,
         item_name: String,
         components: Vec<(u16, ferrite_nbt::Tag)>,
-        feedback: Option<OutboundSender>,
+        feedback: Option<super::CommandReply>,
     },
     Experience {
         target: Uuid,
@@ -398,7 +403,7 @@ pub enum Command {
         operation: XpOperation,
         amount: i32,
         unit: XpUnit,
-        feedback: Option<OutboundSender>,
+        feedback: Option<super::CommandReply>,
     },
     /// A plugin's `PlayerInventory#setItem`, applied on the owning region thread.
     SetInventorySlot {
@@ -519,7 +524,7 @@ pub enum Command {
         target_name: String,
         enchantment: String,
         level: i32,
-        feedback: Option<OutboundSender>,
+        feedback: Option<super::CommandReply>,
     },
 }
 pub type Mailbox = Arc<Mutex<VecDeque<Command>>>;
@@ -1398,6 +1403,9 @@ struct BlockCommands<'a> {
     state: &'a Arc<Mutex<super::commands::GameState>>,
     dimension: super::dimension::Dimension,
     tree: &'a SharedCommandTree,
+    /// Blocks the commands changed (strict edits excluded), for the region to wake redstone and
+    /// fluids around.
+    changes: Vec<super::commands_world::Change>,
 }
 
 impl super::command_block::Runner for BlockCommands<'_> {
@@ -1442,7 +1450,12 @@ impl super::command_block::Runner for BlockCommands<'_> {
                         &**self.source,
                         self.tracking,
                     ) {
-                        Ok(outcome) => output = outcome.message,
+                        Ok(outcome) => {
+                            output = outcome.message;
+                            if !command.is_strict() {
+                                self.changes.extend(outcome.changes);
+                            }
+                        }
                         Err(error) => {
                             success = false;
                             output = error;
@@ -1585,6 +1598,14 @@ const PREFETCH_CHUNKS: usize = 1200;
 
 pub struct Player {
     pub uuid: Uuid,
+    /// The boss bars this client is showing, as (bar id, progress). They live on the player so
+    /// that a region merge, split or hand-off cannot forget a bar the client still draws.
+    pub(super) dragon_bar: Option<(Uuid, f32)>,
+    /// (health bits, food, xp level) last copied into the command state.
+    pub(super) published_vitals: Option<(u32, i32, i32)>,
+    /// `/spawnpoint` sets a respawn point that needs no bed or anchor under it.
+    pub(super) spawn_forced: bool,
+    pub(super) wither_bar: Option<(Uuid, f32)>,
     /// Login session; a reconnect gets a new one, so trackers treat it as a new viewer.
     pub session: u64,
     /// Network entity id.
@@ -1603,6 +1624,8 @@ pub struct Player {
     pub bobber_cast: Option<Option<Uuid>>,
     /// Vanilla `Player.enchantmentSeed` (`XpSeed`): fixes the enchanting table's offers until the player enchants.
     pub enchant_seed: i32,
+    /// Dimension key and block of the last death, for the recovery compass.
+    pub last_death: Option<(String, [i32; 3])>,
     /// Cells where this player placed end crystals this tick.
     pub crystals: Vec<[i32; 3]>,
     /// Fire this player lit this tick; the region schedules `FireBlock` ticks for it.
@@ -1617,7 +1640,7 @@ pub struct Player {
     /// The bed this player is sleeping in, if any.
     pub sleeping: Option<[i32; 3]>,
     /// The respawn point a bed set, if any.
-    pub spawn: Option<[i32; 3]>,
+    pub spawn: Option<(super::Dimension, [i32; 3])>,
     /// Bed explosions to run this tick: center, power, whether fire is left behind.
     pub explosions: Vec<([f64; 3], f32, bool)>,
     /// Buttons pressed this tick, with their press duration.
@@ -1789,6 +1812,15 @@ struct ProjectileImpact {
     owner: Option<Uuid>,
 }
 
+/// Block entity positions the container stage ticks, by kind.
+#[derive(Default)]
+struct ContainerTickers {
+    beacons: Vec<[i32; 3]>,
+    conduits: Vec<[i32; 3]>,
+    campfires: Vec<[i32; 3]>,
+    hives: Vec<[i32; 3]>,
+}
+
 #[derive(Default)]
 pub struct Region {
     /// Key of this region in the per-world spawn census; assigned on its first spawn pass.
@@ -1817,8 +1849,6 @@ pub struct Region {
     /// Effect changes on mobs this tick, waiting to be sent to the players tracking them.
     pending_mob_effects: Vec<(Uuid, MobEffectNotice)>,
     /// The dragon boss bar each player was last shown: bar id and progress.
-    dragon_bars: FxMap<Uuid, (Uuid, f32)>,
-    wither_bars: FxMap<Uuid, (Uuid, f32)>,
     /// Village raids whose village this region holds (`RaidManager`).
     pub raids: super::raid::RaidManager,
     /// Trial spawners whose block this region holds.
@@ -1830,6 +1860,8 @@ pub struct Region {
     /// Origins of block changes made by neighbouring regions since the last tick; they feed the
     /// gravity scheduler (the neighbour update itself is queued in `updates`).
     remote_changes: Vec<[i32; 3]>,
+    /// Blocks a command changed since the last tick, which redstone has yet to see.
+    command_changes: Vec<[i32; 3]>,
     random_ticks: super::random_tick::RandomTicks,
     updates: super::neighbors::Updates,
     gravity: super::gravity::Gravity,
@@ -1951,6 +1983,7 @@ impl RegionData for Region {
         self.dispensers.merge(other.dispensers);
         self.hoppers.merge(other.hoppers);
         self.redstone.merge(other.redstone);
+        self.command_changes.extend(other.command_changes);
         self.command_blocks.merge(other.command_blocks);
         self.tick_clock = self.tick_clock.max(other.tick_clock);
         for update in other.delayed_updates {
@@ -2027,8 +2060,6 @@ impl RegionData for Region {
             pending_swings: Vec::new(),
             pending_hurts: Vec::new(),
             pending_mob_effects: Vec::new(),
-            dragon_bars: FxMap::default(),
-            wither_bars: FxMap::default(),
             raids: self.raids.split(in_sections),
             trial_spawners: self.trial_spawners.split(in_sections),
             players: HashMap::new(),
@@ -2042,6 +2073,7 @@ impl RegionData for Region {
             generator: self.generator.split(sections),
             fluid_ticks: ferrite_fluid::FluidTicks::default(),
             remote_changes: Vec::new(),
+            command_changes: Vec::new(),
             random_ticks,
             updates: super::neighbors::Updates::default(),
             gravity: self.gravity.split(|x, z| {
@@ -2590,11 +2622,23 @@ impl Player {
             xp_level: self.experience_level,
             xp_progress: self.experience_progress,
             xp_total: self.experience_total,
+            air: self.survival.air,
+            fire: self.survival.fire_ticks,
         }
     }
 
-    /// Puts saved health, hunger and experience back and tells the client. A dead or corrupt
-    /// save is ignored (the player is alive now and stays alive); a dead player is not changed.
+    /// Puts saved effects back. Runs before [`Self::apply_vitals`], which then has the
+    /// maximum health these effects give and overrides what adding them changed.
+    pub(super) fn restore_effects(&mut self, effects: impl Iterator<Item = MobEffectInstance>) {
+        // Not the quiet variant: this client has not been told about any of them.
+        for instance in effects {
+            self.apply_effect(instance);
+        }
+    }
+
+    /// Puts saved health, hunger and experience back and tells the client. A corrupt save is
+    /// ignored; a dead player is not changed. Saved zero health makes the player dead again,
+    /// waiting for the respawn button, without a second round of death drops.
     pub fn apply_vitals(&mut self, vitals: &super::playerdata::Vitals) {
         if self.survival.dead {
             return;
@@ -2603,10 +2647,27 @@ impl Player {
             return;
         };
         self.survival.health = vitals.health;
+        if vitals.health <= 0.0 {
+            self.survival.dead = true;
+            self.survival.death_processed = true;
+        }
         self.survival.absorption = vitals.absorption;
         self.survival.food.food = vitals.food;
         self.survival.food.saturation = vitals.saturation;
         self.survival.food.exhaustion = vitals.exhaustion;
+        self.survival.fire_ticks = vitals.fire;
+        self.survival.air = vitals.air;
+        // The tick only sends air when it changes, so a held value has to be told now.
+        send(
+            self,
+            &SetEntityData {
+                id: VarInt(self.entity),
+                values: vec![MetaEntry {
+                    index: 1,
+                    value: MetaValue::Int(vitals.air.max(0)),
+                }],
+            },
+        );
         self.experience_level = vitals.xp_level;
         self.experience_progress = vitals.xp_progress;
         self.experience_total = vitals.xp_total;
@@ -3613,6 +3674,81 @@ impl Player {
             }
             return;
         }
+        // `FenceBlock.useWithoutItem`: the mobs the player leads are tied to the fence.
+        let in_hand = self.inventory.get(self.hand_slot(p.hand.0));
+        if (in_hand.is_empty() || in_hand.name() == Some("minecraft:lead"))
+            && ferrite_data::blocks::state(clicked_state)
+                .is_some_and(|(name, _)| ferrite_data::tags::contains("block", "fences", name))
+        {
+            self.menus.tied.push([clicked.x, clicked.y, clicked.z]);
+        }
+        // A painting goes on the side of a block; the region picks a variant that fits.
+        if held.name() == Some("minecraft:painting") {
+            let face = p.face.0 as u8;
+            if (2..=5).contains(&face) {
+                let (dx, dy, dz) = ferrite_math::Direction::ALL[usize::from(face)].step();
+                let origin = [clicked.x + dx, clicked.y + dy, clicked.z + dz];
+                let slot = self.hand_slot(p.hand.0);
+                self.menus.hung.push((origin, i32::from(face), slot));
+            }
+            return;
+        }
+        // Vanilla `HangingEntityItem.useOn` and `ArmorStandItem.useOn`.
+        if let Some(
+            kind @ ("minecraft:item_frame" | "minecraft:glow_item_frame" | "minecraft:armor_stand"),
+        ) = held.name()
+        {
+            let stand = kind == "minecraft:armor_stand";
+            let face = ferrite_math::Direction::ALL[p.face.0 as usize];
+            let (dx, dy, dz) = face.step();
+            let replaceable = ferrite_data::block_props::get(clicked_state).replaceable;
+            let [x, y, z] = if stand && replaceable {
+                [clicked.x, clicked.y, clicked.z]
+            } else {
+                [clicked.x + dx, clicked.y + dy, clicked.z + dz]
+            };
+            let free = |y| {
+                source
+                    .block(x, y, z)
+                    .and_then(|s| u16::try_from(s).ok())
+                    .is_some_and(|s| {
+                        usize::from(s) < ferrite_data::blocks::STATE_COUNT
+                            && ferrite_data::block_props::get(s).replaceable
+                    })
+            };
+            // A stand needs two free blocks and cannot go under a ceiling; a frame needs a
+            // solid block behind it.
+            let fits = if stand {
+                p.face.0 != 0 && free(y) && free(y + 1)
+            } else {
+                free(y) && ferrite_entity::spawn::is_solid(clicked_state)
+            };
+            if fits {
+                let (pos, yaw) = if stand {
+                    let yaw = ((f64::from(self.yaw - 180.0).rem_euclid(360.0) + 22.5) / 45.0)
+                        .floor()
+                        * 45.0;
+                    (
+                        [f64::from(x) + 0.5, f64::from(y), f64::from(z) + 0.5],
+                        yaw as f32,
+                    )
+                } else {
+                    // The frame hangs against the clicked face of the block behind it.
+                    let against =
+                        |at: i32, step: i32| f64::from(at) + 0.5 - f64::from(step) * 0.46875;
+                    ([against(x, dx), against(y, dy), against(z, dz)], 0.0)
+                };
+                self.menus
+                    .placed_entities
+                    .push((kind, pos, i32::from(p.face.0 as u8), yaw));
+                if self.gamemode != 1 {
+                    let slot = self.hand_slot(p.hand.0);
+                    self.inventory
+                        .set(slot, held.copy_with_count(held.count - 1));
+                }
+            }
+            return;
+        }
         // Vanilla `EndCrystalItem.useOn`: a crystal goes on obsidian or bedrock with room above.
         if held.name() == Some("minecraft:end_crystal")
             && ferrite_data::blocks::state(clicked_state)
@@ -3751,6 +3887,7 @@ impl Player {
                         | "minecraft:lava_bucket"
                         | "minecraft:powder_snow_bucket"
                 )
+                || ferrite_entity::bucket::mob_in(name).is_some()
         });
         if !places_block
             && ferrite_data::blocks::state(clicked_state)
@@ -3811,10 +3948,12 @@ impl Player {
         let item_id = i32::from(item.item);
         // Vanilla `BucketItem.place` / `SolidBucketItem.useOn`: fluid and powder snow buckets
         // place their block.
+        let bucketed_mob = item.name().and_then(ferrite_entity::bucket::mob_in);
         let bucket_name = match item.name() {
             Some("minecraft:water_bucket") => Some("water"),
             Some("minecraft:lava_bucket") => Some("lava"),
             Some("minecraft:powder_snow_bucket") => Some("powder_snow"),
+            _ if bucketed_mob.is_some() => Some("water"),
             _ => None,
         };
         let state = if let Some(fluid) = bucket_name {
@@ -3902,6 +4041,15 @@ impl Player {
         }
         let placed = self.change_block(target.pack(), Some(u32::from(old)), u32::from(state));
         drop(positions);
+        // `MobBucketItem.checkExtraContent`: the mob comes out with the water.
+        if placed && let Some(kind) = bucketed_mob {
+            let at = [
+                f64::from(target.x) + 0.5,
+                f64::from(target.y),
+                f64::from(target.z) + 0.5,
+            ];
+            self.menus.released.push((kind, at, item.clone()));
+        }
         if placed {
             self.changed_blocks.push([target.x, target.y, target.z]);
             if ferrite_data::blocks::state(state).is_some_and(|(name, _)| {
@@ -4072,13 +4220,19 @@ impl Player {
         event_allows(self.plugins.as_deref(), self.plugin_event_errors, event)
     }
 
-    fn feedback(&self, feedback: Option<&OutboundSender>, text: String) {
+    fn feedback(&self, feedback: Option<&super::CommandReply>, text: String) {
         match feedback {
-            Some(tx) => {
+            Some(super::CommandReply::Player(tx)) => {
                 let _ = tx.send(packet(&SystemChat {
                     content: ferrite_protocol::types::PlainText(text),
                     overlay: false,
                 }));
+            }
+            Some(super::CommandReply::Console(capture)) => {
+                tracing::info!("{text}");
+                if let Some(capture) = capture {
+                    capture.push(&text);
+                }
             }
             None => tracing::info!("{text}"),
         }
@@ -4089,7 +4243,7 @@ impl Player {
         item: Option<u16>,
         max_count: Option<i32>,
         target_name: &str,
-        feedback: Option<&OutboundSender>,
+        feedback: Option<&super::CommandReply>,
     ) {
         let matches = |stack: &ferrite_item::ItemStack| {
             !stack.is_empty() && item.is_none_or(|id| stack.item == id)
@@ -4379,7 +4533,7 @@ impl Player {
         components: &[(u16, ferrite_nbt::Tag)],
         item_name: &str,
         target_name: &str,
-        feedback: Option<&OutboundSender>,
+        feedback: Option<&super::CommandReply>,
     ) {
         let mut stack = ferrite_item::ItemStack::with_count(item, count);
         for (id, tag) in components {
@@ -4406,7 +4560,7 @@ impl Player {
         enchantment: &str,
         level: i32,
         target_name: &str,
-        feedback: Option<&OutboundSender>,
+        feedback: Option<&super::CommandReply>,
     ) {
         let slot = self.inventory.selected_slot();
         let mut stack = self.inventory.get(slot).clone();
@@ -4506,7 +4660,7 @@ impl Player {
         amount: i32,
         unit: XpUnit,
         target_name: &str,
-        feedback: Option<&OutboundSender>,
+        feedback: Option<&super::CommandReply>,
     ) {
         if operation == XpOperation::Query {
             let text = match unit {
@@ -5032,9 +5186,11 @@ impl Player {
         if fire_resistance {
             self.survival.fire_ticks = 0;
         }
-        if water_breathing {
-            self.survival.air = super::survival::MAX_AIR;
-        }
+        self.survival.underwater_air = match (water_breathing, self.effects.refills_air()) {
+            (false, _) => super::survival::UnderwaterAir::Drain,
+            (true, false) => super::survival::UnderwaterAir::Hold,
+            (true, true) => super::survival::UnderwaterAir::Refill,
+        };
         let armor_slots = [
             self.inventory.get(ferrite_inventory::FEET),
             self.inventory.get(ferrite_inventory::LEGS),
@@ -5526,7 +5682,9 @@ impl Player {
                 );
             }
             // A potion keeps its contents so the burst can apply them where it lands.
-            let contents = kind.is_potion().then(|| stack.copy_with_count(1));
+            // An egg keeps its item too: brown and blue ones look and hatch differently.
+            let contents =
+                (kind.is_potion() || kind == arrow::Kind::Egg).then(|| stack.copy_with_count(1));
             self.menus.launched.push((kind, contents));
             return;
         }
@@ -5607,13 +5765,15 @@ impl Player {
             }
             _ => {}
         }
-        let Some(ferrite_item::Component::Food(food)) =
-            stack.effective_component(ferrite_item::component_ids::FOOD)
-        else {
-            return;
-        };
-        if self.survival.food.food >= MAX_FOOD && !food.can_always_eat {
-            return;
+        match stack.effective_component(ferrite_item::component_ids::FOOD) {
+            Some(ferrite_item::Component::Food(food)) => {
+                if self.survival.food.food >= MAX_FOOD && !food.can_always_eat {
+                    return;
+                }
+            }
+            // Drinks without nutrition, such as the ominous bottle.
+            _ if super::consume::is_consumable(&stack) => {}
+            _ => return,
         }
         self.survival.eating = Some(Eating {
             slot,
@@ -5668,7 +5828,7 @@ impl Player {
             }
             _ => None,
         };
-        if !milk && food.is_none() && potion.is_none() {
+        if !milk && food.is_none() && potion.is_none() && !super::consume::is_consumable(&stack) {
             self.survival.eating = None;
             return;
         }
@@ -5684,7 +5844,7 @@ impl Player {
                 .push((self.uuid, name));
         }
         if milk {
-            self.clear_effects();
+            // Cleared by its `clear_all_effects` consume effect below.
         } else if let Some(food) = food {
             self.survival.food.eat(food.nutrition, food.saturation);
             if let Some(sound) = ferrite_data::registries::id(
@@ -5705,20 +5865,36 @@ impl Player {
                     },
                 );
             }
-            if stack.name() == Some("minecraft:suspicious_stew") {
-                // Vanilla `SuspiciousStewEffects`: apply regeneration/saturation fallback when
-                // stew has no explicit potion component decoded.
-                self.apply_effect(MobEffectInstance::new(
-                    ferrite_entity::effect::Effect::Saturation.id(),
-                    7,
-                    0,
-                ));
-            }
         } else if let Some(effects) = potion {
             // `PotionContents.applyToLivingEntity`: instant effects act immediately, the rest
             // enter the normal effect store and tick down.
             for instance in effects {
                 self.apply_effect(instance);
+            }
+        }
+        for effect in super::consume::consume_effects(&stack) {
+            use super::consume::ConsumeEffect;
+            match effect {
+                ConsumeEffect::Apply {
+                    effects,
+                    probability,
+                } => {
+                    if random_unit() < f64::from(probability) {
+                        for instance in effects {
+                            self.apply_effect(instance);
+                        }
+                    }
+                }
+                ConsumeEffect::Remove(kinds) => {
+                    for kind in kinds {
+                        self.remove_effect(kind);
+                    }
+                }
+                // The milk bucket is handled above.
+                ConsumeEffect::ClearAll => self.clear_effects(),
+                ConsumeEffect::TeleportRandomly(diameter) => {
+                    self.menus.random_teleport = Some(diameter);
+                }
             }
         }
         // `Player.hasInfiniteMaterials`: creative does not use the item up.
@@ -5860,7 +6036,11 @@ impl Player {
                     // Leaving the end lands on the bed (respawn point), else at the world spawn.
                     let spawn = self
                         .spawn
-                        .unwrap_or_else(|| self.dimensions.spawn(super::Dimension::Overworld));
+                        .filter(|(dimension, _)| *dimension == super::Dimension::Overworld)
+                        .map_or_else(
+                            || self.dimensions.spawn(super::Dimension::Overworld),
+                            |(_, pos)| pos,
+                        );
                     [
                         f64::from(spawn[0]) + 0.5,
                         f64::from(spawn[1]),
@@ -5894,34 +6074,11 @@ impl Player {
             }
             (super::Dimension::End, super::Dimension::Overworld) => Some(scaled),
             (super::Dimension::End, super::Dimension::End) => {
-                // Vanilla picks a spot on the nearest outer island rather than the exact point
-                // 1024 blocks out. Give the 3x3 chunks around the ideal point time to load,
-                // then search them for ground; an all-void neighbourhood cancels the trip.
-                let (x, z) = (scaled[0].floor() as i32, scaled[2].floor() as i32);
-                let (chunk_x, chunk_z) = (x.div_euclid(16), z.div_euclid(16));
-                for dx in -1..=1 {
-                    for dz in -1..=1 {
-                        target_source.prefetch(chunk_x + dx, chunk_z + dz, self.biome);
-                    }
-                }
-                let landing = super::end_fight::gateway_landing([x, z], |x, y, z| {
-                    target_source.block(x, y, z)
-                });
-                if landing.is_none() {
-                    let loaded = (-1..=1).all(|dx| {
-                        (-1..=1).all(|dz| {
-                            target_source
-                                .with_loaded_chunk(chunk_x + dx, chunk_z + dz, |_| ())
-                                .is_some()
-                        })
-                    });
-                    if loaded {
-                        self.portal_pending = None;
-                        self.portal_cooldown = super::portal::COOLDOWN_TICKS;
-                        return;
-                    }
-                }
-                landing
+                super::end_fight::gateway_destination(
+                    &target_source,
+                    [scaled[0], scaled[2]],
+                    self.biome,
+                )
             }
             _ => super::portal::find_portal(
                 target_source.as_ref(),
@@ -5964,7 +6121,7 @@ impl Player {
 
     /// Vanilla `ServerPlayer.respawn`: a fresh survival state at the world spawn. The client
     /// discards every chunk on `respawn`, so the loaded set is released and re-queued.
-    pub(crate) fn respawn(&mut self, spawn: [f64; 3]) {
+    pub(crate) fn respawn(&mut self, dimension: super::Dimension, spawn: [f64; 3]) {
         self.stop_spin();
         let spawn = match self.plugins.clone() {
             Some(plugins) => plugins
@@ -5981,6 +6138,34 @@ impl Player {
             });
         }
         self.tracking.lock().unwrap().clear_chunks(self.uuid);
+        if dimension != self.dimension {
+            // Dying away from the respawn point moves the player; the tick loop then hands
+            // them to that dimension. The client keeps boss bars across a respawn.
+            for (bar, _) in [self.dragon_bar.take(), self.wither_bar.take()]
+                .into_iter()
+                .flatten()
+            {
+                send(
+                    self,
+                    &BossBar {
+                        uuid: bar,
+                        action: BossBarAction::Remove,
+                    },
+                );
+            }
+            self.dimension = dimension;
+            self.world_id = super::WorldId::Vanilla(dimension);
+            self.source = Some(self.dimensions.source(dimension).clone());
+            self.dimension_type = dimension.dimension_type_id();
+            self.tracking
+                .lock()
+                .unwrap()
+                .set_world(self.uuid, self.world_id);
+            self.chunk = ChunkPos(
+                (spawn[0].floor() as i32).div_euclid(16),
+                (spawn[2].floor() as i32).div_euclid(16),
+            );
+        }
         // The client discards every chunk and resets its chunk-batch ack state on `Respawn`.
         // Clearing `queue`/`prefetched`/`awaiting_batch` prevents chunk streaming from stalling
         // forever waiting for a pre-respawn `ChunkBatchReceived` ("Loading terrain..." -> timeout).
@@ -6020,7 +6205,7 @@ impl Player {
                 previous_game_mode: VarInt(0),
                 debug: false,
                 flat: self.flat,
-                death_location: None,
+                death_location: death_location(&self.last_death),
                 portal_cooldown: VarInt(self.portal_cooldown.min(i32::MAX as u32) as i32),
                 sea_level: VarInt(self.dimension.sea_level()),
                 data_to_keep: 3,
@@ -6148,6 +6333,19 @@ impl Player {
         pitch: f32,
     ) {
         self.stop_spin();
+        // The client keeps boss bars across a respawn; the new world adds its own again.
+        for (bar, _) in [self.dragon_bar.take(), self.wither_bar.take()]
+            .into_iter()
+            .flatten()
+        {
+            send(
+                self,
+                &BossBar {
+                    uuid: bar,
+                    action: BossBarAction::Remove,
+                },
+            );
+        }
         if matches!(
             self.menus.open_at,
             Some(super::container::OpenAt::Trader(_))
@@ -6206,7 +6404,7 @@ impl Player {
                     previous_game_mode: VarInt(0),
                     debug: false,
                     flat: self.flat,
-                    death_location: None,
+                    death_location: death_location(&self.last_death),
                     portal_cooldown: VarInt(0),
                     sea_level: VarInt(other.sea_level()),
                     data_to_keep: 0,
@@ -6223,7 +6421,7 @@ impl Player {
                 previous_game_mode: VarInt(0),
                 debug: false,
                 flat: self.flat,
-                death_location: None,
+                death_location: death_location(&self.last_death),
                 portal_cooldown: VarInt(200),
                 sea_level: VarInt(dimension.sea_level()),
                 data_to_keep: 3,
@@ -6232,9 +6430,9 @@ impl Player {
         send(
             self,
             &SetHealth {
-                health: MAX_HEALTH,
-                food: VarInt(MAX_FOOD),
-                saturation: 5.0,
+                health: self.survival.health,
+                food: VarInt(self.survival.food.food),
+                saturation: self.survival.food.saturation,
             },
         );
         send(
@@ -6249,6 +6447,20 @@ impl Player {
             .inventory
             .set_carried(ferrite_item::ItemStack::empty());
         self.init_inventory_menu();
+        // `PlayerList.sendActivePlayerEffects`: the client's new player has none.
+        let effects: Vec<MobEffectInstance> = self.effects.iter().copied().collect();
+        for instance in effects {
+            send(
+                self,
+                &UpdateMobEffect {
+                    entity_id: VarInt(self.entity),
+                    effect: VarInt(instance.effect),
+                    amplifier: VarInt(instance.amplifier),
+                    duration: VarInt(instance.duration),
+                    flags: instance.flags(),
+                },
+            );
+        }
         let id = self.next_teleport;
         self.next_teleport += 1;
         self.pending_teleport = Some(id);
@@ -6265,6 +6477,15 @@ impl Player {
                 yaw,
                 pitch,
                 flags: 0,
+            },
+        );
+        // `LEVEL_CHUNKS_LOAD_START` (`PlayerList.sendLevelInfo`): without it the client never
+        // leaves "Loading terrain..." after a dimension change.
+        send(
+            self,
+            &GameEvent {
+                event: 13,
+                value: 0.0,
             },
         );
         self.refresh_chunks();
@@ -6374,6 +6595,11 @@ impl Player {
                     self.view = vd;
                     publish_viewer_meta(self.uuid, self.session, vd, &self.name);
                     self.refresh_chunks();
+                    continue;
+                }
+                Command::SetRespawn { dimension, pos } => {
+                    self.spawn = Some((dimension, pos));
+                    self.spawn_forced = true;
                     continue;
                 }
                 Command::Respawn => {
@@ -7819,6 +8045,63 @@ fn broadcast_shoulder_bytes(
     }
 }
 
+/// A uniform value in `[0, 1)` for player code that has no region generator at hand: the top 48
+/// bits of a version 4 UUID are all random.
+fn random_unit() -> f64 {
+    (Uuid::new_v4().as_u128() >> 80) as f64 / (1u64 << 48) as f64
+}
+
+/// `LivingEntity.randomTeleport` as chorus fruit uses it: up to 16 tries for a dry, open spot on
+/// solid ground within `diameter`.
+fn random_teleport(p: &mut Player, ctx: &TickContext, diameter: f64) {
+    let Some(source) = ctx.source.as_deref() else {
+        return;
+    };
+    let blocks = TickBlocks {
+        source: Some(source),
+        seen: Default::default(),
+    };
+    let fluid = |state: u16| {
+        ["water", "lava"].iter().any(|name| {
+            ferrite_data::blocks::state_id(name, &[("level", "0")])
+                .is_some_and(|first| (first..first + 16).contains(&state))
+        })
+    };
+    let offset = || (random_unit() - 0.5) * diameter;
+    for _ in 0..16 {
+        let (x, z) = (p.pos[0] + offset(), p.pos[2] + offset());
+        let (bx, bz) = (x.floor() as i32, z.floor() as i32);
+        let mut y = ((p.pos[1] + offset()).floor() as i32).clamp(-63, 318);
+        let low = y - diameter as i32;
+        while y > low
+            && blocks
+                .block_state(bx, y - 1, bz)
+                .is_some_and(|s| !ferrite_entity::spawn::is_solid(s))
+        {
+            y -= 1;
+        }
+        let grounded = blocks
+            .block_state(bx, y - 1, bz)
+            .is_some_and(ferrite_entity::spawn::is_solid);
+        let dry = [y, y + 1]
+            .iter()
+            .all(|&at| blocks.block_state(bx, at, bz).is_some_and(|s| !fluid(s)));
+        let body = ferrite_math::AABB::new(
+            x - 0.3,
+            f64::from(y),
+            z - 0.3,
+            x + 0.3,
+            f64::from(y) + 1.8,
+            z + 0.3,
+        );
+        if grounded && dry && ferrite_entity::physics::collision_boxes(&blocks, body).is_empty() {
+            p.pos = [x, f64::from(y), z];
+            p.teleport();
+            return;
+        }
+    }
+}
+
 fn spin_metadata(entity: i32, spin: bool) -> SetEntityData {
     SetEntityData {
         id: VarInt(entity),
@@ -7967,7 +8250,19 @@ impl Region {
     /// the sets are only rebuilt when a player changes chunk, a hold changes or the distance does.
     fn refresh_ticking(&mut self, ctx: &TickContext, spectator_chunks: bool) {
         let (simulation, mut forced) = {
-            let state = lock_game_state(&ctx.state, ctx.profiler.as_deref());
+            let mut state = lock_game_state(&ctx.state, ctx.profiler.as_deref());
+            // Only a change is written, so a quiet region costs no search of the player list.
+            for player in self.players.values_mut() {
+                let vitals = (
+                    player.survival.health.to_bits(),
+                    player.survival.food.food,
+                    player.experience_level,
+                );
+                if player.published_vitals != Some(vitals) {
+                    player.published_vitals = Some(vitals);
+                    state.set_vitals(player.uuid, player.survival.health, vitals.1, vitals.2);
+                }
+            }
             let key = ctx.dimension.key();
             let mut forced = std::mem::take(&mut self.scratch_forced);
             forced.clear();
@@ -9120,7 +9415,22 @@ impl Region {
     pub(crate) fn queue_command_updates(&mut self, changes: &[super::commands_world::Change]) {
         for change in changes {
             let pos = ferrite_protocol::types::BlockPos::unpack(change.location);
-            self.updates.block_changed([pos.x, pos.y, pos.z]);
+            self.command_changes.push([pos.x, pos.y, pos.z]);
+        }
+    }
+
+    /// Queues the updates a command block's edits need, including the fluid wake-up a player
+    /// edit would send.
+    fn wake_command_edits(&mut self, ctx: &TickContext, changes: &[super::commands_world::Change]) {
+        self.queue_command_updates(changes);
+        for change in changes {
+            let at = ferrite_protocol::types::BlockPos::unpack(change.location);
+            let _ = ctx.signals.send(Signal::FluidChange {
+                dimension: ctx.dimension,
+                x: at.x,
+                y: at.y,
+                z: at.z,
+            });
         }
     }
 
@@ -9733,6 +10043,9 @@ impl Region {
         };
         if has_leashes {
             self.refresh_leash_ids(ctx, &holders);
+        }
+        if self.tick_clock % 20 == 0 {
+            self.drop_idle_knots(ctx);
         }
         let mut holder_positions = std::mem::take(&mut self.scratch_holder_positions);
         holder_positions.clear();
@@ -11312,10 +11625,7 @@ impl Region {
         }
         for index in 0..gateways {
             let at = super::end_fight::gateway_position(index);
-            if !self
-                .held_chunks
-                .contains_key(&ChunkPos(at[0].div_euclid(16), at[2].div_euclid(16)))
-            {
+            if !self.gateway_area_ready(source, at) {
                 continue;
             }
             let present = source
@@ -11419,7 +11729,7 @@ impl Region {
                 {
                     return None;
                 }
-                super::end_fight::podium_floor(|y| source.block(x, y, z))
+                super::end_fight::spike_top(|y| source.block(x, y, z))
             })
             .collect();
         let strict = super::end_fight::guarded_spike_indices(&tops);
@@ -11531,7 +11841,7 @@ impl Region {
             {
                 continue;
             }
-            let Some(top) = super::end_fight::podium_floor(|y| source.block(x, y, z)) else {
+            let Some(top) = super::end_fight::spike_top(|y| source.block(x, y, z)) else {
                 continue;
             };
             fight.crystals.insert(index);
@@ -11609,9 +11919,11 @@ impl Region {
                 }
                 RespawnAction::AimAtSpike { index } => {
                     let [x, z] = super::end_fight::spike_column(index);
-                    let Some(top) = ctx.source.as_deref().and_then(|source| {
-                        super::end_fight::podium_floor(|y| source.block(x, y, z))
-                    }) else {
+                    let Some(top) = ctx
+                        .source
+                        .as_deref()
+                        .and_then(|source| super::end_fight::spike_top(|y| source.block(x, y, z)))
+                    else {
                         continue;
                     };
                     for &key in keys {
@@ -11628,9 +11940,11 @@ impl Region {
                     {
                         continue;
                     }
-                    let Some(top) = ctx.source.as_deref().and_then(|source| {
-                        super::end_fight::podium_floor(|y| source.block(x, y, z))
-                    }) else {
+                    let Some(top) = ctx
+                        .source
+                        .as_deref()
+                        .and_then(|source| super::end_fight::spike_top(|y| source.block(x, y, z)))
+                    else {
                         continue;
                     };
                     let guarded = ctx
@@ -11898,6 +12212,20 @@ impl Region {
         true
     }
 
+    /// Whether every chunk the gateway's cross reaches into can be written. It straddles chunk
+    /// borders, and a gateway built from part of them stays lopsided: repair only looks at the
+    /// middle block.
+    fn gateway_area_ready(&self, source: &super::anvil::AnvilChunkSource, at: [i32; 3]) -> bool {
+        [(-1, -1), (-1, 1), (1, -1), (1, 1)]
+            .into_iter()
+            .all(|(dx, dz)| {
+                let (x, z) = (at[0] + dx, at[2] + dz);
+                self.held_chunks
+                    .contains_key(&ChunkPos(x.div_euclid(16), z.div_euclid(16)))
+                    && source.block(x, at[1], z).is_some()
+            })
+    }
+
     /// Writes blocks into the chunks this region holds and tells the viewers.
     fn place_blocks(&mut self, ctx: &TickContext, blocks: &[([i32; 3], u16)]) {
         let Some(source) = ctx.source.as_deref() else {
@@ -11972,7 +12300,7 @@ impl Region {
     /// Shows the living dragon's health to every player of the dimension as a boss bar, keeps
     /// it current and takes it away when the dragon is gone (vanilla `EnderDragon.bossEvent`).
     fn update_dragon_bar(&mut self, present: bool) {
-        if !present && self.dragon_bars.is_empty() {
+        if !present && self.players.values().all(|p| p.dragon_bar.is_none()) {
             return;
         }
         let dragon = self.entities.keys().iter().find_map(|&key| {
@@ -11985,10 +12313,8 @@ impl Region {
                 )
             })
         });
-        self.dragon_bars
-            .retain(|player, _| self.players.contains_key(player));
-        for (uuid, p) in &self.players {
-            let shown = self.dragon_bars.get(uuid).copied();
+        for p in self.players.values_mut() {
+            let shown = p.dragon_bar;
             match (dragon, shown) {
                 (Some((bar, progress)), None) => {
                     send(
@@ -12010,7 +12336,7 @@ impl Region {
                             },
                         },
                     );
-                    self.dragon_bars.insert(*uuid, (bar, progress));
+                    p.dragon_bar = Some((bar, progress));
                 }
                 (Some((bar, progress)), Some((shown_bar, shown_progress))) => {
                     if shown_bar != bar {
@@ -12021,7 +12347,7 @@ impl Region {
                                 action: BossBarAction::Remove,
                             },
                         );
-                        self.dragon_bars.remove(uuid);
+                        p.dragon_bar = None;
                     } else if (shown_progress - progress).abs() > f32::EPSILON {
                         send(
                             p,
@@ -12030,7 +12356,7 @@ impl Region {
                                 action: BossBarAction::UpdateProgress(progress),
                             },
                         );
-                        self.dragon_bars.insert(*uuid, (bar, progress));
+                        p.dragon_bar = Some((bar, progress));
                     }
                 }
                 (None, Some((bar, _))) => {
@@ -12041,7 +12367,7 @@ impl Region {
                             action: BossBarAction::Remove,
                         },
                     );
-                    self.dragon_bars.remove(uuid);
+                    p.dragon_bar = None;
                 }
                 (None, None) => {}
             }
@@ -12052,7 +12378,7 @@ impl Region {
     /// bar (`WitherBoss.bossEvent`), updates progress, and removes it when the Wither dies or
     /// leaves tracking range.
     fn update_wither_bar(&mut self, present: bool) {
-        if !present && self.wither_bars.is_empty() {
+        if !present && self.players.values().all(|p| p.wither_bar.is_none()) {
             return;
         }
         let withers: Vec<(Uuid, ferrite_math::Vec3, f32)> = self
@@ -12072,9 +12398,7 @@ impl Region {
                 })
             })
             .collect();
-        self.wither_bars
-            .retain(|player, _| self.players.contains_key(player));
-        for (uuid, p) in &self.players {
+        for p in self.players.values_mut() {
             let nearest = withers
                 .iter()
                 .filter_map(|&(bar, pos, progress)| {
@@ -12086,7 +12410,7 @@ impl Region {
                 })
                 .min_by(|a, b| a.0.total_cmp(&b.0))
                 .map(|(_, bar, progress)| (bar, progress));
-            let shown = self.wither_bars.get(uuid).copied();
+            let shown = p.wither_bar;
             match (nearest, shown) {
                 (Some((bar, progress)), None) => {
                     send(
@@ -12107,7 +12431,7 @@ impl Region {
                             },
                         },
                     );
-                    self.wither_bars.insert(*uuid, (bar, progress));
+                    p.wither_bar = Some((bar, progress));
                 }
                 (Some((bar, progress)), Some((shown_bar, shown_progress))) => {
                     if shown_bar != bar {
@@ -12118,7 +12442,7 @@ impl Region {
                                 action: BossBarAction::Remove,
                             },
                         );
-                        self.wither_bars.remove(uuid);
+                        p.wither_bar = None;
                     } else if (shown_progress - progress).abs() > f32::EPSILON {
                         send(
                             p,
@@ -12127,7 +12451,7 @@ impl Region {
                                 action: BossBarAction::UpdateProgress(progress),
                             },
                         );
-                        self.wither_bars.insert(*uuid, (bar, progress));
+                        p.wither_bar = Some((bar, progress));
                     }
                 }
                 (None, Some((bar, _))) => {
@@ -12138,7 +12462,7 @@ impl Region {
                             action: BossBarAction::Remove,
                         },
                     );
-                    self.wither_bars.remove(uuid);
+                    p.wither_bar = None;
                 }
                 (None, None) => {}
             }
@@ -12226,17 +12550,17 @@ impl Region {
             ],
             0,
         );
-        // The podium stands on the end island's surface at the origin.
-        let floor = (0..=255)
-            .rev()
-            .find(|&y| source.block(0, y, 0).is_some_and(|state| state != 0))
-            .unwrap_or(63);
-        let origin = [0, floor, 0];
+        // The podium stands where the fight first put it. Measuring the column again would find
+        // the top of that podium and build the exit portal three blocks higher.
+        let surface = super::end_fight::podium_floor(|y| source.block(0, y, 0));
+        let origin;
         let first;
         let gateway;
         {
             let mut state = lock_game_state(&ctx.state, ctx.profiler.as_deref());
             let fight = &mut state.more.end_fight;
+            let floor = fight.exit_portal_level.or(surface).unwrap_or(63);
+            origin = [0, floor, 0];
             first = !std::mem::replace(&mut fight.killed, true);
             fight.dragon_alive = false;
             fight.exit_portal_level = Some(floor);
@@ -12246,7 +12570,7 @@ impl Region {
             gateway = fight.open_next_gateway();
         }
         self.place_blocks(ctx, &super::end_fight::dragon_death_blocks(origin, first));
-        if let Some(at) = gateway {
+        if let Some(at) = gateway.filter(|&at| self.gateway_area_ready(source, at)) {
             self.place_blocks(ctx, &super::end_fight::gateway_blocks(at));
             self.set_gateway_age(ctx, at, 0);
         }
@@ -12620,6 +12944,46 @@ impl Region {
     /// Vanilla `MinecartFurnace.interact`: right-clicking a furnace cart always succeeds, and a
     /// coal or charcoal in the `furnace_minecart_fuel` item tag refuels it by 3600 ticks (up to
     /// the 32000-tick cap) and aims its push away from the player.
+    /// `NameTagItem.interactLivingEntity`: a renamed tag names the mob, which also keeps it from
+    /// despawning. An unnamed tag does nothing.
+    fn use_name_tag(
+        &mut self,
+        uuid: Uuid,
+        key: ferrite_entity::EntityKey,
+        held: &ferrite_item::ItemStack,
+        slot: usize,
+        gamemode: i32,
+    ) -> bool {
+        if held.name() != Some("minecraft:name_tag")
+            || ferrite_entity::mob::state(&self.entities, key).is_none_or(|s| s.is_dead())
+        {
+            return false;
+        }
+        let name = match held.effective_component(ferrite_item::component_ids::CUSTOM_NAME) {
+            Some(ferrite_item::Component::CustomName(text)) => text.to_plain_text(),
+            Some(ferrite_item::Component::Opaque(ferrite_nbt::Tag::String(name))) => name,
+            _ => return false,
+        };
+        let Some(data) = self.entities.data_mut(key) else {
+            return false;
+        };
+        data.custom_name = Some(name);
+        ferrite_entity::mob::sync_state_metadata(data);
+        if gamemode != 1
+            && let Some(p) = self.players.get_mut(&uuid)
+        {
+            p.inventory.remove(slot, 1);
+            send(
+                p,
+                &SetPlayerInventory {
+                    slot: VarInt(slot as i32),
+                    item: p.inventory.get(slot).clone(),
+                },
+            );
+        }
+        true
+    }
+
     fn use_furnace_minecart(
         &mut self,
         uuid: Uuid,
@@ -12830,7 +13194,7 @@ impl Region {
                 ferrite_entity::dolphin::TREASURE_TAG,
                 pos.x.floor() as i32,
                 pos.z.floor() as i32,
-                ferrite_entity::dolphin::TREASURE_SEARCH_CHUNKS,
+                ferrite_entity::dolphin::TREASURE_SEARCH_CHUNKS * 16,
             ) {
                 Some(Ok(Some((x, y, z)))) => Some([x, y, z]),
                 _ => None,
@@ -12920,7 +13284,7 @@ impl Region {
                 "minecraft:stronghold",
                 pos.x.floor() as i32,
                 pos.z.floor() as i32,
-                100,
+                super::generator::STRUCTURE_SEARCH_BLOCKS,
             ) {
                 Some(Ok(Some((x, y, z)))) => Some(ferrite_math::Vec3::new(
                     f64::from(x) + 0.5,
@@ -13126,6 +13490,15 @@ impl Region {
                 }
                 // A sneaking use on a tamed parrot lifts it onto a free shoulder.
                 if sneaking && self.capture_shoulder(uuid, key) {
+                    continue;
+                }
+                if self.use_leash_knot(ctx, uuid, key) {
+                    continue;
+                }
+                if self.use_water_bucket_on_mob(uuid, key, name, slot, gamemode) {
+                    continue;
+                }
+                if self.use_name_tag(uuid, key, &held, slot, gamemode) {
                     continue;
                 }
                 if self.use_lead(ctx, uuid, key, name, slot, gamemode) {
@@ -14197,6 +14570,68 @@ impl Region {
                 }
             }
         }
+    }
+
+    /// Vanilla `Bucketable.bucketMobPickup`: a water bucket scoops up a live fish, axolotl
+    /// or tadpole.
+    fn use_water_bucket_on_mob(
+        &mut self,
+        player: Uuid,
+        key: ferrite_entity::EntityKey,
+        held: &str,
+        slot: usize,
+        gamemode: i32,
+    ) -> bool {
+        if held != "minecraft:water_bucket" {
+            return false;
+        }
+        let Some(data) = self.entities.data(key) else {
+            return false;
+        };
+        let Some(state) = data.mob.filter(|state| !state.is_dead()) else {
+            return false;
+        };
+        let Some(mut filled) = ferrite_entity::bucket::bucket_for(state.kind)
+            .and_then(ferrite_item::ItemStack::from_name)
+        else {
+            return false;
+        };
+        let id = ferrite_item::component_ids::BUCKET_ENTITY_DATA;
+        let saved = ferrite_nbt::Tag::Compound(ferrite_entity::bucket::capture(data));
+        filled
+            .components
+            .insert(id, ferrite_item::Component::from_nbt(id, &saved));
+        if let Some(name) = &data.custom_name {
+            let id = ferrite_item::component_ids::CUSTOM_NAME;
+            let name = ferrite_nbt::Tag::String(name.clone());
+            filled
+                .components
+                .insert(id, ferrite_item::Component::from_nbt(id, &name));
+        }
+        if let Some(pos) = self.entities.pos(key) {
+            self.play_sound_near(pos, "minecraft:item.bucket.fill_fish", 1.0, 1.0);
+        }
+        if let Some(flags) = self.entities.flags_mut(key) {
+            flags.set(ferrite_entity::Flags::REMOVED, true);
+        }
+        if let Some(p) = self.players.get_mut(&player) {
+            let held = p.inventory.get(slot).clone();
+            // A mob bucket does not stack, so the filled one takes the water bucket's slot.
+            if gamemode == 1 {
+                p.inventory.add(&mut filled, true);
+                p.sync_containers();
+            } else if held.count == 1 {
+                p.inventory.set(slot, filled);
+                send(
+                    p,
+                    &SetPlayerInventory {
+                        slot: VarInt(slot as i32),
+                        item: p.inventory.get(slot).clone(),
+                    },
+                );
+            }
+        }
+        true
     }
 
     /// Vanilla `AbstractCow.mobInteract` and `Goat.mobInteract` with a bucket: an adult cow,
@@ -17974,7 +18409,12 @@ impl Region {
                 self.linger_potion_owned(landing.pos, &bottle, landing.owner);
             }
             if landing.kind == arrow::Kind::Egg {
-                ferrite_entity::breed::hatch_egg(&mut self.entities, landing.pos, &mut self.rng);
+                ferrite_entity::breed::hatch_egg(
+                    &mut self.entities,
+                    landing.pos,
+                    landing.egg_variant,
+                    &mut self.rng,
+                );
             }
             // A thrown bottle awards 3-11 experience where it breaks.
             if landing.kind == arrow::Kind::ExperienceBottle {
@@ -18032,7 +18472,7 @@ impl Region {
     /// `Level.markAndNotifyBlock` -> `Block.updateNeighbourShapes`). Unsupported blocks break
     /// here; their loot drops as item entities through the normal loot tables.
     fn tick_block_updates(&mut self, ctx: &TickContext) -> Vec<[i32; 3]> {
-        let mut changed = Vec::new();
+        let mut changed = std::mem::take(&mut self.command_changes);
         for p in self.players.values_mut() {
             changed.append(&mut p.changed_blocks);
         }
@@ -19433,8 +19873,256 @@ impl Region {
             deliver(&self.players, ctx, viewer, &bytes);
         }
     }
+    /// Vanilla `LeadItem.bindPlayerMobs`: moves the mobs a player leads near `fence` onto its
+    /// knot, making the knot if the fence has none.
+    fn tie_leads(&mut self, p: &mut Player, ctx: &TickContext) {
+        for fence in std::mem::take(&mut p.menus.tied) {
+            let at = ferrite_math::Vec3::new(
+                f64::from(fence[0]) + 0.5,
+                f64::from(fence[1]) + 0.375,
+                f64::from(fence[2]) + 0.5,
+            );
+            let led = self.led_by(p.uuid, at);
+            if led.is_empty() {
+                continue;
+            }
+            let knot = self.entities.keys().iter().copied().find(|&key| {
+                self.is_leash_knot(key)
+                    && self
+                        .entities
+                        .pos(key)
+                        .is_some_and(|pos| (pos - at).length_sqr() < 0.01)
+            });
+            let knot = match knot {
+                Some(knot) => knot,
+                None => {
+                    let Some(record) =
+                        ferrite_entity::non_mob::new_non_mob("minecraft:leash_knot", at, 0.0)
+                    else {
+                        continue;
+                    };
+                    self.entities.insert(record)
+                }
+            };
+            let Some((holder, id)) = self.entities.data(knot).map(|d| (d.uuid, d.id)) else {
+                continue;
+            };
+            for key in led {
+                self.move_lead(ctx, key, (holder, id));
+            }
+        }
+    }
+
+    fn is_leash_knot(&self, key: ferrite_entity::EntityKey) -> bool {
+        self.entities.data(key).is_some_and(|data| {
+            ferrite_data::entity_props::get(data.kind).key == "minecraft:leash_knot"
+        })
+    }
+
+    /// The mobs `holder` leads within vanilla's seven blocks of `at`.
+    fn led_by(&self, holder: Uuid, at: ferrite_math::Vec3) -> Vec<ferrite_entity::EntityKey> {
+        self.entities
+            .keys()
+            .iter()
+            .copied()
+            .filter(|&key| {
+                mob::state(&self.entities, key)
+                    .and_then(|state| state.leash)
+                    .is_some_and(|(led_by, _)| led_by == holder)
+                    && self
+                        .entities
+                        .pos(key)
+                        .is_some_and(|pos| (pos - at).length_sqr() <= 49.0)
+            })
+            .collect()
+    }
+
+    fn move_lead(&mut self, ctx: &TickContext, key: ferrite_entity::EntityKey, to: (Uuid, i32)) {
+        if let Some(state) = ferrite_entity::mob::state_mut(&mut self.entities, key) {
+            state.leash = Some(to);
+        }
+        self.send_link(ctx, key, to.1);
+    }
+
+    /// A right click on a knot: ties what the player leads to it, or else hands the knot's
+    /// mobs to the player.
+    fn use_leash_knot(
+        &mut self,
+        ctx: &TickContext,
+        uuid: Uuid,
+        knot: ferrite_entity::EntityKey,
+    ) -> bool {
+        if !self.is_leash_knot(knot) {
+            return false;
+        }
+        let Some(at) = self.entities.pos(knot) else {
+            return true;
+        };
+        let Some((knot_uuid, knot_id)) = self.entities.data(knot).map(|d| (d.uuid, d.id)) else {
+            return true;
+        };
+        let Some(player_id) = self.players.get(&uuid).map(|p| p.entity) else {
+            return true;
+        };
+        let carried = self.led_by(uuid, at);
+        if carried.is_empty() {
+            for key in self.led_by(knot_uuid, at) {
+                self.move_lead(ctx, key, (uuid, player_id));
+            }
+            if let Some(flags) = self.entities.flags_mut(knot) {
+                flags.set(Flags::REMOVED, true);
+            }
+        } else {
+            for key in carried {
+                self.move_lead(ctx, key, (knot_uuid, knot_id));
+            }
+        }
+        true
+    }
+
+    /// Removes knots whose fence is gone (their leads then break) or that hold nothing.
+    fn drop_idle_knots(&mut self, ctx: &TickContext) {
+        let Some(source) = ctx.source.as_ref() else {
+            return;
+        };
+        let knots: Vec<_> = self
+            .entities
+            .keys()
+            .iter()
+            .copied()
+            .filter(|&key| self.is_leash_knot(key))
+            .collect();
+        for knot in knots {
+            let (Some(pos), Some(holder)) = (
+                self.entities.pos(knot),
+                self.entities.data(knot).map(|data| data.uuid),
+            ) else {
+                continue;
+            };
+            let block = source
+                .block(
+                    pos.x.floor() as i32,
+                    pos.y.floor() as i32,
+                    pos.z.floor() as i32,
+                )
+                .and_then(|state| u16::try_from(state).ok())
+                .and_then(ferrite_data::blocks::state);
+            let Some((name, _)) = block else {
+                continue;
+            };
+            let fenced = ferrite_data::tags::contains("block", "fences", name);
+            if (!fenced || self.led_by(holder, pos).is_empty())
+                && let Some(flags) = self.entities.flags_mut(knot)
+            {
+                flags.set(Flags::REMOVED, true);
+            }
+        }
+    }
+
+    /// Vanilla `Painting.create`: hangs one of the biggest variants that fits the wall, using
+    /// the item up only when one does.
+    fn hang_paintings(&mut self, p: &mut Player, ctx: &TickContext) {
+        for (origin, facing, slot) in std::mem::take(&mut p.menus.hung) {
+            let Some(source) = ctx.source.clone() else {
+                return;
+            };
+            let taken = self.hanging_cells(facing);
+            let state = |x: i32, y: i32, z: i32| {
+                source
+                    .block(x, y, z)
+                    .and_then(|state| u16::try_from(state).ok())
+                    .filter(|state| usize::from(*state) < ferrite_data::blocks::STATE_COUNT)
+            };
+            let (dx, dy, dz) = ferrite_math::Direction::ALL[facing as usize].step();
+            let free = |[x, y, z]: [i32; 3]| {
+                !taken.contains(&[x, y, z])
+                    && state(x, y, z).is_some_and(|s| ferrite_data::block_props::get(s).replaceable)
+                    && state(x - dx, y - dy, z - dz).is_some_and(ferrite_entity::spawn::is_solid)
+            };
+            let pick = self.rng.next_int(1 << 16) as usize;
+            let Some(variant) = super::painting::choose(origin, facing, free, pick) else {
+                continue;
+            };
+            // The entity sits against the wall inside the clicked cell, which is the block
+            // the client rebuilds the painting's box from.
+            let against = |at: i32, step: i32| f64::from(at) + 0.5 - f64::from(step) * 0.46875;
+            let at = ferrite_math::Vec3::new(
+                against(origin[0], dx),
+                f64::from(origin[1]),
+                against(origin[2], dz),
+            );
+            let Some(mut record) =
+                ferrite_entity::non_mob::new_non_mob("minecraft:painting", at, 0.0)
+            else {
+                continue;
+            };
+            record.data.spawn_data = facing;
+            record.data.metadata.set(
+                super::painting::VARIANT_INDEX,
+                MetaValue::PaintingVariant(variant),
+            );
+            self.entities.insert(record);
+            if p.gamemode != 1 {
+                p.inventory.remove(slot, 1);
+                send(
+                    p,
+                    &SetPlayerInventory {
+                        slot: VarInt(slot as i32),
+                        item: p.inventory.get(slot).clone(),
+                    },
+                );
+            }
+        }
+    }
+
+    /// The wall cells already covered by frames and paintings facing `facing`.
+    fn hanging_cells(&self, facing: i32) -> Vec<[i32; 3]> {
+        let mut cells = Vec::new();
+        for &key in self.entities.keys() {
+            let (Some(data), Some(pos)) = (self.entities.data(key), self.entities.pos(key)) else {
+                continue;
+            };
+            if data.spawn_data != facing {
+                continue;
+            }
+            let origin = [
+                pos.x.floor() as i32,
+                pos.y.floor() as i32,
+                pos.z.floor() as i32,
+            ];
+            match ferrite_data::entity_props::get(data.kind).key {
+                "minecraft:item_frame" | "minecraft:glow_item_frame" => cells.push(origin),
+                "minecraft:painting" => {
+                    if let Some(MetaValue::PaintingVariant(id)) =
+                        data.metadata.get(super::painting::VARIANT_INDEX)
+                        && let Some(variant) = super::painting::variants().get(*id as usize)
+                    {
+                        cells.extend(super::painting::cells(
+                            origin,
+                            facing,
+                            variant.width,
+                            variant.height,
+                        ));
+                    }
+                }
+                _ => {}
+            }
+        }
+        cells
+    }
+
     /// Spawns the end crystals players placed.
     fn spawn_crystals(&mut self, p: &mut Player) {
+        for (kind, pos, face, yaw) in p.menus.placed_entities.drain(..) {
+            let at = ferrite_math::Vec3::new(pos[0], pos[1], pos[2]);
+            let Some(mut record) = ferrite_entity::non_mob::new_non_mob(kind, at, yaw) else {
+                continue;
+            };
+            if kind != "minecraft:armor_stand" {
+                record.data.spawn_data = face;
+            }
+            self.entities.insert(record);
+        }
         for [x, y, z] in p.crystals.drain(..) {
             let at = ferrite_math::Vec3::new(f64::from(x) + 0.5, f64::from(y), f64::from(z) + 0.5);
             self.entities
@@ -19594,10 +20282,12 @@ impl Region {
             state: &ctx.state,
             dimension: ctx.dimension,
             tree,
+            changes: Vec::new(),
         };
         let updated = command_blocks.tick_in(source, &power, &mut runner, *tick_clock, &|x, z| {
             ticking.block_ticking(ChunkPos(x.div_euclid(16), z.div_euclid(16)))
         });
+        let command_edits = std::mem::take(&mut runner.changes);
         if command_block_output {
             for (pos, success, text) in command_blocks.take_outputs() {
                 let text = if success {
@@ -19619,6 +20309,7 @@ impl Region {
                 }
             }
         }
+        self.wake_command_edits(ctx, &command_edits);
         if updated.is_empty() {
             return;
         }
@@ -19684,19 +20375,21 @@ impl Region {
             pos.y.floor() as i32,
             pos.z.floor() as i32,
         ];
-        let (success, output) = {
-            let mut runner = BlockCommands {
-                source,
-                tracking: &ctx.tracking,
-                state: &ctx.state,
-                dimension: ctx.dimension,
-                tree,
-            };
+        let mut runner = BlockCommands {
+            source,
+            tracking: &ctx.tracking,
+            state: &ctx.state,
+            dimension: ctx.dimension,
+            tree,
+            changes: Vec::new(),
+        };
+        let (success, output) =
             match super::command_block::Runner::run(&mut runner, block_pos, &command) {
                 Ok(output) => (true, output),
                 Err(error) => (false, error),
-            }
-        };
+            };
+        let command_edits = runner.changes;
+        self.wake_command_edits(ctx, &command_edits);
         let track_output = !matches!(
             command_nbt.get("TrackOutput"),
             Some(ferrite_nbt::Tag::Byte(0))
@@ -20473,6 +21166,7 @@ impl Region {
                 }
                 super::dispenser::Action::Throw {
                     kind,
+                    egg_variant,
                     pos,
                     direction,
                 } => {
@@ -20482,12 +21176,14 @@ impl Region {
                         super::dispenser::PROJECTILE_UNCERTAINTY,
                         &mut self.rng,
                     );
-                    self.entities.insert(arrow::new_thrown(
+                    let mut record = arrow::new_thrown(
                         kind,
                         ferrite_math::Vec3::new(pos[0], pos[1], pos[2]),
                         ferrite_math::Vec3::new(velocity[0], velocity[1], velocity[2]),
                         None,
-                    ));
+                    );
+                    arrow::set_egg_variant(&mut record, egg_variant);
+                    self.entities.insert(record);
                 }
                 super::dispenser::Action::Drop { .. } => {
                     if let Some(record) = super::dispenser::item_entity(&action, &mut self.rng) {
@@ -21386,6 +22082,9 @@ impl Region {
     /// Spawns what a player threw (Q, clicks outside a screen, overflowing crafts) as item
     /// entities in front of it. The entities carry the stacks' components.
     fn spawn_thrown(&mut self, p: &mut Player, ctx: &TickContext) {
+        if let Some(diameter) = p.menus.random_teleport.take() {
+            random_teleport(p, ctx, diameter);
+        }
         for at in p.menus.bone_meal_used.drain(..) {
             // `BoneMealItem.useOn`: `levelEvent(1505, pos, 15)` for everyone nearby.
             let _ = ctx.signals.send(Signal::LevelEvent {
@@ -21401,6 +22100,27 @@ impl Region {
             for record in item::drop_from_container_stack(block, &stack, &mut self.rng) {
                 self.entities.insert(record);
             }
+        }
+        for (kind, at, bucket) in p.menus.released.drain(..) {
+            let at = ferrite_math::Vec3::new(at[0], at[1], at[2]);
+            let mut record = mob::new_mob(kind, at, &mut self.rng);
+            let saved = match bucket
+                .components
+                .get(ferrite_item::component_ids::BUCKET_ENTITY_DATA)
+                .map(|component| component.to_nbt())
+            {
+                Some(Ok(ferrite_nbt::Tag::Compound(saved))) => saved,
+                _ => ferrite_nbt::Compound::new(),
+            };
+            record.data.custom_name = match bucket
+                .effective_component(ferrite_item::component_ids::CUSTOM_NAME)
+            {
+                Some(ferrite_item::Component::CustomName(text)) => Some(text.to_plain_text()),
+                Some(ferrite_item::Component::Opaque(ferrite_nbt::Tag::String(name))) => Some(name),
+                _ => None,
+            };
+            ferrite_entity::bucket::release(&mut record.data, &saved);
+            self.entities.insert(record);
         }
         for (kind, contents) in p.menus.launched.drain(..) {
             let feet = ferrite_math::Vec3::new(p.pos[0], p.pos[1], p.pos[2]);
@@ -21419,7 +22139,10 @@ impl Region {
                 direction.z * power,
             );
             let mut record = arrow::new_thrown(kind, eye, vel, Some(p.uuid));
-            if let Some(contents) = contents {
+            if kind == arrow::Kind::Egg {
+                let egg = contents.as_ref().and_then(|stack| stack.name());
+                arrow::set_egg_variant(&mut record, egg.and_then(arrow::egg_variant_of));
+            } else if let Some(contents) = contents {
                 record.data.thrown_potion = Some(contents.clone());
                 self.thrown_potions.insert(record.data.uuid, contents);
             }
@@ -21814,14 +22537,105 @@ impl Region {
     }
     /// Vanilla `ServerPlayer.respawn`: a bed or respawn anchor wins; otherwise use the world
     /// spawn, offset within `spawnRadius` when the rule is non-zero.
-    fn respawn_position(&mut self, p: &Player, spawn: [f64; 3], radius: i32) -> [f64; 3] {
-        if let Some([x, y, z]) = p.spawn {
-            return [
+    /// Where a dead player comes back: their own spawn point, else the world spawn, which is
+    /// in the overworld even for a death in the Nether or the End. A runtime world keeps its
+    /// dead.
+    fn respawn_target(
+        &mut self,
+        p: &mut Player,
+        spawn: [f64; 3],
+        radius: i32,
+    ) -> (super::Dimension, [f64; 3]) {
+        let vanilla = matches!(p.world_id, super::WorldId::Vanilla(_));
+        if let Some((dimension, [x, y, z])) = p.spawn
+            && (p.spawn_forced || Self::spawn_block_usable(p, dimension, [x, y, z]))
+        {
+            let at = [
                 f64::from(x) + 0.5,
                 f64::from(y) + 0.5625,
                 f64::from(z) + 0.5,
             ];
+            return (if vanilla { dimension } else { p.dimension }, at);
         }
+        if p.spawn.is_some() {
+            // `NO_RESPAWN_BLOCK_AVAILABLE`: "You have no home bed or charged respawn anchor".
+            send(
+                p,
+                &GameEvent {
+                    event: 0,
+                    value: 0.0,
+                },
+            );
+        }
+        if vanilla {
+            let overworld = super::Dimension::Overworld;
+            let [x, y, z] = p.dimensions.spawn(overworld);
+            let at = [f64::from(x) + 0.5, f64::from(y), f64::from(z) + 0.5];
+            let source = Some(p.dimensions.source(overworld).as_ref());
+            return (overworld, self.spread_spawn(source, overworld, at, radius));
+        }
+        let at = self.spread_spawn(p.source.as_deref(), p.dimension, spawn, radius);
+        (p.dimension, at)
+    }
+
+    /// Vanilla `ServerPlayer.findRespawnAndUseSpawnBlock`: a bed must still be a bed, and a
+    /// respawn anchor (stored as the block above it) must still hold a charge, which the
+    /// respawn uses up.
+    fn spawn_block_usable(
+        p: &mut Player,
+        dimension: super::Dimension,
+        [x, y, z]: [i32; 3],
+    ) -> bool {
+        if !matches!(p.world_id, super::WorldId::Vanilla(_)) {
+            return true;
+        }
+        let source = p.dimensions.source(dimension);
+        let name_at = |y: i32| {
+            source
+                .block(x, y, z)
+                .and_then(|state| u16::try_from(state).ok())
+                .and_then(ferrite_data::blocks::state)
+        };
+        if name_at(y).is_some_and(|(name, _)| name.ends_with("_bed")) {
+            return true;
+        }
+        let Some((name, _)) = name_at(y - 1) else {
+            return false;
+        };
+        if name != "minecraft:respawn_anchor" {
+            return false;
+        }
+        let Some(state) = source
+            .block(x, y - 1, z)
+            .and_then(|s| u16::try_from(s).ok())
+        else {
+            return false;
+        };
+        let charges: u8 = super::blocks::property(state, "charges")
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(0);
+        if charges == 0 {
+            return false;
+        }
+        if let Some(next) =
+            super::blocks::with_props(state, &[("charges", &(charges - 1).to_string())])
+        {
+            let _ = source.set_block(x, y - 1, z, u32::from(next));
+            if dimension == p.dimension {
+                p.changed_blocks.push([x, y - 1, z]);
+            }
+        }
+        true
+    }
+
+    /// A random surface position within `radius` blocks of the world spawn.
+    fn spread_spawn(
+        &mut self,
+        source: Option<&super::anvil::AnvilChunkSource>,
+        dimension: super::Dimension,
+        spawn: [f64; 3],
+        radius: i32,
+    ) -> [f64; 3] {
         if radius <= 0 {
             return spawn;
         }
@@ -21833,11 +22647,11 @@ impl Region {
         let mut ry = spawn[1];
         // Match vanilla `PlayerRespawnLogic.getOverworldRespawnPos`: find the surface at `(rx, rz)`
         // instead of reusing `spawn[1]`, which otherwise buries players inside hills/slopes.
-        if let Some(source) = p.source.as_deref()
+        if let Some(source) = source
             && !source.is_flat()
         {
             let top = (spawn[1].floor() as i32 + 64).min(319);
-            let min_y = p.dimension.min_y();
+            let min_y = dimension.min_y();
             let mut found = None;
             for y in (min_y..=top).rev() {
                 let Some(state) = source.block(rx, y, rz) else {
@@ -21870,6 +22684,14 @@ impl Region {
         self.release_shoulders(p);
         p.stop_spin();
         p.survival.death_processed = true;
+        p.last_death = Some((
+            p.dimension.key().to_owned(),
+            [
+                p.pos[0].floor() as i32,
+                p.pos[1].floor() as i32,
+                p.pos[2].floor() as i32,
+            ],
+        ));
         p.survival.eating = None;
         p.breaking = None;
         p.close_container();
@@ -22158,8 +22980,9 @@ impl Region {
                 if p.survival.dead {
                     self.process_death(&mut p, ctx, &rules);
                     if p.survival.dead && (p.respawn_requested || rules.immediate_respawn) {
-                        let spawn = self.respawn_position(&p, ctx.spawn, rules.respawn_radius);
-                        p.respawn(spawn);
+                        let (dimension, spawn) =
+                            self.respawn_target(&mut p, ctx.spawn, rules.respawn_radius);
+                        p.respawn(dimension, spawn);
                     }
                 }
             }
@@ -22169,6 +22992,8 @@ impl Region {
             self.spawn_thrown(&mut p, ctx);
             self.spawn_primed_tnt(&mut p);
             self.spawn_crystals(&mut p);
+            self.hang_paintings(&mut p, ctx);
+            self.tie_leads(&mut p, ctx);
             self.build_golems(&mut p, ctx);
             let uuid = p.uuid;
             explosions.extend(
@@ -22801,10 +23626,16 @@ impl Region {
         self.scratch_alive = alive;
         self.unpark_frozen_entities();
         stage!("containers");
-        self.tick_beacons(ctx);
-        self.tick_conduits(ctx);
-        self.tick_campfires(ctx);
-        self.tick_beehives_at(ctx, day_time);
+        self.beacon_clock = self.beacon_clock.wrapping_add(1);
+        let tickers = ctx
+            .source
+            .as_deref()
+            .map(|source| self.container_tickers(source))
+            .unwrap_or_default();
+        self.tick_beacons(ctx, &tickers.beacons);
+        self.tick_conduits(ctx, &tickers.conduits);
+        self.tick_campfires_at(ctx, &tickers.campfires);
+        self.tick_beehives_at(ctx, day_time, &tickers.hives);
         for p in self.players.values_mut() {
             p.tick_containers();
         }
@@ -22842,20 +23673,47 @@ impl Region {
         positions
     }
 
+    /// The block entities the container stage ticks, found in one pass over the held chunks.
+    /// None of those ticks adds or removes one of these, so one list serves them all.
+    fn container_tickers(&self, source: &super::anvil::AnvilChunkSource) -> ContainerTickers {
+        let mut found = ContainerTickers::default();
+        let ticking = self.ticking.block_set();
+        source.block_entity_positions_in_held(&self.held_chunks, |pos, entity| {
+            let Some(ferrite_nbt::Tag::String(id)) = entity.data.get("id") else {
+                return false;
+            };
+            let list = match id.as_str() {
+                "minecraft:beacon" => &mut found.beacons,
+                super::conduit::BLOCK => &mut found.conduits,
+                "minecraft:campfire" => &mut found.campfires,
+                super::beehive::BLOCK_ENTITY => &mut found.hives,
+                _ => return false,
+            };
+            let chunk = ChunkPos(pos[0].div_euclid(16), pos[2].div_euclid(16));
+            if ticking.as_ref().is_none_or(|set| set.contains(&chunk)) {
+                list.push(pos);
+            }
+            false
+        });
+        found
+    }
+
+    #[cfg(test)]
+    fn tick_campfires(&mut self, ctx: &TickContext) {
+        if let Some(source) = ctx.source.as_deref() {
+            let campfires = self.container_tickers(source).campfires;
+            self.tick_campfires_at(ctx, &campfires);
+        }
+    }
+
     /// Vanilla `CampfireBlockEntity`: every loaded campfire cooks its food for one tick (lit)
     /// or cools it down (unlit). A finished item is dropped at the block like vanilla's
     /// `Containers.dropItemStack`, not left in the slot.
-    fn tick_campfires(&mut self, ctx: &TickContext) {
+    fn tick_campfires_at(&mut self, ctx: &TickContext, campfires: &[[i32; 3]]) {
         let Some(source) = ctx.source.as_deref() else {
             return;
         };
-        let campfires = self.ticking_block_entities(source, |_pos, entity| {
-            matches!(
-                entity.data.get("id"),
-                Some(ferrite_nbt::Tag::String(id)) if id == "minecraft:campfire"
-            )
-        });
-        for pos in campfires {
+        for &pos in campfires {
             let Some(state) = source
                 .block(pos[0], pos[1], pos[2])
                 .and_then(|state| u16::try_from(state).ok())
@@ -22893,10 +23751,15 @@ impl Region {
     #[cfg(test)]
     fn tick_beehives(&mut self, ctx: &TickContext) {
         let day_time = lock_game_state(&ctx.state, ctx.profiler.as_deref()).clock_time;
-        self.tick_beehives_at(ctx, day_time);
+        let hives = ctx
+            .source
+            .as_deref()
+            .map(|source| self.container_tickers(source).hives)
+            .unwrap_or_default();
+        self.tick_beehives_at(ctx, day_time, &hives);
     }
 
-    fn tick_beehives_at(&mut self, ctx: &TickContext, day_time: i64) {
+    fn tick_beehives_at(&mut self, ctx: &TickContext, day_time: i64, hives: &[[i32; 3]]) {
         let Some(source) = ctx.source.as_deref() else {
             return;
         };
@@ -22961,16 +23824,10 @@ impl Region {
         }
 
         // Only hives in chunks this region holds are read or written.
-        let hives = self.ticking_block_entities(source, |_pos, entity| {
-            matches!(
-                entity.data.get("id"),
-                Some(ferrite_nbt::Tag::String(id)) if id == super::beehive::BLOCK_ENTITY
-            )
-        });
-        for pos in &hives {
+        for pos in hives {
             self.tick_hive_occupants(ctx, *pos, stay_in_hive);
         }
-        self.tick_bee_citizens(ctx, &hives, stay_in_hive);
+        self.tick_bee_citizens(ctx, hives, stay_in_hive);
     }
 
     /// `BeehiveBlockEntity.tickOccupants`: every occupant ages one tick; one whose minimum stay
@@ -23049,12 +23906,9 @@ impl Region {
             }
             released.push(record);
         }
-        // `BeeData.tick` mutates every tick, so flush the occupant clocks periodically as well
-        // as whenever an occupant leaves. This keeps a restart from losing the whole stay while
-        // not re-encoding the chunk for a quiet hive every tick.
-        if !released.is_empty() || self.tick_clock.rem_euclid(20) == 0 {
-            super::beehive::store(source, pos, &data);
-        }
+        // The block entity is the only copy of the occupant clocks (they are loaded from it
+        // above), so every tick's ageing has to be written back or it is lost.
+        super::beehive::store(source, pos, &data);
         if honey_changed && let Some(next) = super::beehive::with_honey_level(state, honey) {
             self.place_blocks(ctx, &[(pos, next)]);
         }
@@ -23455,8 +24309,7 @@ impl Region {
 
     /// Vanilla `BeaconBlockEntity`'s 80-tick timer: recompute each beacon's pyramid, resend the
     /// beam height and refresh the effects of the players inside the range.
-    fn tick_beacons(&mut self, ctx: &TickContext) {
-        self.beacon_clock = self.beacon_clock.wrapping_add(1);
+    fn tick_beacons(&mut self, ctx: &TickContext, beacons: &[[i32; 3]]) {
         if !self
             .beacon_clock
             .is_multiple_of(super::beacon::EFFECT_INTERVAL)
@@ -23470,13 +24323,7 @@ impl Region {
         else {
             return;
         };
-        let beacons = self.ticking_block_entities(source, |_pos, entity| {
-            matches!(
-                entity.data.get("id"),
-                Some(ferrite_nbt::Tag::String(id)) if id == "minecraft:beacon"
-            )
-        });
-        for pos in beacons {
+        for &pos in beacons {
             let mut data = super::beacon::load(source, pos);
             let levels = super::beacon::scan_levels(source, pos);
             if data.levels != levels {
@@ -23527,7 +24374,7 @@ impl Region {
     /// Vanilla `ConduitBlockEntity`'s 40-tick timer: validates the prismarine/sea-lantern frame,
     /// refreshes `ConduitPower` on wet/underwater players in range, and damages one nearby
     /// hostile mob when the full 42-block frame is present.
-    fn tick_conduits(&mut self, ctx: &TickContext) {
+    fn tick_conduits(&mut self, ctx: &TickContext, conduits: &[[i32; 3]]) {
         if !self
             .beacon_clock
             .is_multiple_of(super::conduit::EFFECT_INTERVAL)
@@ -23541,13 +24388,7 @@ impl Region {
             .state
             .lock()
             .is_ok_and(|s| s.weather != super::commands::Weather::Clear);
-        let conduits = self.ticking_block_entities(source, |_pos, entity| {
-            matches!(
-                entity.data.get("id"),
-                Some(ferrite_nbt::Tag::String(id)) if id == super::conduit::BLOCK
-            )
-        });
-        for pos in conduits {
+        for &pos in conduits {
             let frame = super::conduit::scan_frame(source, pos);
             let range = super::conduit::effect_range(frame);
             if range <= 0.0 {
@@ -24154,7 +24995,16 @@ impl Region {
             self.published_facts.remove(&data.uuid);
         }
         // `/kill` is lethal damage, not just a tracker removal: the death pass must still run
-        // loot, the dragon fight, and advancements.
+        // loot and advancements, and the client plays the fall-over animation. The Ender Dragon
+        // is removed at once (`EnderDragon.kill`), as is a mob that shrugs the damage off.
+        let dies_normally = mob::state(&self.entities, key)
+            .is_some_and(|state| state.kind != mob::MobKind::EnderDragon);
+        if dies_normally {
+            self.damage_entity_with(uuid, f32::MAX, None, None, None, true);
+            if mob::state(&self.entities, key).is_some_and(|state| state.is_dead()) {
+                return true;
+            }
+        }
         if !mob::kill(&mut self.entities, key)
             && let Some(flags) = self.entities.flags_mut(key)
         {
@@ -24692,6 +25542,18 @@ fn mob_hurt_sound(kind: MobKind) -> &'static str {
         MobKind::EnderDragon => "minecraft:entity.ender_dragon.hurt",
         _ => "minecraft:entity.generic.hurt",
     }
+}
+
+/// The wire form of a stored death position.
+pub(super) fn death_location(
+    last_death: &Option<(String, [i32; 3])>,
+) -> Option<ferrite_protocol::packets::play::DeathLocation> {
+    last_death.as_ref().map(|(dimension, [x, y, z])| {
+        ferrite_protocol::packets::play::DeathLocation {
+            dimension: dimension.clone(),
+            position: ferrite_protocol::types::BlockPos::new(*x, *y, *z).pack(),
+        }
+    })
 }
 
 /// The vanilla blocks with a projectile `onProjectileHit` that calls `Projectile.mayBreak`.
@@ -26377,6 +27239,7 @@ mod tests {
             eye_throws: Vec::new(),
             bobber_cast: None,
             enchant_seed: 1,
+            last_death: None,
             crystals: Vec::new(),
             ignited: Vec::new(),
             placed_pumpkins: Vec::new(),
@@ -26465,6 +27328,10 @@ mod tests {
                 super::super::anvil::AnvilChunkSource::new_memory_dimension(None, ctx.dimension),
                 [0, 65, 0],
             ),
+            published_vitals: None,
+            spawn_forced: false,
+            dragon_bar: None,
+            wither_bar: None,
             portal_ticks: 0,
             portal_cooldown: 0,
             portal_pending: None,
@@ -28046,10 +28913,133 @@ mod tests {
             &mut region.rng,
         ));
         region.update_wither_bar(true);
-        assert!(region.wither_bars.contains_key(&uuid));
+        assert!(region.players[&uuid].wither_bar.is_some());
         mob::kill(&mut region.entities, wither);
         region.update_wither_bar(false);
-        assert!(!region.wither_bars.contains_key(&uuid));
+        assert!(region.players[&uuid].wither_bar.is_none());
+    }
+
+    #[test]
+    fn a_gateway_waits_for_every_chunk_it_reaches_into() {
+        let source = super::super::anvil::AnvilChunkSource::new_memory_dimension(
+            None,
+            super::super::Dimension::End,
+        );
+        let at = [96, 75, 0];
+        for (x, z) in [(5, -1), (5, 0), (6, -1), (6, 0)] {
+            assert!(source.ensure_chunk_loaded(x, z, std::time::Duration::from_secs(10)));
+        }
+        let mut region = Region::default();
+        region.hold_chunk(ChunkPos(6, 0));
+        assert!(!region.gateway_area_ready(&source, at));
+        for (x, z) in [(5, -1), (5, 0), (6, -1)] {
+            region.hold_chunk(ChunkPos(x, z));
+        }
+        assert!(region.gateway_area_ready(&source, at));
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_death_in_the_nether_respawns_in_the_overworld() {
+        use super::super::Dimension;
+        let ctx = tick_context();
+        let mut region = Region::default();
+        let mut player = test_player(Uuid::from_u128(0x6e7), 3007, [0.5, 70.0, 0.5], 0, &ctx);
+        player.dimension = Dimension::Nether;
+        player.world_id = super::super::WorldId::Vanilla(Dimension::Nether);
+        let (dimension, at) = region.respawn_target(&mut player, [0.5, 70.0, 0.5], 0);
+        assert_eq!(dimension, Dimension::Overworld);
+        let world = player.dimensions.spawn(Dimension::Overworld);
+        assert_eq!(at[1], f64::from(world[1]));
+        // `/setworldspawn` moves where the next death comes back.
+        player.dimension = Dimension::Overworld;
+        player.world_id = super::super::WorldId::Vanilla(Dimension::Overworld);
+        player
+            .dimensions
+            .set_spawn(Dimension::Overworld, [40, 90, 40]);
+        let (_, at) = region.respawn_target(&mut player, [0.5, 70.0, 0.5], 0);
+        assert_eq!(at, [40.5, 90.0, 40.5]);
+        player.dimension = Dimension::Nether;
+        player.world_id = super::super::WorldId::Vanilla(Dimension::Nether);
+        // A bed that is gone no longer counts; /spawnpoint needs none.
+        player.spawn = Some((Dimension::Overworld, [8, 200, 8]));
+        let (_, at) = region.respawn_target(&mut player, [0.5, 70.0, 0.5], 0);
+        assert_eq!(at, [40.5, 90.0, 40.5]);
+        player.spawn_forced = true;
+        // An own respawn point wins, in the dimension it was set in.
+        player.spawn = Some((Dimension::Nether, [8, 40, 8]));
+        let (dimension, at) = region.respawn_target(&mut player, [0.5, 70.0, 0.5], 0);
+        assert_eq!((dimension, at), (Dimension::Nether, [8.5, 40.5625, 8.5]));
+        player.respawn(Dimension::Overworld, [0.5, 70.0, 0.5]);
+        assert_eq!(player.dimension, Dimension::Overworld);
+        assert_eq!(
+            player.world_id,
+            super::super::WorldId::Vanilla(Dimension::Overworld)
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn restored_effects_are_active_again() {
+        let ctx = tick_context();
+        let mut player = test_player(Uuid::from_u128(0xeff), 3008, [0.5, 64.0, 0.5], 0, &ctx);
+        player.restore_effects([MobEffectInstance::new(0, 600, 1)].into_iter());
+        assert!(
+            player
+                .effects
+                .iter()
+                .any(|e| e.duration == 600 && e.amplifier == 1)
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn leaving_while_dead_does_not_heal() {
+        let ctx = tick_context();
+        let mut player = test_player(Uuid::from_u128(0xdead), 3006, [0.5, 64.0, 0.5], 0, &ctx);
+        let mut saved = player.vitals();
+        saved.health = 0.0;
+        player.apply_vitals(&saved);
+        assert!(player.survival.dead && player.survival.death_processed);
+        assert_eq!(player.survival.health, 0.0);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn commands_see_the_players_real_vitals() {
+        let ctx = tick_context();
+        let uuid = Uuid::from_u128(0x905);
+        ctx.state.lock().unwrap().join(uuid, "Vital".into(), 0, 20);
+        let mut region = Region::default();
+        let mut player = test_player(uuid, 3005, [0.5, 64.0, 0.5], 0, &ctx);
+        player.survival.health = 7.0;
+        player.experience_level = 12;
+        region.players.insert(uuid, player);
+        region.refresh_ticking(&ctx, true);
+        let state = ctx.state.lock().unwrap();
+        let entry = state.players.iter().find(|p| p.uuid == uuid).unwrap();
+        assert_eq!((entry.health, entry.xp_level), (7.0, 12));
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_dragon_bar_is_not_forgotten_when_regions_merge() {
+        let ctx = tick_context();
+        let uuid = Uuid::from_u128(0x904);
+        let mut first = Region::default();
+        first
+            .players
+            .insert(uuid, test_player(uuid, 3004, [0.5, 64.0, 0.5], 0, &ctx));
+        let dragon = first.entities.insert(mob::new_mob(
+            MobKind::EnderDragon,
+            ferrite_math::Vec3::new(4.5, 80.0, 0.5),
+            &mut first.rng,
+        ));
+        first.update_dragon_bar(true);
+        assert!(first.players[&uuid].dragon_bar.is_some());
+        mob::kill(&mut first.entities, dragon);
+        let mut merged = Region::default();
+        merged.merge(first);
+        merged.update_dragon_bar(false);
+        assert!(
+            merged.players[&uuid].dragon_bar.is_none(),
+            "the merged region still takes the bar down"
+        );
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -29787,6 +30777,98 @@ mod tests {
         );
     }
 
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_water_bucket_scoops_a_cod_into_a_cod_bucket() {
+        let ctx = tick_context();
+        let mut region = Region::default();
+        let cod = region.entities.insert(mob::new_mob(
+            MobKind::Cod,
+            ferrite_math::Vec3::new(0.5, 64.0, 0.5),
+            &mut region.rng,
+        ));
+        let uuid = Uuid::from_u128(0x905);
+        let mut player = test_player(uuid, 3005, [1.5, 64.0, 0.5], 0, &ctx);
+        let slot = player.hand_slot(0);
+        player.inventory.set(
+            slot,
+            ferrite_item::ItemStack::from_name("minecraft:water_bucket").unwrap(),
+        );
+        region.players.insert(uuid, player);
+
+        assert!(region.use_water_bucket_on_mob(uuid, cod, "minecraft:water_bucket", slot, 0));
+        assert_eq!(
+            region.players[&uuid].inventory.get(slot).name(),
+            Some("minecraft:cod_bucket")
+        );
+        assert!(
+            region
+                .entities
+                .flags(cod)
+                .is_some_and(|flags| flags.has(ferrite_entity::Flags::REMOVED))
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_knot_takes_the_lead_from_the_player_and_gives_it_back() {
+        let ctx = tick_context();
+        let mut region = Region::default();
+        let at = ferrite_math::Vec3::new(2.5, 64.375, 0.5);
+        let cow = region.entities.insert(mob::new_mob(
+            MobKind::Cow,
+            ferrite_math::Vec3::new(1.5, 64.0, 0.5),
+            &mut region.rng,
+        ));
+        let uuid = Uuid::from_u128(0x906);
+        let mut player = test_player(uuid, 3006, [1.5, 64.0, 0.5], 0, &ctx);
+        mob::state_mut(&mut region.entities, cow).unwrap().leash = Some((uuid, 3006));
+        player.menus.tied.push([2, 64, 0]);
+        region.tie_leads(&mut player, &ctx);
+        region.players.insert(uuid, player);
+
+        let knot = region
+            .entities
+            .keys()
+            .iter()
+            .copied()
+            .find(|&key| region.is_leash_knot(key))
+            .expect("a knot on the fence");
+        assert_eq!(region.entities.pos(knot), Some(at));
+        let holder = region.entities.data(knot).unwrap().uuid;
+        let leash = |region: &Region| mob::state(&region.entities, cow).unwrap().leash;
+        assert_eq!(leash(&region).map(|(holder, _)| holder), Some(holder));
+
+        assert!(region.use_leash_knot(&ctx, uuid, knot));
+        assert_eq!(leash(&region), Some((uuid, 3006)));
+    }
+
+    #[test]
+    fn command_block_changes_reach_the_redstone_tick() {
+        let ctx = tick_context();
+        let mut region = Region::default();
+        region.queue_command_updates(&[super::super::commands_world::Change {
+            location: ferrite_protocol::types::BlockPos::new(3, 64, 3).pack(),
+            state: 1,
+        }]);
+        assert_eq!(region.tick_block_updates(&ctx), [[3, 64, 3]]);
+        assert!(region.tick_block_updates(&ctx).is_empty());
+    }
+
+    #[test]
+    fn killing_a_mob_leaves_it_in_the_world_to_fall_over() {
+        use ferrite_math::Vec3;
+        let mut region = Region::default();
+        let record = mob::new_mob(
+            mob::MobKind::Pig,
+            Vec3::new(1.5, 64.0, 0.5),
+            &mut ferrite_entity::Rng::new(1),
+        );
+        let key = region.entities.insert(record);
+        let uuid = region.entities.data(key).unwrap().uuid;
+        assert!(region.kill_entity(uuid));
+        assert!(mob::state(&region.entities, key).unwrap().is_dead());
+        assert!(!region.entities.flags(key).unwrap().has(Flags::REMOVED));
+    }
+
     #[test]
     fn kill_and_teleport_apply_to_region_entities_and_hand_off() {
         use ferrite_entity::{EntityData, EntityRecord, allocate_id, random_uuid};
@@ -30950,6 +32032,7 @@ mod tests {
             eye_throws: Vec::new(),
             bobber_cast: None,
             enchant_seed: 1,
+            last_death: None,
             crystals: Vec::new(),
             tracking: Arc::clone(&ctx.tracking),
             positions: Arc::clone(&ctx.positions),
@@ -30994,6 +32077,10 @@ mod tests {
                     .unwrap_or_else(super::super::anvil::AnvilChunkSource::new_memory),
                 [0, 65, 0],
             ),
+            published_vitals: None,
+            spawn_forced: false,
+            dragon_bar: None,
+            wither_bar: None,
             portal_ticks: 0,
             portal_cooldown: 0,
             portal_pending: None,
@@ -31887,6 +32974,28 @@ mod tests {
         );
     }
 
+    /// The clocks used to be written only every 20 ticks, so bees stayed 20 times too long.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn an_occupant_ages_one_tick_every_tick() {
+        let source = loaded_source().await;
+        source.set_block(4, 65, 4, hive_state(0)).unwrap();
+        super::super::beehive::ensure(&source, [4, 65, 4]);
+        let mut rng = Rng::new(4);
+        let bee = hive_bee(&mut rng, ferrite_math::Vec3::new(4.5, 65.0, 4.5));
+        let mut data = super::super::beehive::load(&source, [4, 65, 4]);
+        assert!(data.add(&bee));
+        super::super::beehive::store(&source, [4, 65, 4], &data);
+
+        let ctx = eat_context(&source, true);
+        let mut region = Region::default();
+        region.held_chunks.insert(ChunkPos(0, 0), 1);
+        for _ in 0..7 {
+            region.tick_beehives(&ctx);
+        }
+        let data = super::super::beehive::load(&source, [4, 65, 4]);
+        assert_eq!(data.occupants[0].ticks_in_hive, 7);
+    }
+
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn a_nectar_bee_delivers_honey_and_leaves_the_hive_empty_handed() {
         let source = loaded_source().await;
@@ -32580,6 +33689,25 @@ mod neighbor_ownership_tests {
         );
     }
 
+    /// The single pass sorts each block entity into its own list and leaves frozen chunks out.
+    #[tokio::test]
+    async fn the_container_scan_sorts_tickers_and_skips_frozen_chunks() {
+        let source = loaded(&[(0, 0)]).await;
+        let campfire = ferrite_data::blocks::default_state("campfire")
+            .map(u32::from)
+            .unwrap();
+        source.set_block(7, 64, 7, campfire).unwrap();
+        super::super::campfire::ensure(&source, [7, 64, 7]);
+        let mut region = Region::default();
+        region.hold_chunk(ChunkPos(0, 0));
+        set_ticking(&mut region, (0, 0));
+        let found = region.container_tickers(&source);
+        assert_eq!(found.campfires, vec![[7, 64, 7]]);
+        assert!(found.beacons.is_empty() && found.conduits.is_empty() && found.hives.is_empty());
+        set_ticking(&mut region, (40, 40));
+        assert!(region.container_tickers(&source).campfires.is_empty());
+    }
+
     /// Block entity tickers (here a lit campfire) skip chunks outside the simulation distance.
     #[tokio::test]
     async fn a_campfire_beyond_the_simulation_distance_stops_cooking() {
@@ -33220,7 +34348,7 @@ mod worn_stack_tests {
 }
 
 /// Item-frame strengths for comparators: `(block, facing, ItemFrame.getAnalogOutput)`. A frame
-/// is a plain entity here (no placement logic yet), so its facing is the spawn data value.
+/// is a plain entity here, so its facing is the spawn data value.
 pub(crate) fn item_frame_outputs(
     entities: &ferrite_entity::EntityStore,
 ) -> Vec<([i32; 3], ferrite_math::Direction, u8)> {
@@ -33247,9 +34375,10 @@ pub(crate) fn item_frame_outputs(
             continue;
         };
         // `ItemFrame.getAnalogOutput`: nothing inside is 0, else rotation % 8 + 1.
-        let strength = match data.metadata.get(8) {
+        use ferrite_entity::non_mob::{ITEM_FRAME_ITEM_INDEX, ITEM_FRAME_ROTATION_INDEX};
+        let strength = match data.metadata.get(ITEM_FRAME_ITEM_INDEX) {
             Some(MetaValue::ItemStack(stack)) if stack.count > 0 => {
-                let rotation = match data.metadata.get(9) {
+                let rotation = match data.metadata.get(ITEM_FRAME_ROTATION_INDEX) {
                     Some(MetaValue::Int(value)) => *value,
                     _ => 0,
                 };
@@ -33686,6 +34815,30 @@ mod event_policy_tests {
         assert_eq!(material_name(u32::MAX), "minecraft:air");
     }
 
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn command_block_edits_are_collected_for_redstone() {
+        use super::super::command_block::Runner;
+        let source = Arc::new(super::super::anvil::AnvilChunkSource::new_memory());
+        while source.get(0, 0, 0).is_none() {
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        let tracking: Tracking = Default::default();
+        let state = Arc::new(Mutex::new(super::super::commands::GameState::new(0, 0, 10)));
+        let tree = SharedCommandTree::new(Arc::new(super::super::commands::dispatcher()));
+        let mut runner = BlockCommands {
+            source: &source,
+            tracking: &tracking,
+            state: &state,
+            dimension: super::super::Dimension::Overworld,
+            tree: &tree,
+            changes: Vec::new(),
+        };
+        runner
+            .run([0, 64, 0], "/setblock 1 64 1 redstone_block")
+            .expect("setblock");
+        assert_eq!(runner.changes.len(), 1);
+    }
+
     /// A plugin attaches after the loop started and rebuilds the command tree; command blocks
     /// must see the rebuilt tree, not the one captured when the loop began.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -33703,6 +34856,7 @@ mod event_policy_tests {
                 state: &state,
                 dimension: super::super::Dimension::Overworld,
                 tree: shared,
+                changes: Vec::new(),
             }
             .run([0, 64, 0], "/fixtureping hello world")
         };
@@ -33754,13 +34908,16 @@ mod redstone_inputs_tests {
         );
         data.spawn_data = spawn_data;
         data.metadata.define(
-            8,
+            ferrite_entity::non_mob::ITEM_FRAME_ITEM_INDEX,
             MetaValue::ItemStack(WireStack {
                 count: i32::from(filled),
                 item_id: 1,
             }),
         );
-        data.metadata.define(9, MetaValue::Int(rotation));
+        data.metadata.define(
+            ferrite_entity::non_mob::ITEM_FRAME_ROTATION_INDEX,
+            MetaValue::Int(rotation),
+        );
         store.insert(ferrite_entity::EntityRecord {
             pos: ferrite_math::Vec3::new(at[0], at[1], at[2]),
             vel: ferrite_math::Vec3::ZERO,

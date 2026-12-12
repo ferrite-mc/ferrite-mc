@@ -9,7 +9,7 @@ use ferrite_math::Vec3;
 use ferrite_protocol::packets::play::{ItemStack as WireItem, MetaValue};
 
 /// All non-mob decorative/utility 26.3 entity types handled by this module.
-pub const NON_MOB_TYPES: [&str; 10] = [
+pub const NON_MOB_TYPES: [&str; 11] = [
     "block_display",
     "item_display",
     "text_display",
@@ -20,6 +20,7 @@ pub const NON_MOB_TYPES: [&str; 10] = [
     "item_frame",
     "glow_item_frame",
     "painting",
+    "leash_knot",
 ];
 
 fn bare(name: &str) -> &str {
@@ -38,7 +39,15 @@ pub const ITEM_FRAME_ROTATION_INDEX: u8 = 10;
 
 /// Initializes type-specific synched metadata defaults for a non-mob entity on `data`.
 pub fn apply_metadata(data: &mut EntityData, short: &str) {
+    // `HangingEntity` defaults to south. A painting facing up or down disconnects the client.
+    if matches!(short, "item_frame" | "glow_item_frame" | "painting") {
+        data.spawn_data = 3;
+    }
     match short {
+        "painting" => {
+            data.metadata.define(9, MetaValue::PaintingVariant(0));
+            data.metadata.clear_dirty();
+        }
         "item_frame" | "glow_item_frame" => {
             data.metadata.define(
                 ITEM_FRAME_ITEM_INDEX,

@@ -5,7 +5,7 @@
 //!   and then pounces with vanilla `FoxPounceGoal.start()` velocity
 //!   (`vel + Vec3(dir.x * 0.8, 0.9, dir.z * 0.8)`). Bites prey in melee reach for
 //!   `MobKind::Fox.attack_damage()` (2.0).
-//! - **Fleeing players**: flees nearby players within `FOX_FLEE_RADIUS = 8.0` blocks at
+//! - **Fleeing players**: flees nearby players within `FOX_FLEE_RADIUS = 16.0` blocks at
 //!   `FOX_FLEE_SPEED = 1.6` when not tempted.
 
 use crate::EntityKey;
@@ -31,7 +31,7 @@ pub const BITE_REACH: f64 = 1.6;
 pub const POUNCE_XZ: f64 = 0.8;
 pub const POUNCE_Y: f64 = 0.9;
 /// Distance at which an untrusted fox flees a player.
-pub const FOX_FLEE_RADIUS: f64 = 8.0;
+pub const FOX_FLEE_RADIUS: f64 = 16.0;
 pub const FOX_FLEE_SPEED: f64 = 1.6;
 
 /// Inserts a trusted player the way `Fox.addTrustedEntity` does: the first free slot, otherwise

@@ -1207,6 +1207,8 @@ pub struct RustGenerator {
     /// 16-way sharded `OnceLock` cache so concurrent chunk workers share a single terrain
     /// computation per `(x, z)` without global mutex contention or whole-cache clear cliffs.
     floors: ShardedOnceCache<(i32, i32), Arc<Terrain>>,
+    /// Chunks whose raw terrain some worker has taken on (see `build_unclaimed_terrain`).
+    claimed_terrain: ShardedMap<(i32, i32), bool>,
     /// The netherrack/magma a ruined portal's spread wrote beyond its own chunk, by the chunk that
     /// placed the portal (vanilla's `WorldGenRegion` writes them into the neighbour).
     portal_spills: ShardedMap<(i32, i32), Arc<PortalSpill>>,
@@ -3071,6 +3073,7 @@ impl RustGenerator {
             // all-or-nothing, so size these for a full 16×16 generation batch (plus its border)
             // instead of clearing half-built neighbours under concurrent workers.
             floors: ShardedOnceCache::new(4096),
+            claimed_terrain: ShardedMap::new(4096),
             portal_spills: ShardedMap::new(1024),
             portal_terrain: ShardedMap::new(1024),
             prebuilt: ShardedMap::new(2048),
@@ -3169,8 +3172,50 @@ impl RustGenerator {
     }
 
     /// The terrain of an overworld chunk, generating it when unseen.
+    /// Takes the job of building the raw terrain of a chunk; `false` when another worker (or an
+    /// earlier chunk) already has it.
+    fn claim_terrain(&self, x: i32, z: i32) -> bool {
+        let mut first = false;
+        self.claimed_terrain.update((x, z), |claimed: &mut bool| {
+            first = !std::mem::replace(claimed, true);
+        });
+        first
+    }
+
+    /// Builds the raw terrain that decorating chunk `(x, z)` reads and nobody is building yet.
+    /// Workers on neighbouring chunks share most of it, so without this they queue up behind
+    /// one another while other parts of their own neighbourhoods are still missing.
+    fn build_unclaimed_terrain(&self, x: i32, z: i32) {
+        for dz in -1..=1 {
+            for dx in -1..=1 {
+                if self.claim_terrain(x + dx, z + dz) {
+                    self.terrain_of(x + dx, z + dz);
+                }
+            }
+        }
+        // Whatever is still missing is in another worker's hands, and this one would only wait
+        // for it: meanwhile it takes the ring outside, which the chunks around read next.
+        let ready = || {
+            (-1..=1).all(|dz| (-1..=1).all(|dx| self.floors.slot((x + dx, z + dz)).get().is_some()))
+        };
+        for d in -2..=2 {
+            for (dx, dz) in [(d, -2), (2, d), (-d, 2), (-2, -d)] {
+                if ready() {
+                    return;
+                }
+                if self.claim_terrain(x + dx, z + dz) {
+                    self.terrain_of(x + dx, z + dz);
+                }
+            }
+        }
+    }
+
     fn terrain_of(&self, x: i32, z: i32) -> Arc<Terrain> {
         let slot = self.floors.slot((x, z));
+        if let Some(done) = slot.get() {
+            return Arc::clone(done);
+        }
+        self.claim_terrain(x, z);
         Arc::clone(slot.get_or_init(|| {
             let beardifier = stage::time(Stage::Beardifier, || {
                 self.beardifier_for_chunk(Dimension::Overworld, x, z)
@@ -3875,6 +3920,9 @@ impl ChunkGenerator for RustGenerator {
             static RAW_BLOCKS: std::cell::RefCell<Vec<u16>> = const { std::cell::RefCell::new(Vec::new()) };
         }
         let _generate_timer = stage::enter(Stage::Generate);
+        if dimension == Dimension::Overworld {
+            self.build_unclaimed_terrain(x, z);
+        }
         let mut raw_blocks = RAW_BLOCKS.with(|cell| std::mem::take(&mut *cell.borrow_mut()));
         let mut prebuilt = self.prebuilt.remove(&(dimension, x, z));
         if prebuilt.is_none() && dimension == Dimension::Overworld {
@@ -6626,6 +6674,24 @@ mod tests {
         }
         let far = g.terrain_of(40, 40);
         assert!(Arc::ptr_eq(&far, &g.terrain_for_features(40, 40)));
+    }
+
+    /// Only one worker is sent to build a chunk's terrain ahead of time: not a second one, and
+    /// none for terrain that was built the ordinary way.
+    #[test]
+    fn unbuilt_terrain_is_claimed_once() {
+        let base = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../vanilla/26.3/generated");
+        let Ok(registry) = RuntimeRegistry::load(&base) else {
+            return;
+        };
+        let g = RustGenerator::with_vanilla_data(12345, Arc::new(registry), &base);
+        assert!(g.claim_terrain(7, 7));
+        assert!(!g.claim_terrain(7, 7));
+        g.terrain_of(9, 9);
+        assert!(!g.claim_terrain(9, 9));
+        g.build_unclaimed_terrain(20, 20);
+        assert!(!g.claim_terrain(21, 19));
+        assert!(g.floors.slot((21, 19)).get().is_some());
     }
 
     #[test]

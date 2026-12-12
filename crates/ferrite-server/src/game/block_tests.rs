@@ -301,14 +301,12 @@ async fn nether_bed_explodes_for_tracking_bot() {
     let source = AnvilChunkSource::new_memory();
     // Beds only explode where `bedWorks` is false, and each dimension owns its own chunk
     // source now, so the bed must live in the nether source and the player must spawn on it.
-    let mut dimensions = super::dimension::DimensionRegistry::with_source(
+    let dimensions = super::dimension::DimensionRegistry::with_source(
         super::Dimension::Overworld,
         std::sync::Arc::clone(&source),
         [1, 65, 1],
     );
-    std::sync::Arc::get_mut(&mut dimensions)
-        .unwrap()
-        .set_spawn(super::Dimension::Nether, [1, 65, 1]);
+    dimensions.set_spawn(super::Dimension::Nether, [1, 65, 1]);
     let world = World::start_configured(
         Some(source.clone()),
         [1, 65, 1],
@@ -886,6 +884,149 @@ async fn water_and_empty_buckets_waterlog_slab_and_fence() {
     let inv = inventory_of(&mut bot).await;
     assert_eq!(inv[36], plain("bucket", 1));
     assert!(inv.iter().any(|s| *s == plain("water_bucket", 1)));
+
+    drop(bot);
+    world.shutdown().await.unwrap();
+    server.abort();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_console_hears_back_from_give_and_xp() {
+    use super::integration::{join_with_inventory, op_world};
+    let (world, addr, server) = op_world(None, 0, &["Taker"]).await;
+    let _bot = join_with_inventory(addr, "Taker").await;
+    for (command, expected) in [
+        ("give Taker minecraft:stone 3", "Gave 3 Stone to Taker"),
+        ("xp query Taker levels", "Taker has 0 experience levels"),
+    ] {
+        let (_, output) = world.console_command_output(command.into()).await.unwrap();
+        assert_eq!(output, expected, "{command}");
+    }
+    server.abort();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn placing_a_frame_and_a_stand_and_naming_a_mob_reach_the_client() {
+    use super::integration::{join_with_inventory, op_world, plain};
+    use ferrite_protocol::packets::play::{AddEntity, ServerboundInteract};
+
+    let source = AnvilChunkSource::new_memory();
+    let (world, addr, server) = op_world(Some(source.clone()), 1, &["Hanger"]).await;
+    loop {
+        if let Some(result) = source.get(0, 0, 0) {
+            result.unwrap();
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    let stone = u32::from(ferrite_data::blocks::default_state("stone").unwrap());
+    for x in 0..=7 {
+        for z in 0..=3 {
+            source.set_block(x, 63, z, stone).unwrap();
+            for y in 64..=66 {
+                source.set_block(x, y, z, air()).unwrap();
+            }
+        }
+    }
+    let kind = |name: &str| i32::from(ferrite_data::entity_props::by_name(name).unwrap().id);
+    async fn added(bot: &mut Bot, kind: i32) -> AddEntity {
+        tokio::time::timeout(std::time::Duration::from_secs(10), async {
+            loop {
+                let body = bot.until(AddEntity::ID).await;
+                let add = AddEntity::decode(&mut body.as_slice()).unwrap();
+                if add.entity_type.0 == kind {
+                    return add;
+                }
+            }
+        })
+        .await
+        .expect("entity spawn")
+    }
+
+    let mut bot = join_with_inventory(addr, "Hanger").await;
+    bot.until(46).await;
+    look_down_at(&mut bot, 1.5, 64.0, 1.5).await;
+
+    for (sequence, (item, x, entity, y)) in [
+        ("item_frame", 2, "item_frame", 64.03125),
+        ("armor_stand", 4, "armor_stand", 64.0),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        bot.send(&CreativeSlot {
+            slot: 36,
+            item: plain(item, 1),
+        })
+        .await;
+        use_at(&mut bot, x, 63, 1, sequence as i32 + 1).await;
+        let add = added(&mut bot, kind(entity)).await;
+        assert_eq!(
+            [add.x, add.y, add.z],
+            [f64::from(x) + 0.5, y, 1.5],
+            "{item}"
+        );
+    }
+
+    world
+        .console_command("summon pig 1.5 64 2.5 {NoAI:1b}".into())
+        .await
+        .unwrap();
+    let pig = added(&mut bot, kind("pig")).await;
+    world
+        .console_command(
+            "item replace entity Hanger hotbar.0 with minecraft:name_tag[custom_name='Rex']".into(),
+        )
+        .await
+        .unwrap();
+    bot.send(&ServerboundInteract {
+        entity_id: pig.id,
+        hand: VarInt(0),
+        x: 0.0,
+        y: 0.5,
+        z: 0.0,
+        using_secondary_action: false,
+    })
+    .await;
+    tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        loop {
+            let body = bot
+                .until(ferrite_protocol::packets::play::SetEntityData::ID)
+                .await;
+            if body.windows(3).any(|w| w == b"Rex") {
+                break;
+            }
+        }
+    })
+    .await
+    .expect("the pig's name reaches the client");
+
+    // A painting on the north side of a two-high post: one of the variants that fits there.
+    if !super::painting::variants().is_empty() {
+        for y in 64..=65 {
+            source.set_block(6, y, 1, stone).unwrap();
+        }
+        bot.send(&CreativeSlot {
+            slot: 36,
+            item: plain("painting", 1),
+        })
+        .await;
+        bot.send(&UseItemOn {
+            hand: VarInt(0),
+            location: BlockPos::new(6, 64, 1).pack(),
+            face: VarInt(2),
+            cursor_x: 0.5,
+            cursor_y: 0.5,
+            cursor_z: 0.0,
+            inside: false,
+            world_border_hit: false,
+            sequence: VarInt(3),
+        })
+        .await;
+        let add = added(&mut bot, kind("painting")).await;
+        assert_eq!([add.x, add.y, add.z], [6.5, 64.0, 0.96875]);
+        assert_eq!(add.data.0, 2, "facing north");
+    }
 
     drop(bot);
     world.shutdown().await.unwrap();

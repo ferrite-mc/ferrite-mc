@@ -2865,10 +2865,6 @@ impl Features {
         frozen: Option<&WorldgenHeights>,
         overlay: &mut FxMap<[i32; 3], u16>,
     ) -> Vec<([i32; 3], super::decorate::DecoratedBlockEntity)> {
-        let mut scratch = Scratch {
-            tile: Some(Tile::new(chunk, min_y, depth)),
-            ..Scratch::default()
-        };
         // Pre-collect the union of biomes present in the 3×3 neighborhood so biome-restricted
         // entries that cannot match anywhere nearby are skipped in O(1) without RNG/heightmap work.
         let mut nearby_biomes: Option<HashSet<String>> = None;
@@ -2900,6 +2896,10 @@ impl Features {
         if active_entries.is_empty() {
             return Vec::new();
         }
+        let mut scratch = Scratch {
+            tile: Some(Tile::new(chunk, min_y, depth)),
+            ..Scratch::default()
+        };
         // Earlier steps' cross-chunk writes live in `overlay`; `block_at` reads only the tile, so
         // copy them in once per step.
         if let Some(tile) = scratch.tile.as_ref() {
@@ -3013,6 +3013,18 @@ fn replay_order(chunk: (i32, i32)) -> impl Iterator<Item = (i32, i32)> {
 /// "Not cached" marker for [`Tile`]; `u16::MAX` is not a block state (see `blocks::state`).
 const TILE_EMPTY: u16 = u16::MAX;
 
+thread_local! {
+    /// The last tile's cells, so a step refills one buffer instead of allocating megabytes.
+    static SPARE_TILE: std::cell::Cell<Vec<std::cell::Cell<u16>>> =
+        const { std::cell::Cell::new(Vec::new()) };
+}
+
+impl Drop for Tile {
+    fn drop(&mut self) {
+        SPARE_TILE.set(std::mem::take(&mut self.blocks));
+    }
+}
+
 /// Dense 3×3-chunk cache of the blocks a feature step reads and writes.
 ///
 /// Features read the neighbours' terrain for every candidate block of every vein, and the
@@ -3031,12 +3043,15 @@ struct Tile {
 
 impl Tile {
     fn new(chunk: (i32, i32), min_y: i32, depth: i32) -> Self {
+        let mut blocks = SPARE_TILE.take();
+        blocks.clear();
+        blocks.resize(48 * 48 * depth as usize, std::cell::Cell::new(TILE_EMPTY));
         Self {
             x0: (chunk.0 - 1) * 16,
             z0: (chunk.1 - 1) * 16,
             min_y,
             depth,
-            blocks: vec![const { std::cell::Cell::new(TILE_EMPTY) }; 48 * 48 * depth as usize],
+            blocks,
         }
     }
 
@@ -9150,9 +9165,6 @@ impl World<'_> {
         let [x_start, y_start, z_start] = start;
         let [size_xz, size_y] = extent;
         let size = ore.size as usize;
-        let bits = (size_xz * size_y * size_xz) as usize;
-        self.scratch.tested.clear();
-        self.scratch.tested.resize(bits.div_ceil(64), 0);
         let mut data = std::mem::take(&mut self.scratch.ore_data);
         data.clear();
         data.resize(size * 4, 0.0);
@@ -9189,6 +9201,17 @@ impl World<'_> {
             }
         }
         let max_y = self.min_y + self.depth - 1;
+        // Vanilla walks every cell of every sphere and skips the ones already tried. Here a
+        // row of z cells is one bit mask, so only new cells are visited, in the same
+        // x, y, z order; the squared distances are computed once per axis and sphere.
+        let mut tested = std::mem::take(&mut self.scratch.tested);
+        let rows = size_xz as usize + 1;
+        let layers = size_y as usize + 1;
+        debug_assert!(size_xz < 63, "vanilla ores are at most 64 blocks large");
+        tested.clear();
+        tested.resize(rows * layers, 0);
+        let mut y_squares = [0.0f64; 64];
+        let mut z_squares = [0.0f64; 64];
         for i in 0..size {
             let r = data[i * 4 + 3];
             if r < 0.0 {
@@ -9201,35 +9224,44 @@ impl World<'_> {
             let x_max = floor(xx + r).max(x_min);
             let y_max = floor(yy + r).max(y_min);
             let z_max = floor(zz + r).max(z_min);
+            let y_count = (y_max - y_min + 1).min(64) as usize;
+            let z_count = (z_max - z_min + 1).min(64) as usize;
+            for (k, square) in y_squares[..y_count].iter_mut().enumerate() {
+                let yd = (f64::from(y_min + k as i32) + 0.5 - yy) / r;
+                *square = yd * yd;
+            }
+            for (k, square) in z_squares[..z_count].iter_mut().enumerate() {
+                let zd = (f64::from(z_min + k as i32) + 0.5 - zz) / r;
+                *square = zd * zd;
+            }
             for x in x_min..=x_max {
                 let xd = (f64::from(x) + 0.5 - xx) / r;
                 if xd * xd >= 1.0 {
                     continue;
                 }
-                for y in y_min..=y_max {
-                    let yd = (f64::from(y) + 0.5 - yy) / r;
-                    if xd * xd + yd * yd >= 1.0 {
+                for (k, &y_square) in y_squares[..y_count].iter().enumerate() {
+                    let y = y_min + k as i32;
+                    let xy = xd * xd + y_square;
+                    if xy >= 1.0 || y < self.min_y || y > max_y {
                         continue;
                     }
-                    for z in z_min..=z_max {
-                        let zd = (f64::from(z) + 0.5 - zz) / r;
-                        if xd * xd + yd * yd + zd * zd >= 1.0 || y < self.min_y || y > max_y {
-                            continue;
-                        }
-                        let bit = (x - x_start
-                            + (y - y_start) * size_xz
-                            + (z - z_start) * size_xz * size_y)
-                            as usize;
-                        let (word, mask) = (bit / 64, 1u64 << (bit % 64));
-                        if self.scratch.tested[word] & mask != 0 {
-                            continue;
-                        }
-                        self.scratch.tested[word] |= mask;
+                    let mut inside = 0u64;
+                    for (bit, &z_square) in z_squares[..z_count].iter().enumerate() {
+                        inside |= u64::from(xy + z_square < 1.0) << bit;
+                    }
+                    let shift = (z_min - z_start) as u32;
+                    let row = &mut tested[(x - x_start) as usize * layers + (y - y_start) as usize];
+                    let mut fresh = (inside << shift) & !*row;
+                    *row |= fresh;
+                    while fresh != 0 {
+                        let z = z_start + fresh.trailing_zeros() as i32;
+                        fresh &= fresh - 1;
                         self.try_block(ore, random, [x, y, z]);
                     }
                 }
             }
         }
+        self.scratch.tested = tested;
         self.scratch.ore_data = data;
     }
 

@@ -81,9 +81,11 @@ pub fn player_tag(player: &PlayerEntry) -> Tag {
     );
     map.insert(
         "Dimension".to_owned(),
-        Tag::String("minecraft:overworld".into()),
+        Tag::String(player.dimension.key().into()),
     );
-    map.insert("Health".to_owned(), Tag::Float(20.0));
+    map.insert("Health".to_owned(), Tag::Float(player.health));
+    map.insert("foodLevel".to_owned(), Tag::Int(player.food));
+    map.insert("XpLevel".to_owned(), Tag::Int(player.xp_level));
     map.insert("OnGround".to_owned(), Tag::Byte(1));
     map.insert(
         "Tags".to_owned(),

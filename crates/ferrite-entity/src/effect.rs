@@ -617,8 +617,19 @@ impl ActiveEffects {
         self.has(Effect::FireResistance)
     }
 
+    /// `MobEffectUtil.hasWaterBreathing`: no air is lost underwater and drowning does nothing.
     pub fn water_breathing(&self) -> bool {
         self.has(Effect::WaterBreathing)
+            || self.has(Effect::ConduitPower)
+            || self.has(Effect::BreathOfTheNautilus)
+    }
+
+    /// `MobEffectUtil.shouldEffectsRefillAirsupply`: breath of the nautilus on its own only
+    /// holds the air supply, it does not refill it underwater.
+    pub fn refills_air(&self) -> bool {
+        !self.has(Effect::BreathOfTheNautilus)
+            || self.has(Effect::WaterBreathing)
+            || self.has(Effect::ConduitPower)
     }
 
     pub fn slow_falling(&self) -> bool {
@@ -642,6 +653,17 @@ impl ActiveEffects {
 mod tests {
     use super::*;
 
+    /// Conduit power used to be left out, so players drowned next to an active conduit.
+    #[test]
+    fn conduit_power_and_the_nautilus_breathe_underwater() {
+        for effect in [Effect::ConduitPower, Effect::BreathOfTheNautilus] {
+            let mut effects = ActiveEffects::default();
+            assert!(!effects.water_breathing());
+            effects.add(MobEffectInstance::new(effect.id(), 100, 0));
+            assert!(effects.water_breathing(), "{effect:?}");
+            assert_eq!(effects.refills_air(), effect == Effect::ConduitPower);
+        }
+    }
     #[test]
     fn effect_ids_match_the_registry_report() {
         for effect in Effect::ALL {

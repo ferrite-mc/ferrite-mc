@@ -258,6 +258,27 @@ fn is_runtime_only(record: &EntityRecord) -> bool {
     record.data.bobber.is_some() || record.data.kind == ferrite_entity::potion::cloud_type()
 }
 
+/// Adds or removes a command tag on a live entity, leaving the rest of its state alone.
+pub(super) fn set_entity_tag(
+    store: &mut ferrite_entity::EntityStore,
+    uuid: Uuid,
+    name: &str,
+    add: bool,
+) {
+    let key = store
+        .keys()
+        .iter()
+        .copied()
+        .find(|&k| store.data(k).is_some_and(|d| d.uuid == uuid));
+    if let Some(data) = key.and_then(|key| store.data_mut(key)) {
+        if add {
+            data.tags.insert(name.to_owned());
+        } else {
+            data.tags.remove(name);
+        }
+    }
+}
+
 /// Applies an updated save-NBT compound to a live entity in `store` on its owning region.
 /// Returns `false` if the entity already died/unloaded or the compound fails validation.
 pub(super) fn apply_entity_nbt(
@@ -617,6 +638,9 @@ fn villager_from_nbt(
     Some(state)
 }
 
+/// The 3D direction of each 2D one, in vanilla order: south, west, north, east.
+const PAINTING_FACINGS: [i32; 4] = [3, 4, 2, 5];
+
 pub(super) fn entity_to_nbt(record: &EntityRecord) -> Option<Compound> {
     let data = &record.data;
     let props = ferrite_data::entity_props::get(data.kind);
@@ -716,6 +740,23 @@ pub(super) fn entity_to_nbt(record: &EntityRecord) -> Option<Compound> {
     }
 
     let bare_kind = props.key.strip_prefix("minecraft:").unwrap_or(props.key);
+    // Hanging entities keep the way they face: frames as a 3D direction, paintings as a 2D one.
+    if matches!(bare_kind, "item_frame" | "glow_item_frame") {
+        c.insert("Facing".into(), Tag::Byte(data.spawn_data as i8));
+    } else if bare_kind == "painting"
+        && let Some(flat) = PAINTING_FACINGS.iter().position(|&f| f == data.spawn_data)
+    {
+        c.insert("facing".into(), Tag::Byte(flat as i8));
+    }
+    if bare_kind == "painting"
+        && let Some(ferrite_protocol::packets::play::MetaValue::PaintingVariant(id)) =
+            data.metadata.get(super::painting::VARIANT_INDEX)
+        && let Some(variant) = usize::try_from(*id)
+            .ok()
+            .and_then(|id| super::painting::variants().get(id))
+    {
+        c.insert("variant".into(), Tag::String(variant.name.clone()));
+    }
     if matches!(bare_kind, "item_frame" | "glow_item_frame") {
         use ferrite_entity::non_mob::{ITEM_FRAME_ITEM_INDEX, ITEM_FRAME_ROTATION_INDEX};
         use ferrite_protocol::packets::play::MetaValue;
@@ -1161,6 +1202,29 @@ pub fn entity_from_nbt(c: &Compound) -> Option<EntityRecord> {
     let bare_kind = props.key.strip_prefix("minecraft:").unwrap_or(props.key);
     if ferrite_entity::non_mob::is_non_mob_name(bare_kind) {
         ferrite_entity::non_mob::apply_metadata(&mut data, bare_kind);
+        let byte_or_int = |key| match c.get(key) {
+            Some(Tag::Byte(value)) => Some(i32::from(*value)),
+            _ => int(c, key),
+        };
+        if matches!(bare_kind, "item_frame" | "glow_item_frame") {
+            if let Some(facing) = byte_or_int("Facing").filter(|f| (0..6).contains(f)) {
+                data.spawn_data = facing;
+            }
+        } else if bare_kind == "painting"
+            && let Some(flat) = byte_or_int("facing").and_then(|f| usize::try_from(f).ok())
+            && let Some(&facing) = PAINTING_FACINGS.get(flat)
+        {
+            data.spawn_data = facing;
+        }
+        if bare_kind == "painting"
+            && let Some(Tag::String(name)) = c.get("variant")
+            && let Some(id) = super::painting::id_of(name)
+        {
+            data.metadata.set(
+                super::painting::VARIANT_INDEX,
+                ferrite_protocol::packets::play::MetaValue::PaintingVariant(id),
+            );
+        }
         match bare_kind {
             "item_frame" | "glow_item_frame" => {
                 use ferrite_entity::non_mob::{ITEM_FRAME_ITEM_INDEX, ITEM_FRAME_ROTATION_INDEX};
@@ -1750,13 +1814,17 @@ pub fn entity_from_nbt(c: &Compound) -> Option<EntityRecord> {
         return Some(record);
     }
 
-    data.fuse = int(c, "fuse")
-        .or_else(|| int(c, "Fuse"))
-        .or_else(|| (props.key == "minecraft:tnt").then_some(ferrite_entity::tnt::FUSE));
+    // Only primed TNT and evoker fangs count down in `data.fuse`. A creeper also saves `Fuse`,
+    // and TNT metadata on it made every nearby client disconnect with a protocol error.
+    let is_tnt = props.key == "minecraft:tnt";
+    data.fuse = (is_tnt || props.key == "minecraft:evoker_fangs")
+        .then(|| int(c, "fuse").or_else(|| int(c, "Fuse")))
+        .flatten()
+        .or_else(|| is_tnt.then_some(ferrite_entity::tnt::FUSE));
     if data.arrow.is_none() {
         data.origin_owner = uuid_field(c, "owner").or_else(|| uuid_field(c, "Owner"));
     }
-    if let Some(fuse) = data.fuse {
+    if is_tnt && let Some(fuse) = data.fuse {
         use ferrite_protocol::packets::play::MetaValue;
         let tnt_state = ferrite_data::blocks::default_state("minecraft:tnt").unwrap_or(0);
         data.metadata.define(
@@ -1871,6 +1939,21 @@ pub fn entity_from_nbt(c: &Compound) -> Option<EntityRecord> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn hanging_entities_keep_their_facing() {
+        use ferrite_entity::non_mob::new_non_mob;
+        for name in ["minecraft:item_frame", "minecraft:painting"] {
+            let mut record = new_non_mob(name, Vec3::new(1.5, 65.5, 2.5), 0.0).expect(name);
+            assert_eq!(record.data.spawn_data, 3, "{name} faces south by default");
+            record.data.spawn_data = 4;
+            let saved = entity_to_nbt(&record).expect("saved");
+            assert_eq!(
+                entity_from_nbt(&saved).expect("loaded").data.spawn_data,
+                4,
+                "{name}"
+            );
+        }
+    }
     #[test]
     fn saved_chunks_lists_only_entity_sidecars() {
         let dir = tempfile::tempdir().unwrap();
@@ -3552,5 +3635,51 @@ mod tests {
             loaded[2].data.metadata.get(15),
             Some(&MetaValue::Byte(0x01 | 0x04 | 0x08))
         );
+    }
+
+    /// A client disconnects with a protocol error when a metadata slot changes type, so a
+    /// saved and reloaded entity must keep the slot types of a freshly spawned one.
+    #[test]
+    fn reloading_keeps_every_metadata_slot_type() {
+        let mut problems = Vec::new();
+        let mut rng = ferrite_entity::Rng::new(7);
+        let mut records: Vec<EntityRecord> = ferrite_entity::mob::MobKind::ALL_MOBS
+            .iter()
+            .map(|&kind| {
+                ferrite_entity::mob::new_mob(
+                    kind,
+                    ferrite_math::Vec3::new(1.5, 64.0, 1.5),
+                    &mut rng,
+                )
+            })
+            .collect();
+        records.push(ferrite_entity::fangs::new_fangs(
+            ferrite_math::Vec3::new(1.5, 64.0, 1.5),
+            20,
+            None,
+        ));
+        for fresh in records {
+            let key = ferrite_data::entity_props::get(fresh.data.kind).key;
+            let Some(nbt) = entity_to_nbt(&fresh) else {
+                continue;
+            };
+            let loaded = entity_from_nbt(&nbt).unwrap_or_else(|| panic!("{key} did not load"));
+            let sent = loaded.data.metadata.non_default();
+            for index in 0..=40u8 {
+                let before = fresh.data.metadata.get(index);
+                let Some(after) = loaded.data.metadata.get(index) else {
+                    continue;
+                };
+                let fits = match before {
+                    Some(before) => std::mem::discriminant(before) == std::mem::discriminant(after),
+                    // A slot only the loader defines is harmless while it is never sent.
+                    None => sent.iter().all(|entry| entry.index != index),
+                };
+                if !fits {
+                    problems.push(format!("{key} slot {index}: {before:?} -> {after:?}"));
+                }
+            }
+        }
+        assert!(problems.is_empty(), "{}", problems.join("\n"));
     }
 }

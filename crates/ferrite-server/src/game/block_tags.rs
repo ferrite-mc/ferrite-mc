@@ -6,15 +6,17 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, OnceLock, PoisonError, RwLock};
 
 type Members = Arc<HashSet<String>>;
 
-type Cache = Mutex<HashMap<(&'static str, String), Option<Members>>>;
+/// Kind, then tag name, so a lookup needs no owned key. World generation asks from every worker,
+/// per block in places, hence a read lock.
+type Cache = RwLock<HashMap<&'static str, HashMap<String, Option<Members>>>>;
 
 fn cache() -> &'static Cache {
     static CACHE: OnceLock<Cache> = OnceLock::new();
-    CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+    CACHE.get_or_init(Cache::default)
 }
 
 fn tag_file(kind: &str, name: &str) -> Option<serde_json::Value> {
@@ -64,14 +66,23 @@ pub fn members(tag: &str) -> Option<Members> {
 /// The members of a `block` or `item` tag.
 pub fn members_of(kind: &'static str, tag: &str) -> Option<Members> {
     let name = tag.trim_start_matches('#');
-    let name = name.strip_prefix("minecraft:").unwrap_or(name).to_owned();
-    let key = (kind, name.clone());
-    if let Some(found) = cache().lock().unwrap().get(&key) {
-        return found.clone();
+    let name = name.strip_prefix("minecraft:").unwrap_or(name);
+    let cached = cache()
+        .read()
+        .unwrap_or_else(PoisonError::into_inner)
+        .get(kind)
+        .and_then(|tags| tags.get(name).cloned());
+    if let Some(found) = cached {
+        return found;
     }
     let mut set = HashSet::new();
-    let found = expand(kind, &name, 0, &mut set).then(|| Arc::new(set));
-    cache().lock().unwrap().insert(key, found.clone());
+    let found = expand(kind, name, 0, &mut set).then(|| Arc::new(set));
+    cache()
+        .write()
+        .unwrap_or_else(PoisonError::into_inner)
+        .entry(kind)
+        .or_default()
+        .insert(name.to_owned(), found.clone());
     found
 }
 

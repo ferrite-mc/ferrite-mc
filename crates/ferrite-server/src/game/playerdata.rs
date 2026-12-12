@@ -7,6 +7,7 @@
 //! whichever world happened to save that name first. A vanilla NBT `.dat` compatible format can
 //! replace this later without touching callers.
 
+use ferrite_entity::effect::MobEffectInstance;
 use std::path::{Path, PathBuf};
 
 use ferrite_inventory::PlayerInventory;
@@ -29,13 +30,24 @@ pub struct Vitals {
     pub xp_level: i32,
     pub xp_progress: f32,
     pub xp_total: i32,
+    /// `Air`: ticks of breath left.
+    #[serde(default = "full_air")]
+    pub air: i32,
+    /// `Fire`: ticks the player still burns.
+    #[serde(default)]
+    pub fire: i32,
+}
+
+fn full_air() -> i32 {
+    300
 }
 
 impl Vitals {
-    /// The values clamped to what the game allows, or `None` for a save that is dead (health
-    /// zero or less) or not a number: a dead save is not brought back as a corpse.
+    /// The values clamped to what the game allows, or `None` for a save that is not a number.
+    /// Zero health stays zero: a player who left while dead comes back dead, as in vanilla,
+    /// and not healed next to the items they dropped.
     pub fn sanitized(&self, max_health: f32) -> Option<Self> {
-        if !self.health.is_finite() || self.health <= 0.0 || !max_health.is_finite() {
+        if !self.health.is_finite() || !max_health.is_finite() {
             return None;
         }
         let food = self.food.clamp(0, 20);
@@ -47,7 +59,7 @@ impl Vitals {
             }
         };
         Some(Self {
-            health: self.health.min(max_health),
+            health: self.health.clamp(0.0, max_health),
             absorption: finite(self.absorption, 1024.0),
             food,
             saturation: finite(self.saturation, food as f32),
@@ -55,6 +67,8 @@ impl Vitals {
             xp_level: self.xp_level.clamp(0, 21_863),
             xp_progress: finite(self.xp_progress, 1.0),
             xp_total: self.xp_total.max(0),
+            air: self.air.clamp(-20, 300),
+            fire: self.fire.max(0),
         })
     }
 }
@@ -74,10 +88,23 @@ pub struct Saved {
     /// Vanilla `XpSeed`: the enchanting table's offers stay put until the player enchants.
     #[serde(default)]
     pub enchant_seed: Option<i32>,
+    /// Vanilla `LastDeathLocation`: the dimension key and block the recovery compass points at.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_death: Option<(String, [i32; 3])>,
     /// The dimension the player logged out in, as a dimension key. Older saves default to
     /// the overworld.
     #[serde(default = "default_dimension")]
     pub dimension: String,
+    /// The bed, respawn anchor or `/spawnpoint` position, with its dimension key.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spawn: Option<(String, [i32; 3])>,
+    /// Whether that point came from `/spawnpoint`. Saves from before this field have only
+    /// ever been trusted, so they count as forced.
+    #[serde(default = "forced_by_default")]
+    pub spawn_forced: bool,
+    /// Active effects as `(id, amplifier, ticks left, packet flags)`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub effects: Vec<(i32, i32, i32, u8)>,
     /// The runtime world the player logged out in, so a rejoin lands there again. Absent
     /// for the vanilla dimensions and in older saves.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -140,6 +167,10 @@ pub fn credits_seen(saved: Option<&Saved>, disabled: bool) -> bool {
     disabled || saved.is_some_and(|saved| saved.seen_credits)
 }
 
+fn forced_by_default() -> bool {
+    true
+}
+
 impl Saved {
     pub fn capture(
         pos: [f64; 3],
@@ -170,15 +201,63 @@ impl Saved {
             gamemode,
             seen_credits,
             enchant_seed: None,
+            last_death: None,
             dimension: dimension.key().to_owned(),
             world: None,
             vehicle: None,
+            spawn: None,
+            spawn_forced: true,
+            effects: Vec::new(),
             items,
             selected: inventory.selected_slot() as u8,
             inventory: Vec::new(),
             ender_items: Vec::new(),
             vitals: None,
         }
+    }
+
+    /// Records the effects still running, so that relogging does not clear them.
+    #[must_use]
+    pub fn with_effects<'a>(
+        mut self,
+        effects: impl IntoIterator<Item = &'a MobEffectInstance>,
+    ) -> Self {
+        self.effects = effects
+            .into_iter()
+            .map(|e| (e.effect, e.amplifier, e.duration, e.flags()))
+            .collect();
+        self
+    }
+
+    pub fn active_effects(&self) -> impl Iterator<Item = MobEffectInstance> + '_ {
+        self.effects
+            .iter()
+            .map(|&(effect, amplifier, duration, flags)| {
+                let mut instance = MobEffectInstance::new(effect, duration, amplifier);
+                instance.ambient = flags & 0x01 != 0;
+                instance.visible = flags & 0x02 != 0;
+                instance.show_icon = flags & 0x04 != 0;
+                instance
+            })
+    }
+
+    /// Records the player's own respawn point.
+    #[must_use]
+    pub fn with_spawn(mut self, spawn: Option<(super::Dimension, [i32; 3])>) -> Self {
+        self.spawn = spawn.map(|(dimension, pos)| (dimension.key().to_owned(), pos));
+        self
+    }
+
+    #[must_use]
+    pub fn with_spawn_forced(mut self, forced: bool) -> Self {
+        self.spawn_forced = forced;
+        self
+    }
+
+    /// The saved respawn point; `None` for a dimension this server does not know.
+    pub fn respawn_point(&self) -> Option<(super::Dimension, [i32; 3])> {
+        let (key, pos) = self.spawn.as_ref()?;
+        Some((super::Dimension::from_key(key)?, *pos))
     }
 
     /// Records the player's 27-slot Ender Chest inventory.
@@ -232,6 +311,13 @@ impl Saved {
     #[must_use]
     pub fn with_enchant_seed(mut self, seed: i32) -> Self {
         self.enchant_seed = Some(seed);
+        self
+    }
+
+    /// Records where the player last died.
+    #[must_use]
+    pub fn with_last_death(mut self, last_death: Option<(String, [i32; 3])>) -> Self {
+        self.last_death = last_death;
         self
     }
 
@@ -360,6 +446,8 @@ mod tests {
             xp_level: 30,
             xp_progress: 0.25,
             xp_total: 1395,
+            air: 40,
+            fire: 120,
         };
         save_to(&dir, &uuid, &base.clone().with_vitals(vitals.clone())).unwrap();
         let loaded = load_from(&dir, &uuid).unwrap().vitals.unwrap();
@@ -383,21 +471,88 @@ mod tests {
         );
         assert_eq!((fixed.exhaustion, fixed.xp_progress), (40.0, 1.0));
         assert_eq!((fixed.xp_level, fixed.xp_total), (0, 0));
-        for health in [0.0, -1.0, f32::NAN] {
-            assert_eq!(
-                Vitals {
-                    health,
-                    ..vitals.clone()
-                }
-                .sanitized(20.0),
-                None,
-                "{health}"
-            );
-        }
+        let with_health = |health| {
+            Vitals {
+                health,
+                ..vitals.clone()
+            }
+            .sanitized(20.0)
+        };
+        // Dead stays dead; a corrupt number is not applied at all.
+        assert_eq!(with_health(0.0).unwrap().health, 0.0);
+        assert_eq!(with_health(-1.0).unwrap().health, 0.0);
+        assert_eq!(with_health(f32::NAN), None);
         // An older save has no vitals key at all.
         let json = serde_json::to_value(&base).unwrap();
         assert!(json.get("vitals").is_none());
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn effects_round_trip() {
+        let dir = temp_dir("effects");
+        let uuid = Uuid::from_u128(14);
+        let mut poison = MobEffectInstance::new(19, 600, 1);
+        poison.visible = false;
+        let saved = Saved::capture(
+            [0.0, 64.0, 0.0],
+            0.0,
+            0.0,
+            0,
+            crate::game::Dimension::Overworld,
+            false,
+            &PlayerInventory::new(),
+        )
+        .with_effects([&poison]);
+        save_to(&dir, &uuid, &saved).unwrap();
+        let loaded = load_from(&dir, &uuid).unwrap();
+        assert_eq!(loaded.active_effects().collect::<Vec<_>>(), [poison]);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn respawn_point_round_trips_with_its_dimension() {
+        let dir = temp_dir("spawnpoint");
+        let uuid = Uuid::from_u128(13);
+        let point = Some((crate::game::Dimension::Nether, [4, 70, -9]));
+        let saved = Saved::capture(
+            [0.0, 64.0, 0.0],
+            0.0,
+            0.0,
+            0,
+            crate::game::Dimension::Overworld,
+            false,
+            &PlayerInventory::new(),
+        );
+        assert_eq!(saved.respawn_point(), None);
+        save_to(&dir, &uuid, &saved.with_spawn(point)).unwrap();
+        assert_eq!(load_from(&dir, &uuid).unwrap().respawn_point(), point);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn the_last_death_survives_a_save_and_packs_for_the_client() {
+        let base = Saved::capture(
+            [0.0; 3],
+            0.0,
+            0.0,
+            0,
+            super::super::Dimension::Overworld,
+            false,
+            &PlayerInventory::new(),
+        );
+        let death = ("minecraft:the_nether".to_owned(), [3, 64, -7]);
+        let json =
+            serde_json::to_string(&base.clone().with_last_death(Some(death.clone()))).unwrap();
+        let loaded: Saved = serde_json::from_str(&json).unwrap();
+        assert_eq!(loaded.last_death, Some(death));
+        assert!(!serde_json::to_string(&base).unwrap().contains("last_death"));
+        let wire = super::super::region::death_location(&loaded.last_death).unwrap();
+        assert_eq!(wire.dimension, "minecraft:the_nether");
+        assert_eq!(
+            wire.position,
+            ferrite_protocol::types::BlockPos::new(3, 64, -7).pack()
+        );
     }
 
     #[test]

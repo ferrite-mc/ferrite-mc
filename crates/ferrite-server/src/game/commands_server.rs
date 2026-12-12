@@ -313,12 +313,12 @@ fn locate_structure(ctx: &CommandContext<Source>) -> Result<i32, CommandError> {
         return not_found(ctx, "commands.locate.structure.not_found", vec![name]);
     };
     let origin = ctx.source().origin;
-    // Vanilla searches 100 chunks around the command source.
+    // Far enough for the first stronghold ring and the widest structure spacing.
     match world.locate_structure(
         &target,
         origin[0].floor() as i32,
         origin[2].floor() as i32,
-        100,
+        super::generator::STRUCTURE_SEARCH_BLOCKS,
     ) {
         Some(Ok(Some(position))) => {
             located(ctx, "commands.locate.structure.success", name, position)

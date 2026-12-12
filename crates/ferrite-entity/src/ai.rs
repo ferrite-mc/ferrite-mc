@@ -4573,8 +4573,9 @@ pub fn tick_full_with_scratch(
                         .or_else(|| Some(yaw_towards(target.x - start.x, target.z - start.z)));
                 } else if let Some(from) = panic_from {
                     let flee_yaw = yaw_towards(start.x - from.x, start.z - from.z);
-                    if flags.has(Flags::HORIZONTAL_COLLISION)
-                        && ahead_is_wall(blocks, start, flee_yaw)
+                    if (flags.has(Flags::HORIZONTAL_COLLISION)
+                        && ahead_is_wall(blocks, start, flee_yaw))
+                        || ahead_is_cliff(blocks, start, flee_yaw)
                     {
                         let alt = pick_dry_wander_yaw(blocks, start, in_water, rng);
                         if let Some(state) = mob::state_mut(store, key) {
@@ -4786,7 +4787,10 @@ pub fn tick_full_with_scratch(
                     key,
                     blocks,
                     players,
-                    |u| player_info.get(&u).is_some_and(|s| s.sneaking),
+                    // `Fox.AVOID_PLAYERS`: sneaking, creative and spectator players are ignored.
+                    |u| {
+                        untargetable.contains(&u) || player_info.get(&u).is_some_and(|s| s.sneaking)
+                    },
                     start,
                     was_on_ground,
                 ) {
@@ -4830,8 +4834,24 @@ pub fn tick_full_with_scratch(
                         }
                     }
                     crate::fox::FoxStep::Flee { away } => {
+                        // `AvoidEntityGoal`: path to a spot away from the player instead of
+                        // running in a straight line, which walked foxes off cliffs.
                         directed = true;
-                        walking = Some(yaw_towards(away.x, away.z));
+                        let threat = Vec3::new(start.x - away.x, start.y, start.z - away.z);
+                        if flee_scattered(
+                            store,
+                            key,
+                            start,
+                            &[threat],
+                            crate::fox::FOX_FLEE_RADIUS,
+                            blocks,
+                            rng,
+                        )
+                        .is_some()
+                            && let Some(goal) = mob::state(store, key).and_then(|s| s.flee_target)
+                        {
+                            walking = follow_path_with(store, key, blocks, start, goal, &path_opts);
+                        }
                         speed = crate::fox::FOX_FLEE_SPEED;
                     }
                     crate::fox::FoxStep::Stalk { target } => {
@@ -4984,10 +5004,14 @@ pub fn tick_full_with_scratch(
         {
             let wanting = mob::state(store, key).is_some_and(|state| state.moving);
             let timer = mob::state(store, key).map_or(0, |state| state.wander_timer);
+            let keeps_stroll_cadence =
+                is_fish || in_water || matches!(kind, MobKind::Guardian | MobKind::ElderGuardian);
             if timer == 0 {
                 let (moving, yaw, length) = if wanting {
                     (false, 0.0, 20 + rng.next_int(40) as u32)
-                } else if rng.next_int(60) == 0 {
+                    // `RandomStrollGoal`: interval 120 on land, and a target within 10 blocks.
+                    // Swimmers and guardians keep their own cadence.
+                } else if rng.next_int(if keeps_stroll_cadence { 60 } else { 120 }) == 0 {
                     if is_fish {
                         if let Some(yaw) = pick_fish_swim_yaw(blocks, start, rng) {
                             (true, yaw, 40 + rng.next_int(80) as u32)
@@ -4996,7 +5020,12 @@ pub fn tick_full_with_scratch(
                         }
                     } else {
                         let yaw = pick_dry_wander_yaw(blocks, start, in_water, rng);
-                        (true, yaw, 40 + rng.next_int(80) as u32)
+                        let length = if keeps_stroll_cadence {
+                            40 + rng.next_int(80)
+                        } else {
+                            20 + rng.next_int(40)
+                        };
+                        (true, yaw, length as u32)
                     }
                 } else {
                     (false, 0.0, 0)
@@ -5013,6 +5042,7 @@ pub fn tick_full_with_scratch(
                 let yaw = mob::state(store, key).map_or(0.0, |state| state.wander_yaw);
                 if (is_fish && !ahead_is_water_safe(blocks, start, yaw))
                     || (!in_water && ahead_is_fluid(blocks, start, yaw))
+                    || (!in_water && ahead_is_cliff(blocks, start, yaw))
                     || (flags.has(Flags::HORIZONTAL_COLLISION) && ahead_is_wall(blocks, start, yaw))
                 {
                     walking = None;
@@ -6404,6 +6434,28 @@ fn ahead_is_fluid(blocks: &impl BlockGetter, pos: Vec3, yaw: f32) -> bool {
     false
 }
 
+/// Whether one step along `yaw` leaves a ledge higher than the three blocks vanilla's path
+/// navigation is willing to drop. Always `false` for a mob that is itself in the air.
+fn ahead_is_cliff(blocks: &impl BlockGetter, pos: Vec3, yaw: f32) -> bool {
+    let (sin, cos) = f64::from(yaw).to_radians().sin_cos();
+    let y = pos.y.floor() as i32;
+    let supported = |x: f64, z: f64| {
+        let (x, z) = (x.floor() as i32, z.floor() as i32);
+        (0..=4).any(|depth| {
+            blocks.block_state(x, y - depth, z).is_none_or(|state| {
+                usize::from(state) >= ferrite_data::blocks::STATE_COUNT
+                    || ferrite_data::block_props::get(state).fluid.is_some()
+                    || !ferrite_data::block_props::collision_shape(state).is_empty()
+            })
+        })
+    };
+    // Standing is judged on the footprint: the centre may overhang an edge the mob is still on.
+    let standing = [(-0.3, -0.3), (-0.3, 0.3), (0.3, -0.3), (0.3, 0.3)]
+        .into_iter()
+        .any(|(dx, dz)| supported(pos.x + dx, pos.z + dz));
+    standing && !supported(pos.x - sin, pos.z + cos)
+}
+
 fn ahead_is_wall(blocks: &impl BlockGetter, pos: Vec3, yaw: f32) -> bool {
     let (sin, cos) = f64::from(yaw).to_radians().sin_cos();
     let x = (pos.x - sin * 0.9).floor() as i32;
@@ -6519,7 +6571,8 @@ fn pick_dry_wander_yaw(
 ) -> f32 {
     let first = rng.next_f32() * 360.0;
     let bad = |yaw: f32| {
-        (!in_water && ahead_is_fluid(blocks, start, yaw)) || ahead_is_wall(blocks, start, yaw)
+        (!in_water && (ahead_is_fluid(blocks, start, yaw) || ahead_is_cliff(blocks, start, yaw)))
+            || ahead_is_wall(blocks, start, yaw)
     };
     if !bad(first) {
         return first;
@@ -7446,8 +7499,9 @@ fn follow_path_with(
         let dx = target.x - start.x;
         let dz = target.z - start.z;
         let horiz_sqr = dx * dx + dz * dz;
+        // Past the end of the path nothing has checked the ground, so never step off a cliff.
         if horiz_sqr > 0.25 && horiz_sqr <= 144.0 {
-            return Some(yaw_towards(dx, dz));
+            return Some(yaw_towards(dx, dz)).filter(|&yaw| !ahead_is_cliff(blocks, start, yaw));
         }
     }
     yaw
@@ -7564,6 +7618,58 @@ mod tests {
         assert!(store.flags(key).unwrap().has(Flags::ON_GROUND));
         assert_eq!(store.vel(key).unwrap().y, 0.0);
         assert_eq!(mob::state(&store, key).unwrap().fall_distance, 0.0);
+    }
+
+    /// Wandering and fleeing used to walk straight off any height.
+    #[test]
+    fn a_ledge_over_three_blocks_counts_as_a_cliff() {
+        let stone = ferrite_data::blocks::default_state("minecraft:stone").unwrap();
+        for (drop, cliff) in [(1, false), (3, false), (4, true), (40, true)] {
+            let mut world = TestWorld::flat(0);
+            for x in -4..=0 {
+                world.blocks.insert((x, 99, 0), stone);
+            }
+            for x in 1..=4 {
+                world.blocks.insert((x, 99 - drop, 0), stone);
+            }
+            let at = Vec3::new(0.5, 100.0, 0.5);
+            // Yaw -90 walks towards +x, 90 towards -x.
+            assert_eq!(ahead_is_cliff(&world, at, -90.0), cliff, "drop {drop}");
+            assert!(!ahead_is_cliff(&world, at, 90.0));
+        }
+    }
+
+    /// A fleeing fox used to run off the edge: once its path ran out it walked straight on
+    /// towards a spot past the ledge.
+    #[test]
+    fn a_fleeing_fox_stays_on_a_high_platform() {
+        let grass = ferrite_data::blocks::default_state("minecraft:grass_block").unwrap();
+        let mut world = TestWorld::flat(0);
+        for x in -12..=12 {
+            for z in -12..=12 {
+                world.blocks.insert((x, 99, z), grass);
+            }
+        }
+        for seed in 0..40 {
+            let mut rng = Rng::new(seed);
+            let mut store = EntityStore::default();
+            let fox = store.insert(new_mob(MobKind::Fox, Vec3::new(4.5, 100.0, 0.5), &mut rng));
+            let mut player = Target {
+                uuid: Uuid::from_u128(7),
+                pos: Vec3::new(-0.5, 100.0, 0.5),
+            };
+            for tick in 0..400 {
+                // Keep chasing the fox from the platform's side of it.
+                if tick % 40 == 0 {
+                    let at = store.pos(fox).unwrap();
+                    let len = at.x.hypot(at.z).max(0.1);
+                    player.pos = Vec3::new(at.x - 5.0 * at.x / len, 100.0, at.z - 5.0 * at.z / len);
+                }
+                tick_with_holders(&mut store, &world, &[player], &[], &mut rng);
+                let at = store.pos(fox).unwrap();
+                assert!(at.y > 99.5, "seed {seed} tick {tick}: fell at {at:?}");
+            }
+        }
     }
 
     #[test]

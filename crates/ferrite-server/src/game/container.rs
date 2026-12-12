@@ -48,6 +48,10 @@ pub struct Containers {
     pub spilled: Vec<([i32; 3], ItemStack)>,
     /// Blocks the player used bone meal on: the region broadcasts the growth particles.
     pub bone_meal_used: Vec<[i32; 3]>,
+    /// Item frames and armor stands this player just placed: kind, position, clicked face, yaw.
+    pub placed_entities: Vec<(&'static str, [f64; 3], i32, f32)>,
+    /// Diameter of a random teleport a consumed item asked for (chorus fruit).
+    pub random_teleport: Option<f64>,
     /// Stage-1 saplings bone meal grew: the region asks the worldgen host for the tree.
     pub tree_growth: Vec<[i32; 3]>,
     /// What the shulker boxes this player just broke wrote onto their items, by position, until
@@ -59,6 +63,13 @@ pub struct Containers {
     drag: Option<DragStart>,
     /// Per-player 27-slot Ender Chest inventory (`Player.enderChestInventory`).
     pub ender_chest: [ItemStack; 27],
+    /// Mobs poured out of their buckets this tick, spawned by the region: kind, position and
+    /// the bucket that held them.
+    pub released: Vec<(ferrite_entity::mob::MobKind, [f64; 3], ItemStack)>,
+    /// Paintings used on a wall this tick: the cell in front, the facing and the hand slot.
+    pub hung: Vec<([i32; 3], i32, usize)>,
+    /// Fences clicked with a lead or an empty hand: led mobs are tied to them.
+    pub tied: Vec<[i32; 3]>,
 }
 
 /// The menu and inventory as they were when a client started a QuickCraft drag. A cancelled
@@ -170,11 +181,16 @@ impl Default for Containers {
             thrown: Vec::new(),
             orbs: Vec::new(),
             launched: Vec::new(),
+            released: Vec::new(),
+            hung: Vec::new(),
+            tied: Vec::new(),
             shoulders: Vec::new(),
             fishing: Vec::new(),
             open_at: None,
             spilled: Vec::new(),
             bone_meal_used: Vec::new(),
+            random_teleport: None,
+            placed_entities: Vec::new(),
             tree_growth: Vec::new(),
             broken_entities: Default::default(),
             drag: None,
@@ -1357,7 +1373,11 @@ impl Player {
                     super::WorldId::Vanilla(_) => None,
                 })
                 .riding(super::ride::vehicle_of(self.uuid))
+                .with_spawn(self.spawn)
+                .with_spawn_forced(self.spawn_forced)
+                .with_effects(self.effects.iter())
                 .with_enchant_seed(self.enchant_seed)
+                .with_last_death(self.last_death.clone())
                 .with_ender_chest(&self.menus.ender_chest)
                 .with_vitals(self.vitals()),
             )
@@ -2363,7 +2383,8 @@ impl Player {
                             }
                         }
                         super::special_items::RespawnAnchorOutcome::SetRespawn => {
-                            self.spawn = Some([pos.x, pos.y + 1, pos.z]);
+                            self.spawn = Some((self.dimension, [pos.x, pos.y + 1, pos.z]));
+                            self.spawn_forced = false;
                         }
                         super::special_items::RespawnAnchorOutcome::Explode(air) => {
                             self.change_block(location, state, u32::from(air));

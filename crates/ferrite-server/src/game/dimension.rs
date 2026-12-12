@@ -430,7 +430,7 @@ impl Dimension {
 /// up front, so a transfer never has to build a source on the tick thread.
 pub struct DimensionRegistry {
     sources: HashMap<Dimension, Arc<AnvilChunkSource>>,
-    spawns: HashMap<Dimension, [i32; 3]>,
+    spawns: std::sync::RwLock<HashMap<Dimension, [i32; 3]>>,
 }
 
 impl DimensionRegistry {
@@ -472,7 +472,10 @@ impl DimensionRegistry {
             ),
             (Dimension::End, Dimension::End.default_spawn()),
         ]);
-        Arc::new(Self { sources, spawns })
+        Arc::new(Self {
+            sources,
+            spawns: std::sync::RwLock::new(spawns),
+        })
     }
 
     /// Builds the registry around an already-open source, so the game loop and the registry
@@ -531,7 +534,10 @@ impl DimensionRegistry {
             [0, nether_height.max(Dimension::Nether.min_y() + 16), 0],
         );
         spawns.insert(dimension, spawn);
-        Arc::new(Self { sources, spawns })
+        Arc::new(Self {
+            sources,
+            spawns: std::sync::RwLock::new(spawns),
+        })
     }
 
     pub fn source(&self, dimension: Dimension) -> &Arc<AnvilChunkSource> {
@@ -540,11 +546,13 @@ impl DimensionRegistry {
     }
 
     pub fn spawn(&self, dimension: Dimension) -> [i32; 3] {
-        self.spawns[&dimension]
+        self.spawns.read().unwrap_or_else(|e| e.into_inner())[&dimension]
     }
 
-    pub fn set_spawn(&mut self, dimension: Dimension, spawn: [i32; 3]) {
-        self.spawns.insert(dimension, spawn);
+    /// Moves a world spawn while the server runs (`/setworldspawn`).
+    pub fn set_spawn(&self, dimension: Dimension, spawn: [i32; 3]) {
+        let mut spawns = self.spawns.write().unwrap_or_else(|e| e.into_inner());
+        spawns.insert(dimension, spawn);
     }
 }
 

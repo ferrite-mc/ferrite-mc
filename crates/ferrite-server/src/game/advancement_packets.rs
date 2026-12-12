@@ -32,6 +32,9 @@ pub struct Entry {
     pub wire: Vec<u8>,
 }
 
+/// How many generations below a finished advancement are shown.
+const VISIBILITY_DEPTH: usize = 2;
+
 fn decode_hex(text: &str) -> Vec<u8> {
     (0..text.len() / 2)
         .filter_map(|i| u8::from_str_radix(&text[i * 2..i * 2 + 2], 16).ok())
@@ -102,25 +105,36 @@ pub fn is_done(entry: &Entry, owned: &BTreeSet<String>) -> bool {
     })
 }
 
+/// Vanilla's `AdvancementVisibilityEvaluator`: a finished advancement shows itself, its whole
+/// chain of ancestors (the client drops an advancement whose parent it was never sent) and two
+/// generations of descendants; a hidden one stays out until it or a descendant is finished.
 fn visible_set(all: &BTreeMap<String, Entry>, owned: &BTreeSet<String>) -> BTreeSet<String> {
-    all.values()
-        .filter(|entry| {
-            let done = is_done(entry, owned);
-            if done {
-                return true;
+    let mut visible = BTreeSet::new();
+    for entry in all.values().filter(|entry| is_done(entry, owned)) {
+        let mut current = Some(entry);
+        // An ancestor that is already in has its own ancestors in too.
+        while let Some(node) = current
+            && visible.insert(node.id.clone())
+        {
+            current = node.parent.as_deref().and_then(|parent| all.get(parent));
+        }
+    }
+    for entry in all.values() {
+        let mut current = Some(entry);
+        for _ in 0..=VISIBILITY_DEPTH {
+            let Some(node) = current else { break };
+            if is_done(node, owned) {
+                visible.insert(entry.id.clone());
+                break;
             }
-            if entry.hidden {
-                return false;
+            if node.hidden {
+                break;
             }
-            match entry.parent.as_deref().and_then(|p| all.get(p)) {
-                None => entry.parent.is_none(),
-                Some(parent) => parent.parent.is_none() || is_done(parent, owned),
-            }
-        })
-        .map(|entry| entry.id.clone())
-        .collect()
+            current = node.parent.as_deref().and_then(|parent| all.get(parent));
+        }
+    }
+    visible
 }
-
 fn put_string(out: &mut Vec<u8>, text: &str) {
     VarInt(text.len() as i32).encode(out);
     out.extend_from_slice(text.as_bytes());
@@ -344,20 +358,35 @@ mod tests {
     }
 
     #[test]
-    fn visibility_follows_parent_progress_and_hidden_flag() {
+    fn visibility_follows_progress_and_the_hidden_flag() {
         let all = tree();
-        let none = BTreeSet::new();
+        let done = |criteria: &[&str]| -> BTreeSet<String> {
+            criteria.iter().map(|c| (*c).to_owned()).collect()
+        };
         let ids = |s: BTreeSet<String>| s.into_iter().collect::<Vec<_>>();
-        assert_eq!(ids(visible_set(&all, &none)), ["t:child", "t:root"]);
-        let child: BTreeSet<String> = ["t:child#a".to_owned()].into();
+        // Nothing finished: the tab is not there at all.
+        assert!(visible_set(&all, &done(&[])).is_empty());
         assert_eq!(
-            ids(visible_set(&all, &child)),
+            ids(visible_set(&all, &done(&["t:root#x"]))),
             ["t:child", "t:grand", "t:root"]
         );
-        let secret: BTreeSet<String> = ["t:secret#s".to_owned()].into();
-        assert!(visible_set(&all, &secret).contains("t:secret"));
+        assert!(visible_set(&all, &done(&["t:secret#s"])).contains("t:secret"));
     }
 
+    #[test]
+    fn a_finished_advancement_brings_all_of_its_ancestors() {
+        let mut all = tree();
+        let great = entry("t:great", Some("t:grand"), false, &[&["g"]]);
+        let deep = entry("t:deep", Some("t:great"), false, &[&["d"]]);
+        all.insert(great.id.clone(), great);
+        all.insert(deep.id.clone(), deep);
+        let owned: BTreeSet<String> = ["t:deep#d".to_owned()].into();
+        let visible = visible_set(&all, &owned);
+        for id in ["t:root", "t:child", "t:grand", "t:great", "t:deep"] {
+            assert!(visible.contains(id), "{id} is missing");
+        }
+        assert!(!visible.contains("t:secret"));
+    }
     #[test]
     fn saved_progress_round_trips() {
         let dir = std::env::temp_dir().join(format!("ferrite-adv-{}", std::process::id()));

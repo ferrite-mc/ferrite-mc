@@ -23,7 +23,8 @@ use ferrite_protocol::{
 };
 use uuid::Uuid;
 
-use super::commands::{BossBarState, Objective, Source, TeamState, resolved_targets};
+use super::commands::{Action, BossBarState, Objective, Source, TeamState, resolved_targets, send};
+use super::commands_exec::EntityView;
 use super::commands_extras::{PlayerPacket, component_text, feedback, packets};
 
 /// Registers `/scoreboard`, `/bossbar`, `/tag` and `/team` once each.
@@ -65,8 +66,12 @@ pub(super) fn holders(
             EntityTarget::Name(name) => Ok(vec![name.clone()]),
             EntityTarget::Uuid(raw) => Ok(vec![raw.clone()]),
             EntityTarget::Selector { .. } => {
-                let uuids =
-                    super::commands::resolve_players(&state.players, target, ctx.source().uuid)?;
+                let uuids = super::commands::resolve_players(
+                    &state,
+                    target,
+                    ctx.source().uuid,
+                    ctx.source().origin,
+                )?;
                 Ok(uuids
                     .into_iter()
                     .filter_map(|uuid| {
@@ -1702,116 +1707,130 @@ fn tag_tree() -> NodeBuilder<Source> {
         )
 }
 
-fn tag_targets(ctx: &CommandContext<Source>) -> Result<Vec<Uuid>, CommandError> {
-    resolved_targets(ctx, "targets")
+/// `/tag` takes any entity, not only players.
+fn tag_targets(ctx: &CommandContext<Source>) -> Result<Vec<EntityView>, CommandError> {
+    super::commands_exec::resolve_in(ctx, "targets")
+}
+
+/// Adds or removes one tag on every target; returns how many changed.
+fn change_tags(
+    ctx: &CommandContext<Source>,
+    targets: &[EntityView],
+    name: &str,
+    add: bool,
+) -> Result<usize, CommandError> {
+    let mut changed = 0;
+    let mut entities = Vec::new();
+    {
+        let mut state = ctx.source().state.lock().unwrap();
+        for target in targets {
+            if target.player {
+                let Some(player) = state
+                    .players
+                    .iter_mut()
+                    .find(|player| player.uuid == target.uuid)
+                else {
+                    continue;
+                };
+                let did = if add {
+                    player.tags.insert(name.to_owned())
+                } else {
+                    player.tags.remove(name)
+                };
+                changed += usize::from(did);
+            } else if state
+                .entities
+                .lock()
+                .unwrap()
+                .set_tag(target.uuid, name, add)
+            {
+                changed += 1;
+                entities.push((target.uuid, target.pos, target.dimension));
+            }
+        }
+    }
+    // The region that owns the entity holds the tags that are saved.
+    for (uuid, pos, dimension) in entities {
+        send(
+            ctx.source(),
+            Action::EntityTag {
+                uuid,
+                pos,
+                dimension,
+                name: name.to_owned(),
+                add,
+            },
+        )?;
+    }
+    Ok(changed)
 }
 
 fn add_tag(ctx: &CommandContext<Source>) -> Result<i32, CommandError> {
     let targets = tag_targets(ctx)?;
     let name = ctx.string("name").unwrap_or_default().to_owned();
-    let mut added = 0;
-    {
-        let mut state = ctx.source().state.lock().unwrap();
-        for target in &targets {
-            let Some(player) = state
-                .players
-                .iter_mut()
-                .find(|player| player.uuid == *target)
-            else {
-                continue;
-            };
-            if player.tags.insert(name.clone()) {
-                added += 1;
-            }
-        }
-    }
-    if added == 0 {
+    if change_tags(ctx, &targets, &name, true)? == 0 {
         return Err(CommandError::failed(
             "Target either already has the tag or has too many tags",
         ));
     }
-    tag_feedback(ctx, &targets, &name, added, "add")
+    tag_feedback(
+        ctx,
+        &targets,
+        &name,
+        "commands.tag.add.success.single",
+        "commands.tag.add.success.multiple",
+    )
 }
 
 fn remove_tag(ctx: &CommandContext<Source>) -> Result<i32, CommandError> {
     let targets = tag_targets(ctx)?;
     let name = ctx.string("name").unwrap_or_default().to_owned();
-    let mut removed = 0;
-    {
-        let mut state = ctx.source().state.lock().unwrap();
-        for target in &targets {
-            let Some(player) = state
-                .players
-                .iter_mut()
-                .find(|player| player.uuid == *target)
-            else {
-                continue;
-            };
-            if player.tags.remove(&name) {
-                removed += 1;
-            }
-        }
-    }
-    if removed == 0 {
+    if change_tags(ctx, &targets, &name, false)? == 0 {
         return Err(CommandError::failed("Target does not have this tag"));
     }
-    tag_feedback(ctx, &targets, &name, removed, "remove")
+    tag_feedback(
+        ctx,
+        &targets,
+        &name,
+        "commands.tag.remove.success.single",
+        "commands.tag.remove.success.multiple",
+    )
 }
 
 fn tag_feedback(
     ctx: &CommandContext<Source>,
-    targets: &[Uuid],
+    targets: &[EntityView],
     name: &str,
-    changed: usize,
-    action: &str,
+    single: &'static str,
+    multiple: &'static str,
 ) -> Result<i32, CommandError> {
-    let single = match action {
-        "add" => "commands.tag.add.success.single",
-        _ => "commands.tag.remove.success.single",
-    };
-    let multiple = match action {
-        "add" => "commands.tag.add.success.multiple",
-        _ => "commands.tag.remove.success.multiple",
-    };
-    if targets.len() == 1 {
-        let target = target_name(ctx, targets[0]);
-        feedback(ctx, single, vec![name.to_owned(), target])
-    } else {
-        let _ = changed;
-        feedback(
+    match targets {
+        [target] => feedback(ctx, single, vec![name.to_owned(), target.name.clone()]),
+        _ => feedback(
             ctx,
             multiple,
             vec![name.to_owned(), targets.len().to_string()],
-        )
+        ),
     }
-}
-
-fn target_name(ctx: &CommandContext<Source>, uuid: Uuid) -> String {
-    ctx.source()
-        .state
-        .lock()
-        .unwrap()
-        .players
-        .iter()
-        .find(|player| player.uuid == uuid)
-        .map(|player| player.name.clone())
-        .unwrap_or_else(|| uuid.to_string())
 }
 
 fn list_tags(ctx: &CommandContext<Source>) -> Result<i32, CommandError> {
     let targets = tag_targets(ctx)?;
     let tags = {
         let state = ctx.source().state.lock().unwrap();
+        let entities = state.entities.lock().unwrap();
         let mut tags = BTreeSet::new();
         for target in &targets {
-            if let Some(player) = state.players.iter().find(|player| player.uuid == *target) {
+            if let Some(player) = state.players.iter().find(|p| p.uuid == target.uuid) {
                 tags.extend(player.tags.iter().cloned());
+            } else if let Some(entity) = entities.get(target.uuid) {
+                tags.extend(entity.tags.iter().cloned());
             }
         }
         tags.into_iter().collect::<Vec<_>>()
     };
-    if targets.len() == 1 {
-        let target = target_name(ctx, targets[0]);
+    if let [target] = targets.as_slice() {
+        let target = target.name.clone();
         if tags.is_empty() {
             feedback(ctx, "commands.tag.list.single.empty", vec![target])
         } else {
@@ -1839,7 +1858,6 @@ fn list_tags(ctx: &CommandContext<Source>) -> Result<i32, CommandError> {
         )
     }
 }
-
 // ---------------------------------------------------------------------------------------------
 // /team
 // ---------------------------------------------------------------------------------------------
@@ -2002,7 +2020,7 @@ fn rule_id(value: &str) -> i32 {
     }
 }
 
-fn team_params(team: &TeamState) -> TeamParams {
+pub(super) fn team_params(team: &TeamState) -> TeamParams {
     TeamParams {
         display_name: PlainText(team.display_name.clone()),
         prefix: PlainText(team.prefix.clone()),
@@ -2576,6 +2594,60 @@ mod tests {
             .execute("bossbar remove minecraft:missing", source)
             .unwrap_err();
         assert!(error.to_string().contains("No bossbar exists"));
+    }
+
+    #[test]
+    fn tags_reach_entities_that_are_not_players() {
+        let tree = super::super::commands::dispatcher();
+        let (source, mut received) = source(2);
+        let pig = Uuid::from_u128(0x7a6);
+        source
+            .state
+            .lock()
+            .unwrap()
+            .entities
+            .lock()
+            .unwrap()
+            .insert(super::super::entity_index::CommandEntity {
+                uuid: pig,
+                network_id: 7,
+                kind: ferrite_data::entity_props::by_name("minecraft:pig")
+                    .unwrap()
+                    .id,
+                pos: [1.0, 64.0, 1.0],
+                yaw: 0.0,
+                pitch: 0.0,
+                dimension: super::super::Dimension::Overworld,
+                tags: Default::default(),
+                custom_name: None,
+                health: Some(10.0),
+                attacker: None,
+                owner: None,
+                leasher: None,
+                target: None,
+            });
+        let actions = execute(
+            &tree,
+            source.clone(),
+            &mut received,
+            "tag @e[type=pig] add herd",
+        );
+        assert!(actions.iter().any(|action| matches!(
+            action,
+            Action::EntityTag { uuid, name, add: true, .. } if *uuid == pig && name == "herd"
+        )));
+        let state = source.state.lock().unwrap();
+        assert!(state.players[0].tags.is_empty());
+        assert!(
+            state
+                .entities
+                .lock()
+                .unwrap()
+                .get(pig)
+                .unwrap()
+                .tags
+                .contains("herd")
+        );
     }
 
     #[test]

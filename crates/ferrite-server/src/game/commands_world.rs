@@ -254,12 +254,15 @@ impl WorldBlocks for super::anvil::AnvilChunkSource {
     }
 }
 
-/// The block entity type of a block that keeps its data in plain NBT (containers, furnaces and
-/// signs), or `None` for a block without one. Command blocks have their own module.
+/// The block entity type of a block that keeps its data in plain NBT (containers, furnaces,
+/// signs and the blocks the container stage ticks), or `None` for a block without one. Command blocks have their own module.
 fn plain_block_entity_id(block: &str) -> Option<String> {
     let name = block.strip_prefix("minecraft:")?;
     let id = match name {
-        "chest" | "trapped_chest" | "furnace" | "blast_furnace" | "smoker" => name,
+        "chest" | "trapped_chest" | "furnace" | "blast_furnace" | "smoker" | "campfire"
+        | "beehive" | "beacon" | "conduit" => name,
+        "soul_campfire" => "campfire",
+        "bee_nest" => "beehive",
         _ if name.ends_with("_hanging_sign") => "hanging_sign",
         _ if name.ends_with("_sign") => "sign",
         _ => return None,
@@ -2529,6 +2532,20 @@ mod tests {
                     "{is_waxed:1b}",
                     "is_waxed",
                 ),
+                (
+                    "minecraft:soul_campfire",
+                    [10, 70, 2],
+                    "{CookingTimes:[0,0,0,0]}",
+                    "CookingTimes",
+                ),
+                ("minecraft:bee_nest", [12, 70, 2], "{bees:[]}", "bees"),
+                (
+                    "minecraft:beacon",
+                    [2, 70, 4],
+                    "{primary_effect:\"minecraft:speed\"}",
+                    "primary_effect",
+                ),
+                ("minecraft:conduit", [4, 70, 4], "{}", "id"),
             ];
             for (block, at, tag, key) in cases {
                 set_block(&source, block, at, Some(tag))
